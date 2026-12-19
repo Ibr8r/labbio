@@ -19,7 +19,8 @@
     "seed:test": "APP_ENV=test tsx server/seed.ts --test",
     "seed:demo": "tsx server/seed.ts --demo",
     "worker:sweep": "tsx -e \"import(\\\"./server/services/workers\\\").then(async m=>{console.log(await m.sweepDeadlines());process.exit(0)})\"",
-    "demo:purge": "tsx server/purgeDemo.ts"
+    "demo:purge": "tsx server/purgeDemo.ts",
+    "db:backup": "node scripts/db-backup.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",

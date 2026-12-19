@@ -26,6 +26,11 @@ export function useMe() {
 
 export type Workspace = "buyer" | "provider" | "company" | "supplier" | "admin";
 
+/** Provider pages are shared with the merchant workspace: links stay under /supplier when opened there. */
+export function providerBase(): "/provider" | "/supplier" {
+  return typeof window !== "undefined" && window.location.pathname.startsWith("/supplier") ? "/supplier" : "/provider";
+}
+
 export function workspaceOf(path: string): Workspace {
   if (path.startsWith("/provider")) return "provider";
   if (path.startsWith("/company")) return "company";

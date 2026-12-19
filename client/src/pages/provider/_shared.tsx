@@ -6,7 +6,7 @@ import { ArrowRight, FileText, Lock, ShieldCheck, Star } from "lucide-react";
 import type { AppRouter } from "../../../../server/routers";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,7 +152,7 @@ export function AuctionRulesNote({ auction }: { auction: ProviderRequest["auctio
 export function UnavailableRequest() {
   const { L } = useI18n();
   return (
-    <EmptyState icon={<Lock className="size-6" aria-hidden />} title={L("هذا الطلب غير متاح لك", "This request isn't open to you")} hint={L("قد يكون خارج تخصصك أو منطقتك، أو يتطلب دعوة، أو لم يعد منشوراً. لا نعرض تفاصيل الطلبات غير المتاحة.", "It may be outside your specialization or area, require an invitation, or no longer be published. Details are not exposed for requests you cannot access.")} action={<Button asChild variant="outline"><Link href="/provider/opportunities">{L("العودة إلى الفرص", "Back to opportunities")}</Link></Button>} />
+    <EmptyState icon={<Lock className="size-6" aria-hidden />} title={L("هذا الطلب غير متاح لك", "This request isn't open to you")} hint={L("قد يكون خارج تخصصك أو منطقتك، أو يتطلب دعوة، أو لم يعد منشوراً. لا نعرض تفاصيل الطلبات غير المتاحة.", "It may be outside your specialization or area, require an invitation, or no longer be published. Details are not exposed for requests you cannot access.")} action={<Button asChild variant="outline"><Link href={`${providerBase()}/opportunities`}>{L("العودة إلى الفرص", "Back to opportunities")}</Link></Button>} />
   );
 }
 
@@ -250,9 +250,9 @@ export function QuoteDetailSheet({ quote, open, onOpenChange }: {
           </div>
           <SheetFooter className="border-t border-border bg-card px-5 py-4 sm:px-6">
             <div className="flex flex-wrap gap-2">
-              {d?.status === "draft" && quote?.requestId && <Button onClick={() => { onOpenChange(false); nav(`/provider/quote/${quote.requestId}`); }}><FileText className="size-4" aria-hidden />{L("متابعة المسودة", "Continue draft")}</Button>}
-              {d?.status === "accepted" && <><Button asChild><Link href="/provider/contracts">{L("العقد", "Contract")}</Link></Button><Button asChild variant="outline"><Link href="/provider/projects">{L("المشروع", "Project")}</Link></Button></>}
-              {auction && quote?.requestId && <Button asChild variant="outline" onClick={() => onOpenChange(false)}><Link href={`/provider/auctions?request=${quote.requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}
+              {d?.status === "draft" && quote?.requestId && <Button onClick={() => { onOpenChange(false); nav(`${providerBase()}/quote/${quote.requestId}`); }}><FileText className="size-4" aria-hidden />{L("متابعة المسودة", "Continue draft")}</Button>}
+              {d?.status === "accepted" && <><Button asChild><Link href={`${providerBase()}/contracts`}>{L("العقد", "Contract")}</Link></Button><Button asChild variant="outline"><Link href={`${providerBase()}/projects`}>{L("المشروع", "Project")}</Link></Button></>}
+              {auction && quote?.requestId && <Button asChild variant="outline" onClick={() => onOpenChange(false)}><Link href={`${providerBase()}/auctions?request=${quote.requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}
               {canWithdraw && <Button variant="outline" className="text-destructive" onClick={() => { setReason(""); setTouched(false); setWithdrawOpen(true); }} disabled={withdraw.isPending}>{L("سحب العرض", "Withdraw offer")}</Button>}
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={withdraw.isPending}>{t("a.close")}</Button>
             </div>

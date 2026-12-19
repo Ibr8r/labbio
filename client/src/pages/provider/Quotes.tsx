@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ export default function Quotes() {
     { key: "valid", header: L("صالح حتى", "Valid until"), cell: (r) => fmtDate(r.validUntil, locale), sortValue: (r) => r.validUntil ? new Date(r.validUntil).getTime() : null },
     {
       key: "actions", header: t("a.actions"),
-      cell: (r) => <div className="flex flex-wrap items-center gap-1"><Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedId(r.id); }}><Eye className="size-4" aria-hidden />{t("a.details")}</Button>{r.status === "accepted" && <><Button variant="link" size="sm" asChild onClick={(e) => e.stopPropagation()}><Link href="/provider/contracts">{t("nav.contracts")}</Link></Button><Button variant="link" size="sm" asChild onClick={(e) => e.stopPropagation()}><Link href="/provider/projects">{t("nav.projects")}</Link></Button></>}</div>,
+      cell: (r) => <div className="flex flex-wrap items-center gap-1"><Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedId(r.id); }}><Eye className="size-4" aria-hidden />{t("a.details")}</Button>{r.status === "accepted" && <><Button variant="link" size="sm" asChild onClick={(e) => e.stopPropagation()}><Link href={`${providerBase()}/contracts`}>{t("nav.contracts")}</Link></Button><Button variant="link" size="sm" asChild onClick={(e) => e.stopPropagation()}><Link href={`${providerBase()}/projects`}>{t("nav.projects")}</Link></Button></>}</div>,
     },
   ];
 
@@ -50,7 +50,7 @@ export default function Quotes() {
       </Section>
       {selectedId && !selectedRow && !q.isLoading && <EmptyState title={L("العرض غير موجود في الصفحة المحمّلة", "Offer not in the loaded page")} hint={L("اختر العرض من الجدول، أو غيّر المرشحات والصفحة للوصول إليه.", "Select an offer from the table, or change filters and the page to find it.")} />}
       <Note tone="legal">{t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
-      <QuoteDetailSheet quote={selectedRow ?? (selectedId ? { id: selectedId, requestId: "" } : null)} open={Boolean(selectedId)} onOpenChange={(open) => { if (!open) { setSelectedId(null); nav("/provider/quotes", { replace: true }); } }} />
+      <QuoteDetailSheet quote={selectedRow ?? (selectedId ? { id: selectedId, requestId: "" } : null)} open={Boolean(selectedId)} onOpenChange={(open) => { if (!open) { setSelectedId(null); nav(`${providerBase()}/quotes`, { replace: true }); } }} />
     </div>
   );
 }

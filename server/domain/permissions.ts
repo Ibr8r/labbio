@@ -81,3 +81,40 @@ export const ADMIN_APP_ROLES: AppRole[] = ["support", "supervisor", "super_admin
 
 /** Approval steps in policy JSON. */
 export type ApprovalStep = { step: number; orgRole: OrgRole; userId?: number; slaHours?: number };
+
+/**
+ * Supplier (merchant) workspace capabilities, derived from the member's existing organization role
+ * (organization_members.orgRole) in an organization of type "supplier". No separate staff table.
+ */
+export type SupplierCapability =
+  | "supplier.view"
+  | "catalog.manage"
+  | "pricing.manage"
+  | "inventory.manage"
+  | "sales.manage"
+  | "orders.fulfil"
+  | "finance.view"
+  | "returns.manage"
+  | "reports.view"
+  | "staff.manage"
+  | "branches.manage";
+
+const SUPPLIER_ALL: SupplierCapability[] = ["supplier.view", "catalog.manage", "pricing.manage", "inventory.manage", "sales.manage", "orders.fulfil", "finance.view", "returns.manage", "reports.view", "staff.manage", "branches.manage"];
+
+export const SUPPLIER_CAPABILITIES: Record<OrgRole, SupplierCapability[]> = {
+  owner: SUPPLIER_ALL,
+  manager: SUPPLIER_ALL,
+  /** Sales & purchasing. */
+  procurement: ["supplier.view", "catalog.manage", "pricing.manage", "inventory.manage", "sales.manage", "orders.fulfil", "reports.view"],
+  /** Operations & warehouse. */
+  project_manager: ["supplier.view", "inventory.manage", "orders.fulfil", "returns.manage"],
+  finance: ["supplier.view", "finance.view", "returns.manage", "reports.view", "pricing.manage"],
+  approver: ["supplier.view", "reports.view"],
+  employee: ["supplier.view", "orders.fulfil"],
+  reader: ["supplier.view", "reports.view"],
+};
+
+export function supplierCan(role: OrgRole | null | undefined, cap: SupplierCapability): boolean {
+  if (!role) return false;
+  return SUPPLIER_CAPABILITIES[role]?.includes(cap) ?? false;
+}

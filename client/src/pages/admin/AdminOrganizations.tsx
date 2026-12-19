@@ -7,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Num, PageHeader, Section, SimpleSelect, StatusBadge, Tag } from "@/components/app/ui";
 import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
@@ -27,6 +28,15 @@ function OrganizationsContent() {
   const [withinDays, setWithinDays] = useState(30);
   const [actionTarget, setActionTarget] = useState<{ org: OrgRow; decision: "approve" | "suspend" | "reinstate" } | null>(null);
   const [reason, setReason] = useState("");
+  const [productsOrg, setProductsOrg] = useState<OrgRow | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [archiveReason, setArchiveReason] = useState("");
+  const statsQ = trpc.admin.accountTypeStats.useQuery();
+  const productsQ = trpc.admin.supplierProducts.useQuery({ orgId: productsOrg?.id ?? "" }, { enabled: Boolean(productsOrg) });
+  const archiveMut = trpc.admin.archiveSupplierProduct.useMutation({
+    onSuccess: async () => { toast.success(L("أُرشف المنتج وأُبلغ المورّد.", "Product archived and the supplier notified.")); setArchiveTarget(null); setArchiveReason(""); await utils.admin.supplierProducts.invalidate(); await utils.admin.organizations.invalidate(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
 
   const orgsQ = trpc.admin.organizations.useQuery({
     page,
@@ -98,6 +108,8 @@ function OrganizationsContent() {
           <Tag><Num>{o.branchesCount}</Num> {L("فرع", "branches")}</Tag>
           {o.requestsCount > 0 && <Tag tone="blue"><Num>{o.requestsCount}</Num> {L("طلب", "requests")}</Tag>}
           {o.productsCount > 0 && <Tag tone="teal"><Num>{o.productsCount}</Num> {L("منتج", "products")}</Tag>}
+          {o.supplier && <><Tag><Num>{o.supplier.warehouses}</Num> {L("مستودع", "warehouses")}</Tag><Tag tone="blue"><Num>{o.supplier.openOrders}</Num> {L("طلب مفتوح", "open orders")}</Tag><Tag tone="green"><Num>{o.supplier.completedOrders}</Num> {L("طلب مكتمل", "completed")}</Tag>{o.supplier.openReturns > 0 && <Tag tone="amber"><Num>{o.supplier.openReturns}</Num> {L("مرتجع مفتوح", "open returns")}</Tag>}</>}
+          {o.type === "supplier" && <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setProductsOrg(o)}>{L("الكتالوج", "Catalog")}</Button>}
         </div>
       ),
     },
@@ -195,6 +207,25 @@ function OrganizationsContent() {
         title={t("nav.organizations")}
         subtitle={L("إدارة شركات المشترين ومقدمي الخدمات والموردين ومتابعة انتهاء صلاحية التوثيق والتراخيص.", "Manage buyer companies, provider companies, suppliers, and upcoming verification expiries.")}
       />
+
+      {statsQ.data && <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {[
+          { k: L("مشترون أفراد", "Individual buyers"), v: statsQ.data.individualBuyers },
+          { k: L("مستخدمو شركات مشترية", "Business-buyer users"), v: statsQ.data.businessBuyers },
+          { k: L("مزودو خدمات", "Service providers"), v: statsQ.data.providers },
+          { k: L("تجار وموردون", "Merchants & suppliers"), v: statsQ.data.suppliers },
+          { k: L("مستخدمون بأكثر من نوع", "Users with 2+ types"), v: statsQ.data.multiType },
+        ].map((x) => <div key={x.k} className="surface p-4"><p className="text-xs text-muted-foreground">{x.k}</p><p className="mt-1 text-2xl font-semibold"><Num>{x.v}</Num></p></div>)}
+      </div>}
+
+      <Dialog open={Boolean(productsOrg)} onOpenChange={(v) => { if (!v) setProductsOrg(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{L("كتالوج المورّد", "Supplier catalog")} — {productsOrg?.name}</DialogTitle></DialogHeader>
+          {productsQ.isLoading ? <p className="text-sm text-muted-foreground">…</p> : !productsQ.data?.length ? <p className="text-sm text-muted-foreground">{L("لا توجد منتجات.", "No products.")}</p> :
+            <ul className="divide-y divide-border text-sm">{productsQ.data.map((p) => <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="min-w-0"><span className="font-medium">{p.name}</span> {p.sku && <span className="text-xs text-muted-foreground" dir="ltr">{p.sku}</span>}</span><span className="flex items-center gap-2"><Tag tone={p.status === "active" ? "teal" : "neutral"}>{p.status}</Tag>{canReview && p.status !== "archived" && <Button size="sm" variant="outline" className="text-destructive" onClick={() => { setArchiveTarget({ id: p.id, name: p.name }); setArchiveReason(""); }}>{L("أرشفة", "Archive")}</Button>}</span></li>)}</ul>}
+        </DialogContent>
+      </Dialog>
+      <ReasonDialog open={Boolean(archiveTarget)} onOpenChange={(v) => { if (!v) setArchiveTarget(null); }} title={`${L("أرشفة منتج", "Archive product")}: ${archiveTarget?.name ?? ""}`} description={L("يُسجَّل القرار في سجل التدقيق ويُبلَّغ مالك المنشأة بالسبب.", "The decision is audited and the business owner is told the reason.")} reason={archiveReason} setReason={setArchiveReason} min={5} pending={archiveMut.isPending} destructive onConfirm={() => { if (archiveTarget) archiveMut.mutate({ productId: archiveTarget.id, reason: archiveReason.trim() }); }} />
 
       <Tabs defaultValue="orgs" className="space-y-4">
         <TabsList>

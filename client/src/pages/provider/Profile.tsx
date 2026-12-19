@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { Check, ChevronDown, Plus, Save, ShieldCheck, Star, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -114,7 +114,7 @@ export default function Profile() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={profile ? t("nav.profile") : t("onb.providerTitle")} badge={<StatusBadge kind="verif" status={currentStatus} />} subtitle={L("عرّف المشترين بخبرتك وتخصصاتك ومناطق خدمتك، دون كشف هويتك قبل الترسية.", "Describe your experience, specializations and service areas without revealing your identity before award.")} actions={<Button asChild variant="outline"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button>} />
+      <PageHeader title={profile ? t("nav.profile") : t("onb.providerTitle")} badge={<StatusBadge kind="verif" status={currentStatus} />} subtitle={L("عرّف المشترين بخبرتك وتخصصاتك ومناطق خدمتك، دون كشف هويتك قبل الترسية.", "Describe your experience, specializations and service areas without revealing your identity before award.")} actions={<Button asChild variant="outline"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button>} />
       <PrivacyNote>{L("الاسم ورقم الترخيص تفاصيل خاصة للمراجعة، وليسا معاينة علنية. يرى المشتري الاسم المستعار والتحقق والخبرة والتقييمات فقط قبل الترسية.", "Your name and licence number are private review details, not a public preview. Buyers see an alias, verification, experience and reviews before award.")}</PrivacyNote>
       {currentStatus === "needs_information" && <Note tone="warn" title={t("st.verif.needs_information")}>{L("راجع البيانات، وأكمل المستندات المطلوبة من صفحة التوثيق، ثم يتحقق منها الفريق مرة أخرى. حفظ البيانات وحده لا يضمن إعادة اعتماد التوثيق.", "Check your details and complete the required documents on the verification page for staff to review again. Saving profile data alone does not guarantee renewed verification.")}</Note>}
       {currentStatus === "verified" && identityChanged && <Note tone="warn">{L("غيّرت الاسم المعروض أو الاسم القانوني أو رقم الترخيص. الحفظ يضع حالة التوثيق في «مطلوب معلومات» حتى يعيد الفريق المراجعة.", "You changed your display name, legal name or licence number. Saving moves verification to “needs information” until staff review it again.")}</Note>}
@@ -176,7 +176,7 @@ export default function Profile() {
             <p className="mt-4 text-xs text-muted-foreground">{L("التقييمات والخبرة والمشاريع المكتملة حقائق من سجلك. لا يُنشأ تقييم عند غياب المراجعات، ولا تُستبدل شارة التوثيق بالدفع.", "Reviews, experience and completed projects come from your record. No rating is invented when there are no reviews, and verification cannot be bought.")}</p>
           </Section>
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
-          <Button asChild variant="outline" className="w-full"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{L("انتقل إلى مستندات التوثيق", "Go to verification documents")}</Link></Button>
+          <Button asChild variant="outline" className="w-full"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{L("انتقل إلى مستندات التوثيق", "Go to verification documents")}</Link></Button>
         </aside>
       </div>
       <Note tone="legal">{t("flags.free")} {L("لا تحتفظ labbio بالأموال ولا تصدر فاتورة ضريبية. التوثيق ومراجعة المستندات يدويان.", "labbio holds no funds and issues no tax invoice. Verification and document review are manual.")}</Note>

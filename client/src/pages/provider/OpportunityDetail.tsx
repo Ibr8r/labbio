@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Gavel, Lock, ShieldCheck } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import { fileUrl } from "@/lib/upload";
@@ -43,18 +43,18 @@ export default function OpportunityDetail() {
 
   const offerActions = r && <>
     {r.myQuoteId ? <>
-      <Button asChild variant={canCreateOffer ? "default" : "outline"}><Link href={r.myQuoteStatus === "draft" ? `/provider/quote/${id}` : `/provider/quotes?quote=${r.myQuoteId}`}><FileText className="size-4" aria-hidden />{r.myQuoteStatus === "draft" ? L("متابعة المسودة", "Continue draft") : L("عرض عرضي", "View my offer")}</Link></Button>
-      <Button asChild variant="outline"><Link href={`/provider/quotes?quote=${r.myQuoteId}`}>{t("nav.quotes")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>
-    </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} variant={canCreateOffer ? "default" : "outline"}><Link href={`/provider/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : t("pv.quoteCta")}</Link></Button>}
+      <Button asChild variant={canCreateOffer ? "default" : "outline"}><Link href={r.myQuoteStatus === "draft" ? `${providerBase()}/quote/${id}` : `${providerBase()}/quotes?quote=${r.myQuoteId}`}><FileText className="size-4" aria-hidden />{r.myQuoteStatus === "draft" ? L("متابعة المسودة", "Continue draft") : L("عرض عرضي", "View my offer")}</Link></Button>
+      <Button asChild variant="outline"><Link href={`${providerBase()}/quotes?quote=${r.myQuoteId}`}>{t("nav.quotes")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>
+    </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} variant={canCreateOffer ? "default" : "outline"}><Link href={`${providerBase()}/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : t("pv.quoteCta")}</Link></Button>}
     {auction && auctionPublished && <Button variant="outline" onClick={() => { setAuctionOpen(true); window.setTimeout(() => document.getElementById("auction-room")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }}><Gavel className="size-4" aria-hidden />{L("ادخل غرفة المزاد", "Enter auction room")}</Button>}
   </>;
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href="/provider/opportunities">{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && offerActions} />
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities`}>{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && offerActions} />
       {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
         {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
-        {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+        {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
         <PrivacyNote>{L("نعرض نطاق العمل والميزانية المصرّح بها فقط. بيانات هوية المشتري وعنوانه الخاص وبيانات الاتصال مخفية حتى الترسية.", "Only the scope and permitted budget are shown. Buyer identity, private address and contact details remain hidden until award.")}</PrivacyNote>
         <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>
         <Section title={L("نطاق العمل والبنود", "Scope and items")} description={catalog.categoryBreadcrumb(r.categoryId)}>

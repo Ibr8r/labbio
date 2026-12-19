@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import { ChevronLeft, ChevronRight, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDateTime, fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -47,10 +47,10 @@ export default function Auctions() {
   const roomTitle = rows.find((r) => r.id === roomId)?.title ?? roomView.data?.title ?? L("غرفة المزاد", "Auction room");
   const verified = provider?.verificationStatus === "verified";
   const openRoom = (id: string) => setSelectedId(id);
-  const closeRoom = () => { setSelectedId(null); if (requestedId) nav("/provider/auctions", { replace: true }); };
+  const closeRoom = () => { setSelectedId(null); if (requestedId) nav(`${providerBase()}/auctions`, { replace: true }); };
 
   const columns: Column<RequestRow>[] = [
-    { key: "title", header: L("المزاد", "Auction"), sortValue: (r) => r.title, searchValue: (r) => `${r.title} ${r.requestNo}`, cell: (r) => <div className="min-w-56 max-w-md"><Link href={`/provider/opportunities/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold text-navy hover:text-teal dark:text-white">{r.title}</Link><p className="mt-1 text-xs text-muted-foreground"><Num>{r.requestNo}</Num></p></div> },
+    { key: "title", header: L("المزاد", "Auction"), sortValue: (r) => r.title, searchValue: (r) => `${r.title} ${r.requestNo}`, cell: (r) => <div className="min-w-56 max-w-md"><Link href={`${providerBase()}/opportunities/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold text-navy hover:text-teal dark:text-white">{r.title}</Link><p className="mt-1 text-xs text-muted-foreground"><Num>{r.requestNo}</Num></p></div> },
     { key: "area", header: L("الإمارة", "Emirate"), searchValue: (r) => catalog.regionName(r.emirateCode), cell: (r) => catalog.regionName(r.emirateCode) },
     {
       key: "status", header: t("a.status"),
@@ -85,9 +85,9 @@ export default function Auctions() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("nav.auctions")} subtitle={L("تابع المزايدات المطابقة لتخصصك، وحدّث عرضك بفارق لا يقل عن الحد الأدنى المعلن.", "Follow auctions matched to your specialization and improve your offer by at least the announced minimum decrement.")} actions={<Button asChild variant="outline"><Link href="/provider/opportunities?mode=auction">{t("nav.opportunities")}</Link></Button>} />
+      <PageHeader title={t("nav.auctions")} subtitle={L("تابع المزايدات المطابقة لتخصصك، وحدّث عرضك بفارق لا يقل عن الحد الأدنى المعلن.", "Follow auctions matched to your specialization and improve your offer by at least the announced minimum decrement.")} actions={<Button asChild variant="outline"><Link href={`${providerBase()}/opportunities?mode=auction`}>{t("nav.opportunities")}</Link></Button>} />
       <PrivacyNote>{L("المنافسون يظهرون بأسماء مستعارات في غرفة المزاد. لا تعرض المنصة هوياتهم أو أسعارهم التفصيلية خارج القواعد المعلنة.", "Competitors use aliases in the auction room. Their identities and detailed prices are not exposed beyond the announced rules.")}</PrivacyNote>
-      {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+      {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
       <Section title={L("قبل أن تدخل المزاد", "Before you enter")}>
         <AuctionRulesNote auction={null} />
         <Note tone="legal" className="mt-3">{L("الحالة والوقت المتبقي للصفوف الأولى يُحدَّثان تلقائياً. افتح غرفة أي مزاد لرؤية حالته الحية؛ قد تختلف بيانات الصفوف المؤجلة عن غرفة المزاد.", "Status and countdowns refresh automatically for the first listed rows. Open any auction room for its live state; deferred row data may differ from the live room.")}</Note>

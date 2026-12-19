@@ -55,6 +55,12 @@ const InviteAccept = lazy(() => import("./pages/company/InviteAccept"));
 /* supplier / merchant */
 const SupplierDashboard = lazy(() => import("./pages/supplier/SupplierDashboard"));
 const SupplierCatalog = lazy(() => import("./pages/supplier/SupplierCatalog"));
+const SupplierInventory = lazy(() => import("./pages/supplier/SupplierInventory"));
+const SupplierOrders = lazy(() => import("./pages/supplier/SupplierOrders"));
+const SupplierReturns = lazy(() => import("./pages/supplier/SupplierReturns"));
+const SupplierReports = lazy(() => import("./pages/supplier/SupplierReports"));
+const SupplierRegister = lazy(() => import("./pages/supplier/SupplierRegister"));
+const AccountTypes = lazy(() => import("./pages/shared/AccountTypes"));
 
 /* admin */
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
@@ -190,6 +196,7 @@ const AccountArea = area(function AccountRoutes() {
     <Switch>
       <Route path="/account/notifications" component={NotificationSettings} />
       <Route path="/account/phone" component={PhoneSettings} />
+      <Route path="/account/types" component={AccountTypes} />
       <Route>
         <Redirect to="/account/notifications" />
       </Route>
@@ -279,8 +286,31 @@ const SupplierArea = area(function SupplierRoutes() {
   return (
     <Switch>
       <Route path="/supplier" component={SupplierDashboard} />
+      <Route path="/supplier/register" component={SupplierRegister} />
       <Route path="/supplier/opportunities" component={Opportunities} />
+      <Route path="/supplier/opportunities/:id" component={OpportunityDetail} />
+      <Route path="/supplier/auctions" component={Auctions} />
+      <Route path="/supplier/quote/:requestId" component={QuoteEditor} />
+      <Route path="/supplier/quotes" component={Quotes} />
       <Route path="/supplier/catalog" component={SupplierCatalog} />
+      <Route path="/supplier/inventory" component={SupplierInventory} />
+      <Route path="/supplier/orders" component={SupplierOrders} />
+      <Route path="/supplier/projects" component={() => <ProjectsList scope="provider" />} />
+      <Route path="/supplier/projects/:id" component={ProjectDetailRoute} />
+      <Route path="/supplier/contracts" component={() => <ContractsList scope="provider" />} />
+      <Route path="/supplier/contracts/:id" component={ContractDetailRoute} />
+      <Route path="/supplier/invoices" component={() => <InvoicesList scope="provider" />} />
+      <Route path="/supplier/invoices/:id" component={InvoiceDetailRoute} />
+      <Route path="/supplier/returns" component={SupplierReturns} />
+      <Route path="/supplier/reports" component={SupplierReports} />
+      <Route path="/supplier/staff" component={Members} />
+      <Route path="/supplier/branches" component={Branches} />
+      <Route path="/supplier/messages" component={MessagesRoute} />
+      <Route path="/supplier/messages/:id" component={MessagesRoute} />
+      <Route path="/supplier/disputes" component={DisputesList} />
+      <Route path="/supplier/disputes/:id" component={DisputeDetailRoute} />
+      <Route path="/supplier/verification" component={Verification} />
+      <Route path="/supplier/profile" component={Profile} />
       <Route>
         <Redirect to="/supplier" />
       </Route>
@@ -339,7 +369,7 @@ function MessagesRoute() {
 }
 
 function scopeFromPath(): "buyer" | "provider" {
-  return window.location.pathname.startsWith("/provider") ? "provider" : "buyer";
+  return /^\/(provider|supplier)(\/|$)/.test(window.location.pathname) ? "provider" : "buyer";
 }
 function ParamView({ children, optional }: { children: (p: { id: string }) => ReactNode; optional?: boolean }) {
   const params = useParams<{ id?: string }>();
@@ -368,6 +398,7 @@ export default function App() {
       <Route path="/dev/demo" component={DemoLoginPage} />
       <Route path="/invite/:token" component={InvitePage} />
       <Route path="/account/*?" component={AccountArea} />
+      <Route path="/start">{() => <Redirect to="/account/types" />}</Route>
       <Route path="/app" component={BuyerArea} />
       <Route path="/app/*?" component={BuyerArea} />
       <Route path="/provider" component={ProviderArea} />

@@ -57,6 +57,13 @@
       "when": 1797713700794,
       "tag": "0007_phone_otp_login",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1797717785076,
+      "tag": "0008_supplier_workspace",
+      "breakpoints": true
     }
   ]
 }

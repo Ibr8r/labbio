@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearchParams } from "wouter";
 import { toast } from "sonner";
 import { ArrowLeft, Building2 } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -14,7 +14,9 @@ export default function CompanyNew() {
   const [, nav] = useLocation();
   const utils = trpc.useUtils();
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 5 * 60_000 });
-  const [value, setValue] = useState(emptyOrgForm);
+  const [search] = useSearchParams();
+  const presetType = search.get("type");
+  const [value, setValue] = useState(() => (presetType === "buyer_company" || presetType === "provider_company" ? { ...emptyOrgForm(), type: presetType } : emptyOrgForm()));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = trpc.org.create.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -33,7 +35,8 @@ export default function CompanyNew() {
       await utils.me.bootstrap.invalidate();
       await utils.org.get.invalidate({ orgId: org.id });
       toast.success(L("تم إنشاء المنظمة. أصبحت مالكها.", "Organization created. You are its owner."));
-      nav(orgHref("/company", org.id));
+      // supplier organizations live in the merchant workspace
+      nav(value.type === "supplier" ? `/supplier?org=${org.id}` : orgHref("/company", org.id));
     } catch { /* mutation onError reports the server error */ }
   }
   return <div className="mx-auto max-w-4xl">

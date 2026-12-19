@@ -42,6 +42,11 @@ import {
   Home,
   Languages,
   Sparkles,
+  Warehouse,
+  Truck,
+  Undo2,
+  BarChart3,
+  UserPlus,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -97,9 +102,21 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/settings", labelKey: "nav.settings", icon: Settings },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: Store, end: true },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true },
     { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search },
-    { to: "/supplier/catalog", labelKey: "nav.catalog", icon: Library },
+    { to: "/supplier/auctions", labelKey: "nav.auctions", icon: Gavel },
+    { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine },
+    { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library },
+    { to: "/supplier/inventory", labelKey: "nav.inventory", icon: Warehouse },
+    { to: "/supplier/orders", labelKey: "nav.orders", icon: Truck },
+    { to: "/supplier/invoices", labelKey: "nav.invoices", icon: Wallet },
+    { to: "/supplier/returns", labelKey: "nav.returns", icon: Undo2 },
+    { to: "/supplier/reports", labelKey: "nav.reports", icon: BarChart3 },
+    { to: "/supplier/staff", labelKey: "nav.staff", icon: Users },
+    { to: "/supplier/branches", labelKey: "nav.branches", icon: Network },
+    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
+    { to: "/supplier/verification", labelKey: "nav.verification", icon: ShieldCheck },
+    { to: "/supplier/profile", labelKey: "nav.profile", icon: Store },
   ],
   admin: [
     { to: "/admin", labelKey: "nav.dashboard", icon: Gauge, end: true },
@@ -145,8 +162,8 @@ function useWorkspaces() {
     if (!d) return [] as Array<{ id: Workspace; label: string }>;
     const out: Array<{ id: Workspace; label: string }> = [{ id: "buyer", label: t("ws.buyer") }];
     if (d.provider) out.push({ id: "provider", label: t("ws.provider") });
-    if (d.memberships.length) out.push({ id: "company", label: t("ws.company") });
-    if (d.roles.some((role) => role.role === "supplier")) out.push({ id: "supplier", label: t("ws.supplier") });
+    if (d.memberships.some((m) => m.type !== "supplier")) out.push({ id: "company", label: t("ws.company") });
+    if (d.memberships.some((m) => m.type === "supplier")) out.push({ id: "supplier", label: t("ws.supplier") });
     if (d.staff) out.push({ id: "admin", label: t("ws.admin") });
     return out;
   }, [me.data, t]);
@@ -194,13 +211,10 @@ function WorkspaceSwitcher({ ws, compact }: { ws: Workspace; compact?: boolean }
             </DropdownMenuItem>
           );
         })}
-        {list.length === 1 && (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            <Link href="/provider/profile" className="text-teal underline-offset-2 hover:underline">
-              {t("onb.providerTitle")}
-            </Link>
-          </p>
-        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild className="gap-2 text-teal">
+          <Link href="/account/types"><UserPlus className="size-4" aria-hidden /> {t("nav.addAccount")}</Link>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -272,7 +286,13 @@ function NotificationsMenu() {
   );
 }
 
-function notificationPath(link: string, ws: Workspace) {
+function notificationPath(link: string, workspace: Workspace): string {
+  // The merchant workspace hosts the provider pages under /supplier.
+  if (workspace === "supplier") {
+    const r: string = notificationPath(link, "provider");
+    return r.startsWith("/provider") ? `/supplier${r.slice("/provider".length)}` : r;
+  }
+  const ws = workspace;
   const id = link.match(/\/([^/?#]+)(?:[?#]|$)/)?.[1];
   if (link.startsWith("/provider/quotes/")) return `/provider/quotes?quote=${encodeURIComponent(id ?? "")}`;
   if (link.startsWith("/provider/dashboard")) return "/provider";
@@ -313,6 +333,9 @@ function UserMenu({ name, email }: { name: string | null; email: string | null }
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/account/notifications">{L("إشعارات البريد", "Email notifications")}</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account/types">{t("nav.addAccount")}</Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/account/phone">{L("رقم الموبايل", "Mobile number")}</Link>
@@ -422,7 +445,7 @@ function SignInCard({ next }: { next: string }) {
 
 function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactNode; path: string }) {
   const me = useMe();
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const d = me.data;
   if (!d) return null;
   if (ws === "provider") {
@@ -445,7 +468,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
         </Note>
       );
   }
-  if (ws === "company" && !d.memberships.length) {
+  if (ws === "company" && !d.memberships.some((m) => m.type !== "supplier")) {
     if (path === "/company/new") return <>{children}</>;
     return (
       <div className="mx-auto max-w-xl py-12">
@@ -458,10 +481,16 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
       </div>
     );
   }
-  if (ws === "supplier" && !d.roles.some((role) => role.role === "supplier")) {
+  if (ws === "supplier" && !d.memberships.some((m) => m.type === "supplier")) {
+    if (path === "/supplier/register") return <>{children}</>;
     return (
       <div className="mx-auto max-w-xl py-12">
-        <Note tone="warn">{t("e.forbidden")}</Note>
+        <Note tone="info" title={t("ws.supplier")}>
+          <p className="mb-4">{L("لا تملك حساب تاجر أو مورّد بعد. أنشئه بنفس بريدك وانتقل بين حساباتك في أي وقت.", "You don't have a merchant or supplier account yet. Create one with the same sign-in and switch between your accounts any time.")}</p>
+          <Button asChild>
+            <Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link>
+          </Button>
+        </Note>
       </div>
     );
   }

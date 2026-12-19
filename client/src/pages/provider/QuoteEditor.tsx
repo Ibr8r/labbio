@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Paperclip, Save, Send, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
+import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDateTime, fmtNum, toLocalInput } from "@/lib/format";
 import { fileUrl } from "@/lib/upload";
@@ -14,7 +14,7 @@ import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FileUploader, KV, Money, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, SimpleSelect, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { AuctionRulesNote, DeadlineCountdown, ModeBadge, UnavailableRequest, useProviderCatalog, PRICING_MODELS, type PricingModel, type ProviderRequest, type QuoteDraftInput, type QuoteDetail, type QuoteRow } from "./_shared";
 
-type FormLine = { requestItemId: string; description: string; quantity: string; unit: string; unitPrice: string; discountPct: string; taxRatePct: string };
+type FormLine = { requestItemId: string; supplierProductId: string; description: string; quantity: string; unit: string; unitPrice: string; discountPct: string; taxRatePct: string };
 type FormState = {
   pricingModel: PricingModel; taxInclusive: boolean; defaultTaxRatePct: string;
   transportFee: string; installationFee: string; transportTaxRatePct: string; installationTaxRatePct: string;
@@ -94,7 +94,7 @@ export default function QuoteEditor() {
       toast.success(L("تم سحب العرض.", "Offer withdrawn."));
       setWithdrawOpen(false);
       await Promise.all([utils.request.providerView.invalidate(), utils.quote.detail.invalidate(), utils.quote.mine.invalidate(), utils.provider.dashboard.invalidate()]);
-      nav("/provider/quotes");
+      nav(`${providerBase()}/quotes`);
     },
   });
   const busy = save.isPending || submit.isPending || withdraw.isPending;
@@ -116,12 +116,25 @@ export default function QuoteEditor() {
       validUntil: toLocalInput(saved?.validUntil), paymentTerms: saved?.paymentTerms ?? request.paymentTerms ?? "", inclusions: saved?.inclusions ?? "", exclusions: saved?.exclusions ?? "", alternatives: saved?.alternatives ?? "", notes: saved?.notes ?? "",
       lines: request.items.map((item, index) => {
         const line = saved?.items.find((candidate) => candidate.requestItemId === item.id) ?? saved?.items[index];
-        return { requestItemId: item.id, description: item.description, quantity: item.quantity, unit: item.unit ?? "", unitPrice: line?.unitPrice ?? "", discountPct: line?.discountPct ?? "0", taxRatePct: line?.taxRatePct ?? tax };
+        return { requestItemId: item.id, supplierProductId: (line as { supplierProductId?: string | null } | undefined)?.supplierProductId ?? "", description: item.description, quantity: item.quantity, unit: item.unit ?? "", unitPrice: line?.unitPrice ?? "", discountPct: line?.discountPct ?? "0", taxRatePct: line?.taxRatePct ?? tax };
       }),
     });
     setAttempted(false);
   }, [request?.id, quoteId, quoteQ.isLoading, quoteQ.error, quoteQ.data, taxRules.isLoading, selectedTax?.rate]);
 
+  // Merchants can link each priced line to one of their catalog products: price and tax come from the catalog (quantity breaks included).
+  const myProducts = trpc.supplier.catalogForQuote.useQuery(undefined, { enabled: Boolean(me.data?.capabilities?.canSupply), retry: false });
+  const pickProduct = (index: number, productId: string) => {
+    const product = myProducts.data?.find((p) => p.id === productId);
+    setForm((current) => ({ ...current, lines: current.lines.map((line, i) => {
+      if (i !== index) return line;
+      if (!product) return { ...line, supplierProductId: "" };
+      const q = Number(line.quantity) || 0;
+      const tier = [...product.tiers].filter((x) => Number(x.minQty) <= q).sort((a, b) => Number(b.minQty) - Number(a.minQty))[0];
+      const price = tier?.unitPrice ?? product.price;
+      return { ...line, supplierProductId: product.id, unitPrice: price ? String(Number(price)) : line.unitPrice, taxRatePct: product.taxRatePct ? String(Number(product.taxRatePct)) : line.taxRatePct };
+    }) }));
+  };
   const setLine = (index: number, patch: Partial<FormLine>) => setForm((current) => ({ ...current, lines: current.lines.map((line, i) => i === index ? { ...line, ...patch } : line) }));
   const update = <K extends Exclude<keyof FormState, "lines">>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }));
   const timeline = optionalInt(form.timelineDays, 3650);
@@ -154,7 +167,7 @@ export default function QuoteEditor() {
       transportTaxRatePct: form.transportTaxRatePct || undefined, installationTaxRatePct: form.installationTaxRatePct || undefined,
       timelineDays: timeline.value, warrantyMonths: warranty.value, validUntil: validDate, paymentTerms: form.paymentTerms.trim() || undefined,
       inclusions: form.inclusions.trim() || undefined, exclusions: form.exclusions.trim() || undefined, alternatives: form.alternatives.trim() || undefined, notes: form.notes.trim() || undefined,
-      items: form.lines.map((line) => ({ requestItemId: line.requestItemId, description: line.description, quantity: line.quantity, unit: line.unit || undefined, unitPrice: line.unitPrice, discountPct: line.discountPct || "0", taxRatePct: line.taxRatePct || form.defaultTaxRatePct || "0" })),
+      items: form.lines.map((line) => ({ requestItemId: line.requestItemId, supplierProductId: line.supplierProductId || undefined, description: line.description, quantity: line.quantity, unit: line.unit || undefined, unitPrice: line.unitPrice, discountPct: line.discountPct || "0", taxRatePct: line.taxRatePct || form.defaultTaxRatePct || "0" })),
     };
   }
   async function saveOnly() {
@@ -170,7 +183,7 @@ export default function QuoteEditor() {
       await submit.mutateAsync({ quotationId: saved.id, confirmAccuracy: true });
       setConfirmOpen(false);
       toast.success(auction ? L("حُفظ عرضك الأولي. يمكنك الآن الدخول إلى غرفة المزاد.", "Your initial offer is saved. You can now enter the auction room.") : L("تم إرسال عرضك بنجاح.", "Your offer was submitted successfully."));
-      nav(auction ? `/provider/auctions?request=${requestId}` : "/provider/quotes");
+      nav(auction ? `${providerBase()}/auctions?request=${requestId}` : `${providerBase()}/quotes`);
     } catch { setConfirmOpen(false); }
   }
   const moneyValid = (field: "defaultTaxRatePct" | "transportFee" | "installationFee" | "transportTaxRatePct" | "installationTaxRatePct") => isDecimal(form[field] || "0", field === "defaultTaxRatePct" || field.endsWith("TaxRatePct") ? 10 : 24);
@@ -190,7 +203,7 @@ export default function QuoteEditor() {
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`/provider/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
       <Section title={L("نطاق الطلب", "Request scope")}><KV items={[
         { k: L("رقم الطلب", "Request no."), v: <Num>{request.requestNo}</Num> },
         { k: L("آخر موعد للعروض", "Offer deadline"), v: <DeadlineCountdown to={request.quotesDeadline} active={request.status === "published"} /> },
@@ -199,7 +212,7 @@ export default function QuoteEditor() {
       ]} /></Section>
       <PrivacyNote>{L("لا تدرج اسم نشاطك أو بريدك أو هاتفك في وصف العرض أو الملاحظات قبل الترسية. يرفض الخادم النصوص التي تكشف هويتك.", "Do not include your business name, email or phone in offer text before award. The server rejects text that exposes your identity.")}</PrivacyNote>
       {auction && <><AuctionRulesNote auction={request.auction} /><Note tone="info">{L("العرض الأولي اختياري: يمكنك الدخول إلى غرفة المزاد والمزايدة مباشرة. تُحدَّث قيمة العرض عند اعتماد مزايدتك. المزايدة مقدار إجمالي بالعملة المعلنة، وضريبتها تُحسم وفق قواعد الترسية.", "An initial offer is optional: you can enter the auction room and bid directly. Your offer amount is updated when a bid is confirmed. Bids are total amounts in the announced currency, with tax treatment pending the award rules.")}</Note></>}
-      {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+      {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
       {taxRules.error && <ErrorState error={taxRules.error} onRetry={() => void taxRules.refetch()} />}
       {catalog.error && <ErrorState error={catalog.error} onRetry={catalog.retry} />}
 
@@ -231,9 +244,9 @@ export default function QuoteEditor() {
               </div>
             </div>
           )}
-        </Section> : <EmptyState title={L("إعداد العرض غير متاح حالياً", "Offer preparation is not currently available")} hint={blockedReason} action={<Button asChild variant="outline"><Link href="/provider/opportunities">{t("nav.opportunities")}</Link></Button>} />}
+        </Section> : <EmptyState title={L("إعداد العرض غير متاح حالياً", "Offer preparation is not currently available")} hint={blockedReason} action={<Button asChild variant="outline"><Link href={`${providerBase()}/opportunities`}>{t("nav.opportunities")}</Link></Button>} />}
         {detail?.needsReconfirmation && <Note tone="warn">{L("تغيّر الطلب بعد تقديم عرضك؛ يلزم إعادة تأكيد الشروط قبل الاعتماد.", "The request changed after your submission; re-confirm the terms before acceptance.")}</Note>}
-        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={detail ? `/provider/quotes?quote=${detail.id}` : "/provider/quotes"}>{t("nav.quotes")}</Link></Button>{auction && <Button asChild><Link href={`/provider/auctions?request=${requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}{detail && !auction && ["submitted", "revised", "shortlisted"].includes(detail.status) && <Button variant="outline" className="text-destructive" onClick={() => { setReason(""); setReasonTouched(false); setWithdrawOpen(true); }} disabled={busy}>{L("سحب العرض", "Withdraw offer")}</Button>}</div>
+        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={detail ? `${providerBase()}/quotes?quote=${detail.id}` : `${providerBase()}/quotes`}>{t("nav.quotes")}</Link></Button>{auction && <Button asChild><Link href={`${providerBase()}/auctions?request=${requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}{detail && !auction && ["submitted", "revised", "shortlisted"].includes(detail.status) && <Button variant="outline" className="text-destructive" onClick={() => { setReason(""); setReasonTouched(false); setWithdrawOpen(true); }} disabled={busy}>{L("سحب العرض", "Withdraw offer")}</Button>}</div>
       </> : <form onSubmit={(event) => { event.preventDefault(); void saveOnly(); }} className="space-y-5">
         <Section title={L("نموذج العرض ومعاملة الضريبة", "Offer model and tax treatment")} description={L("الضريبة والخصومات تُحسب على مستوى كل بند؛ لا يوجد خصم إجمالي منفصل في واجهة الخادم الحالية.", "Taxes and discounts are calculated per line; the current server interface has no separate global discount field.")}>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -246,6 +259,7 @@ export default function QuoteEditor() {
         <Section title={L("بنود التسعير", "Priced items")} description={L("أدخل سعر الوحدة بالأرقام. لا يمكن تغيير الكميات أو مواصفات الطلب من العرض.", "Enter unit prices as numbers. Request quantities and specifications cannot be changed by the offer.")}>
           <div className="space-y-4">{form.lines.map((line, index) => <div key={line.requestItemId} className="rounded-xl border border-border bg-muted/20 p-4">
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-sm font-semibold"><Num>{index + 1}.</Num> {line.description}</p><p className="mt-1 text-xs text-muted-foreground">{L("الكمية:", "Quantity:")} <Num>{line.quantity}</Num> {line.unit}</p></div><Tag>{L("بند الطلب", "Request item")}</Tag></div>
+            {Boolean(myProducts.data?.length) && <Field className="mb-4" label={L("ربط بمنتج من الكتالوج", "Link a catalog product")} htmlFor={`quote-product-${line.requestItemId}`} hint={L("يُملأ السعر والضريبة من الكتالوج (مع شرائح الكمية). المنتج لا يظهر للمشتري ولا يكشف هويتك.", "Price and tax are filled from your catalog (with quantity breaks). The buyer does not see the product link and it does not reveal your identity.")}><SimpleSelect id={`quote-product-${line.requestItemId}`} value={line.supplierProductId} onChange={(v) => pickProduct(index, v)} disabled={busy} options={[{ value: "", label: L("— بدون ربط —", "— Not linked —") }, ...(myProducts.data ?? []).map((p) => ({ value: p.id, label: `${p.sku ? `${p.sku} · ` : ""}${p.name}${p.price ? ` · ${Number(p.price)}` : ""} (${L("متاح", "avail.")} ${Number(p.available)})` }))]} /></Field>}
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label={L("سعر الوحدة", "Unit price")} htmlFor={`quote-unit-${line.requestItemId}`} required error={lineError(line, "unitPrice")}><Input id={`quote-unit-${line.requestItemId}`} className="num text-start" dir="ltr" inputMode="decimal" value={line.unitPrice} maxLength={24} required onChange={(e) => setLine(index, { unitPrice: decimalInput(e.target.value) })} disabled={busy} /></Field>
               <Field label={L("خصم البند (%)", "Item discount (%)")} htmlFor={`quote-discount-${line.requestItemId}`} error={lineError(line, "discountPct")} hint={L("من 0 إلى 100.", "Between 0 and 100.")}><Input id={`quote-discount-${line.requestItemId}`} className="num text-start" dir="ltr" inputMode="decimal" value={line.discountPct} maxLength={10} onChange={(e) => setLine(index, { discountPct: decimalInput(e.target.value) })} disabled={busy} /></Field>

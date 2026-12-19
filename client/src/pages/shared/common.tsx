@@ -17,6 +17,7 @@ export type TicketData = Outputs["support"]["get"];
 
 export function useScopeBase(scope?: Scope) {
   const [path] = useLocation();
+  if (path === "/supplier" || path.startsWith("/supplier/")) return "/supplier";
   const actual = path.startsWith("/provider/") ? "provider" : path.startsWith("/app/") ? "buyer" : scope;
   return actual === "provider" ? "/provider" : "/app";
 }

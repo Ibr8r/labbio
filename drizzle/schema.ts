@@ -151,6 +151,12 @@ export const supplierProducts = mysqlTable(
     minOrderQty: decimal("minOrderQty", { precision: 18, scale: 4 }).default("1").notNull(),
     leadTimeDays: int("leadTimeDays"),
     warrantyMonths: int("warrantyMonths"),
+    /** List price per unit (before tax). Null = price on request. Quotes may differ per buyer. */
+    price: money("price"),
+    /** Per-product VAT override; null uses the platform standard rate. */
+    taxRatePct: decimal("taxRatePct", { precision: 6, scale: 4 }),
+    brand: varchar("brand", { length: 120 }),
+    barcode: varchar("barcode", { length: 64 }),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -164,12 +170,98 @@ export const supplierInventory = mysqlTable(
     orgId: varchar("orgId", { length: 26 }).notNull(),
     productId: varchar("productId", { length: 26 }).notNull(),
     warehouseLabel: varchar("warehouseLabel", { length: 120 }).default("Default").notNull(),
+    /** Set for stock kept in a managed warehouse (warehouseLabel then mirrors the warehouse code). */
+    warehouseId: varchar("warehouseId", { length: 26 }),
     quantity: decimal("quantity", { precision: 18, scale: 4 }).default("0").notNull(),
     reservedQuantity: decimal("reservedQuantity", { precision: 18, scale: 4 }).default("0").notNull(),
     reorderPoint: decimal("reorderPoint", { precision: 18, scale: 4 }).default("0").notNull(),
     updatedAt: updated(),
   },
   (t) => ({ byOrg: index("si_org").on(t.orgId), byProduct: index("si_product").on(t.productId), uniqueWarehouse: uniqueIndex("si_product_warehouse").on(t.productId, t.warehouseLabel) }),
+);
+
+/** Quantity price breaks: unitPrice applies from minQty upwards. */
+export const supplierPriceTiers = mysqlTable(
+  "supplier_price_tiers",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    productId: varchar("productId", { length: 26 }).notNull(),
+    minQty: decimal("minQty", { precision: 18, scale: 4 }).notNull(),
+    unitPrice: money("unitPrice").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ byProduct: index("spt_product").on(t.productId), uniq: uniqueIndex("spt_product_qty").on(t.productId, t.minQty) }),
+);
+
+/** Supplier warehouses, optionally attached to one of the organization's branches. */
+export const supplierWarehouses = mysqlTable(
+  "supplier_warehouses",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    branchId: varchar("branchId", { length: 26 }),
+    code: varchar("code", { length: 40 }).notNull(),
+    name: varchar("name", { length: 160 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    city: varchar("city", { length: 100 }),
+    address: varchar("address", { length: 500 }),
+    isActive: boolean("isActive").default(true).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byOrg: index("sw_org").on(t.orgId), uniqCode: uniqueIndex("sw_org_code").on(t.orgId, t.code) }),
+);
+
+/** Append-only stock ledger. supplier_inventory holds the current balance; every change writes a movement. */
+export const supplierStockMovements = mysqlTable(
+  "supplier_stock_movements",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    productId: varchar("productId", { length: 26 }).notNull(),
+    inventoryId: varchar("inventoryId", { length: 26 }).notNull(),
+    warehouseId: varchar("warehouseId", { length: 26 }),
+    type: mysqlEnum("type", ["receipt", "adjustment", "transfer_in", "transfer_out", "reservation", "release", "shipment", "return"]).notNull(),
+    /** Signed change to on-hand quantity (reservations change reserved quantity; see reservedDelta). */
+    quantityDelta: decimal("quantityDelta", { precision: 18, scale: 4 }).default("0").notNull(),
+    reservedDelta: decimal("reservedDelta", { precision: 18, scale: 4 }).default("0").notNull(),
+    balanceAfter: decimal("balanceAfter", { precision: 18, scale: 4 }).notNull(),
+    reason: varchar("reason", { length: 300 }),
+    refType: varchar("refType", { length: 40 }),
+    refId: varchar("refId", { length: 26 }),
+    userId: int("userId").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ byOrg: index("ssm_org_created").on(t.orgId, t.createdAt), byProduct: index("ssm_product").on(t.productId), byRef: index("ssm_ref").on(t.refType, t.refId) }),
+);
+
+/** Goods returns (RMA) against a supplier order (project). Money moves off-platform via the existing refund flow. */
+export const supplierReturns = mysqlTable(
+  "supplier_returns",
+  {
+    id: id(),
+    returnNo: varchar("returnNo", { length: 32 }).notNull().unique(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    buyerUserId: int("buyerUserId").notNull(),
+    buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+    /** [{productId?, description, quantity, unitPrice}] */
+    items: json("items").notNull(),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    status: mysqlEnum("status", ["requested", "approved", "rejected", "received", "closed"]).default("requested").notNull(),
+    amount: money("amount").default("0").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    restockWarehouseId: varchar("restockWarehouseId", { length: 26 }),
+    decisionNote: varchar("decisionNote", { length: 500 }),
+    requestedByUserId: int("requestedByUserId").notNull(),
+    decidedByUserId: int("decidedByUserId"),
+    decidedAt: timestamp("decidedAt"),
+    receivedAt: timestamp("receivedAt"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byOrg: index("sr_org_status").on(t.orgId, t.status), byProject: index("sr_project").on(t.projectId) }),
 );
 
 export const branches = mysqlTable("branches", {
@@ -662,6 +754,8 @@ export const quotationItems = mysqlTable("quotation_items", {
   id: id(),
   quotationId: varchar("quotationId", { length: 26 }).notNull(),
   requestItemId: varchar("requestItemId", { length: 26 }),
+  /** Catalog product this line was priced from (supplier quotes). Never shown to buyers as an identity. */
+  supplierProductId: varchar("supplierProductId", { length: 26 }),
   description: varchar("description", { length: 1000 }).notNull(),
   quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
   unit: varchar("unit", { length: 40 }),

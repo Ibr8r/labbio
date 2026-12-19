@@ -30,7 +30,9 @@ export function useOrg() {
   const me = useMe();
   const [search, setSearch] = useSearchParams();
   const { L } = useI18n();
-  const memberships = me.data?.memberships ?? [];
+  // Supplier organizations live in the merchant workspace; the company workspace shows buyer/provider companies only.
+  const inSupplier = typeof window !== "undefined" && window.location.pathname.startsWith("/supplier");
+  const memberships = (me.data?.memberships ?? []).filter((m) => (m.type === "supplier") === inSupplier);
   const queryOrg = search.get("org");
   const selected = memberships.find((m) => m.orgId === queryOrg) ?? memberships[0];
   const orgId = selected?.orgId ?? "";

@@ -28,6 +28,7 @@ const BY_PREFIX: Array<[string, EmailCategory]> = [
   ["project.", "deals"],
   ["milestone.", "deals"],
   ["delivery.", "deals"],
+  ["return.", "deals"],
   ["change.", "deals"],
   ["invoice.", "deals"],
   ["payment.", "deals"],

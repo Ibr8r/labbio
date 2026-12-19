@@ -9,6 +9,7 @@ import { computeQuote, D, type QuoteLineInput } from "../domain/money";
 import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
 import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
+import { assertQuotableProducts } from "./supplier";
 import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 
 const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
@@ -21,6 +22,8 @@ const lineInput = z.object({
   discountPct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
   taxRatePct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
   isAlternative: z.boolean().default(false),
+  /** Optional link to the quoting supplier's catalog product (validated against the supplier's own catalog). */
+  supplierProductId: z.string().max(26).optional(),
 });
 
 export const quoteDraftInput = z.object({
@@ -106,6 +109,7 @@ export const quoteRouter = router({
       const existing = await findQuote(tx, r.id, a.user.id);
       if (existing && !["draft", "submitted", "revised"].includes(existing.status)) throw badRequest(`Quotation is ${existing.status} and cannot be edited`);
       const { totals, tax, defRate } = await computeAndValidate(input, tx);
+      await assertQuotableProducts(tx, a, input.items.map((i) => i.supplierProductId ?? ""));
       // identity leak guard on free text the buyer can see
       const prov = a.provider!;
       const texts = [input.notes, input.inclusions, input.exclusions, input.alternatives, ...input.items.map((i) => `${i.description}`)].filter(Boolean) as string[];
@@ -129,7 +133,7 @@ export const quoteRouter = router({
         await tx.delete(s.quotationItems).where(eq(s.quotationItems.quotationId, id));
       }
       for (const [i, line] of totals.items.entries()) {
-        await tx.insert(s.quotationItems).values({ id: newId(), quotationId: id!, requestItemId: line.requestItemId ?? null, description: line.description, quantity: String(line.quantity), unit: line.unit ?? null, unitPrice: String(line.unitPrice), discountPct: String(line.discountPct ?? "0"), taxRatePct: String(line.taxRatePct ?? "0"), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, isAlternative: Boolean(line.isAlternative), sortOrder: i });
+        await tx.insert(s.quotationItems).values({ id: newId(), quotationId: id!, requestItemId: line.requestItemId ?? null, description: line.description, quantity: String(line.quantity), unit: line.unit ?? null, unitPrice: String(line.unitPrice), discountPct: String(line.discountPct ?? "0"), taxRatePct: String(line.taxRatePct ?? "0"), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, isAlternative: Boolean(line.isAlternative), supplierProductId: input.items[i]?.supplierProductId ?? null, sortOrder: i });
       }
       return { id, grandTotal: totals.grandTotal, taxTotal: totals.taxTotal, subtotal: totals.subtotal };
     });
@@ -263,7 +267,7 @@ export const quoteRouter = router({
       paymentTerms: hide ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
       grandTotal: hide ? null : latestBid?.amount ?? q.grandTotal, subtotal: hide ? null : q.subtotal, taxTotal: hide ? null : q.taxTotal, discountTotal: hide ? null : q.discountTotal,
       transportFee: hide ? null : q.transportFee, installationFee: hide ? null : q.installationFee, taxSnapshot: hide ? null : q.taxSnapshot, currency: q.currency, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
-      items: hide ? [] : items, attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
+      items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, ...rest }) => rest), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
       provider: prof ? { verification: prof.verificationStatus, rating: prof.reviewCount ? Math.round((prof.ratingSum / prof.reviewCount) * 10) / 10 : null, reviewCount: prof.reviewCount, completedCount: prof.completedCount, experienceYears: prof.experienceYears, headline: prof.headline, bio: prof.bio?.slice(0, 600) ?? null } : null,
       revealedIdentity: revealed ? { displayName: prof?.displayName, legalName: prof?.legalName, licenseNo: prof?.licenseNo, userId: q.providerUserId } : null,
     };

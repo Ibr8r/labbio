@@ -115,3 +115,6 @@ temp/
 client/public/__manus__/version.json
 
 shots/
+
+# Database backups (never commit)
+backups/

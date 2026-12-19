@@ -40,8 +40,8 @@ export const meRouter = router({
       capabilities: {
         canBuy: true,
         canProvide: Boolean(a.provider && a.provider.status === "active"),
-        canCompany: members.length > 0,
-        canSupply: a.roles.some((r) => r.role === "supplier"),
+        canCompany: a.memberships.some((m) => m.org.type !== "supplier"),
+        canSupply: a.memberships.some((m) => m.org.type === "supplier"),
         staff: a.staff,
       },
     };
@@ -65,8 +65,8 @@ export const meRouter = router({
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     if (input.workspace === "provider" && !a.provider) throw forbidden("No provider profile");
-    if (input.workspace === "company" && !a.memberships.length) throw forbidden("No company membership");
-    if (input.workspace === "supplier" && !a.roles.some((r) => r.role === "supplier")) throw forbidden("Supplier role required");
+    if (input.workspace === "company" && !a.memberships.some((m) => m.org.type !== "supplier")) throw forbidden("No company membership");
+    if (input.workspace === "supplier" && !a.memberships.some((m) => m.org.type === "supplier")) throw forbidden("Supplier organization membership required");
     if (input.workspace === "admin" && !a.staff) throw forbidden("Staff only");
     await meSettingsUpsert(a.user.id, { activeWorkspace: input.workspace });
     return { ok: true };
@@ -240,7 +240,7 @@ export const orgRouter = router({
       await d.transaction(async (tx) => {
         await tx.insert(s.organizations).values({ id: orgId, ...input, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, website: input.website ?? null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
-        await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "company_employee", orgId, status: "active" });
+        await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: input.type === "supplier" ? "supplier" : "company_employee", orgId, status: "active" });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: input.name, type: input.type } });
       });
       return { id: orgId };
@@ -321,7 +321,10 @@ export const orgRouter = router({
     if (m.email && ctx.actor.user.email && m.email.toLowerCase() !== ctx.actor.user.email.toLowerCase()) throw forbidden("This invitation was issued to a different email address");
     await d.transaction(async (tx) => {
       await tx.update(s.organizationMembers).set({ userId: ctx.actor.user.id, status: "active", acceptedAt: new Date(), inviteTokenHash: null }).where(eq(s.organizationMembers.id, m.id));
-      await tx.insert(s.userRoles).values({ id: newId(), userId: ctx.actor.user.id, role: "company_employee", orgId: m.orgId, status: "active" });
+      const org = (await tx.select({ type: s.organizations.type }).from(s.organizations).where(eq(s.organizations.id, m.orgId)).limit(1))[0];
+      const role = org?.type === "supplier" ? "supplier" as const : "company_employee" as const;
+      const has = await tx.select({ id: s.userRoles.id }).from(s.userRoles).where(and(eq(s.userRoles.userId, ctx.actor.user.id), eq(s.userRoles.role, role), eq(s.userRoles.orgId, m.orgId))).limit(1);
+      if (!has.length) await tx.insert(s.userRoles).values({ id: newId(), userId: ctx.actor.user.id, role, orgId: m.orgId, status: "active" });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.member.acceptInvite", entityType: "organization_member", entityId: m.id, after: { orgRole: m.orgRole } });
     });
     return { ok: true, orgId: m.orgId };

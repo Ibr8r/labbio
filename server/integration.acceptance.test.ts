@@ -1627,3 +1627,191 @@ function extractPdfText(buf: Buffer): string {
     }
   }
 }
+
+/* ========================================================================================== */
+suite("scenario 13: merchant & supplier account — catalog, stock ledger, product-linked offer, dispatch, returns, staff, admin", () => {
+  type C = ReturnType<typeof caller>;
+  let owner: User, ownerC: C, sOrg = "", productId = "", mainWh = "", w2 = "", reqId = "", quoteId = "";
+  let award: { contractId: string; projectId: string } | undefined;
+  let warehouseC: C, financeC2: C, stranger: User;
+  const stockOf = async (wh: string) => Number((await db().select().from(s.supplierInventory).where(sql`${s.supplierInventory.productId} = ${productId} AND ${s.supplierInventory.warehouseId} = ${wh}`))[0]?.quantity ?? 0);
+
+  it("registers a supplier with the same sign-in: org + owner + supplier role + MAIN warehouse + anonymous competition profile", async () => {
+    owner = await mkUser("Merchant Huda", "user", `merchant-${Date.now()}@labbio.test`);
+    ownerC = caller(owner);
+    const r = await ownerC.supplier.register({ name: `Gulf Cooling Trading ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-778812", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB", "SHJ"] });
+    expect(r.providerProfileCreated).toBe(true);
+    sOrg = r.orgId;
+    const me = await ownerC.me.bootstrap();
+    expect(me.capabilities.canSupply).toBe(true);
+    expect(me.capabilities.canCompany).toBe(false); // supplier orgs do not open the company workspace
+    expect(me.roles.some((x) => x.role === "supplier" && x.orgId === sOrg)).toBe(true);
+    await ownerC.me.switchWorkspace({ workspace: "supplier" });
+    await expect(ownerC.me.switchWorkspace({ workspace: "company" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const whs = await ownerC.supplier.warehouses({ orgId: sOrg });
+    expect(whs.map((w) => w.code)).toEqual(["MAIN"]);
+    mainWh = whs[0].id;
+    const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, owner.id)))[0];
+    expect(prof.businessType).toBe("supplier");
+    expect(prof.orgId).toBe(sOrg);
+    await adminC.admin.reviewVerification({ providerId: prof.id, decision: "approve", note: "Supplier licence checked", validMonths: 12 });
+    invalidateMatchCache();
+    // the same user can also hold the other account types
+    await ownerC.buyer.completeOnboarding({ fullName: "Huda Buyer" });
+    expect((await ownerC.me.bootstrap()).capabilities.canBuy).toBe(true);
+  });
+
+  it("catalog with list price, VAT and quantity breaks; pricing needs pricing rights", async () => {
+    productId = (await ownerC.supplier.create({ orgId: sOrg, name: "Split AC 1.5 ton inverter", sku: "AC-15-INV", kind: "product", unit: "unit", minOrderQty: "1", price: "1000", taxRatePct: "5", brand: "CoolAir" })).id;
+    await ownerC.supplier.setPriceTiers({ orgId: sOrg, productId, tiers: [{ minQty: "2", unitPrice: "900" }, { minQty: "10", unitPrice: "850" }] });
+    await expect(ownerC.supplier.setPriceTiers({ orgId: sOrg, productId, tiers: [{ minQty: "2", unitPrice: "1" }, { minQty: "2.0", unitPrice: "2" }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await ownerC.supplier.setStatus({ orgId: sOrg, id: productId, status: "active" });
+    const list = await ownerC.supplier.list({ orgId: sOrg, status: "active", q: "AC-15", page: 1, pageSize: 10 });
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0].tiers.map((t) => Number(t.unitPrice))).toEqual([900, 850]);
+  });
+
+  it("stock ledger: receipt, transfer, refusal to go negative or over-reserve; every change is a movement", async () => {
+    await ownerC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: mainWh, type: "receipt", quantity: "10", reason: "Vendor bill 1043", reorderPoint: "2" });
+    w2 = (await ownerC.supplier.saveWarehouse({ orgId: sOrg, code: "shj-1", name: "Sharjah store", emirateCode: "SHJ" })).id;
+    await ownerC.supplier.transferStock({ orgId: sOrg, productId, fromWarehouseId: mainWh, toWarehouseId: w2, quantity: "3" });
+    expect(await stockOf(mainWh)).toBe(7);
+    expect(await stockOf(w2)).toBe(3);
+    await expect(ownerC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: w2, type: "adjustment", quantity: "-4", reason: "Damaged" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Not enough stock/) });
+    await expect(ownerC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: w2, type: "reservation", quantity: "4", reason: "Hold" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(ownerC.supplier.transferStock({ orgId: sOrg, productId, fromWarehouseId: w2, toWarehouseId: mainWh, quantity: "99" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await stockOf(w2)).toBe(3); // failed transfer rolled back entirely
+    const mv = await ownerC.supplier.movements({ orgId: sOrg, productId, page: 1, pageSize: 50 });
+    expect(mv.items.map((m) => m.type).sort()).toEqual(["receipt", "transfer_in", "transfer_out"]);
+    // legacy endpoint still works and is ledgered
+    await ownerC.supplier.setInventory({ orgId: sOrg, productId, warehouseLabel: "MAIN", quantity: "8", reorderPoint: "2" });
+    expect(await stockOf(mainWh)).toBe(8);
+    await ownerC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: mainWh, type: "adjustment", quantity: "-1", reason: "Count correction" });
+  });
+
+  it("staff and permissions: a warehouse employee moves stock but cannot edit the catalog; finance sees reports; outsiders see nothing", async () => {
+    const wu = await mkUser("Warehouse Omar", "user", `wh-${Date.now()}@labbio.test`);
+    const fu = await mkUser("Finance Rana", "user", `fin-${Date.now()}@labbio.test`);
+    stranger = await mkUser("Stranger", "user", `stranger-${Date.now()}@labbio.test`);
+    for (const [u, role] of [[wu, "project_manager"], [fu, "finance"]] as const) {
+      const inv = await ownerC.org.invite({ orgId: sOrg, email: u.email!, orgRole: role });
+      await caller(u).org.acceptInvite({ token: (inv.inviteUrl as string).split("/invite/")[1] });
+      const roles = await db().select().from(s.userRoles).where(eq(s.userRoles.userId, u.id));
+      expect(roles.map((x) => x.role)).toEqual(["supplier"]);
+    }
+    warehouseC = caller(wu);
+    financeC2 = caller(fu);
+    await warehouseC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: w2, type: "receipt", quantity: "1", reason: "Returned from showroom" });
+    await expect(warehouseC.supplier.create({ orgId: sOrg, name: "Not allowed", kind: "product", unit: "unit", minOrderQty: "1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(warehouseC.supplier.reports({ orgId: sOrg, months: 6 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(financeC2.supplier.moveStock({ orgId: sOrg, productId, warehouseId: w2, type: "receipt", quantity: "1", reason: "x1" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await financeC2.supplier.reports({ orgId: sOrg, months: 6 })).finance).toBe(true);
+    expect((await warehouseC.supplier.dashboard({ orgId: sOrg })).revenue).toBeNull(); // no money figures without finance rights
+    await expect(caller(stranger).supplier.list({ orgId: sOrg, status: "all", page: 1, pageSize: 10 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(stranger).supplier.dashboard()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("quotes a buyer request with a catalog-linked line; the link is validated and never shown to the buyer", async () => {
+    reqId = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Supply two inverter split AC units", requestType: "supply" }))).id;
+    const items = await reqItems(reqId);
+    const lines = [
+      { requestItemId: items[0].id, description: "Split AC 1.5 ton inverter supplied", quantity: "2", unitPrice: "900", supplierProductId: productId },
+      { requestItemId: items[1].id, description: "Copper piping lot", quantity: "1", unitPrice: "200" },
+    ];
+    // someone else's product id is refused
+    const foreign = (await db().select({ id: s.supplierProducts.id }).from(s.supplierProducts).where(sql`${s.supplierProducts.orgId} <> ${sOrg}`).limit(1))[0];
+    if (foreign) await expect(ownerC.quote.saveDraft({ requestId: reqId, pricingModel: "unit_price", taxInclusive: false, items: [{ ...lines[0], supplierProductId: foreign.id }, lines[1]] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(stranger).quote.saveDraft({ requestId: reqId, pricingModel: "unit_price", taxInclusive: false, items: lines } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    quoteId = await quoteFor(ownerC, reqId, lines as never, { pricingModel: "unit_price" });
+    const stored = await db().select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, quoteId));
+    expect(stored.find((x) => x.sortOrder === 0)!.supplierProductId).toBe(productId);
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, quoteId)))[0];
+    expect(q.providerOrgId).toBe(sOrg);
+    const asBuyer = (await buyerC.quote.detail({ quotationId: quoteId })) as unknown as { items: Array<Record<string, unknown>>; provider?: unknown };
+    expect(asBuyer.items.length).toBeGreaterThan(0);
+    for (const it of asBuyer.items) expect(it).not.toHaveProperty("supplierProductId");
+    expect(JSON.stringify(asBuyer)).not.toContain("Gulf Cooling Trading");
+  });
+
+  it("award turns the offer into a sales order; dispatch deducts stock against the order and cannot exceed it", async () => {
+    award = (await buyerC.award.accept({ quotationId: quoteId, confirm: true, reason: "Best price" })) as unknown as { contractId: string; projectId: string };
+    const orders = await ownerC.supplier.orders({ orgId: sOrg, status: "open" });
+    const o = orders.find((x) => x.id === award!.projectId)!;
+    expect(o.lines.find((l) => l.supplierProductId === productId)!.quantity).toBe("2.0000");
+    await buyerC.contract.sign({ id: award.contractId, confirmRead: true, typedName: "Tariq Buyer" });
+    await ownerC.contract.sign({ id: award.contractId, confirmRead: true, typedName: "Huda Merchant" });
+    await ownerC.project.start({ id: award.projectId });
+    await expect(warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "3" }] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/more than ordered/) });
+    const before = await stockOf(mainWh);
+    await warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "2" }], note: "Waybill 5521" });
+    expect(await stockOf(mainWh)).toBe(before - 2);
+    await expect(warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "1" }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await ownerC.supplier.orders({ orgId: sOrg, status: "open" })).find((x) => x.id === award!.projectId)!.fullyDispatched).toBe(true);
+    // delivery uses the existing project flow
+    let proj = (await buyerC.project.get({ id: award.projectId })) as unknown as { milestones: Array<{ id: string; status: string }> };
+    for (const m of proj.milestones) { await ownerC.project.completeMilestone({ projectId: award.projectId, milestoneId: m.id }); await buyerC.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    const rc = (await ownerC.project.submitDelivery({ projectId: award.projectId, type: "delivery_note", notes: "2 units delivered" } as never)) as { receiptId: string };
+    expect(((await buyerC.project.decideDelivery({ receiptId: rc.receiptId, accept: true })) as { projectStatus: string }).projectStatus).toBe("completed");
+    proj = (await buyerC.project.get({ id: award.projectId })) as never;
+  });
+
+  it("returns: buyer requests within the dispatched quantity; supplier approves, receives with restock, closes", async () => {
+    const info = await buyerC.supplier.buyerOrderInfo({ projectId: award!.projectId });
+    expect(info.isSupplierOrder).toBe(true);
+    await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "3" }], reason: "Too many returned" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(otherC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "1" }], reason: "Not my order" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const r = await buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC 1.5 ton", quantity: "1" }], reason: "Unit arrived with a cracked panel" });
+    expect(r.returnNo).toMatch(/^LAB-RMA-/);
+    await expect(warehouseC.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // not approved yet
+    await expect(financeC2.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "FORBIDDEN" }); // restocking needs stock rights
+    await expect(ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: false })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // rejection needs a reason
+    const dec = await ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: true, note: "Replacement panel unavailable; refund" });
+    expect(dec.amount).toBe("900.00");
+    const before = await stockOf(w2);
+    await ownerC.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 });
+    expect(await stockOf(w2)).toBe(before + 1);
+    await ownerC.supplier.closeReturn({ orgId: sOrg, id: r.id });
+    const mineAsBuyer = await buyerC.supplier.returns({ side: "buyer", projectId: award!.projectId });
+    expect(mineAsBuyer.map((x) => x.status)).toEqual(["closed"]);
+    await expect(otherC.supplier.buyerOrderInfo({ projectId: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("the stock ledger reconciles: each balance equals the sum of its movements", async () => {
+    const inv = await db().select().from(s.supplierInventory).where(eq(s.supplierInventory.orgId, sOrg));
+    for (const i of inv) {
+      const [{ total }] = await db().select({ total: sql<string>`COALESCE(SUM(${s.supplierStockMovements.quantityDelta}),0)` }).from(s.supplierStockMovements).where(eq(s.supplierStockMovements.inventoryId, i.id));
+      expect(Number(total)).toBe(Number(i.quantity));
+    }
+  });
+
+  it("reports and dashboard reflect the sale, and the admin console sees and moderates the supplier", async () => {
+    const rep = await ownerC.supplier.reports({ orgId: sOrg, months: 6 });
+    expect(rep.quotes.won).toBe(1);
+    expect(rep.topProducts[0]).toMatchObject({ productId, quantity: "2.0000", revenue: "1800.00" });
+    const dash = await ownerC.supplier.dashboard({ orgId: sOrg });
+    expect(dash.completedOrders).toBe(1);
+    expect(dash.openReturns).toBe(0);
+    const stats = await adminC.admin.accountTypeStats();
+    expect(stats.suppliers).toBeGreaterThanOrEqual(1);
+    expect(stats.multiType).toBeGreaterThanOrEqual(1);
+    const orgs = await adminC.admin.organizations({ page: 1, pageSize: 50, type: "supplier", verificationStatus: "all" });
+    const row = orgs.items.find((o) => o.id === sOrg)!;
+    expect(row.supplier).toMatchObject({ warehouses: 2, completedOrders: 1, openReturns: 0 });
+    await expect(ownerC.admin.archiveSupplierProduct({ productId, reason: "Self moderation" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await adminC.admin.archiveSupplierProduct({ productId, reason: "Misleading energy rating claim" });
+    expect((await ownerC.supplier.catalogForQuote()).find((p) => p.id === productId)).toBeUndefined();
+    const auditRow = await db().select().from(s.auditLogs).where(sql`${s.auditLogs.action} = 'admin.supplier_product.archive' AND ${s.auditLogs.entityId} = ${productId}`);
+    expect(auditRow).toHaveLength(1);
+  });
+
+  it("creating a supplier org from the company form also grants the supplier role (no company_employee), and buyers' company workspace is unaffected", async () => {
+    const u = await mkUser("Second Merchant", "user", `m2-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const org = await c.org.create({ name: "Second Trading", type: "supplier", countryCode: "AE", emirateCode: "AUH" });
+    const roles = await db().select().from(s.userRoles).where(eq(s.userRoles.userId, u.id));
+    expect(roles.map((x) => x.role)).toEqual(["supplier"]);
+    expect((await c.supplier.myOrgs()).map((o) => o.orgId)).toEqual([org.id]);
+    expect((await orgC.me.bootstrap()).capabilities.canCompany).toBe(true);
+    expect((await orgC.me.bootstrap()).capabilities.canSupply).toBe(false);
+  });
+});

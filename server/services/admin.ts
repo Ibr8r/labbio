@@ -592,6 +592,14 @@ export const adminRouter = router({
       const total = filtered.length;
       const pageRows = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
       const ids = pageRows.map((o) => o.id);
+      const supplierIds = pageRows.filter((o) => o.type === "supplier").map((o) => o.id);
+      const [whRows, orderRows, returnRows] = supplierIds.length
+        ? await Promise.all([
+            d.select({ orgId: s.supplierWarehouses.orgId }).from(s.supplierWarehouses).where(inArray(s.supplierWarehouses.orgId, supplierIds)),
+            d.select({ orgId: s.projects.providerOrgId, status: s.projects.status }).from(s.projects).where(inArray(s.projects.providerOrgId, supplierIds)),
+            d.select({ orgId: s.supplierReturns.orgId, status: s.supplierReturns.status }).from(s.supplierReturns).where(inArray(s.supplierReturns.orgId, supplierIds)),
+          ])
+        : [[], [], []];
       const [members, branchRows, reqRows, prodRows, provRows] = ids.length
         ? await Promise.all([
             d.select({ orgId: s.organizationMembers.orgId, status: s.organizationMembers.status }).from(s.organizationMembers).where(inArray(s.organizationMembers.orgId, ids)),
@@ -610,6 +618,12 @@ export const adminRouter = router({
             branchesCount: branchRows.filter((b) => b.orgId === o.id).length,
             requestsCount: reqRows.filter((r) => r.orgId === o.id).length,
             productsCount: prodRows.filter((p) => p.orgId === o.id && p.status !== "archived").length,
+            supplier: o.type === "supplier" ? {
+              warehouses: whRows.filter((w) => w.orgId === o.id).length,
+              openOrders: orderRows.filter((r) => r.orgId === o.id && ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance"].includes(r.status)).length,
+              completedOrders: orderRows.filter((r) => r.orgId === o.id && r.status === "completed").length,
+              openReturns: returnRows.filter((r) => r.orgId === o.id && ["requested", "approved"].includes(r.status)).length,
+            } : null,
             providerProfile: prov ? { id: prov.id, displayName: prov.displayName, verificationStatus: prov.verificationStatus } : null,
           };
         }),
@@ -617,6 +631,40 @@ export const adminRouter = router({
         input,
       );
     }),
+
+  /** How many accounts of each of the four types exist (one user can hold several). */
+  accountTypeStats: staffProcedure("users.manage").query(async () => {
+    const d = db();
+    const one = async (q: ReturnType<typeof sql>) => Number(((await d.execute(q)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const [individualBuyers, businessBuyers, providers, suppliers, multiType] = await Promise.all([
+      one(sql`SELECT COUNT(*) AS c FROM buyer_profiles`),
+      one(sql`SELECT COUNT(DISTINCT m.userId) AS c FROM organization_members m JOIN organizations o ON o.id=m.orgId WHERE o.type='buyer_company' AND m.status='active'`),
+      one(sql`SELECT COUNT(*) AS c FROM provider_profiles WHERE businessType<>'supplier'`),
+      one(sql`SELECT COUNT(*) AS c FROM organizations WHERE type='supplier'`),
+      one(sql`SELECT COUNT(*) AS c FROM (SELECT u.id, (EXISTS(SELECT 1 FROM buyer_profiles b WHERE b.userId=u.id)) + (EXISTS(SELECT 1 FROM organization_members m JOIN organizations o ON o.id=m.orgId WHERE m.userId=u.id AND m.status='active' AND o.type='buyer_company')) + (EXISTS(SELECT 1 FROM provider_profiles p WHERE p.userId=u.id AND p.businessType<>'supplier')) + (EXISTS(SELECT 1 FROM organization_members m JOIN organizations o ON o.id=m.orgId WHERE m.userId=u.id AND m.status='active' AND o.type='supplier')) AS n FROM users u) x WHERE x.n >= 2`),
+    ]);
+    return { individualBuyers, businessBuyers, providers, suppliers, multiType };
+  }),
+
+  /** Catalog moderation: list a supplier's products, archive one that breaches policy (audited, owner notified). */
+  supplierProducts: staffProcedure("users.manage").input(z.object({ orgId: z.string().max(26) })).query(async ({ input }) => {
+    const d = db();
+    return d.select({ id: s.supplierProducts.id, sku: s.supplierProducts.sku, name: s.supplierProducts.name, kind: s.supplierProducts.kind, status: s.supplierProducts.status, price: s.supplierProducts.price, updatedAt: s.supplierProducts.updatedAt }).from(s.supplierProducts).where(eq(s.supplierProducts.orgId, input.orgId)).orderBy(desc(s.supplierProducts.updatedAt)).limit(500);
+  }),
+
+  archiveSupplierProduct: staffProcedure("verification.review").input(z.object({ productId: z.string().max(26), reason: z.string().trim().min(5).max(400) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    return d.transaction(async (tx) => {
+      const p = (await tx.select().from(s.supplierProducts).where(eq(s.supplierProducts.id, input.productId)).limit(1))[0];
+      if (!p) throw notFound("Product");
+      if (p.status === "archived") return { ok: true };
+      await tx.update(s.supplierProducts).set({ status: "archived" }).where(eq(s.supplierProducts.id, p.id));
+      const owners = await tx.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, p.orgId), inArray(s.organizationMembers.orgRole, ["owner", "manager"]), eq(s.organizationMembers.status, "active")));
+      await notify(tx, owners.map((o) => o.userId), { type: "organization.product_archived", titleAr: "أُرشف منتج من الكتالوج", titleEn: "A catalog product was archived", bodyAr: `${p.name}: ${input.reason}`, bodyEn: `${p.name}: ${input.reason}`, link: "/supplier/catalog" });
+      await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "admin.supplier_product.archive", entityType: "supplier_product", entityId: p.id, before: { status: p.status }, after: { status: "archived" }, reason: input.reason });
+      return { ok: true };
+    });
+  }),
 
   setOrganizationStatus: staffProcedure("verification.review")
     .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate"]), reason: z.string().min(3).max(400) }))

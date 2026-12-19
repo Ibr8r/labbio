@@ -1,59 +1,63 @@
 import { Link } from "wouter";
-import { Briefcase, ClipboardList, FileText, Package, Store, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BarChart3, Boxes, Briefcase, Gavel, Library, PackageCheck, ShieldCheck, Store, Truck, Undo2, Wallet } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { useMe } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
-import { ErrorState, Note, PageHeader, Section, Spinner, StatCard } from "@/components/app/ui";
+import { EmptyState, ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
 import { NextActions } from "@/components/app/NextActions";
+import { roleLabel } from "../company/_shared";
+import { n4, SupplierOrgPicker, useSupplierOrg } from "./_shared";
 
 export default function SupplierDashboard() {
   const { L } = useI18n();
-  const me = useMe();
-  const dashboard = trpc.supplier.dashboard.useQuery(undefined, {
-    enabled: Boolean(me.data?.roles.some((role) => role.role === "supplier")),
-    retry: false,
-  });
+  const org = useSupplierOrg();
+  const dash = trpc.supplier.dashboard.useQuery(org.input, { enabled: Boolean(org.orgId), retry: false });
 
-  if (me.isLoading || dashboard.isLoading) {
-    return <div className="p-6"><Spinner /></div>;
-  }
-
-  if (!me.data?.roles.some((role) => role.role === "supplier")) {
-    return <Note tone="warn">{L("لا تملك صلاحية مساحة المورد.", "You do not have access to the supplier workspace.")}</Note>;
-  }
+  if (org.orgs.isLoading || (org.orgId && dash.isLoading)) return <PageSkeleton />;
+  if (org.orgs.error) return <ErrorState error={org.orgs.error} onRetry={() => void org.orgs.refetch()} />;
+  if (!org.current) return <EmptyState title={L("لا يوجد حساب تاجر بعد", "No merchant account yet")} action={<Button asChild><Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link></Button>} />;
+  if (dash.error) return <ErrorState error={dash.error} onRetry={() => void dash.refetch()} />;
+  const d = dash.data!;
+  const verified = d.providerVerification === "verified";
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={L("مساحة التاجر والمورد", "Merchant & supplier workspace")}
-        subtitle={L("إدارة فرص التوريد والعروض والعمليات التجارية من مساحة مستقلة مرتبطة بحسابك الحالي.", "Manage sourcing opportunities, quotations and commercial operations from a dedicated workspace linked to your existing account.")}
-        actions={<div className="flex flex-wrap gap-2"><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("الفرص التجارية", "Opportunities")}</Link></Button><Button asChild variant="outline"><Link href="/provider/profile"><Store className="size-4" aria-hidden />{L("ملف النشاط", "Business profile")}</Link></Button></div>}
+        title={d.orgName}
+        subtitle={<div className="flex flex-wrap items-center gap-2"><span>{L("لوحة التاجر والمورّد", "Merchant & supplier dashboard")}</span><Tag tone="teal">{roleLabel(d.role, L)}</Tag></div>}
+        actions={<div className="flex flex-wrap gap-2"><SupplierOrgPicker /><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("طلبات الشراء المطابقة", "Matching purchase requests")}</Link></Button><Button asChild variant="outline"><Link href="/supplier/auctions"><Gavel className="size-4" aria-hidden />{L("المزادات", "Auctions")}</Link></Button></div>}
       />
 
-      <NextActions title={L("الخطوات التالية", "Next steps")} description={L("إجراءات عملية لإكمال مساحة التاجر والمورد اعتماداً على البيانات الموجودة فقط.", "Practical actions for the merchant and supplier workspace using existing data only.")} items={[
-        { key: "opportunities", title: L("تصفح الفرص التجارية", "Browse sourcing opportunities"), hint: L("اطلع على طلبات التوريد والخدمات المطابقة لتخصصاتك ومناطق خدمتك وقدّم عروضك.", "Review supply and service requests matched to your specializations and service areas."), href: "/supplier/opportunities", icon: <Briefcase className="size-5" aria-hidden /> },
-        { key: "catalog", title: L("راجع الكتالوج", "Review catalog"), hint: L("تأكد من أن المنتجات والخدمات النشطة تحمل وصفاً واضحاً قبل استقبال فرص التوريد.", "Make sure active products and services have clear descriptions before receiving sourcing opportunities."), href: "/supplier/catalog", icon: <Package className="size-5" aria-hidden /> },
-        { key: "profile", title: L("حدّث ملف النشاط", "Update business profile"), hint: L("أكمل بيانات النشاط والتخصصات حتى ترتبط الفرص بالحساب الصحيح.", "Complete business details and specializations so opportunities map to the right account."), href: "/provider/profile", icon: <Store className="size-5" aria-hidden /> },
-        { key: "verification", title: L("راجع حالة التوثيق", "Review verification status"), hint: L("التوثيق والمستندات يخضعان للمراجعة؛ لا تظهر شارة اعتماد ما لم يعتمدها فريق المنصة.", "Verification and documents are reviewed; no approval badge appears until the platform team approves them."), href: "/provider/verification", icon: <ShieldCheck className="size-5" aria-hidden /> },
-      ]} />
+      {!d.hasProviderProfile && <Note tone="warn" title={L("ملف المنافسة غير مرتبط بهذه المنشأة", "Competition profile not linked to this business")}>{L("لتقديم عروض الأسعار والمشاركة بالمزادات باسم هذه المنشأة (بهوية مخفية حتى الترسية) اربط ملف النشاط بها.", "To quote and bid for this business (anonymously until award), link your business profile to it.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/supplier/profile">{L("ملف النشاط", "Business profile")}</Link></Button></Note>}
+      {d.hasProviderProfile && !verified && <Note tone="info" title={L("التوثيق مطلوب للمنافسة", "Verification is required to compete")}>{L("ارفع الترخيص التجاري والمستندات؛ بعد اعتماد فريق المنصة تظهر لك طلبات الشراء المطابقة ويمكنك تقديم العروض.", "Upload your trade licence and documents; once approved you can see matching purchase requests and submit offers.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/supplier/verification"><ShieldCheck className="size-4" aria-hidden />{L("التوثيق", "Verification")}</Link></Button></Note>}
 
-      {dashboard.error ? (
-        <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />
-      ) : dashboard.data ? (
-        <Section title={L("ملخص النشاط الحالي", "Current activity summary")}>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label={L("إجمالي المنتجات والخدمات", "Products and services")} value={dashboard.data.products} icon={<ClipboardList className="size-5" />} tone="teal" />
-            <StatCard label={L("العناصر النشطة", "Active catalog items")} value={dashboard.data.activeProducts} icon={<FileText className="size-5" />} />
-            <StatCard label={L("أسطر المخزون", "Inventory lines")} value={dashboard.data.inventoryLines} icon={<Package className="size-5" />} tone="gold" />
-            <StatCard label={L("تحتاج إعادة طلب", "Low-stock lines")} value={dashboard.data.lowStock} icon={<Store className="size-5" />} />
-          </div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} icon={<Briefcase className="size-5" />} tone="teal" />
+        <StatCard label={L("نسبة الفوز", "Win rate")} value={d.winRate == null ? "—" : <Num>{`${d.winRate}%`}</Num>} icon={<BarChart3 className="size-5" />} />
+        <StatCard label={L("طلبات قيد التنفيذ", "Open orders")} value={<Num>{d.openOrders}</Num>} icon={<Truck className="size-5" />} tone="gold" />
+        <StatCard label={L("مرتجعات مفتوحة", "Open returns")} value={<Num>{d.openReturns}</Num>} icon={<Undo2 className="size-5" />} tone={d.openReturns ? "danger" : "default"} />
+        <StatCard label={L("منتجات نشطة", "Active products")} value={<Num>{`${d.activeProducts} / ${d.products}`}</Num>} icon={<Library className="size-5" />} />
+        <StatCard label={L("أصناف تحت حد الطلب", "Items below reorder point")} value={<Num>{d.lowStock}</Num>} icon={<AlertTriangle className="size-5" />} tone={d.lowStock ? "danger" : "default"} />
+        {d.revenue != null && <StatCard label={L("المحصّل", "Collected")} value={<Money value={d.revenue} />} icon={<Wallet className="size-5" />} tone="teal" />}
+        {d.outstanding != null && <StatCard label={L("مستحق غير محصّل", "Outstanding")} value={<Money value={d.outstanding} />} icon={<Wallet className="size-5" />} />}
+        {d.stockValue != null && <StatCard label={L("قيمة المخزون (بسعر البيع)", "Stock value (list price)")} value={<Money value={d.stockValue} />} icon={<Boxes className="size-5" />} />}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Section title={L("تنبيهات المخزون", "Stock alerts")} actions={<Button asChild variant="ghost" size="sm"><Link href="/supplier/inventory">{L("المخزون", "Inventory")}</Link></Button>}>
+          {d.lowStockItems.length ? <ul className="divide-y divide-border text-sm">{d.lowStockItems.map((i) => <li key={`${i.productId}-${i.warehouse}`} className="flex items-center justify-between gap-3 py-2"><span className="min-w-0 truncate font-medium">{i.name} <span className="text-xs text-muted-foreground" dir="ltr">· {i.warehouse}</span></span><span className="text-xs"><Num>{n4(i.available)}</Num> / <Num>{n4(i.reorderPoint)}</Num></span></li>)}</ul> : <p className="text-sm text-muted-foreground">{L("لا توجد أصناف تحت حد إعادة الطلب.", "No items are below their reorder point.")}</p>}
         </Section>
-      ) : null}
+        <Section title={L("أحدث الطلبات", "Latest orders")} actions={<Button asChild variant="ghost" size="sm"><Link href="/supplier/orders">{L("كل الطلبات", "All orders")}</Link></Button>}>
+          {d.recentOrders.length ? <ul className="divide-y divide-border text-sm">{d.recentOrders.map((o) => <li key={o.id} className="flex items-center justify-between gap-3 py-2"><Link href={`/supplier/projects/${o.id}`} className="min-w-0 truncate font-medium hover:text-teal">{o.title} <span className="text-xs text-muted-foreground"><Num>{o.projectNo}</Num></span></Link><StatusBadge kind="project" status={o.status} /></li>)}</ul> : <p className="text-sm text-muted-foreground">{L("تظهر هنا الطلبات بعد ترسية عروضك.", "Orders appear here once your offers are awarded.")}</p>}
+        </Section>
+      </div>
 
-      <Note tone="info" title={L("التوسعة التجارية على مراحل", "Commercial modules are being enabled in stages")}>
-        {L("هذه المساحة تستخدم دور المورد الحالي ولا تنشئ حساباً مكرراً. سيُضاف الكتالوج والمخزون والطلبات والشحن والفواتير بعد إنشاء جداولها وواجهات API المعزولة واختبارها؛ لا نعرض بيانات غير موجودة في قاعدة البيانات.", "This workspace uses the existing supplier role and does not create a duplicate account. Catalog, inventory, orders, shipping and invoicing will be added after their isolated tables and APIs are implemented and tested; no data is fabricated here.")}
-      </Note>
+      <NextActions title={L("إدارة النشاط", "Run your business")} items={[
+        { key: "catalog", title: L("المنتجات والأسعار", "Products & prices"), hint: L("أسعار القائمة وشرائح الكمية تملأ عروضك تلقائياً.", "List prices and quantity breaks fill your offers automatically."), href: "/supplier/catalog", icon: <Library className="size-5" aria-hidden /> },
+        { key: "inventory", title: L("المستودعات والحركات", "Warehouses & movements"), hint: L("استلام، تسوية، تحويل بين المستودعات وسجل كامل لكل حركة.", "Receive, adjust, transfer between warehouses with a full movement log."), href: "/supplier/inventory", icon: <Boxes className="size-5" aria-hidden /> },
+        { key: "orders", title: L("الشحن والتسليم", "Dispatch & delivery"), hint: L("اشحن من المستودع وسلّم الطلب ليؤكده المشتري.", "Dispatch from a warehouse and submit delivery for buyer acceptance."), href: "/supplier/orders", icon: <PackageCheck className="size-5" aria-hidden /> },
+        { key: "staff", title: L("الموظفون والصلاحيات", "Staff & permissions"), hint: L("ادعُ موظفي المبيعات والمستودع والمالية بأدوار محددة.", "Invite sales, warehouse and finance staff with specific roles."), href: "/supplier/staff", icon: <Store className="size-5" aria-hidden /> },
+      ]} />
     </div>
   );
 }

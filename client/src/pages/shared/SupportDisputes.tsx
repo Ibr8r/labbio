@@ -43,7 +43,7 @@ function DisputeOpenDialog({ projectId, onClose }: { projectId?: string; onClose
   const base = useScopeBase();
   const [, nav] = useLocation();
   const utils = trpc.useUtils();
-  const projectSide = base === "/provider" ? "provider" : "buyer";
+  const projectSide = base === "/provider" || base === "/supplier" ? "provider" : "buyer";
   const projects = trpc.project.list.useQuery({ page: 1, pageSize: 100, side: projectSide }, { enabled: !projectId, retry: 1 });
   const [selectedProjectId, setSelectedProjectId] = useState(projectId ?? "");
   const [reason, setReason] = useState("non_delivery");
