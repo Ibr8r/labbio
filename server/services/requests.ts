@@ -1,0 +1,707 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import * as XLSX from "xlsx";
+import * as s from "../../drizzle/schema";
+import { router } from "../_core/trpc";
+import { actorProcedure, audit, actorLabel, badRequest, countOf, db, enqueue, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { nextDocNo } from "../domain/docnum";
+import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
+import { rankProviders, type MatchProvider } from "../domain/matching";
+import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
+import { filterContactInfo } from "../domain/privacy";
+
+const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
+const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
+
+export const requestItemInput = z.object({
+  id: z.string().max(26).optional(),
+  description: z.string().trim().min(2).max(1000),
+  specs: z.string().max(4000).optional(),
+  quantity: posDec,
+  unit: z.string().max(40).optional(),
+  deliveryDate: z.coerce.date().optional(),
+  alternativesAllowed: z.boolean().default(false),
+  isMandatory: z.boolean().default(true),
+  rentalPeriodValue: z.number().int().min(0).max(10000).optional(),
+  rentalPeriodUnit: z.enum(["day", "week", "month", "year"]).optional(),
+  sortOrder: z.number().int().min(0).default(0),
+});
+
+export const auctionRulesInput = z.object({
+  startAt: z.coerce.date(),
+  endAt: z.coerce.date(),
+  decrementType: z.enum(["amount", "percent"]).default("amount"),
+  decrementValue: posDec,
+  minBid: posDec.optional(),
+  maxBid: posDec.optional(),
+  antiSnipeEnabled: z.boolean().default(true),
+  antiSnipeWindowSec: z.number().int().min(30).max(3600).default(120),
+  antiSnipeExtendSec: z.number().int().min(30).max(3600).default(120),
+  maxExtensions: z.number().int().min(0).max(20).default(5),
+  showBestPrice: z.boolean().default(true),
+  rulesText: z.string().max(3000).optional(),
+});
+
+const saveInput = z.object({
+  id: z.string().max(26).optional(),
+  title: z.string().trim().min(5).max(300),
+  description: z.string().trim().min(20).max(8000),
+  categoryId: z.string().max(26),
+  requestType: z.enum(REQUEST_TYPES).default("service"),
+  competitionMode: z.enum(COMPETITION_MODES).default("rfq"),
+  currency: z.string().length(3).default("AED"),
+  budget: posDec.optional(),
+  budgetVisible: z.boolean().default(false),
+  emirateCode: z.string().max(8).optional(),
+  city: z.string().max(120).optional(),
+  area: z.string().max(200).optional(),
+  privateAddress: z.object({ line1: z.string().max(300), notes: z.string().max(500).optional() }).optional(),
+  executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"),
+  urgency: z.enum(["low", "normal", "high"]).default("normal"),
+  startDate: z.coerce.date().optional(),
+  quotesDeadline: z.coerce.date(),
+  warrantyMonths: z.number().int().min(0).max(120).optional(),
+  paymentTerms: z.string().max(400).optional(),
+  siteVisitRequired: z.boolean().default(false),
+  visitWindow: z.string().max(200).optional(),
+  allowPartialAward: z.boolean().default(false),
+  visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"),
+  evaluationCriteria: z.array(z.object({ key: z.enum(["price", "timeline", "warranty", "rating", "verification"]), weight: z.number().min(0).max(100) })).max(10).optional(),
+  buyerOrgId: z.string().max(26).optional(),
+  branchId: z.string().max(26).optional(),
+  items: z.array(requestItemInput).min(1).max(200),
+  fieldValues: z.array(z.object({ fieldId: z.string().max(26), value: z.any() })).max(80).default([]),
+  invitedUserIds: z.array(z.number().int()).max(200).default([]),
+  auction: auctionRulesInput.optional(),
+  attachmentIds: z.array(z.string().max(26)).max(30).default([]),
+  contact: z.object({ name: z.string().max(200).optional(), phone: z.string().max(40).optional(), email: z.string().email().max(320).optional() }).optional(),
+  sourceTemplateId: z.string().max(26).optional(),
+});
+export type SaveRequestInput = z.infer<typeof saveInput>;
+
+export const DEFAULT_EVALUATION = [
+  { key: "price" as const, weight: 40 },
+  { key: "timeline" as const, weight: 20 },
+  { key: "rating" as const, weight: 20 },
+  { key: "verification" as const, weight: 10 },
+  { key: "warranty" as const, weight: 10 },
+];
+
+const MATERIAL_FIELDS = ["title", "description", "categoryId", "requestType", "competitionMode", "currency", "budget", "budgetVisible", "quotesDeadline", "executionMode", "emirateCode", "allowPartialAward", "visibility"] as const;
+
+async function loadCategoryChain(tx: DbOrTx, categoryId: string) {
+  const cat = (await tx.select().from(s.categories).where(eq(s.categories.id, categoryId)))[0];
+  if (!cat) throw badRequest("Unknown category");
+  if (cat.level !== 3 && cat.level !== 2) throw badRequest("Pick a service (level 3) or subcategory (level 2)");
+  if (!cat.isActive) throw badRequest("This category is archived and cannot be used");
+  // regulated categories are disabled for contracting until reviewed
+  const all = await tx.select({ id: s.categories.id, parentId: s.categories.parentId, level: s.categories.level, isRegulated: s.categories.isRegulated, isActive: s.categories.isActive }).from(s.categories);
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const chain: string[] = [];
+  let cur: (typeof all)[number] | undefined = cat;
+  while (cur) {
+    if (cur.isRegulated) throw badRequest("This category is regulated and contracting is disabled pending licensing/market review");
+    chain.unshift(cur.id);
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  }
+  return { cat, chain };
+}
+
+async function validateFieldValues(tx: DbOrTx, categoryId: string, values: Array<{ fieldId: string; value: unknown }>) {
+  const fields = await tx.select().from(s.categoryFields).where(eq(s.categoryFields.categoryId, categoryId));
+  const byId = new Map(fields.map((f) => [f.id, f]));
+  for (const v of values) {
+    const f = byId.get(v.fieldId);
+    if (!f) throw badRequest("Unknown field for this category");
+    const val = v.value;
+    const empty = val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0);
+    if (f.required && empty) throw badRequest(`Field "${f.labelEn}" is required`);
+    if (empty) continue;
+    const rules = (f.validation ?? {}) as { min?: number; max?: number; integer?: boolean; maxLength?: number };
+    if (f.type === "number") {
+      const n = Number(val);
+      if (!Number.isFinite(n)) throw badRequest(`"${f.labelEn}" must be a number`);
+      if (rules.integer && !Number.isInteger(n)) throw badRequest(`"${f.labelEn}" must be an integer`);
+      if (rules.min !== undefined && n < rules.min) throw badRequest(`"${f.labelEn}" must be ≥ ${rules.min}`);
+      if (rules.max !== undefined && n > rules.max) throw badRequest(`"${f.labelEn}" must be ≤ ${rules.max}`);
+    }
+    if (f.type === "date" && Number.isNaN(new Date(String(val)).getTime())) throw badRequest(`"${f.labelEn}" must be a date`);
+    if (f.type === "select" && !(f.options as Array<{ ar: string; en: string }>).some((o) => o.en === val || o.ar === val)) throw badRequest(`"${f.labelEn}" has an invalid option`);
+    if (f.type === "text" && typeof val === "string" && val.length > 500) throw badRequest(`"${f.labelEn}" is too long`);
+  }
+}
+
+function buildSearchText(x: { title: string; description: string; cat?: { nameAr: string; nameEn: string } | null }) {
+  return `${x.title} ${x.description} ${x.cat?.nameAr ?? ""} ${x.cat?.nameEn ?? ""}`.slice(0, 6000);
+}
+
+/** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
+type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string }>; areas: Array<{ providerProfileId: string; emirateCode: string }> };
+let matchCache: { at: number; data: MatchData } | null = null;
+
+export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
+  if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
+  const [allCats, providers] = await Promise.all([
+    tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
+  ]);
+  if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [] }; matchCache = { at: Date.now(), data: empty }; return empty; }
+  const pids = providers.map((p) => p.id);
+  const [cats, areas] = await Promise.all([
+    tx.select({ providerProfileId: s.providerCategories.providerProfileId, categoryId: s.providerCategories.categoryId }).from(s.providerCategories).where(inArray(s.providerCategories.providerProfileId, pids)),
+    tx.select({ providerProfileId: s.serviceAreas.providerProfileId, emirateCode: s.serviceAreas.emirateCode }).from(s.serviceAreas).where(inArray(s.serviceAreas.providerProfileId, pids)),
+  ]);
+  const data = { allCats, providers, cats, areas };
+  matchCache = { at: Date.now(), data };
+  return data;
+}
+export function invalidateMatchCache() { matchCache = null; }
+
+export function evaluateMatches(data: MatchData, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null }) {
+  if (!req.categoryId) return [];
+  const cat = data.allCats.find((c) => c.id === req.categoryId);
+  if (!cat) return [];
+  const ancestors = data.allCats
+    .filter((c) => c.id === cat.id || cat.path.startsWith(c.path + ".") || c.path.startsWith(cat.path + "."))
+    .map((c) => c.id);
+  const list: MatchProvider[] = data.providers.map((p) => ({
+    userId: p.userId, verificationStatus: p.verificationStatus, status: p.status,
+    categoryIds: data.cats.filter((c) => c.providerProfileId === p.id).map((c) => c.categoryId),
+    emirates: data.areas.filter((a) => a.providerProfileId === p.id).map((a) => a.emirateCode),
+    rating: p.reviewCount ? p.ratingSum / p.reviewCount : null, reviewCount: p.reviewCount, completedCount: p.completedCount,
+    responseMinutes: p.responseCount ? p.responseMinutesSum / p.responseCount : null, capacityNote: p.capacityNote,
+  }));
+  return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null }, list);
+}
+
+export async function matchProviders(tx: DbOrTx, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; visibility: string; id: string }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
+  const data = await loadMatchData(tx);
+  let invited: number[] | null = null;
+  if (req.visibility === "invited") {
+    invited = req.id ? (await tx.select({ u: s.requestInvitations.providerUserId }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, req.id))).map((r) => r.u) : [];
+  }
+  return evaluateMatches(data, { ...req, invitedUserIds: invited });
+}
+
+async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | null) {
+  const policies = await tx.select().from(s.approvalPolicies).where(and(eq(s.approvalPolicies.orgId, orgId), eq(s.approvalPolicies.entityType, "service_request"), eq(s.approvalPolicies.isActive, true)));
+  const n = amount ? Number(amount) : 0;
+  return policies.find((p) => (!p.minAmount || n >= Number(p.minAmount)) && (!p.maxAmount || n <= Number(p.maxAmount))) ?? null;
+}
+
+async function approverUserIds(tx: DbOrTx, orgId: string, orgRole: string) {
+  const rows = await tx.select({ u: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.orgRole, orgRole as never), eq(s.organizationMembers.status, "active")));
+  return rows.map((r) => r.u).filter((x): x is number => x !== null);
+}
+
+function sanitizeRequest(r: typeof s.serviceRequests.$inferSelect) {
+  const { searchText, ...rest } = r;
+  return rest;
+}
+
+/** Buyer-facing view of a request (full detail; own or same organization). */
+export function buyerView(r: typeof s.serviceRequests.$inferSelect) {
+  return sanitizeRequest(r);
+}
+
+/** Provider-facing view: NO buyer identity, contact details, private address or hidden budget. */
+export type ProviderRequestView = Omit<
+  typeof s.serviceRequests.$inferSelect,
+  "searchText" | "budget" | "contactName" | "contactPhone" | "contactEmail" | "privateAddress" | "buyerUserId" | "buyerOrgId" | "createdByUserId" | "costCenterId"
+> & {
+  budget: (typeof s.serviceRequests.$inferSelect)["budget"] | null;
+  contactName: (typeof s.serviceRequests.$inferSelect)["contactName"] | null;
+  contactPhone: (typeof s.serviceRequests.$inferSelect)["contactPhone"] | null;
+  contactEmail: (typeof s.serviceRequests.$inferSelect)["contactEmail"] | null;
+  privateAddress: (typeof s.serviceRequests.$inferSelect)["privateAddress"] | null;
+  buyerUserId: null;
+  buyerOrgId: (typeof s.serviceRequests.$inferSelect)["buyerOrgId"];
+  createdByUserId: number;
+  costCenterId: null;
+};
+
+export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed = false): ProviderRequestView {
+  const { searchText: _st, buyerUserId: _bu, createdByUserId: _cu, costCenterId: _cc, ...rest } = r;
+  return {
+    ...rest,
+    budget: r.budgetVisible || revealed ? r.budget : null,
+    contactName: revealed ? r.contactName : null,
+    contactPhone: revealed ? r.contactPhone : null,
+    contactEmail: revealed ? r.contactEmail : null,
+    privateAddress: revealed ? r.privateAddress : null,
+    buyerUserId: null,
+    buyerOrgId: revealed ? r.buyerOrgId : null,
+    createdByUserId: 0,
+    costCenterId: null,
+  };
+}
+
+async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
+  const { cat } = await loadCategoryChain(tx, input.categoryId);
+  await validateFieldValues(tx, input.categoryId, input.fieldValues);
+  if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");
+  if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
+  if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
+  if (input.competitionMode === "auction") {
+    if (!input.auction) throw badRequest("Auction rules are required for reverse auctions");
+    if (status !== "draft") {
+      const a = input.auction;
+      if (a.endAt <= a.startAt) throw badRequest("Auction end must be after start");
+      if (a.startAt < new Date(Date.now() - 60_000) && a.startAt > input.quotesDeadline) throw badRequest("Auction start is invalid");
+      if (a.decrementValue === "0") throw badRequest("Minimum decrement must be > 0");
+      if (a.maxBid && a.minBid && Number(a.maxBid) < Number(a.minBid)) throw badRequest("max bid must be ≥ min bid");
+    }
+  }
+  const titleHit = filterContactInfo(input.title);
+  const descHit = filterContactInfo(input.description);
+  const criteria = input.evaluationCriteria?.length ? input.evaluationCriteria : DEFAULT_EVALUATION;
+  const wSum = criteria.reduce((a, c) => a + c.weight, 0);
+  if (wSum <= 0) throw badRequest("Evaluation weights must be > 0");
+  const searchText = buildSearchText({ title: titleHit.clean, description: descHit.clean, cat });
+
+  let id = input.id ?? null;
+  if (mode === "create") {
+    if (id) throw badRequest("Unknown request id");
+    id = newId();
+    const requestNo = await nextDocNo(tx, "LAB-REQ");
+    await tx.insert(s.serviceRequests).values({
+      id, requestNo, buyerUserId: actor.user.id, buyerOrgId: input.buyerOrgId ?? null, branchId: input.branchId ?? null,
+      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
+      status, version: 1, currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible,
+      emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null, privateAddress: input.privateAddress ?? null,
+      executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
+      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
+      evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility,
+      contactName: input.contact?.name ?? actor.buyerProfile?.fullName ?? actor.user.name ?? null, contactPhone: input.contact?.phone ?? actor.buyerProfile?.phone ?? null, contactEmail: input.contact?.email ?? actor.user.email ?? null,
+      searchText, createdByUserId: actor.user.id, publishedAt: null, sourceTemplateId: input.sourceTemplateId ?? null,
+    });
+  } else {
+    const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)))[0];
+    if (!existing) throw notFound("Request");
+    assertOwnerOrOrg(actor, existing, "request.publish");
+    if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
+      throw badRequest(`Cannot edit a request in status "${existing.status}"`);
+    }
+    if (existing.status !== "draft" && status === "published") assertTransition(REQUEST_SM, existing.status as never, "published", actorType(actor));
+    await tx.update(s.serviceRequests).set({
+      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
+      currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
+      privateAddress: input.privateAddress ?? null, executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
+      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
+      evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility, contactName: input.contact?.name ?? existing.contactName, contactPhone: input.contact?.phone ?? existing.contactPhone, contactEmail: input.contact?.email ?? existing.contactEmail,
+      searchText, branchId: input.branchId ?? null, status,
+    }).where(eq(s.serviceRequests.id, existing.id));
+    await tx.delete(s.requestItems).where(eq(s.requestItems.requestId, existing.id));
+    await tx.delete(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, existing.id));
+    await tx.delete(s.requestInvitations).where(eq(s.requestInvitations.requestId, existing.id));
+  }
+  const rid = id!;
+  for (const [i, it] of input.items.entries()) {
+    await tx.insert(s.requestItems).values({ id: newId(), requestId: rid, itemNo: i + 1, description: it.description, specs: it.specs ?? null, quantity: it.quantity, unit: it.unit ?? null, deliveryDate: it.deliveryDate ?? null, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? null, rentalPeriodUnit: it.rentalPeriodUnit ?? null, sortOrder: it.sortOrder || i });
+  }
+  for (const v of input.fieldValues) await tx.insert(s.requestFieldValues).values({ id: newId(), requestId: rid, fieldId: v.fieldId, value: v.value as object });
+  for (const u of [...new Set(input.invitedUserIds)]) {
+    if (u === actor.user.id) continue;
+    await tx.insert(s.requestInvitations).values({ id: newId(), requestId: rid, providerUserId: u, invitedByUserId: actor.user.id });
+  }
+  if (input.attachmentIds.length) {
+    const att = await tx.select().from(s.attachments).where(inArray(s.attachments.id, input.attachmentIds));
+    for (const a of att) {
+      if (a.ownerUserId !== actor.user.id) throw forbidden("Attachment does not belong to you");
+      if (a.requestId && a.requestId !== rid) throw badRequest("Attachment already linked to another request");
+      await tx.update(s.attachments).set({ requestId: rid }).where(eq(s.attachments.id, a.id));
+    }
+  }
+  if (input.auction) {
+    const a = input.auction;
+    const ex = await tx.select().from(s.auctions).where(eq(s.auctions.requestId, rid));
+    const vals = { status: "scheduled" as const, startAt: a.startAt, endAt: a.endAt, currency: input.currency, decrementType: a.decrementType, decrementValue: a.decrementValue, minBid: a.minBid ?? null, maxBid: a.maxBid ?? null, antiSnipeEnabled: a.antiSnipeEnabled, antiSnipeWindowSec: a.antiSnipeWindowSec, antiSnipeExtendSec: a.antiSnipeExtendSec, maxExtensions: a.maxExtensions, showBestPrice: a.showBestPrice, rulesText: a.rulesText ?? null };
+    if (ex[0]) {
+      const active = ex[0].status === "running";
+      if (active) throw badRequest("Auction rules cannot be changed while it is running");
+      await tx.update(s.auctions).set({ ...vals, version: ex[0].version + 1 }).where(eq(s.auctions.id, ex[0].id));
+    } else await tx.insert(s.auctions).values({ id: newId(), requestId: rid, ...vals });
+  }
+  return { id: rid, status };
+}
+
+function actorType(a: Actor): SMActor {
+  return "buyer";
+}
+
+function assertOwnerOrOrg(actor: Actor, r: typeof s.serviceRequests.$inferSelect, cap: "request.publish" | "request.cancel" | "request.create") {
+  if (r.buyerUserId === actor.user.id) return;
+  if (r.buyerOrgId) {
+    const m = orgMembership(actor, r.buyerOrgId);
+    if (m) {
+      requireOrgCap(actor, r.buyerOrgId, cap);
+      return;
+    }
+  }
+  throw notFound("Request");
+}
+
+export const requestRouter = router({
+  saveDraft: actorProcedure.input(saveInput.omit({ id: true }).extend({ id: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
+    rateLimit(`req-save:${ctx.actor.user.id}`, 120, 60_000);
+    const r = await db().transaction((tx) => saveInto(tx, ctx.actor, input, "draft", input.id ? "update" : "create"));
+    return r;
+  }),
+
+  publish: actorProcedure.input(saveInput.omit({ id: true }).extend({ id: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    rateLimit(`req-publish:${a.user.id}`, 20, 3600_000);
+    if (a.user.status !== "active") throw forbidden("Account is not active");
+    const d = db();
+    const result = await d.transaction(async (tx) => {
+      // decide approval requirement first (draft is saved as pending_approval if needed)
+      const needsApproval = input.buyerOrgId ? await findApprovalPolicy(tx, input.buyerOrgId, input.budget ?? null) : null;
+      const targetStatus = needsApproval ? "pending_approval" : "published";
+      const saved = await saveInto(tx, a, input, targetStatus, input.id ? "update" : "create");
+      const rid = saved.id;
+      const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
+      // snapshot version
+      const full = await snapshotRequest(tx, rid);
+      await tx.insert(s.requestVersions).values({ id: newId(), requestId: rid, version: existing.version, snapshot: full, changedByUserId: a.user.id, changeSummary: "Initial version", isMaterial: true });
+          if (needsApproval) {
+        const steps = (needsApproval.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }>).sort((x, y) => x.step - y.step);
+        const arId = newId();
+        await tx.insert(s.approvalRequests).values({ id: arId, orgId: input.buyerOrgId!, entityType: "service_request", entityId: rid, policyId: needsApproval.id, status: "pending", requestedByUserId: a.user.id, currentStep: 1, amount: input.budget ?? null, note: "Request awaiting internal approval" });
+        const approvers = steps[0]?.userId ? [steps[0].userId] : await approverUserIds(tx, input.buyerOrgId!, steps[0]?.orgRole ?? "approver");
+        await notify(tx, approvers, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyAr: input.title, bodyEn: input.title, link: `/app/requests/${rid}`, priority: "high", dedupeKey: `approval:${arId}` });
+        await enqueue(tx, "notify.email", "approval_request", arId, { template: "approval_needed" }, `email:approval:${arId}`);
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.submitApproval", entityType: "service_request", entityId: rid, after: { policy: needsApproval.id } });
+      } else {
+        await finalizePublish(tx, a, rid, existing.visibility === "public" ? "public" : existing.visibility);
+      }
+      return { id: rid, status: targetStatus, needsApproval: Boolean(needsApproval) };
+    });
+    return result;
+  }),
+
+  /** Save changes to a published request (creates a new version; material changes require reconfirmation). */
+  updatePublished: actorProcedure.input(saveInput.extend({ id: z.string().max(26), changeSummary: z.string().min(3).max(500) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const out = await d.transaction(async (tx) => {
+      const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+      if (!existing) throw notFound("Request");
+      assertOwnerOrOrg(a, existing, "request.publish");
+      if (!["published", "closed"].includes(existing.status)) throw badRequest("Only published or closed requests can be edited");
+      const materialChanged = MATERIAL_FIELDS.some((f) => {
+        const before = (existing as Record<string, unknown>)[f];
+        const after = (input as Record<string, unknown>)[f];
+        if (f === "quotesDeadline") return new Date(String(before)).getTime() !== new Date(String(after ?? before)).getTime();
+        if (f === "budget") return (before ?? null) !== (after ?? null);
+        return (before ?? null) !== (after ?? null);
+      });
+      const prev = existing.version;
+      const saved = await saveInto(tx, a, input, (existing.status === "closed" ? "published" : existing.status) as "published" | "draft", "update");
+      const newVersion = prev + 1;
+      await tx.update(s.serviceRequests).set({ version: newVersion, status: existing.status === "closed" ? "published" : existing.status, closedAt: existing.status === "closed" ? null : existing.closedAt }).where(eq(s.serviceRequests.id, input.id));
+      const snap = await snapshotRequest(tx, input.id);
+      await tx.insert(s.requestVersions).values({ id: newId(), requestId: input.id, version: newVersion, snapshot: snap, changedByUserId: a.user.id, changeSummary: input.changeSummary, isMaterial: materialChanged });
+      if (materialChanged) {
+        const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
+        await tx.update(s.quotations).set({ needsReconfirmation: true }).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
+        await notify(tx, qs.map((q) => q.u), { type: "request.changed", titleAr: "تعديل جوهري على الطلب", titleEn: "Material change to a request", bodyAr: `طلب ${existing.requestNo} تغيّر — يلزم إعادة تأكيد عرضك.`, bodyEn: `Request ${existing.requestNo} changed — please re-confirm your offer.`, link: `/app/requests/${input.id}`, priority: "high", dedupeKey: `reqchg:${input.id}:${newVersion}` });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.materialChange", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
+      } else {
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.update", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
+      }
+      return { ok: true, version: newVersion, materialChanged, status: saved.status };
+    });
+    return out;
+  }),
+
+  cancel: actorProcedure.input(z.object({ id: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+      if (!r) throw notFound("Request");
+      assertOwnerOrOrg(a, r, "request.cancel");
+      try {
+        assertTransition(REQUEST_SM, r.status as never, "cancelled", "buyer");
+      } catch (e) {
+        if (e instanceof TransitionError) throw badRequest(e.message);
+        throw e;
+      }
+      await tx.update(s.serviceRequests).set({ status: "cancelled", cancelledReason: input.reason }).where(eq(s.serviceRequests.id, input.id));
+      const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
+      await tx.update(s.quotations).set({ status: "rejected", decisionReason: "Request cancelled by buyer" }).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
+      await notify(tx, qs.map((q) => q.u), { type: "request.cancelled", titleAr: "أُلغي الطلب", titleEn: "Request cancelled", bodyEn: `Request ${r.requestNo} was cancelled by the buyer.`, bodyAr: `ألغى المشتري الطلب ${r.requestNo}.`, link: "/provider/opportunities" });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.cancel", entityType: "service_request", entityId: input.id, reason: input.reason, before: { status: r.status } });
+      return { ok: true };
+    });
+  }),
+
+  /** List requests the actor owns (or the org owns). */
+  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional() })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const orgIds = a.memberships.map((m) => m.orgId);
+    const conds = [orgIds.length ? or(eq(s.serviceRequests.buyerUserId, a.user.id), inArray(s.serviceRequests.buyerOrgId, orgIds)) : eq(s.serviceRequests.buyerUserId, a.user.id)];
+    if (input.orgId) {
+      if (!orgMembership(a, input.orgId)) throw notFound("Organization");
+      conds.length = 0;
+      conds.push(eq(s.serviceRequests.buyerOrgId, input.orgId));
+    }
+    if (input.status) conds.push(eq(s.serviceRequests.status, input.status as never));
+    if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));
+    if (input.mode) conds.push(eq(s.serviceRequests.competitionMode, input.mode));
+    if (input.q) conds.push(sql`${s.serviceRequests.searchText} LIKE ${`%${input.q}%`}`);
+    const where = and(...conds);
+    const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
+    const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const ids = rows.map((r) => r.id);
+    const counts = ids.length ? await d.select({ requestId: s.quotations.requestId, c: sql<number>`count(*)` }).from(s.quotations).where(and(inArray(s.quotations.requestId, ids), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).groupBy(s.quotations.requestId) : [];
+    const cMap = new Map(counts.map((c) => [c.requestId, Number(c.c)]));
+    return paged(rows.map((r) => ({ ...buyerView(r), quotesCount: cMap.get(r.id) ?? 0 })), total, input);
+  }),
+
+  /** Buyer detail view. */
+  get: actorProcedure.input(z.object({ id: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+    if (!r) throw notFound("Request");
+    const isOwner = r.buyerUserId === a.user.id || (r.buyerOrgId ? Boolean(orgMembership(a, r.buyerOrgId)) : false);
+    if (!isOwner) return null;
+    const [items, fv, invites, atts, versions, auction] = await Promise.all([
+      d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
+      d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
+      d.select({ providerUserId: s.requestInvitations.providerUserId, status: s.requestInvitations.status }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, r.id)),
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(eq(s.attachments.requestId, r.id)),
+      d.select({ version: s.requestVersions.version, changeSummary: s.requestVersions.changeSummary, isMaterial: s.requestVersions.isMaterial, createdAt: s.requestVersions.createdAt, changedByUserId: s.requestVersions.changedByUserId }).from(s.requestVersions).where(eq(s.requestVersions.requestId, r.id)).orderBy(desc(s.requestVersions.version)),
+      d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
+    ]);
+    return { ...buyerView(r), items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null };
+  }),
+
+  /** Public-safe preview of a published request (no PII). Used by category pages / guest. */
+  publicPreview: optionalActorProcedure.input(z.object({ id: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+    if (!r || r.status !== "published" || r.visibility !== "public") return null;
+    const a = ctx.actor;
+    const isOwner = a ? r.buyerUserId === a.user.id || (r.buyerOrgId ? Boolean(orgMembership(a, r.buyerOrgId)) : false) : false;
+    const items = await d.select({ id: s.requestItems.id, itemNo: s.requestItems.itemNo, description: s.requestItems.description, specs: s.requestItems.specs, quantity: s.requestItems.quantity, unit: s.requestItems.unit }).from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
+    if (isOwner) return { id: r.id, requestNo: r.requestNo, title: r.title, description: r.description, status: r.status, quotesDeadline: r.quotesDeadline, items, categoryId: r.categoryId, competitionMode: r.competitionMode, emirateCode: r.emirateCode, city: r.city, area: r.area, visibility: r.visibility };
+    const v = providerView(r);
+    const { description, ...rest } = v;
+    return { ...rest, description: String(description ?? "").slice(0, 600), items: items.map((i) => ({ ...i, specs: null })) };
+  }),
+
+  /** Opportunity feed for the signed-in provider: only eligible matched requests; buyer identity masked. */
+  opportunities: actorProcedure.input(pageInput.extend({ mode: z.enum(["rfq", "auction", "sealed"]).optional(), categoryId: z.string().max(26).optional(), emirateCode: z.string().max(8).optional(), requestType: z.string().max(20).optional(), minBudget: z.string().max(20).optional(), maxBudget: z.string().max(20).optional(), savedSearchId: z.string().max(26).optional() })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("Create a provider profile first");
+    const d = db();
+    const where = and(eq(s.serviceRequests.status, "published"), sql`${s.serviceRequests.quotesDeadline} > NOW()`);
+    const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.publishedAt)).limit(400);
+    const ids = rows.map((r) => r.id);
+    const [myQuotes, invited] = await Promise.all([
+      ids.length ? d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), inArray(s.quotations.requestId, ids))) : Promise.resolve([]),
+      ids.length ? d.select({ requestId: s.requestInvitations.requestId }).from(s.requestInvitations).where(and(eq(s.requestInvitations.providerUserId, a.user.id), inArray(s.requestInvitations.requestId, ids))) : Promise.resolve([]),
+    ]);
+    const qMap = new Map(myQuotes.map((q) => [q.requestId, q.status]));
+    const invSet = new Set(invited.map((i) => i.requestId));
+    const matchData = await loadMatchData(d);
+    const isVerifiedProvider = a.provider.verificationStatus === "verified";
+    const previewData: MatchData | null = !isVerifiedProvider && a.provider.status === "active"
+      ? { ...matchData, providers: matchData.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) }
+      : null;
+    type OppRow = ProviderRequestView & { myQuoteStatus: string | null; invited: boolean; matchScore: number; matchReasons: string[]; requiresVerification: boolean };
+    const out: OppRow[] = [];
+    for (const r of rows) {
+      if (input.categoryId && r.categoryId !== input.categoryId) continue;
+      if (input.mode && r.competitionMode !== input.mode) continue;
+      if (input.emirateCode && r.emirateCode !== input.emirateCode) continue;
+      if (input.requestType && r.requestType !== input.requestType) continue;
+      if (input.minBudget && (!r.budgetVisible || Number(r.budget ?? 0) < Number(input.minBudget))) continue;
+      if (input.maxBudget && (!r.budgetVisible || Number(r.budget ?? 0) > Number(input.maxBudget))) continue;
+      if (r.visibility === "invited" && !invSet.has(r.id)) continue;
+      const matches = evaluateMatches(matchData, r);
+      let hit = matches.find((m) => m.userId === a.user.id);
+      let requiresVerification = false;
+      if (!hit && previewData && r.visibility === "public") {
+        hit = evaluateMatches(previewData, r).find((m) => m.userId === a.user.id);
+        if (hit) requiresVerification = true;
+      }
+      if (!hit) continue;
+      out.push({ ...providerView(r), myQuoteStatus: qMap.get(r.id) ?? null, invited: invSet.has(r.id), matchScore: hit.score, matchReasons: requiresVerification ? [...hit.reasons, "not_verified"] : hit.reasons, requiresVerification });
+    }
+    const total = out.length;
+    const start = (input.page - 1) * input.pageSize;
+    return paged(out.slice(start, start + input.pageSize), total, input);
+  }),
+
+  /** Matching preview for the buyer (counts and anonymous info, no identities). */
+  matchingCount: actorProcedure.input(z.object({ categoryId: z.string().max(26), emirateCode: z.string().max(8).optional(), executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"), visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"), id: z.string().max(26).optional() })).query(async ({ input }) => {
+    const list = await matchProviders(db(), { categoryId: input.categoryId, emirateCode: input.emirateCode ?? null, executionMode: input.executionMode, visibility: input.visibility, id: input.id ?? "" });
+    return { count: list.length };
+  }),
+
+  /** Buyer side: matched providers are NOT listed to buyers (anonymity). Admin only counts. */
+
+  /** Provider's view of a request they can quote on (masked). */
+  providerView: actorProcedure.input(z.object({ id: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+    if (!r) throw notFound("Request");
+    const invited = (await d.select().from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r.id), eq(s.requestInvitations.providerUserId, a.user.id)))).length > 0;
+    const matches = r.status === "published" ? await matchProviders(d, r) : [];
+    let hit = matches.find((m) => m.userId === a.user.id);
+    let previewOnly = false;
+    if (!hit && r.status === "published" && r.visibility === "public" && a.provider.status === "active" && a.provider.verificationStatus !== "verified") {
+      const md = await loadMatchData(d);
+      const pmd: MatchData = { ...md, providers: md.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) };
+      hit = evaluateMatches(pmd, r).find((m) => m.userId === a.user.id);
+      if (hit) previewOnly = true;
+    }
+    const mine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
+    const canSee = Boolean(hit) || Boolean(mine) || invited;
+    if (!canSee) return null;
+    const [items, fv, atts, auction] = await Promise.all([
+      d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
+      d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"))).orderBy(asc(s.attachments.createdAt)),
+      d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
+    ]);
+    const revealed = Boolean(mine?.status === "accepted");
+    const visibleAtts = previewOnly
+      ? []
+      : atts
+      .filter((att) => att.scanStatus !== "rejected" && att.scanStatus !== "quarantined")
+      .map((att) => ({
+        id: att.id,
+        displayName: !revealed && filterContactInfo(att.displayName).blocked ? `request-file-${att.id.slice(-6)}` : att.displayName,
+        mime: att.mime,
+        size: att.size,
+      }));
+    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, auction: auction[0] ?? null, revealed };
+  }),
+
+  /** BOQ import preview: parse rows and report per-row errors before saving. */
+  parseBoq: actorProcedure.input(z.object({ filename: z.string().max(200), base64: z.string().max(8_000_000) })).mutation(async ({ ctx, input }) => {
+    rateLimit(`boq:${ctx.actor.user.id}`, 30, 600_000);
+    const buf = Buffer.from(input.base64, "base64");
+    if (buf.length > 4 * 1024 * 1024) throw badRequest("File too large (max 4 MB)");
+    const name = input.filename.toLowerCase();
+    if (!/\.(xlsx|xls|csv)$/.test(name)) throw badRequest("Only .xlsx, .xls or .csv files are accepted");
+    let rows: Array<Record<string, unknown>> = [];
+    try {
+      const wb = XLSX.read(buf, { type: "buffer", cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(ws, { defval: "" }) as Array<Record<string, unknown>>;
+    } catch {
+      throw badRequest("Could not parse the file");
+    }
+    if (!rows.length) return { items: [], errors: [{ row: 0, message: "No rows found" }] };
+    const errors: Array<{ row: number; message: string }> = [];
+    const items: Array<{ description: string; specs?: string; quantity: string; unit?: string; isMandatory: boolean; alternativesAllowed: boolean }> = [];
+    const pick = (r: Record<string, unknown>, keys: string[]) => {
+      for (const k of keys) for (const rk of Object.keys(r)) if (rk.trim().toLowerCase() === k) return r[rk];
+      return undefined;
+    };
+    rows.slice(0, 500).forEach((r, i) => {
+      const row = i + 2;
+      const desc = String(pick(r, ["description", "item", "الوصف", "البند", "البيان"]) ?? "").trim();
+      const qtyRaw = pick(r, ["quantity", "qty", "الكمية"]);
+      const qty = Number(String(qtyRaw ?? "").replace(/,/g, ""));
+      const unit = String(pick(r, ["unit", "uom", "الوحدة", "وحدة القياس"]) ?? "").trim();
+      const specs = String(pick(r, ["specs", "specification", "المواصفات", "المواصفة"]) ?? "").trim();
+      if (!desc) errors.push({ row, message: "Description is required" });
+      else if (!Number.isFinite(qty) || qty <= 0) errors.push({ row, message: "Quantity must be a positive number" });
+      else items.push({ description: desc.slice(0, 1000), specs: specs || undefined, quantity: String(qty), unit: unit || undefined, isMandatory: true, alternativesAllowed: false });
+    });
+    if (rows.length > 500) errors.push({ row: 0, message: "Only the first 500 rows were read" });
+    return { items, errors, headers: Object.keys(rows[0] ?? {}).slice(0, 40) };
+  }),
+
+  /** Clone a previous request into a new draft. */
+  duplicate: actorProcedure.input(z.object({ id: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
+    if (!r) throw notFound("Request");
+    assertOwnerOrOrg(a, r, "request.create");
+    const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
+    const fv = await d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id));
+    const input2: SaveRequestInput = {
+      title: r.title.slice(0, 290) + " (copy)", description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: r.requestType as never, competitionMode: "rfq",
+      currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
+      privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: r.startDate ?? undefined,
+      quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
+      visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined,
+      items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
+      fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: [], attachmentIds: [], sourceTemplateId: r.id,
+    };
+    const saved = await d.transaction((tx) => saveInto(tx, a, input2, "draft", "create"));
+    return saved;
+  }),
+
+  /** Company approval decision (approve/reject) on a pending request. */
+  decideApproval: actorProcedure.input(z.object({ approvalRequestId: z.string().max(26), decision: z.enum(["approved", "rejected"]), comment: z.string().max(500).optional() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const ar = (await tx.select().from(s.approvalRequests).where(eq(s.approvalRequests.id, input.approvalRequestId)))[0];
+      if (!ar || ar.status !== "pending") throw badRequest("Approval is not pending");
+      const mem = requireOrgCap(a, ar.orgId, "request.approve");
+      const policy = ar.policyId ? (await tx.select().from(s.approvalPolicies).where(eq(s.approvalPolicies.id, ar.policyId)))[0] : null;
+      if (policy?.preventSelfApproval && ar.requestedByUserId === a.user.id) throw forbidden("You cannot approve your own request");
+      const steps = (policy?.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }> | undefined)?.sort((x, y) => x.step - y.step) ?? [];
+      const cur = steps[ar.currentStep - 1];
+      const isStepApprover = cur ? (cur.userId ? cur.userId === a.user.id : cur.orgRole === mem.role || mem.role === "owner" || (cur.orgRole === "approver" && ["manager", "owner"].includes(mem.role))) : mem.role === "owner" || mem.role === "manager";
+      if (!isStepApprover) throw forbidden("This step is assigned to another approver role");
+      await tx.insert(s.approvalDecisions).values({ id: newId(), approvalRequestId: ar.id, step: ar.currentStep, approverUserId: a.user.id, decision: input.decision, comment: input.comment ?? null });
+      const req = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ar.entityId)))[0];
+      if (input.decision === "rejected") {
+        await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+        if (req) {
+          await tx.update(s.serviceRequests).set({ status: "draft" }).where(eq(s.serviceRequests.id, req.id));
+          await notify(tx, [req.buyerUserId], { type: "approval.rejected", titleAr: "رُفض طلبك", titleEn: "Your request was rejected", bodyEn: `Request ${req.requestNo} was rejected internally.${input.comment ? ` Reason: ${input.comment}` : ""}`, bodyAr: `رُفض الطلب ${req.requestNo} داخلياً.${input.comment ? ` السبب: ${input.comment}` : ""}`, link: `/app/requests/${req.id}`, priority: "high" });
+        }
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: "service_request", entityId: ar.entityId, reason: input.comment });
+        return { status: "rejected" as const };
+      }
+      const next = ar.currentStep + 1;
+      if (next > Math.max(steps.length, 1)) {
+        await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+        if (req) await finalizePublish(tx, { user: { id: req.createdByUserId, name: null } as never, roles: [], memberships: [], provider: null, buyerProfile: null, settings: null, staff: false, platformAdmin: false } as Actor, req.id, req.visibility);
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: "service_request", entityId: ar.entityId });
+        return { status: "approved" as const };
+      }
+      await tx.update(s.approvalRequests).set({ currentStep: next }).where(eq(s.approvalRequests.id, ar.id));
+      const stepNext = steps[next - 1];
+      const ids = stepNext?.userId ? [stepNext.userId] : await approverUserIds(tx, ar.orgId, stepNext?.orgRole ?? "approver");
+      await notify(tx, ids, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyEn: req ? req.title : "", bodyAr: req ? req.title : "", link: "/company/requests", priority: "high" });
+      return { status: "pending" as const, nextStep: next };
+    });
+  }),
+});
+
+export async function snapshotRequest(tx: DbOrTx, requestId: string) {
+  const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
+  if (!r) return null;
+  const items = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, requestId)).orderBy(asc(s.requestItems.sortOrder));
+  const fv = await tx.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, requestId));
+  return { request: sanitizeRequest(r), items, fieldValues: fv } as unknown as Record<string, unknown>;
+}
+
+/** Publish-side effects: auction creation, matching, notifications. Must run inside the caller's transaction. */
+export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: string, visibility: string) {
+  const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
+  if (!r) throw notFound("Request");
+  if (r.status === "published" && r.publishedAt) return; // already published (idempotent)
+  await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
+  const matches = await matchProviders(tx, r);
+  await notify(tx, matches.map((m) => m.userId), { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), link: `/provider/opportunities/${r.id}`, dedupeKey: `match:${r.id}` });
+  for (const m of matches.slice(0, 200)) await enqueue(tx, "notify.email", "request", r.id, { template: "request_matched", userId: m.userId }, `email:match:${r.id}:${m.userId}`);
+  await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
+}

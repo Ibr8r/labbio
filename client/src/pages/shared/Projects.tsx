@@ -1,0 +1,264 @@
+import { useState, type ReactNode } from "react";
+import { Link, useLocation } from "wouter";
+import { toast } from "sonner";
+import { Package, FileText, Plus, Check, X, MessageSquare, Scale, ExternalLink } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { DataTable, type Column } from "@/components/app/DataTable";
+import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, PrivacyNote, EmptyState, ErrorState, PageSkeleton, SkeletonRows, Spinner, Field, SimpleSelect, Tag, ConfirmDialog, Countdown } from "@/components/app/ui";
+import { trpc } from "@/lib/trpc";
+import { useI18n } from "@/i18n";
+import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
+import { openPdf, pdfUrl, fileUrl } from "@/lib/upload";
+import { useMe } from "@/lib/me";
+import { BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ProjectData } from "./common";
+
+type ProjectRow = Outputs["project"]["list"]["items"][number];
+type Milestone = ProjectData["milestones"][number];
+type Change = ProjectData["changeOrders"][number];
+type Delivery = ProjectData["deliveryReceipts"][number];
+type Review = ProjectData["reviews"][number];
+
+function useProjectLabels() {
+  const { t, L } = useI18n();
+  return {
+    milestone: (status: string) => ({ pending: L("معلّقة", "Pending"), in_progress: L("قيد التنفيذ", "In progress"), completed: L("أُبلغ عن اكتمالها", "Reported complete"), accepted: L("مقبولة", "Accepted"), rejected: L("تحتاج تعديلاً", "Needs revision") }[status] ?? L("حالة غير معروفة", "Unknown status")),
+    change: (status: string) => ({ pending: L("بانتظار الطرفين", "Awaiting both parties"), buyer_approved: L("وافق العميل", "Client approved"), provider_approved: L("وافق المزود", "Provider approved"), approved: L("معتمد", "Approved"), rejected: L("مرفوض", "Rejected"), cancelled: L("ملغى", "Cancelled") }[status] ?? L("حالة غير معروفة", "Unknown status")),
+    delivery: (status: string) => ({ draft: t("st.invoice.draft"), submitted: L("بانتظار قبول العميل", "Awaiting client acceptance"), accepted: L("مقبول", "Accepted"), rejected: L("مرفوض", "Rejected") }[status] ?? L("حالة غير معروفة", "Unknown status")),
+    deliveryType: (type: string) => ({ service_receipt: L("إيصال خدمة", "Service receipt"), delivery_note: L("إشعار تسليم", "Delivery note"), partial_delivery: L("تسليم جزئي", "Partial delivery") }[type] ?? L("مستند تسليم", "Delivery document")),
+    projectStatus: (status: string) => t(`st.project.${status}`),
+    reason: (reason: string) => ({ non_delivery: L("عدم التسليم", "Non-delivery"), quality: L("جودة العمل", "Quality"), scope_dispute: L("خلاف على النطاق", "Scope dispute"), late: L("تأخر التنفيذ", "Late execution"), payment: L("دفع", "Payment"), other: L("سبب آخر", "Other") }[reason] ?? L("نزاع", "Dispute")),
+  };
+}
+
+function ProjectListSummary({ id }: { id: string }) {
+  const q = trpc.project.get.useQuery({ id });
+  const { L } = useI18n();
+  if (q.isLoading) return <SkeletonRows rows={1} />;
+  if (q.error) return <div><p className="text-xs text-destructive">{L("تعذر تحميل الملخص", "Could not load summary")}</p><Button variant="link" size="sm" className="h-auto p-0" onClick={() => void q.refetch()}>{L("إعادة المحاولة", "Retry")}</Button></div>;
+  return <div className="min-w-48"><p className="font-medium">{q.data?.request.title ?? q.data?.title ?? "—"}</p><p className="mt-0.5 text-xs text-muted-foreground">{q.data?.provider?.displayName ?? L("اسم المزود غير متاح", "Provider name not returned")}</p></div>;
+}
+
+function ProjectMilestoneProgress({ id, percent }: { id: string; percent: number }) {
+  const q = trpc.project.get.useQuery({ id });
+  const { L } = useI18n();
+  if (q.isLoading) return <SkeletonRows rows={1} />;
+  if (q.error) return <div><span className="text-xs text-destructive">{L("تعذر تحميل المراحل", "Could not load milestones")}</span><Button variant="link" size="sm" className="h-auto p-0" onClick={() => void q.refetch()}>{L("إعادة المحاولة", "Retry")}</Button></div>;
+  return <div><p className="font-semibold"><Num>{q.data?.milestones.filter(m => m.status === "accepted").length ?? 0}/{q.data?.milestones.length ?? 0}</Num></p><p className="mt-0.5 text-xs text-muted-foreground">{L("مقبولة من الإجمالي", "accepted of total")} · <Num>{percent}%</Num></p></div>;
+}
+
+export function ProjectsList({ scope }: { scope: Scope }) {
+  const { t, L, locale } = useI18n();
+  const base = useScopeBase(scope);
+  const [, nav] = useLocation();
+  const { page, pageSize, setPage } = usePageState();
+  const [status, setStatus] = useState("");
+  const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, side: scope }, { retry: 1 });
+  const qError = q.data ? (q.error as Error | null) : null;
+  const labels = useProjectLabels();
+  const columns: Column<ProjectRow>[] = [
+    { key: "projectNo", header: L("المشروع", "Project"), cell: r => <span className="font-semibold text-teal" dir="ltr">{r.projectNo}</span>, searchValue: r => r.projectNo, sortValue: r => r.projectNo },
+    { key: "title", header: t("d.description"), cell: r => <ProjectListSummary id={r.id} />, csv: () => "" },
+    { key: "status", header: t("a.status"), cell: r => <StatusBadge kind="project" status={r.status} />, searchValue: r => labels.projectStatus(r.status), sortValue: r => r.status },
+    { key: "value", header: L("قيمة العقد", "Contract value"), cell: r => <Money value={(r.priceSnapshot as { total?: string | null } | null)?.total} currency={(r.priceSnapshot as { currency?: string | null } | null)?.currency} />, sortValue: r => (r.priceSnapshot as { total?: string | null } | null)?.total ? Number((r.priceSnapshot as { total?: string | null }).total) : null, csv: r => (r.priceSnapshot as { total?: string | null } | null)?.total ?? "" },
+    { key: "progress", header: L("المراحل المقبولة", "Accepted milestones"), cell: r => <ProjectMilestoneProgress id={r.id} percent={r.progress} />, csv: r => `${r.progress}%` },
+    { key: "start", header: L("البداية", "Start"), cell: r => fmtDate(r.startDate, locale), hideOnMobile: true, sortValue: r => r.startDate?.getTime() },
+    { key: "due", header: L("النهاية", "End"), cell: r => fmtDate(r.endDate, locale), hideOnMobile: true, sortValue: r => r.endDate?.getTime() },
+  ];
+  return <div className="space-y-5">
+    <PageHeader title={t("nav.projects")} subtitle={L("متابعة نطاق العمل والتسليم والقبول والدفع. تُحدّد الأرقام والحالات في الخادم.","Track the agreed scope, delivery, acceptance and billing. Values and statuses are authoritative on the server.")} />
+    <StatusFilter value={status} onChange={v => { setStatus(v); setPage(1); }} options={["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance", "completed", "cancelled", "disputed"].map(v => ({ value: v, label: labels.projectStatus(v) }))} />
+    {q.isLoading ? <SkeletonRows rows={6} /> : q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
+      {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
+      <DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} error={q.data ? undefined : q.error} onRetry={() => void q.refetch()} exportName="labbio-projects" pageSizeOptions={[25]} initialPageSize={25} onRowClick={r => nav(`${base}/projects/${r.id}`)} searchPlaceholder={t("dt.searchPlaceholder")} empty={<><p>{L("ستظهر المشاريع بعد ترسية عرض.","Projects appear after an offer is awarded.")}</p><Button asChild size="sm" variant="outline" className="mt-2"><Link href={base}>{L("العودة إلى لوحة التحكم", "Back to dashboard")}</Link></Button></>} emptyTitle={t("e.emptyTitle")} />
+      <ListPager page={page} pageSize={pageSize} total={q.data?.total ?? 0} onPage={setPage} pending={q.isFetching} />
+    </>}
+  </div>;
+}
+
+function ActionDialog({ title, description, children, pending, onClose, submitLabel, onSubmit }: { title: string; description?: string; children: ReactNode; pending?: boolean; onClose: () => void; submitLabel?: string; onSubmit: () => void }) {
+  const { t } = useI18n();
+  return <Dialog open onOpenChange={v => { if (!v && !pending) onClose(); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader><form onSubmit={e => { e.preventDefault(); onSubmit(); }} className="space-y-4">{children}<div className="flex justify-end gap-2 border-t border-border pt-4"><Button type="button" variant="outline" onClick={onClose} disabled={pending}>{t("a.cancel")}</Button><Button type="submit" disabled={pending}>{pending && <Spinner />}{submitLabel ?? t("a.confirm")}</Button></div></form></DialogContent></Dialog>;
+}
+
+function MilestoneActionDialog({ projectId, milestone, action, onClose }: { projectId: string; milestone: Milestone; action: "complete" | "decide"; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const done = trpc.project.completeMilestone.useMutation({ onSuccess: () => { toast.success(L("أُبلغ عن اكتمال المرحلة", "Milestone reported complete")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const decide = trpc.project.decideMilestone.useMutation({ onSuccess: () => { toast.success(L("تم حفظ قرار المرحلة", "Milestone decision saved")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const pending = done.isPending || decide.isPending;
+  function submit(accept: boolean) {
+    setError("");
+    if (action === "complete") done.mutate({ projectId, milestoneId: milestone.id, notes: notes.trim() || undefined });
+    else { if (!accept && notes.trim().length < 3) return setError(L("اكتب سبباً من 3 أحرف على الأقل للرفض.","Enter a reason of at least 3 characters to reject.")); decide.mutate({ milestoneId: milestone.id, accept, comment: notes.trim() || undefined }); }
+  }
+  return <ActionDialog title={action === "complete" ? L("إبلاغ عن اكتمال المرحلة", "Report milestone complete") : L("مراجعة المرحلة", "Review milestone")} description={milestone.title} pending={pending} onClose={onClose} submitLabel={action === "complete" ? t("a.confirm") : t("a.save")} onSubmit={() => submit(true)}>
+    <Field label={action === "complete" ? L("ملاحظات التنفيذ (اختياري)","Execution notes (optional)") : L("ملاحظة القرار (اختياري)","Decision comment (optional)")} htmlFor="milestone-note"><Textarea id="milestone-note" maxLength={action === "complete" ? 2000 : 1000} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
+    {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    {action === "decide" && <Button type="button" variant="outline" disabled={pending} onClick={() => submit(false)}><X className="size-4" />{L("رفض وإعادة العمل", "Reject and request more work")}</Button>}
+  </ActionDialog>;
+}
+
+function DeliverySubmitDialog({ projectId, disabledReason, onClose }: { projectId: string; disabledReason?: string; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [type, setType] = useState<"service_receipt" | "delivery_note" | "partial_delivery">("service_receipt");
+  const [notes, setNotes] = useState("");
+  const labels = useProjectLabels();
+  const m = trpc.project.submitDelivery.useMutation({ onSuccess: () => { toast.success(L("أُرسل مستند التسليم للعميل","Delivery document sent to the client")); void utils.project.invalidate(); onClose(); }, onError: e => toast.error(errMsg(e, t)) });
+  return <ActionDialog title={L("تقديم مستند التسليم", "Submit delivery document")} pending={m.isPending} onClose={onClose} onSubmit={() => { if (!disabledReason) m.mutate({ projectId, type, notes: notes.trim() || undefined }); }}>
+    {disabledReason && <Note tone="warn">{disabledReason}</Note>}
+    <Field label={L("نوع المستند", "Document type")} htmlFor="delivery-type" required><SimpleSelect id="delivery-type" value={type} onChange={v => setType(v as typeof type)} options={["service_receipt", "delivery_note", "partial_delivery"].map(v => ({ value: v, label: labels.deliveryType(v) }))} disabled={m.isPending} /></Field>
+    <Field label={L("ملاحظات التسليم", "Delivery notes")} htmlFor="delivery-notes"><Textarea id="delivery-notes" maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)} disabled={m.isPending} /></Field>
+    <Note tone="warn">{L("المرفقات لا تُقبل في إنشاء مستند التسليم. لا ترتبط سجلات التسليم بمرفق، لذا رفع الدليل منفصل حالياً ولا يظهر مع المستند.","Delivery creation accepts no attachments. Delivery rows are not linked to uploaded files, so evidence uploads cannot be attached to the document in the current API.")}</Note>
+  </ActionDialog>;
+}
+
+function DeliveryDecisionDialog({ receipt, onClose }: { receipt: Delivery; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [accept, setAccept] = useState(true);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const m = trpc.project.decideDelivery.useMutation({ onSuccess: () => { toast.success(L("تم حفظ قرار التسليم","Delivery decision saved")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  return <ActionDialog title={L("قبول أو رفض التسليم", "Accept or reject delivery")} description={receipt.receiptNo} pending={m.isPending} onClose={onClose} onSubmit={() => { if (!accept && reason.trim().length < 3) return setError(L("اكتب سبباً من 3 أحرف على الأقل للرفض.","Enter a reason of at least 3 characters to reject.")); m.mutate({ receiptId: receipt.id, accept, reason: accept ? undefined : reason.trim() }); }}>
+    <Field label={L("القرار", "Decision")} htmlFor="delivery-decision"><SimpleSelect id="delivery-decision" value={accept ? "accept" : "reject"} onChange={v => setAccept(v === "accept")} options={[{ value: "accept", label: L("قبول التسليم وإكمال المشروع", "Accept delivery and complete project") }, { value: "reject", label: L("رفض التسليم مع بيان السبب", "Reject delivery with a reason") }]} /></Field>
+    <Field label={L("سبب الرفض", "Rejection reason")} htmlFor="delivery-reason" required={!accept}><Textarea id="delivery-reason" value={reason} maxLength={400} onChange={e => setReason(e.target.value)} disabled={m.isPending} /></Field>
+    {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    {accept && <Note tone="warn">{L("قبول التسليم ينهي المشروع ويحدّث حالته لدى الخادم.","Acceptance completes the project and updates its status on the server.")}</Note>}
+  </ActionDialog>;
+}
+
+function ChangeDialog({ projectId, change, currency, onClose }: { projectId: string; change?: Change; currency: string; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [description, setDescription] = useState("");
+  const [price, setPrice] = useState("0");
+  const [days, setDays] = useState("0");
+  const [comment, setComment] = useState("");
+  const [approve, setApprove] = useState(true);
+  const [error, setError] = useState("");
+  const propose = trpc.project.proposeChange.useMutation({ onSuccess: () => { toast.success(L("أُرسل أمر التغيير للطرف الآخر","Change order sent to the other party")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const decide = trpc.project.decideChange.useMutation({ onSuccess: () => { toast.success(L("تم حفظ قرار أمر التغيير","Change order decision saved")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const pending = propose.isPending || decide.isPending;
+  if (change) return <ActionDialog title={`${L("أمر تغيير", "Change order")} #${change.changeNo}`} description={change.description} pending={pending} onClose={onClose} submitLabel={t("a.save")} onSubmit={() => { if (!approve && comment.trim().length < 1) return setError(L("أكّد قرارك أو أضف تعليقاً.","Confirm your decision or add a comment.")); decide.mutate({ changeOrderId: change.id, approve, comment: comment.trim() || undefined }); }}><KV items={[{ k: L("تغيير القيمة", "Price change"), v: <Money value={change.priceDelta} currency={currency} /> }, { k: L("تغيير المدة", "Time change"), v: <Num>{change.timeDeltaDays}</Num> }]} /><Note tone="info">{L("القيمة المالية تُحفظ في بيانات المشروع بالخادم. تُعرض هنا بعملة العقد المرتبطة بالمشروع.","The server stores this price change in the project. It is shown here in the currency of the linked contract.")}</Note><Field label={L("تعليق القرار", "Decision comment")} htmlFor="change-comment"><Textarea id="change-comment" maxLength={1000} value={comment} onChange={e => setComment(e.target.value)} /></Field><Note tone="warn">{L("تعليقات قرار أمر التغيير لا تُحفظ حالياً في سجل القرار.","Change-order decision comments are not currently stored in the decision record.")}</Note><div className="flex gap-2"><Button type="button" variant="outline" disabled={pending} onClick={() => { setApprove(true); setError(""); }}>{t("a.approve")}</Button><Button type="button" variant="outline" disabled={pending} onClick={() => { setApprove(false); setError(""); }}>{t("a.reject")}</Button><span className="self-center text-xs text-muted-foreground">{approve ? L("سترسل الموافقة", "Approval will be sent") : L("سترسل الرفض", "Rejection will be sent")}</span></div>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+  return <ActionDialog title={L("اقتراح أمر تغيير","Propose change order")} description={L("يتطلب تغيير النطاق موافقة الطرفين.","A scope change requires both parties to agree.")} pending={pending} onClose={onClose} onSubmit={() => {
+    if (description.trim().length < 5) return setError(L("اكتب وصفاً من 5 أحرف على الأقل.","Enter a description of at least 5 characters."));
+    if (!/^\d+(\.\d+)?$/.test(price) || !/^-?\d+$/.test(days)) return setError(L("أدخل تغيير قيمة موجباً وتغيير مدة صحيحاً.","Enter a non-negative price change and a whole-number time change."));
+    const n = Number(days); if (n < -365 || n > 365) return setError(L("يجب أن تكون المدة بين سالب 365 و365 يوماً.","The time change must be between −365 and +365 days."));
+    propose.mutate({ projectId, description: description.trim(), priceDelta: price, timeDeltaDays: n });
+  }}><Field label={L("وصف التغيير المطلوب", "Description of the requested change")} required htmlFor="change-description"><Textarea id="change-description" maxLength={4000} value={description} onChange={e => setDescription(e.target.value)} disabled={pending} /></Field><div className="grid gap-3 sm:grid-cols-2"><Field label={L("تغيير القيمة (موجب)","Price change (non-negative)")} required htmlFor="change-price"><Input id="change-price" dir="ltr" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value)} disabled={pending} /></Field><Field label={L("تغيير المدة بالأيام", "Time change in days")} required htmlFor="change-days"><Input id="change-days" dir="ltr" type="number" min={-365} max={365} step={1} value={days} onChange={e => setDays(e.target.value)} disabled={pending} /></Field></div><Note tone="info">{L("عند إرسال العميل للمبلغ يحوّله الخادم إلى تخفيض، ويحوّل إرسال المزود إلى زيادة. ليست هذه قيمة نهائية قبل الموافقة.","When the client submits an amount, the server records a decrease; a provider submission records an increase. Neither is final until approved.")}</Note>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+}
+
+function InvoiceCreateDialog({ projectId, disabledReason, onClose }: { projectId: string; disabledReason?: string; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const base = useScopeBase("provider");
+  const [, nav] = useLocation();
+  const utils = trpc.useUtils();
+  const [type, setType] = useState<"invoice" | "payment_claim">("invoice");
+  const [notes, setNotes] = useState("");
+  const [days, setDays] = useState("14");
+  const [error, setError] = useState("");
+  const m = trpc.billing.createInvoice.useMutation({ onSuccess: r => { toast.success(L("أُصدرت الفاتورة","Invoice issued")); void utils.billing.invalidate(); void utils.project.invalidate(); onClose(); nav(`${base}/invoices/${r.id}`); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  return <ActionDialog title={L("إصدار فاتورة أو مطالبة دفع", "Issue an invoice or payment claim")} pending={m.isPending} onClose={onClose} onSubmit={() => { const n = Number(days); if (!Number.isInteger(n) || n < 0 || n > 365) return setError(L("أدخل مهلة من 0 إلى 365 يوماً.", "Enter a due period between 0 and 365 days.")); m.mutate({ projectId, type, notes: notes.trim() || undefined, dueInDays: n }); }}>{disabledReason && <Note tone="warn">{disabledReason}</Note>}<Field label={L("نوع المستند", "Document type")} htmlFor="invoice-type"><SimpleSelect id="invoice-type" value={type} onChange={v => setType(v as typeof type)} options={[{ value: "invoice", label: L("فاتورة", "Invoice") }, { value: "payment_claim", label: L("مطالبة دفع", "Payment claim") }]} disabled={m.isPending} /></Field><Field label={L("مهلة السداد بالأيام", "Due in days")} required htmlFor="invoice-days"><Input id="invoice-days" type="number" dir="ltr" min={0} max={365} step={1} value={days} onChange={e => setDays(e.target.value)} disabled={m.isPending} /></Field><Field label={L("ملاحظات الفاتورة", "Invoice notes")} htmlFor="invoice-notes"><Textarea id="invoice-notes" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} disabled={m.isPending} /></Field><Note tone="warn">{t("m.taxNote")} {t("m.noTaxInvoice")}</Note>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+}
+
+function DisputeCreateDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const base = useScopeBase();
+  const [, nav] = useLocation();
+  const utils = trpc.useUtils();
+  const [reason, setReason] = useState("non_delivery");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const m = trpc.dispute.open.useMutation({ onSuccess: r => { toast.success(L("فُتح النزاع للمراجعة","Dispute opened for review")); void utils.dispute.invalidate(); void utils.project.invalidate(); onClose(); nav(`${base}/disputes/${r.id}`); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  return <ActionDialog title={t("d.open")} pending={m.isPending} onClose={onClose} onSubmit={() => { if (description.trim().length < 10) return setError(L("اكتب وصفاً من 10 أحرف على الأقل.","Enter a description of at least 10 characters.")); m.mutate({ projectId, reason: reason as "non_delivery" | "quality" | "scope_dispute" | "late" | "payment" | "other", description: description.trim() }); }}><Field label={t("d.reason")} htmlFor="dispute-reason"><SimpleSelect id="dispute-reason" value={reason} onChange={setReason} options={[{ value: "non_delivery", label: L("عدم التسليم", "Non-delivery") }, { value: "quality", label: L("جودة العمل", "Quality") }, { value: "scope_dispute", label: L("خلاف على النطاق", "Scope dispute") }, { value: "late", label: L("تأخر التنفيذ", "Late execution") }, { value: "payment", label: L("دفع", "Payment") }, { value: "other", label: L("سبب آخر", "Other") }]} /></Field><Field label={t("d.description")} required htmlFor="dispute-description"><Textarea id="dispute-description" maxLength={4000} value={description} onChange={e => setDescription(e.target.value)} disabled={m.isPending} /></Field><Note tone="warn">{L("فتح نزاع يوقف المشروع للمراجعة لدى فريق labbio. لا تشارك بيانات دفع أو تفاصيل خاصة في الوصف.","Opening a dispute puts the project under labbio staff review. Do not share payment credentials or private contact details.")}</Note>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+}
+
+function ReviewDialog({ projectId, reply, onClose }: { projectId: string; reply?: Review; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [rating, setRating] = useState(5);
+  const [quality, setQuality] = useState("");
+  const [commitment, setCommitment] = useState("");
+  const [price, setPrice] = useState("");
+  const [communication, setCommunication] = useState("");
+  const [comment, setComment] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [error, setError] = useState("");
+  const create = trpc.review.create.useMutation({ onSuccess: () => { toast.success(L("تم نشر تقييمك","Your review was published")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const replyM = trpc.review.reply.useMutation({ onSuccess: () => { toast.success(L("أُرسل الرد","Reply sent")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
+  const pending = create.isPending || replyM.isPending;
+  if (reply) return <ActionDialog title={t("r.reply")} description={reply.comment ?? undefined} pending={pending} onClose={onClose} onSubmit={() => { if (replyText.trim().length < 2) return setError(L("اكتب رداً من حرفين على الأقل.","Enter a reply of at least 2 characters.")); replyM.mutate({ reviewId: reply.id, text: replyText.trim() }); }}><Field label={t("r.reply")} required htmlFor="review-reply"><Textarea id="review-reply" maxLength={2000} value={replyText} onChange={e => setReplyText(e.target.value)} /></Field>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+  const metrics = [{ key: "quality", label: L("جودة العمل", "Quality"), value: quality, set: setQuality }, { key: "commitment", label: L("الالتزام", "Commitment"), value: commitment, set: setCommitment }, { key: "price", label: L("القيمة مقابل السعر", "Value for price"), value: price, set: setPrice }, { key: "communication", label: L("التواصل", "Communication"), value: communication, set: setCommunication }];
+  return <ActionDialog title={L("اترك تقييمك","Leave a review")} pending={pending} onClose={onClose} onSubmit={() => create.mutate({ projectId, rating, quality: quality ? Number(quality) : undefined, commitment: commitment ? Number(commitment) : undefined, price: price ? Number(price) : undefined, communication: communication ? Number(communication) : undefined, comment: comment.trim() || undefined })}><Field label={L("التقييم العام", "Overall rating")} required><div className="flex flex-wrap gap-1" role="group" aria-label={t("r.rating")}>{[1, 2, 3, 4, 5].map(n => <Button key={n} type="button" variant={n === rating ? "default" : "outline"} className="size-10" aria-label={L(`${n} من 5`, `${n} out of 5`)} aria-pressed={rating === n} onClick={() => setRating(n)}><Num>{n}</Num></Button>)}</div></Field><div className="grid gap-3 sm:grid-cols-2">{metrics.map(mt => <Field key={mt.key} label={mt.label} htmlFor={`rating-${mt.key}`}><SimpleSelect id={`rating-${mt.key}`} value={mt.value} onChange={mt.set} options={[{ value: "", label: t("a.optional") }, ...[1, 2, 3, 4, 5].map(n => ({ value: String(n), label: `${n} / 5` }))]} /></Field>)}</div><Field label={L("تعليق (اختياري)","Comment (optional)")} htmlFor="review-comment"><Textarea id="review-comment" maxLength={2000} value={comment} onChange={e => setComment(e.target.value)} disabled={pending} /></Field><Note tone="privacy">{L("تُحذف وسائل التواصل من التعليق قبل النشر. لا يمكن نشر تقييمين لنفس المشروع.","Contact details are removed before publication. Each party can review a project only once.")}</Note>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</ActionDialog>;
+}
+
+export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
+  const { t, L, locale } = useI18n();
+  const base = useScopeBase(scope);
+  const [, nav] = useLocation();
+  const me = useMe();
+  const labels = useProjectLabels();
+  const q = trpc.project.get.useQuery({ id });
+  const qError = q.data ? (q.error as Error | null) : null;
+  const d = q.data;
+  const side = d?.side;
+  const utils = trpc.useUtils();
+  const [tab, setTab] = useState("overview");
+  const [milestoneAction, setMilestoneAction] = useState<{ m: Milestone; action: "complete" | "decide" } | null>(null);
+  const [deliverySubmit, setDeliverySubmit] = useState(false);
+  const [deliveryDecision, setDeliveryDecision] = useState<Delivery | null>(null);
+  const [changeForm, setChangeForm] = useState<{ change?: Change } | null>(null);
+  const [invoiceForm, setInvoiceForm] = useState(false);
+  const [disputeForm, setDisputeForm] = useState(false);
+  const [reviewForm, setReviewForm] = useState<{ reply?: Review } | null>(null);
+  const openConv = trpc.messaging.open.useMutation({ onSuccess: r => nav(`${base}/messages/${r.id}`), onError: e => toast.error(errMsg(e, t)) });
+  const start = trpc.project.start.useMutation({ onSuccess: () => { toast.success(L("بدأ المشروع","Project started")); void utils.project.invalidate(); }, onError: e => toast.error(errMsg(e, t)) });
+  if (q.isLoading) return <PageSkeleton />;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!d || !side) return <EmptyState title={t("e.notFoundTitle")} hint={t("e.notFound")} />;
+  const active = ["in_progress", "awaiting_acceptance"].includes(d.status) || (d.status === "scheduled" && side === "provider");
+  const canInvoice = side === "provider" && ["in_progress", "awaiting_acceptance", "completed"].includes(d.status) && ["active", "signed_buyer", "signed_provider", "completed", "disputed"].includes(d.contract.status);
+  const invoiceDisabled = side !== "provider" ? L("يُصدر المزود الفاتورة.","Only the provider issues an invoice.") : !["in_progress", "awaiting_acceptance", "completed"].includes(d.status) ? L("يتطلب العقد توقيعاً وبدء التنفيذ أو اكتماله.","The contract must be signed and work must be in progress or completed.") : L("يجب توقيع العقد قبل الفوترة.","The contract must be signed before invoicing.");
+  const startDisabled = !d.canStart || d.status !== "scheduled" ? (side === "buyer" ? L("يبدأ المزود العمل بعد تفعيل العقد.","The provider starts work after the contract is active.") : L("يتطلب تفعيل العقد وحالة المشروع المجدول.","An active contract and a scheduled project are required.")) : undefined;
+  const allMilestonesDone = d.milestones.length > 0 && d.milestones.every(m => m.status === "completed" || m.status === "accepted");
+  const deliveryDisabled = side !== "provider" ? L("يقدّم المزود مستند التسليم.","The provider submits the delivery document.") : !["scheduled", "in_progress"].includes(d.status) ? L("التسليم متاح في حالة مجدول أو قيد التنفيذ فقط.","Delivery is available only while scheduled or in progress.") : !allMilestonesDone ? L("أبلغ عن اكتمال جميع المراحل أولاً.","Report all milestones complete first.") : undefined;
+  const changeDisabled = !["scheduled", "in_progress", "awaiting_acceptance"].includes(d.status) ? L("أوامر التغيير متاحة أثناء التنفيذ وقبل القبول فقط.","Change orders are available during work and before acceptance.") : undefined;
+  const hasReview = d.reviews.some(r => r.mine);
+  const milestonesDone = d.milestones.filter(m => m.status === "accepted").length;
+  const columns: Column<Change>[] = [
+    { key: "no", header: "#", cell: r => <Num>{r.changeNo}</Num>, sortValue: r => r.changeNo },
+    { key: "description", header: t("d.description"), cell: r => r.description, searchValue: r => r.description },
+    { key: "price", header: L("تغيير القيمة", "Price change"), cell: r => <Money value={r.priceDelta} currency={d.contract.currency} /> },
+    { key: "days", header: L("الأيام", "Days"), cell: r => <Num>{r.timeDeltaDays}</Num> },
+    { key: "status", header: t("a.status"), cell: r => <Tag>{labels.change(r.status)}</Tag>, searchValue: r => labels.change(r.status) },
+    { key: "actions", header: t("a.actions"), cell: r => r.requestedByUserId !== me.data?.user.id && ["pending", "buyer_approved", "provider_approved"].includes(r.status) ? <Button size="sm" variant="outline" onClick={e => { e.stopPropagation(); setChangeForm({ change: r }); }}>{L("مراجعة القرار", "Review decision")}</Button> : <span className="text-xs text-muted-foreground">{r.requestedByUserId === me.data?.user.id ? L("اقتراحك", "Your proposal") : labels.change(r.status)}</span> },
+  ];
+  return <div className="space-y-5">
+    <PageHeader back={<BackLink href={`${base}/projects`} label={t("nav.projects")} />} title={d.projectNo} subtitle={d.request.title} badge={<StatusBadge kind="project" status={d.status} />} actions={<><Button asChild variant="outline"><Link href={`${base}/contracts/${d.contract.id}`}><FileText className="size-4" />{L("العقد", "Contract")}</Link></Button><Button asChild variant="outline"><Link href={`${base}/support?request=${d.request.id}`}><MessageSquare className="size-4" />{t("nav.support")}</Link></Button><Button asChild variant="outline"><Link href={`${base}/disputes?project=${d.id}`}><Scale className="size-4" />{t("nav.disputes")}</Link></Button></>} />
+    {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
+    <div className="grid gap-3 sm:grid-cols-3"><div className="surface p-4"><p className="text-xs text-muted-foreground">{L("قيمة العقد مع التغييرات المعتمدة", "Contract value including approved changes")}</p><p className="mt-1 text-2xl font-bold"><Money value={d.contractTotal} currency={d.contract.currency} /></p></div><div className="surface p-4"><p className="text-xs text-muted-foreground">{L("المراحل المقبولة", "Accepted milestones")}</p><p className="mt-1 text-2xl font-bold"><Num>{milestonesDone}/{d.milestones.length}</Num></p></div><div className="surface p-4"><p className="text-xs text-muted-foreground">{L("تقدّم المشروع من الخادم", "Server-reported progress")}</p><p className="mt-1 text-2xl font-bold"><Num>{d.progress}%</Num></p></div></div>
+    <Section title={L("التنفيذ", "Execution")} actions={<>{side === "provider" && <Button disabled={start.isPending || !!startDisabled} title={startDisabled} onClick={() => start.mutate({ id })}>{start.isPending && <Spinner />}<Check className="size-4" />{L("بدء العمل", "Start work")}</Button>}{side === "provider" && <Button variant="outline" disabled={invoiceDisabled !== undefined && !canInvoice} title={canInvoice ? undefined : invoiceDisabled} onClick={() => setInvoiceForm(true)}><Plus className="size-4" />{L("إصدار فاتورة", "Create invoice")}</Button>}{side === "buyer" && <Button asChild variant="outline"><Link href={`${base}/invoices`}>{t("nav.invoices")}</Link></Button>}</>}><Note tone={startDisabled ? "info" : "success"}>{startDisabled ?? L("يمكن للمزود البدء في العمل والمطالبة بالدفعات وفق شروط العقد.","The provider can start work and issue payment claims under the contract terms.")}</Note></Section>
+    <Tabs value={tab} onValueChange={setTab}><TabsList className="max-w-full overflow-x-auto"><TabsTrigger value="overview">{L("نظرة عامة", "Overview")}</TabsTrigger><TabsTrigger value="milestones">{L("المراحل", "Milestones")}</TabsTrigger><TabsTrigger value="delivery">{L("التسليم والتغييرات", "Delivery & changes")}</TabsTrigger><TabsTrigger value="billing">{L("الفواتير والتقييمات", "Invoices & reviews")}</TabsTrigger><TabsTrigger value="discussion">{t("nav.messages")}</TabsTrigger></TabsList>
+    <TabsContent value="overview"><div className="space-y-5"><Section title={L("بيانات الاتفاق", "Agreement details")}><KV items={[{ k: L("رقم المشروع", "Project no."), v: <span dir="ltr">{d.projectNo}</span> }, { k: L("الطلب", "Request"), v: <Link className="text-teal" href={`${base}/requests/${d.request.id}`}><span dir="ltr">{d.request.requestNo}</span> · {d.request.title}</Link> }, { k: L("العميل", "Client"), v: d.buyerUser?.name ?? L("العميل المعتمد للطلب", "Client on the awarded request") }, { k: L("مزود الخدمة", "Provider"), v: d.provider?.displayName ?? L("مزود الخدمة", "Service provider") }, { k: L("قيمة العقد", "Contract value"), v: <Money value={d.contractTotal} currency={d.contract.currency} /> }, { k: L("تاريخ البدء", "Start date"), v: fmtDate(d.startDate, locale) }, { k: L("تاريخ الانتهاء", "End date"), v: fmtDate(d.endDate, locale) }]} /><PrivacyNote>{L("أصبحت هوية الطرفين ظاهرة بعد الترسية لهذه الاتفاقية فقط. تُعرض الأسماء الضرورية للعقد ولا تُعرض بيانات الاتصال الخاصة هنا.","The parties were revealed after award for this agreement only. Necessary contracting names are shown; private contact details are not exposed here.")}</PrivacyNote><Section className="mt-5" title={L("النزاعات","Disputes")} actions={<Button variant="outline" onClick={() => setDisputeForm(true)}>{L("فتح نزاع","Open dispute")}</Button>}>{d.disputes.map(x => <Link key={x.id} href={`${base}/disputes/${x.id}`} className="flex flex-wrap justify-between gap-2 border-b border-border py-3 last:border-0"><span className="font-medium text-teal" dir="ltr">{x.disputeNo}</span><span className="text-sm">{labels.reason(x.reason)}</span><StatusBadge kind="dispute" status={x.status} /></Link>)}{!d.disputes.length && <EmptyState title={L("لا نزاعات مسجلة","No disputes recorded")} hint={L("يمكنك فتح نزاع لمراجعة فريق labbio؛ لا يتم دفع أو استرداد تلقائي.","You can open a dispute for labbio review; no payment or refund is automatic.")} />}</Section></Section></div></TabsContent>
+    <TabsContent value="milestones"><Section title={L("خطة التسليم", "Delivery plan")} description={L("يكمل المزود المراحل ثم يوافق العميل عليها.","The provider completes each milestone and the client accepts it.")}><ol className="space-y-3">{d.milestones.map((m, i) => <li key={m.id} className="rounded-lg border border-border p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs text-muted-foreground"><Num>{i + 1}</Num> / <Num>{d.milestones.length}</Num></p><h3 className="mt-1 font-semibold">{m.title}</h3><p className="mt-1 text-sm text-muted-foreground">{L("الاستحقاق: ","Due: ")}{fmtDate(m.dueDate, locale)}</p></div><div className="flex flex-wrap items-center gap-2"><Money value={m.amount} currency={d.contract.currency} /><Tag tone={m.status === "accepted" ? "green" : m.status === "completed" ? "blue" : "neutral"}>{labels.milestone(m.status)}</Tag></div></div>{m.notes && <p className="mt-3 whitespace-pre-wrap text-sm">{m.notes}</p>}<div className="mt-3 flex flex-wrap items-center gap-2">{side === "provider" && ["pending", "in_progress"].includes(m.status) && <Button size="sm" variant="outline" disabled={!["in_progress", "scheduled"].includes(d.status) || (d.status === "scheduled" && m.status === "in_progress")} title={d.status === "scheduled" ? L("ابدأ المشروع أولاً.","Start the project first.") : undefined} onClick={() => setMilestoneAction({ m, action: "complete" })}>{L("إبلاغ عن الاكتمال", "Report complete")}</Button>}{side === "buyer" && m.status === "completed" && <Button size="sm" variant="outline" onClick={() => setMilestoneAction({ m, action: "decide" })}>{L("مراجعة المرحلة", "Review milestone")}</Button>}{(side === "provider" && !["pending", "in_progress"].includes(m.status)) || (side === "buyer" && m.status !== "completed") ? <p className="text-xs text-muted-foreground">{side === "provider" ? L("لا يوجد إجراء متاح للمزود الآن.", "No provider action available now.") : L("قرار العميل يكون بعد إبلاغ المزود بالاكتمال.","The client can decide after the provider reports completion.")}</p> : null}</div></li>)}</ol>{!d.milestones.length && <EmptyState title={L("لم تُسجّل مراحل", "No milestones recorded")} />}</Section></TabsContent>
+    <TabsContent value="delivery"><div className="space-y-5"><Section title={L("مستندات التسليم", "Delivery documents")} actions={<Button variant="outline" disabled={!!deliveryDisabled} title={deliveryDisabled} onClick={() => setDeliverySubmit(true)}>{L("تقديم مستند تسليم", "Submit delivery document")}</Button>}>{deliveryDisabled && side === "provider" && <p className="mb-3 text-xs text-muted-foreground">{deliveryDisabled}</p>}<Note tone="warn">{L("لا تدعم واجهة إنشاء التسليم مرفقات. لا توجد إزاحة ربط آمنة لمرفقات التسليم بالمشروع.","Delivery creation does not support attachments. There is no safe delivery-to-project attachment association in the current API.")}</Note><div className="mt-4 space-y-3">{d.deliveryReceipts.map(rc => <div key={rc.id} className="rounded-lg border border-border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold" dir="ltr">{rc.receiptNo}</p><p className="text-xs text-muted-foreground">{labels.deliveryType(rc.type)} · {fmtDateTime(rc.createdAt, locale)}</p></div><Tag tone={rc.status === "accepted" ? "green" : rc.status === "rejected" ? "red" : "blue"}>{labels.delivery(rc.status)}</Tag></div>{rc.notes && <p className="mt-3 whitespace-pre-wrap text-sm">{rc.notes}</p>}{rc.rejectionReason && <p className="mt-2 text-sm text-destructive">{rc.rejectionReason}</p>}<div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void openPdf(pdfUrl("receipt", rc.id, locale))}><FileText className="size-4" />{L("إيصال التسليم PDF", "Delivery receipt PDF")}</Button>{side === "buyer" && rc.status === "submitted" && <Button size="sm" onClick={() => setDeliveryDecision(rc)}>{L("قبول / رفض", "Accept / reject")}</Button>}</div></div>)}{!d.deliveryReceipts.length && <EmptyState title={L("لا توجد مستندات تسليم بعد", "No delivery documents yet")} />}</div></Section><Section title={L("أوامر التغيير", "Change orders")} actions={<Button variant="outline" disabled={!!changeDisabled} title={changeDisabled} onClick={() => setChangeForm({})}>{L("اقتراح تغيير", "Propose change")}</Button>} description={changeDisabled}>{changeDisabled}</Section><DataTable data={d.changeOrders} columns={columns} rowKey={r => r.id} exportName="project-change-orders" empty={L("لا توجد تغييرات على النطاق.","No scope changes yet.")} /></div></TabsContent>
+    <TabsContent value="billing"><div className="space-y-5"><Section title={t("nav.invoices")} actions={side === "provider" && <Button disabled={!canInvoice} title={canInvoice ? undefined : invoiceDisabled} onClick={() => setInvoiceForm(true)}><Plus className="size-4" />{L("إصدار فاتورة", "Create invoice")}</Button>}>{d.invoices.map(inv => <Link key={inv.id} href={`${base}/invoices/${inv.id}`} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 last:border-0"><span className="font-medium text-teal" dir="ltr">{inv.invoiceNo}</span><span>{inv.type === "payment_claim" ? L("مطالبة دفع", "Payment claim") : L("فاتورة", "Invoice")}</span><Money value={inv.total} currency={inv.currency} /><StatusBadge kind="invoice" status={inv.status} /></Link>)}{!d.invoices.length && <EmptyState title={t("a.noData")} hint={L("تظهر الفواتير الصادرة عن المزود هنا.","Invoices issued by the provider appear here.")} />}</Section><Section title={t("r.reviews")} actions={d.status === "completed" && !hasReview && <Button onClick={() => setReviewForm({})}>{L("اترك تقييماً", "Leave a review")}</Button>}>{d.status !== "completed" && <p className="mb-3 text-sm text-muted-foreground">{L("يتاح التقييم بعد قبول التسليم واكتمال المشروع.","Reviews are available after delivery acceptance and project completion.")}</p>}{d.reviews.map(r => <article key={r.id} className="border-b border-border py-4 last:border-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="gold">{L("تقييم", "Rating")} <Num>{r.rating}/5</Num></Tag><span className="text-xs text-muted-foreground">{fmtDate(r.createdAt, locale)}</span></div>{r.comment && <p className="mt-2 whitespace-pre-wrap text-sm">{r.comment}</p>}{r.replyText && <div className="ms-4 mt-3 border-s-2 border-teal ps-3"><p className="text-xs font-medium text-teal">{t("r.reply")}</p><p className="mt-1 whitespace-pre-wrap text-sm">{r.replyText}</p></div>}{!r.mine && !r.replyText && <Button size="sm" variant="outline" className="mt-3" onClick={() => setReviewForm({ reply: r })}>{t("r.reply")}</Button>}</article>)}{!d.reviews.length && <EmptyState title={t("r.noReviews")} />}</Section></div></TabsContent>
+    <TabsContent value="discussion"><Section title={t("nav.messages")}><div className="flex flex-wrap gap-3">{d.conversationIds.map((cid, i) => <Button key={cid} asChild variant="outline"><Link href={`${base}/messages/${cid}`}><MessageSquare className="size-4" />{L("المحادثة", "Conversation")} <Num>{i + 1}</Num></Link></Button>)}<Button variant="outline" disabled={openConv.isPending} onClick={() => openConv.mutate({ projectId: d.id })}>{openConv.isPending && <Spinner />}{L("فتح أو متابعة محادثة المشروع", "Open or continue project conversation")}</Button></div></Section></TabsContent>
+    </Tabs>
+    {milestoneAction && <MilestoneActionDialog projectId={id} milestone={milestoneAction.m} action={milestoneAction.action} onClose={() => setMilestoneAction(null)} />}
+    {deliverySubmit && <DeliverySubmitDialog projectId={id} disabledReason={deliveryDisabled} onClose={() => setDeliverySubmit(false)} />}
+    {deliveryDecision && <DeliveryDecisionDialog receipt={deliveryDecision} onClose={() => setDeliveryDecision(null)} />}
+    {changeForm && <ChangeDialog projectId={id} change={changeForm.change} currency={d.contract.currency} onClose={() => setChangeForm(null)} />}
+    {invoiceForm && <InvoiceCreateDialog projectId={id} disabledReason={canInvoice ? undefined : invoiceDisabled} onClose={() => setInvoiceForm(false)} />}
+    {disputeForm && <DisputeCreateDialog projectId={id} onClose={() => setDisputeForm(false)} />}
+    {reviewForm && <ReviewDialog projectId={id} reply={reviewForm.reply} onClose={() => setReviewForm(null)} />}
+  </div>;
+}

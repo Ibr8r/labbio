@@ -1,0 +1,90 @@
+import { useEffect } from "react";
+import { useLocation } from "wouter";
+import { trpc } from "@/lib/trpc";
+import { useI18n } from "@/i18n";
+import { useTheme, type Theme } from "@/lib/theme";
+
+/** Signed-in actor bootstrap (roles, provider profile, memberships, settings). Cached across pages. */
+export function useMe() {
+  // Public pages call useMe() to show "Sign in" instead of "Post a request". auth.me is public and returns null for guests;
+  // me.bootstrap is a protected procedure, so it is only queried once a session exists (no "Please login" errors for guests).
+  const auth = trpc.auth.me.useQuery(undefined, { retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
+  const boot = trpc.me.bootstrap.useQuery(undefined, {
+    retry: false,
+    refetchOnWindowFocus: true,
+    staleTime: 15_000,
+    enabled: Boolean(auth.data),
+  });
+  if (auth.isLoading) {
+    return { ...boot, data: undefined, isLoading: true };
+  }
+  if (!auth.data) {
+    return { ...boot, data: undefined, isLoading: false };
+  }
+  return boot;
+}
+
+export type Workspace = "buyer" | "provider" | "company" | "supplier" | "admin";
+
+export function workspaceOf(path: string): Workspace {
+  if (path.startsWith("/provider")) return "provider";
+  if (path.startsWith("/company")) return "company";
+  if (path.startsWith("/supplier")) return "supplier";
+  if (path.startsWith("/admin")) return "admin";
+  return "buyer";
+}
+
+/** Apply the user's stored locale + theme once bootstrap arrives (local choice still wins afterwards). */
+export function useUserPrefs() {
+  const me = useMe();
+  const { locale, setLocale } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const s = me.data?.settings;
+  const serverLocale = s?.locale as "ar" | "en" | undefined;
+  const serverTheme = s?.theme as Theme | undefined;
+  useEffect(() => {
+    if (!serverLocale || serverLocale === locale) return;
+    let local: string | null = null;
+    try {
+      local = localStorage.getItem("labbio-locale");
+    } catch {
+      /* ignore */
+    }
+    if (!local) setLocale(serverLocale);
+  }, [serverLocale, locale, setLocale]);
+  useEffect(() => {
+    if (!serverTheme || serverTheme === theme) return;
+    let local: string | null = null;
+    try {
+      local = localStorage.getItem("labbio-theme");
+    } catch {
+      /* ignore */
+    }
+    if (!local) setTheme(serverTheme);
+  }, [serverTheme, theme, setTheme]);
+}
+
+/** Scroll to top on route change. */
+export function useScrollTop() {
+  const [loc] = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [loc]);
+}
+
+export function useNoIndex(on = true) {
+  useEffect(() => {
+    if (!on) return;
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    const prev = meta?.content;
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "robots";
+      document.head.appendChild(meta);
+    }
+    meta.content = "noindex, nofollow";
+    return () => {
+      if (meta) meta.content = prev ?? "";
+    };
+  }, [on]);
+}

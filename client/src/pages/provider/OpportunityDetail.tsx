@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { Link, useLocation, useParams } from "wouter";
+import { ArrowRight, Download, FileText, Gavel, Lock, ShieldCheck } from "lucide-react";
+import { useI18n } from "@/i18n";
+import { useMe } from "@/lib/me";
+import { trpc } from "@/lib/trpc";
+import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { fileUrl } from "@/lib/upload";
+import { Button } from "@/components/ui/button";
+import { DataTable, type Column } from "@/components/app/DataTable";
+import { AuctionRoom } from "@/pages/shared/DealsViews";
+import { AuctionRulesNote, DeadlineCountdown, DynamicValue, ModeBadge, MyQuoteStatus, UnavailableRequest, useProviderCatalog, type ProviderRequest } from "./_shared";
+import { ErrorState, KV, Money, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, StatusBadge, Tag } from "@/components/app/ui";
+
+export default function OpportunityDetail() {
+  const params = useParams<{ id: string }>();
+  const id = params.id ?? "";
+  const { t, L, locale } = useI18n();
+  const [, nav] = useLocation();
+  const me = useMe();
+  const provider = me.data?.provider;
+  const catalog = useProviderCatalog();
+  const request = trpc.request.providerView.useQuery({ id }, { enabled: Boolean(id) && Boolean(provider), retry: false });
+  const r = request.data;
+  const fields = trpc.catalog.get.useQuery({ slugOrId: r?.categoryId ?? "" }, { enabled: Boolean(r?.categoryId) });
+  const [auctionOpen, setAuctionOpen] = useState(false);
+  const open = r?.status === "published" && new Date(r.quotesDeadline).getTime() > Date.now();
+  const verified = provider?.verificationStatus === "verified";
+  const auction = r?.auction;
+  const auctionPublished = Boolean(auction && r?.status === "published" && auction.status !== "cancelled");
+  const canCreateOffer = Boolean(open && verified && !r?.myQuoteId);
+  const blockedReason = !open ? L("الطلب مغلق للعروض أو انتهى موعده", "The request is closed or its deadline has passed") : !verified ? t("pv.verifiedOnly") : undefined;
+  const values = new Map((r?.fieldValues ?? []).map((v) => [v.fieldId, v.value]));
+  const visibleFields = (fields.data?.fields ?? []).filter((f) => { const v = values.get(f.id); return v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0); });
+  const lineColumns: Column<ProviderRequest["items"][number]>[] = [
+    { key: "item", header: L("البند", "Item"), searchValue: (item) => `${item.description} ${item.specs ?? ""}`, cell: (item) => <div className="min-w-48 max-w-md"><p className="font-medium"><Num>{item.itemNo}.</Num> {item.description}</p>{item.specs && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{item.specs}</p>}</div> },
+    { key: "quantity", header: L("الكمية / الوحدة", "Quantity / unit"), cell: (item) => <span className="whitespace-nowrap"><Num>{item.quantity}</Num> {item.unit ?? ""}</span>, sortValue: (item) => Number(item.quantity) },
+    { key: "mandatory", header: L("إلزامي", "Mandatory"), cell: (item) => <Tag tone={item.isMandatory ? "neutral" : "blue"}>{item.isMandatory ? L("إلزامي", "Mandatory") : L("اختياري", "Optional")}</Tag>, searchValue: (item) => item.isMandatory ? "mandatory" : "optional" },
+    { key: "alternatives", header: L("البدائل", "Alternatives"), cell: (item) => <Tag tone={item.alternativesAllowed ? "teal" : "neutral"}>{item.alternativesAllowed ? L("مسموح بها", "Allowed") : L("غير مسموح بها", "Not allowed")}</Tag> },
+    { key: "delivery", header: L("موعد التسليم", "Delivery date"), cell: (item) => fmtDate(item.deliveryDate, locale), sortValue: (item) => item.deliveryDate ? new Date(item.deliveryDate).getTime() : null },
+    { key: "rental", header: L("مدة الإيجار", "Rental period"), cell: (item) => item.rentalPeriodValue != null ? <><Num>{item.rentalPeriodValue}</Num> {item.rentalPeriodUnit === "day" ? t("u.perDay") : item.rentalPeriodUnit === "week" ? L("أسبوع", "weeks") : item.rentalPeriodUnit === "month" ? t("u.month") : item.rentalPeriodUnit === "year" ? t("u.year") : ""}</> : "—" },
+  ];
+
+  const offerActions = r && <>
+    {r.myQuoteId ? <>
+      <Button asChild variant={canCreateOffer ? "default" : "outline"}><Link href={r.myQuoteStatus === "draft" ? `/provider/quote/${id}` : `/provider/quotes?quote=${r.myQuoteId}`}><FileText className="size-4" aria-hidden />{r.myQuoteStatus === "draft" ? L("متابعة المسودة", "Continue draft") : L("عرض عرضي", "View my offer")}</Link></Button>
+      <Button asChild variant="outline"><Link href={`/provider/quotes?quote=${r.myQuoteId}`}>{t("nav.quotes")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>
+    </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} variant={canCreateOffer ? "default" : "outline"}><Link href={`/provider/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : t("pv.quoteCta")}</Link></Button>}
+    {auction && auctionPublished && <Button variant="outline" onClick={() => { setAuctionOpen(true); window.setTimeout(() => document.getElementById("auction-room")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }}><Gavel className="size-4" aria-hidden />{L("ادخل غرفة المزاد", "Enter auction room")}</Button>}
+  </>;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href="/provider/opportunities">{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && offerActions} />
+      {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
+        {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
+        {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href="/provider/verification"><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+        <PrivacyNote>{L("نعرض نطاق العمل والميزانية المصرّح بها فقط. بيانات هوية المشتري وعنوانه الخاص وبيانات الاتصال مخفية حتى الترسية.", "Only the scope and permitted budget are shown. Buyer identity, private address and contact details remain hidden until award.")}</PrivacyNote>
+        <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>
+        <Section title={L("نطاق العمل والبنود", "Scope and items")} description={catalog.categoryBreadcrumb(r.categoryId)}>
+          {catalog.error && <ErrorState error={catalog.error} onRetry={catalog.retry} />}
+          <DataTable data={r.items} columns={lineColumns} rowKey={(item) => item.id} initialPageSize={25} pageSizeOptions={[10, 25, 50]} emptyTitle={L("لا توجد بنود منشورة", "No published items")} exportName="opportunity-items" />
+        </Section>
+        {visibleFields.length > 0 && <Section title={L("متطلبات الخدمة", "Service requirements")}>
+          {fields.isLoading ? <PageSkeleton /> : fields.error ? <ErrorState error={fields.error} onRetry={() => void fields.refetch()} /> : <KV items={visibleFields.map((field) => ({ k: locale === "ar" ? field.labelAr : field.labelEn, v: <DynamicValue field={field} value={values.get(field.id)} locale={locale} /> }))} />}
+        </Section>}
+        <Section title={L("شروط الطلب", "Request terms")}>
+          <KV items={[
+            { k: t("nav.categories"), v: catalog.categoryName(r.categoryId) },
+            { k: L("نوع الطلب", "Request type"), v: t(`type.${r.requestType}`) },
+            { k: L("طريقة التنفيذ", "Delivery mode"), v: t(`exec.${r.executionMode}`) },
+            { k: L("المنطقة", "Location"), v: [catalog.regionName(r.emirateCode), r.city, r.area].filter(Boolean).join(" · ") },
+            { k: L("آخر موعد للعروض", "Offer deadline"), v: <div><DeadlineCountdown to={r.quotesDeadline} active={r.status === "published"} /><p className="mt-1 text-xs font-normal text-muted-foreground">{fmtDateTime(r.quotesDeadline, locale)}</p></div> },
+            { k: L("تاريخ البدء المطلوب", "Requested start date"), v: fmtDate(r.startDate, locale) },
+            { k: t("m.budget"), v: r.budgetVisible || r.revealed ? <Money value={r.budget} currency={r.currency} /> : <Tag>{L("مخفية", "Hidden")}</Tag> },
+            { k: L("الضمان المطلوب", "Requested warranty"), v: r.warrantyMonths == null ? "—" : <><Num>{r.warrantyMonths}</Num> {L("شهر", "months")}</> },
+            { k: L("شروط الدفع", "Payment terms"), v: r.paymentTerms },
+            { k: L("زيارة الموقع", "Site visit"), v: r.siteVisitRequired ? L("مطلوبة", "Required") : L("غير مطلوبة", "Not required") },
+            { k: L("نافذة الزيارة", "Visit window"), v: r.visitWindow },
+            { k: L("الترسية الجزئية", "Partial award"), v: r.allowPartialAward ? L("مسموحة", "Allowed") : L("غير مسموحة", "Not allowed") },
+            { k: L("نطاق الدعوة", "Visibility"), v: t(`vis.${r.visibility}`) },
+          ]} />
+        </Section>
+        <Section title={L("المرفقات الخاصة", "Private attachments")}>
+          {r.attachments && r.attachments.length > 0 ? (
+            <div className="space-y-3">
+              <div className="divide-y divide-border rounded-xl border border-border">
+                {r.attachments.map((att) => (
+                  <div key={att.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FileText className="size-4 shrink-0 text-teal" aria-hidden />
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{att.displayName}</p>
+                        <p className="num text-xs text-muted-foreground">{att.mime} · {fmtNum(Math.max(1, Math.round(att.size / 1024)))} KB</p>
+                      </div>
+                    </div>
+                    <Button asChild variant="outline" size="sm">
+                      <a href={fileUrl(att.id)} target="_blank" rel="noopener noreferrer">
+                        <Download className="size-4" aria-hidden />
+                        {L("تنزيل", "Download")}
+                      </a>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">{L("مرفقات خاصة متاحة للمزودين المؤهلين لهذه الفرصة فقط. تُنقّى أسماء الملفات تلقائياً إذا تضمنت بيانات تواصل قبل الترسية، ولا يوجد ماسح برمجيات خبيثة مهيّأ.", "Private attachments available only to providers eligible for this opportunity. File names are anonymized if they contain contact details before award; no malware scanner is configured.")}</p>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3"><Lock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden /><div><p className="text-sm">{!verified ? L("تُتاح المرفقات الخاصة بعد اعتماد توثيق حسابك.", "Private attachments become available after your account is verified.") : L("لا توجد مرفقات خاصة على هذا الطلب.", "There are no private attachments on this request.")}</p></div></div>
+          )}
+        </Section>
+        {auction && <Section title={L("قواعد المزاد العكسي", "Reverse auction rules")} actions={<StatusBadge kind="auction" status={auction.status} />}>
+          <AuctionRulesNote auction={auction} />
+          <KV className="mt-4" items={[
+            { k: L("يبدأ", "Starts"), v: fmtDateTime(auction.startAt, locale) },
+            { k: L("ينتهي", "Ends"), v: fmtDateTime(auction.endAt, locale) },
+            { k: L("الحد الأدنى للخفض", "Minimum decrement"), v: auction.decrementType === "percent" ? <><Num>{fmtNum(auction.decrementValue)}</Num>%</> : <Money value={auction.decrementValue} currency={auction.currency} /> },
+            { k: L("حدود المزايدة", "Bid bounds"), v: <span className="inline-flex flex-wrap gap-2">{auction.minBid != null && <span>{L("الأدنى:", "Min:")} <Money value={auction.minBid} currency={auction.currency} /></span>}{auction.maxBid != null && <span>{L("الأعلى:", "Max:")} <Money value={auction.maxBid} currency={auction.currency} /></span>}{auction.minBid == null && auction.maxBid == null && L("لا توجد حدود إضافية معلنة", "No additional bounds announced")}</span> },
+            { k: L("التمديدات", "Extensions"), v: <><Num>{auction.extensionsUsed} / {auction.maxExtensions}</Num></> },
+          ]} />
+          {auction.rulesText && <Note tone="info" className="mt-4">{auction.rulesText}</Note>}
+          {auctionPublished && !auctionOpen && <Button variant="outline" className="mt-4" onClick={() => setAuctionOpen(true)}><Gavel className="size-4" aria-hidden />{L("ادخل غرفة المزاد", "Enter auction room")}</Button>}
+        </Section>}
+        {auctionOpen && auctionPublished && <div id="auction-room"><Section title={L("غرفة المزاد المباشرة", "Live auction room")}><AuctionRoom requestId={id} /></Section></div>}
+        {r.revealed && <Section title={L("بيانات العميل بعد الترسية", "Buyer details after award")}><Note tone="success" className="mb-4">{t("p.identityRevealed")}</Note><KV items={[
+          { k: L("جهة الاتصال", "Contact name"), v: r.contactName },
+          { k: L("البريد", "Email"), v: r.contactEmail },
+          { k: L("الهاتف", "Phone"), v: r.contactPhone },
+          { k: L("العنوان الخاص", "Private address"), v: r.privateAddress ? <span className="whitespace-pre-wrap">{[(r.privateAddress as { line1?: string | null; notes?: string | null }).line1, (r.privateAddress as { line1?: string | null; notes?: string | null }).notes].filter(Boolean).join("\n")}</span> : null },
+        ]} /></Section>}
+        <Note tone="legal">{t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
+      </>}
+    </div>
+  );
+}

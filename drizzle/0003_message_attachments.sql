@@ -1,0 +1,1 @@
+ALTER TABLE `attachments` ADD `conversationId` varchar(26);

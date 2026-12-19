@@ -1,0 +1,145 @@
+import { useState } from "react";
+import { Link, useLocation, useParams } from "wouter";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Copy, EyeOff, Pencil, Users, X } from "lucide-react";
+import { toast } from "sonner";
+import { useI18n } from "@/i18n";
+import { trpc } from "@/lib/trpc";
+import { useMe } from "@/lib/me";
+import { errMsg, fmtDateTime } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ConfirmDialog, Countdown, EmptyState, ErrorState, Field, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
+import { AuctionRoom } from "@/pages/shared/DealsViews";
+import OffersPanel from "./OffersPanel";
+import { ApprovalsPanel, OverviewPanel, RevealIdentities, TimelinePanel } from "./RequestSections";
+import { RequestJourney } from "./RequestJourney";
+import { EDITABLE_STATUSES, ModeBadge, VisibilityBadge, canDecide, useBuyerCatalog } from "./_shared";
+
+export default function RequestDetail() {
+  const { t, L, locale } = useI18n();
+  const params = useParams<{ id: string }>();
+  const [, nav] = useLocation();
+  const id = params.id;
+  const me = useMe();
+  const catalog = useBuyerCatalog();
+  const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
+  const request = trpc.request.get.useQuery({ id }, { enabled: !!id });
+  const compare = trpc.quote.compare.useQuery({ requestId: id }, { enabled: !!id });
+  const awards = trpc.award.forRequest.useQuery({ id }, { enabled: !!id });
+  const approvals = trpc.org.myApprovals.useQuery(undefined);
+  const auction = trpc.auction.state.useQuery({ requestId: id }, { enabled: !!id && !!request.data?.auction, refetchInterval: request.data?.status === "published" ? 10_000 : false });
+  const matchEligible = Boolean(request.data?.categoryId && ["draft", "pending_approval", "published"].includes(request.data.status));
+  const matching = trpc.request.matchingCount.useQuery(
+    {
+      id: request.data?.id,
+      categoryId: request.data?.categoryId ?? "",
+      emirateCode: request.data?.emirateCode ?? undefined,
+      executionMode: (request.data?.executionMode ?? "onsite") as "onsite" | "remote" | "hybrid",
+      visibility: (request.data?.visibility ?? "public") as "public" | "invited" | "approved_suppliers",
+    },
+    { enabled: matchEligible, staleTime: 30_000 },
+  );
+  const [tab, setTab] = useState("overview");
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [reasonError, setReasonError] = useState("");
+  const utils = trpc.useUtils();
+  const cancel = trpc.request.cancel.useMutation({ onSuccess: () => { setCancelOpen(false); setReason(""); void utils.request.get.invalidate({ id }); void utils.request.mine.invalidate(); void utils.quote.compare.invalidate({ requestId: id }); void utils.org.myApprovals.invalidate(); toast.success(L("أُلغي الطلب.", "Request cancelled.")); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const duplicate = trpc.request.duplicate.useMutation({ onSuccess: (result) => { void utils.request.mine.invalidate(); nav(`/app/requests/${result.id}/edit`); toast.success(L("أُنشئت نسخة جديدة كمسودة. راجع التفاصيل قبل نشرها.", "A new copy was created as a draft. Review it before publishing.")); }, onError: (e) => toast.error(errMsg(e, t)) });
+  if (request.isLoading || me.isLoading) return <PageSkeleton />;
+  if (request.error) return <ErrorState error={request.error} onRetry={() => void request.refetch()} />;
+  if (!request.data) return <EmptyState title={t("e.notFound")} hint={L("لم نجد الطلب ضمن صلاحيات حسابك.", "This request was not found within your account permissions.")} action={<Button asChild><Link href="/app/requests">{t("nav.requests")}</Link></Button>} />;
+  const r = request.data;
+  const role = me.data?.memberships.find((m) => m.orgId === r.buyerOrgId)?.role;
+  const own = r.buyerUserId === me.data?.user.id;
+  const decide = canDecide(role, own);
+  const canEdit = (!r.buyerOrgId && own) || ["owner", "manager", "procurement", "project_manager", "employee"].includes(role ?? "");
+  const canPublish = (!r.buyerOrgId && own) || ["owner", "manager", "procurement"].includes(role ?? "");
+  const editable = EDITABLE_STATUSES.includes(r.status);
+  const auctionState = auction.data;
+  const serverOffset = auctionState?.role === "buyer" ? new Date(auctionState.serverNow).getTime() - Date.now() : 0;
+  const auctionExpired = !!r.auction && (auctionState?.role === "buyer" ? new Date(auctionState.endAt).getTime() <= new Date(auctionState.serverNow).getTime() : new Date(r.auction.endAt).getTime() <= Date.now());
+  const cancelled = r.status === "cancelled";
+  const canCancel = ["draft", "pending_approval", "published", "closed", "no_award", "expired"].includes(r.status) && canPublish;
+  const scopedApprovals = (approvals.data ?? []).filter((a) => a.entityType === "service_request" && a.entityId === r.id && a.status === "pending");
+  const showApprovals = r.status === "pending_approval" || scopedApprovals.length > 0;
+  const awarded = ["awarded", "partially_awarded", "in_progress", "completed"].includes(r.status);
+  const offersCount = compare.data?.offers.length;
+  const remainingItemsCount = r.items.filter((i) => Number(i.awardedQuantity) < Number(i.quantity)).length;
+  const matchedCount = matching.data?.count;
+  const revealData = awards.data?.filter((a) => a.contract);
+  return <div className="space-y-6">
+    <PageHeader title={r.title} back={<Button variant="ghost" size="sm" asChild><Link href="/app/requests"><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.requests")}</Link></Button>} subtitle={<div className="flex flex-wrap items-center gap-2"><span className="num text-xs text-muted-foreground">{r.requestNo}</span><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} /></div>} badge={<StatusBadge kind="request" status={r.status} />} actions={<>{canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{t("a.edit")}</Link></Button>}{canPublish && r.status === "draft" && <Button size="sm" asChild><Link href={`/app/requests/${r.id}/edit?publish=1`} title={L("راجع الطلب واختر النشر أو إرساله لموافقة المنظمة وفق سياسة الخادم.", "Review and publish or submit for organization approval under server policy.")}>{L("مراجعة ونشر", "Review & publish")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}{canCancel && <Button variant="ghost" size="sm" onClick={() => { setReason(""); setReasonError(""); setCancelOpen(true); }}><X className="size-4" aria-hidden />{t("a.cancel")}</Button>}<Button variant="outline" size="sm" disabled={duplicate.isPending} onClick={() => duplicate.mutate({ id: r.id })}>{duplicate.isPending ? <Spinner /> : <Copy className="size-4" aria-hidden />}{L("تكرار", "Duplicate")}</Button></>} />
+    <RequestJourney request={r} />
+    {matchEligible && (
+      <div className="surface space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {r.status === "published" ? <CheckCircle2 className="size-4 text-teal" aria-hidden /> : <EyeOff className="size-4 text-amber-600 dark:text-amber-400" aria-hidden />}
+            <p className="text-sm font-semibold">{L("شفافية المطابقة وحالة الظهور للمزودين", "Matching transparency & provider visibility")}</p>
+          </div>
+          <Tag tone={r.status === "published" ? (matchedCount === 0 ? "amber" : "green") : "neutral"}>
+            {r.status === "draft"
+              ? L("مسودة — غير ظاهرة للمزودين", "Draft — hidden from providers")
+              : r.status === "pending_approval"
+                ? L("بانتظار اعتماد المنظمة", "Awaiting org approval")
+                : matchedCount === 0
+                  ? L("منشور — بلا مزودين مطابقين حالياً", "Published — 0 matched providers")
+                  : L("منشور وظاهر للمزودين المؤهلين", "Published & visible to eligible providers")}
+          </Tag>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-lg border border-border bg-muted/25 px-3 py-2.5">
+            <p className="text-xs text-muted-foreground">{L("المزودون المؤهلون المطابقون", "Eligible matched providers")}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-lg font-bold">
+              <Users className="size-4 text-teal" aria-hidden />
+              {matching.isLoading ? <Spinner /> : <Num>{matchedCount ?? "—"}</Num>}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{L("عدد مجهول الهوية (موثقون ونشطون في نفس الفئة والإمارة)", "Anonymous count (verified & active in same category & emirate)")}</p>
+          </div>
+          <div className="rounded-lg border border-border bg-muted/25 px-3 py-2.5">
+            <p className="text-xs text-muted-foreground">{L("العروض المستلمة", "Offers received")}</p>
+            <p className="num mt-1 text-lg font-bold">{offersCount ?? 0}</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{L("تصل إشعارات فورية فور تقديم أي عرض جديد", "Instant alerts arrive whenever a new offer is submitted")}</p>
+          </div>
+          <div className="rounded-lg border border-border bg-muted/25 px-3 py-2.5">
+            <p className="text-xs text-muted-foreground">{L("نطاق الظهور", "Visibility scope")}</p>
+            <p className="mt-1 text-sm font-semibold">{t(`vis.${r.visibility}`)}</p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{t(`exec.${r.executionMode}`)}</p>
+          </div>
+        </div>
+        {r.status === "draft" && (
+          <Note tone="warn" title={L("هذا الطلب ما زال مسودة ولم يظهر لأي مزود بعد", "This request is still a draft and not visible to any provider")}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>{L("المسودات خاصة بك فقط. اضغط «مراجعة ونشر» لإتاحة الطلب للمزودين المؤهلين.", "Drafts are private to you. Click 'Review & publish' to make the request visible to eligible providers.")}</span>
+              {canPublish && <Button size="sm" asChild><Link href={`/app/requests/${r.id}/edit?publish=1`}>{L("مراجعة ونشر الآن", "Review & publish now")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}
+            </div>
+          </Note>
+        )}
+        {matchedCount === 0 && !matching.isLoading && (
+          <Note tone="warn" title={L("لا يوجد حالياً مزود موثق مطابق لهذه الفئة والإمارة", "No verified provider currently matches this category and emirate")}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="inline-flex items-start gap-2"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{L("يمكنك تعديل الفئة إلى تصنيف أوسع أو تغيير الإمارة أو طريقة التنفيذ لزيادة فرص وصول العروض.", "You can adjust the category to a broader one, or change the emirate or delivery mode to receive offers.")}</span>
+              {canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل الفئة أو الإمارة", "Edit category or emirate")}</Link></Button>}
+            </div>
+          </Note>
+        )}
+      </div>
+    )}
+    {r.status === "published" && <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="text-xs text-muted-foreground">{L("الموعد النهائي لتقديم العروض", "Offers submission deadline")}</p><p className="num mt-1 text-sm font-medium">{fmtDateTime(r.quotesDeadline, locale)}</p></div><Countdown to={r.quotesDeadline} serverOffsetMs={serverOffset} className="text-lg font-bold text-teal" /></div>}
+    {r.status === "pending_approval" && <Note tone="warn" title={L("الطلب بانتظار موافقة المنظمة", "Awaiting organization approval")}>{L("تحتاج منظمتك إلى اعتماد الطلب قبل النشر. راجع تبويب الموافقات لمعرفة خطوات الموافقة، أو تواصل مع مالك المنظمة إذا لم يكن لديك وصول للاعتماد.", "Your organization requires approval before publication. Check the approvals tab for steps, or contact the company owner if you cannot access approval decisions.")}</Note>}
+    {awarded && <RevealIdentities requestId={r.id} awards={awards.data} />}
+    {awards.error && <ErrorState error={awards.error} onRetry={() => void awards.refetch()} />}
+    {r.cancelledReason && <Note tone="warn" title={L("سبب الإلغاء", "Cancellation reason")}>{r.cancelledReason}</Note>}
+    <Tabs value={tab} onValueChange={setTab} dir={locale === "ar" ? "rtl" : "ltr"}><div className="scroll-x pb-1"><TabsList className="w-max min-w-full justify-start"><TabsTrigger value="overview">{L("نظرة عامة", "Overview")}</TabsTrigger><TabsTrigger value="offers">{t("nav.offers")}{offersCount != null && <span className="num text-xs">({offersCount})</span>}</TabsTrigger>{r.auction && <TabsTrigger value="auction">{L("المزاد", "Auction")}</TabsTrigger>}<TabsTrigger value="timeline">{L("الخط الزمني", "Timeline")}</TabsTrigger>{showApprovals && <TabsTrigger value="approvals">{L("الموافقات", "Approvals")}</TabsTrigger>}</TabsList></div>
+      <TabsContent value="overview" className="mt-4"><OverviewPanel request={r} categories={catalog.data} regions={regions.data} /></TabsContent>
+      <TabsContent value="offers" className="mt-4"><OffersPanel request={r} canDecide={decide} auctionExpired={auctionExpired} /></TabsContent>
+      {r.auction && <TabsContent value="auction" className="mt-4 space-y-5"><PrivacyNote>{L("أنت ترى ترتيب المزايدات وأسماء مستعارة فقط. يتحقق الخادم من وقت المزايدة والحد الأدنى للتحسين والتمديد التلقائي. انتهاء المزاد لا يعني ترسية تلقائية.", "You see ranked bids and anonymous aliases only. The server enforces bid timing, minimum decrements and automatic extensions. Auction expiry does not award automatically.")}</PrivacyNote><Note>{auctionExpired ? L("انتهى المزاد. القرار لك: افتح العروض واختر عرضاً صالحاً للترسية، أو اختر عدم الترسية وفق مسار دورة الحياة. لا تُرسّ المنصة تلقائياً.", "The auction has ended. The decision is yours: open Offers and select an eligible offer to award, or choose no award through the lifecycle. The platform awards nothing automatically.") : L("المزاد جارٍ وفق قواعد الطلب. قارن العروض أثناء المنافسة، لكن الترسية لا تتاح قبل انتهاء المزاد وفق وقت الخادم.", "The auction is running under the request rules. You can compare offers during competition, but awarding is unavailable until the server-authoritative end time.")}</Note>{auction.error && <ErrorState error={auction.error} onRetry={() => void auction.refetch()} />}<AuctionRoom requestId={r.id} /><Button variant="outline" onClick={() => setTab("offers")}>{L("الانتقال إلى العروض والترسية", "Go to offers and award")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button></TabsContent>}
+      <TabsContent value="timeline" className="mt-4"><TimelinePanel request={r} awards={awards.data} approvals={scopedApprovals} /></TabsContent>
+      {showApprovals && <TabsContent value="approvals" className="mt-4"><ApprovalsPanel request={r} me={me.data ? { id: me.data.user.id, memberships: me.data.memberships.map((m) => ({ orgId: m.orgId, role: m.role })) } : undefined} /></TabsContent>}
+    </Tabs>
+    {r.status === "partially_awarded" && <Note tone="info" title={L("ترسية جزئية — يمكنك استكمال بقية البنود", "Partial award — you can award remaining items")}>{remainingItemsCount > 0 && r.allowPartialAward ? <div className="flex flex-wrap items-center justify-between gap-3"><span>{L(`تبقّى ${remainingItemsCount} بنداً غير مُرسى بالكامل. افتح تبويب العروض لترسيتها على عرض مؤهل آخر.`, `${remainingItemsCount} item(s) still have remaining quantity. Open the Offers tab to award them to another eligible offer.`)}</span><Button variant="outline" size="sm" onClick={() => setTab("offers")}>{L("استكمال الترسية", "Award remaining items")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button></div> : L("تم تسجيل الترسية الجزئية لهذا الطلب.", "A partial award is recorded for this request.")}</Note>}
+    <ConfirmDialog open={cancelOpen} onOpenChange={(open) => { if (!open && !cancel.isPending) setCancelOpen(false); }} pending={cancel.isPending} destructive title={L("إلغاء الطلب؟", "Cancel request?")} description={L("يوقف الطلب استقبال العروض ويُسجّل سبب الإلغاء. لا يمكن استعادة الطلب الملغى من خلال هذا المسار.", "This stops the request receiving offers and records the reason. A cancelled request cannot be restored through this action.")} confirmLabel={L("تأكيد الإلغاء", "Confirm cancellation")} onConfirm={() => { if (reason.trim().length < 3 || reason.trim().length > 400) { setReasonError(L("اكتب سبباً من 3 إلى 400 حرف.", "Write a reason of 3–400 characters.")); return; } cancel.mutate({ id: r.id, reason: reason.trim() }); }} confirmDisabled={cancel.isPending}><Field label={L("سبب الإلغاء", "Cancellation reason")} required error={reasonError}><Textarea value={reason} onChange={(e) => { setReason(e.target.value); setReasonError(""); }} maxLength={400} rows={4} disabled={cancel.isPending} /></Field></ConfirmDialog>
+  </div>;
+}

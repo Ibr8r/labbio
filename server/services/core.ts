@@ -1,0 +1,339 @@
+import { TRPCError } from "@trpc/server";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { getDbSync } from "../db";
+import * as s from "../../drizzle/schema";
+import type { User } from "../../drizzle/schema";
+import { protectedProcedure, publicProcedure } from "../_core/trpc";
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, type AppRole, type OrgRole } from "../domain/constants";
+import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
+import { newId } from "../domain/ids";
+
+export { newId };
+type GetDbResult = ReturnType<typeof getDbSync>;
+export type Db = Exclude<GetDbResult, null>;
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbOrTx = Db | Tx;
+
+export function db(): Db {
+  const d = getDbSync();
+  if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+  return d;
+}
+
+export const notFound = (what = "Resource") => new TRPCError({ code: "NOT_FOUND", message: `${what} not found` });
+export const forbidden = (msg = "You do not have permission to do this") => new TRPCError({ code: "FORBIDDEN", message: msg });
+export const badRequest = (msg: string) => new TRPCError({ code: "BAD_REQUEST", message: msg });
+
+/* ------------------------------------------------------------------ actor */
+
+export type Actor = {
+  user: User;
+  roles: Array<{ role: AppRole; orgId: string | null }>;
+  memberships: Array<{ orgId: string; role: OrgRole; org: typeof s.organizations.$inferSelect }>;
+  provider: typeof s.providerProfiles.$inferSelect | null;
+  buyerProfile: typeof s.buyerProfiles.$inferSelect | null;
+  settings: typeof s.userSettings.$inferSelect | null;
+  staff: boolean;
+  platformAdmin: boolean;
+};
+
+export async function loadActor(user: User): Promise<Actor> {
+  const d = db();
+  const [roles, mems, prov, buyer, settings] = await Promise.all([
+    d.select().from(s.userRoles).where(and(eq(s.userRoles.userId, user.id), eq(s.userRoles.status, "active"))),
+    d
+      .select({ m: s.organizationMembers, org: s.organizations })
+      .from(s.organizationMembers)
+      .innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
+      .where(and(eq(s.organizationMembers.userId, user.id), eq(s.organizationMembers.status, "active"))),
+    d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, user.id)).limit(1),
+    d.select().from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, user.id)).limit(1),
+    d.select().from(s.userSettings).where(eq(s.userSettings.userId, user.id)).limit(1),
+  ]);
+  const roleList = roles.map((r) => ({ role: r.role as AppRole, orgId: r.orgId }));
+  const staff = user.role === "admin" || roleList.some((r) => r.role === "support" || r.role === "supervisor" || r.role === "super_admin");
+  return {
+    user,
+    roles: roleList,
+    memberships: dedupeMemberships(mems).map((m) => ({ orgId: m.m.orgId, role: m.m.orgRole as OrgRole, org: m.org })),
+    provider: prov[0] ?? null,
+    buyerProfile: buyer[0] ?? null,
+    settings: settings[0] ?? null,
+    staff,
+    platformAdmin: user.role === "admin" || roleList.some((r) => r.role === "super_admin"),
+  };
+}
+
+export function assertActive(actor: Actor) {
+  if (actor.user.status !== "active") throw forbidden("Account is not active");
+}
+
+export function orgMembership(actor: Actor, orgId: string | null | undefined) {
+  if (!orgId) return null;
+  return actor.memberships.find((m) => m.orgId === orgId) ?? null;
+}
+
+export function requireOrgCap(actor: Actor, orgId: string | null | undefined, cap: OrgCapability) {
+  const m = orgMembership(actor, orgId);
+  if (!m) throw forbidden("You are not a member of this organization");
+  if (!orgCan(m.role, cap)) throw forbidden(`Your role (${m.role}) cannot perform this action`);
+  return m;
+}
+
+
+export function requireStaff(actor: Actor, cap: StaffCapability) {
+  if (!actor.staff) throw forbidden("Staff permission required");
+  const ok = actor.platformAdmin || staffCan(actor.roles.map((r) => r.role), cap);
+  if (!ok) throw forbidden("Your staff role cannot perform this action");
+}
+
+export function isStaffFor(actor: Actor | null | undefined, cap: StaffCapability): boolean {
+  if (!actor?.staff) return false;
+  return actor.platformAdmin || staffCan(actor.roles.map((r) => r.role), cap);
+}
+
+/** One membership per organization (owner role wins, then the oldest row). */
+export function dedupeMemberships<T extends { m: { orgId: string; orgRole: string; id: string; createdAt?: Date } }>(rows: T[]): T[] {
+  const byOrg = new Map<string, T>();
+  for (const r of rows) {
+    const cur = byOrg.get(r.m.orgId);
+    if (!cur) byOrg.set(r.m.orgId, r);
+    else if (cur.m.orgRole !== "owner" && r.m.orgRole === "owner") byOrg.set(r.m.orgId, r);
+  }
+  return [...byOrg.values()];
+}
+
+/** tRPC protected procedure that also loads the full actor (roles, memberships, profiles). */
+export const actorProcedure = protectedProcedure.use(async ({ ctx, next }) => {
+  const actor = await loadActor(ctx.user);
+  if (actor.user.status !== "active") throw forbidden("Account is suspended or closed");
+  return next({ ctx: { ...ctx, actor } });
+});
+
+/** Public procedure with optional actor (null when not signed in). */
+export const optionalActorProcedure = publicProcedure.use(async ({ ctx, next }) => {
+  const actor = ctx.user ? await loadActor(ctx.user).catch(() => null) : null;
+  return next({ ctx: { ...ctx, actor: actor && actor.user.status === "active" ? actor : null } });
+});
+
+export const staffProcedure = (cap: StaffCapability) =>
+  actorProcedure.use(async ({ ctx, next }) => {
+    requireStaff(ctx.actor, cap);
+    return next({ ctx });
+  });
+
+/* ------------------------------------------------------- settings & flags */
+export type AnnouncementBanner = {
+  enabled: boolean;
+  tone: "info" | "warn" | "teal";
+  messageAr: string;
+  messageEn: string;
+  link?: string | null;
+  linkLabelAr?: string | null;
+  linkLabelEn?: string | null;
+  expiresAt?: string | null;
+  updatedAt?: string;
+};
+type SettingsCache = { at: number; brand: Record<string, unknown>; platform: Record<string, unknown>; announcement: AnnouncementBanner | null };
+let settingsCache: SettingsCache | null = null;
+
+export async function getSettings(): Promise<SettingsCache> {
+  if (settingsCache && Date.now() - settingsCache.at < 30_000) return settingsCache;
+  const rows = await db().select().from(s.systemSettings);
+  const get = (k: string) => (rows.find((r) => r.key === k)?.value ?? {}) as Record<string, unknown>;
+  const rawVal = rows.find((r) => r.key === "announcement")?.value;
+  let ann: AnnouncementBanner | null = null;
+  if (typeof rawVal === "string") {
+    try {
+      ann = JSON.parse(rawVal) as AnnouncementBanner;
+    } catch {
+      ann = null;
+    }
+  } else if (rawVal && typeof rawVal === "object") {
+    ann = rawVal as AnnouncementBanner;
+  }
+  settingsCache = { at: Date.now(), brand: get("brand"), platform: get("platform"), announcement: ann };
+  return settingsCache;
+}
+export function invalidateSettings() {
+  settingsCache = null;
+}
+
+let flagCache: { at: number; map: Map<string, boolean> } | null = null;
+export async function flags(): Promise<Map<string, boolean>> {
+  if (flagCache && Date.now() - flagCache.at < 15_000) return flagCache.map;
+  const rows = await db().select({ key: s.featureFlags.key, enabled: s.featureFlags.enabled }).from(s.featureFlags);
+  flagCache = { at: Date.now(), map: new Map(rows.map((r) => [r.key, r.enabled])) };
+  return flagCache.map;
+}
+export async function flagEnabled(key: string): Promise<boolean> {
+  return (await flags()).get(key) ?? false;
+}
+export function invalidateFlags() {
+  flagCache = null;
+}
+
+/* --------------------------------------------------------- notifications */
+export type NotifyInput = {
+  type: string;
+  titleAr: string;
+  titleEn: string;
+  bodyAr?: string;
+  bodyEn?: string;
+  link?: string;
+  priority?: "low" | "normal" | "high" | "security";
+  dedupeKey?: string;
+};
+
+/** Insert a notification; `dedupeKey` makes repeats (same user+key) idempotent. Honors user notification prefs for non-security. */
+export async function notify(tx: DbOrTx, userIds: Array<number | null | undefined>, n: NotifyInput) {
+  const ids = [...new Set(userIds.filter((x): x is number => typeof x === "number" && x > 0))];
+  if (!ids.length) return;
+  const rows = ids.map((userId) => ({
+    id: newId(),
+    userId,
+    type: n.type,
+    titleAr: n.titleAr.slice(0, 300),
+    titleEn: n.titleEn.slice(0, 300),
+    bodyAr: n.bodyAr?.slice(0, 600) ?? null,
+    bodyEn: n.bodyEn?.slice(0, 600) ?? null,
+    link: n.link ?? null,
+    priority: n.priority ?? ("normal" as const),
+    dedupeKey: n.dedupeKey ? `${n.dedupeKey}:${userId}` : null,
+  }));
+  for (const r of rows) {
+    try {
+      await tx.insert(s.notifications).values(r);
+    } catch (e) {
+      if (!isDup(e)) throw e;
+    }
+  }
+}
+
+export function isDup(e: unknown): boolean {
+  let c: unknown = e;
+  for (let i = 0; i < 4 && c; i++) {
+    const o = c as { code?: unknown; errno?: unknown; cause?: unknown };
+    if (o.code === "ER_DUP_ENTRY" || o.errno === 1062) return true;
+    c = o.cause;
+  }
+  return false;
+}
+
+/* -------------------------------------------------------------- outbox */
+export type OutboxPayload = Record<string, unknown>;
+export async function enqueue(tx: DbOrTx, type: string, aggregateType: string, aggregateId: string, payload: OutboxPayload, dedupeKey?: string) {
+  try {
+    await tx.insert(s.outboxEvents).values({ id: newId(), type, aggregateType, aggregateId, payload, dedupeKey: dedupeKey ?? null });
+  } catch (e) {
+    if (!isDup(e)) throw e;
+  }
+}
+
+/* --------------------------------------------------------------- audit */
+export type AuditInput = {
+  actorUserId?: number | null;
+  actorRole?: string | null;
+  action: string;
+  entityType: string;
+  entityId?: string | null;
+  reason?: string | null;
+  before?: unknown;
+  after?: unknown;
+  requestId?: string | null;
+  ip?: string | null;
+};
+
+const AUDIT_DROP_KEYS = new Set(["privateAddress", "contactPhone", "contactEmail", "contactName", "storageKey", "openId", "inviteTokenHash", "email", "phone", "displayName", "legalName", "taxRegNo"]);
+
+export function scrubAudit(v: unknown, depth = 0): unknown {
+  if (depth > 5 || v === null || v === undefined) return v ?? null;
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => scrubAudit(x, depth + 1));
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = AUDIT_DROP_KEYS.has(k) ? "[redacted]" : scrubAudit(val, depth + 1);
+    return out;
+  }
+  return v;
+}
+
+export async function audit(tx: DbOrTx, a: AuditInput) {
+  await tx.insert(s.auditLogs).values({
+    id: newId(),
+    actorUserId: a.actorUserId ?? null,
+    actorRole: a.actorRole ?? null,
+    action: a.action,
+    entityType: a.entityType,
+    entityId: a.entityId ?? null,
+    reason: a.reason?.slice(0, 500) ?? null,
+    before: a.before === undefined ? null : JSON.stringify(scrubAudit(a.before)),
+    after: a.after === undefined ? null : JSON.stringify(scrubAudit(a.after)),
+    requestId: a.requestId ?? null,
+    ip: a.ip ?? null,
+  } as typeof s.auditLogs.$inferInsert);
+}
+
+export function actorLabel(actor: Actor | null): string {
+  if (!actor) return "system";
+  if (actor.platformAdmin) return "super_admin";
+  return actor.roles.map((r) => r.role).join(",") || "user";
+}
+
+/* --------------------------------------------------------- rate limiting */
+const buckets = new Map<string, { count: number; resetAt: number }>();
+export function rateLimit(key: string, limit: number, windowMs: number) {
+  const now = Date.now();
+  const b = buckets.get(key);
+  if (!b || b.resetAt < now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    if (buckets.size > 20_000) for (const [k, v] of buckets) if (v.resetAt < now) buckets.delete(k);
+    return;
+  }
+  b.count++;
+  if (b.count > limit) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests, please retry later" });
+}
+
+/* ---------------------------------------------------------- pagination */
+export const pageInput = z.object({
+  page: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  q: z.string().trim().max(120).optional(),
+  sort: z.string().max(40).optional(),
+  dir: z.enum(["asc", "desc"]).default("desc"),
+});
+export type PageInput = z.infer<typeof pageInput>;
+
+export function pageOf(p: PageInput) {
+  const limit = p.pageSize ?? DEFAULT_PAGE_SIZE;
+  return { limit, offset: ((p.page ?? 1) - 1) * limit };
+}
+
+export function likeTerm(q?: string) {
+  if (!q) return null;
+  return `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+}
+
+export type Paged<T> = { items: T[]; total: number; page: number; pageSize: number };
+
+export function paged<T>(items: T[], total: number, p: PageInput): Paged<T> {
+  return { items, total, page: p.page, pageSize: p.pageSize };
+}
+
+/* -------------------------------------------------------------- misc */
+export function paginateSql(order: ReturnType<typeof sql>, sortable: Record<string, ReturnType<typeof sql>>, p: PageInput) {
+  const col = (p.sort && sortable[p.sort]) || Object.values(sortable)[0];
+  return sql`${order} ORDER BY ${col} ${sql.raw(p.dir === "asc" ? "ASC" : "DESC")} LIMIT ${p.pageSize} OFFSET ${(p.page - 1) * p.pageSize}`;
+}
+
+export async function countOf(tx: DbOrTx, q: ReturnType<typeof sql>): Promise<number> {
+  const [rows] = (await tx.execute(q)) as unknown as [Array<{ c: number | string }>];
+  return Number(rows[0]?.c ?? 0);
+}
+
+export async function inList<T>(arr: T[]): Promise<T[]> {
+  return arr;
+}
+
+export { inArray, eq, and, sql };

@@ -1,0 +1,370 @@
+import {
+  Component,
+  lazy,
+  Suspense,
+  type ComponentType,
+  type ErrorInfo,
+  type ReactNode,
+} from "react";
+import { Redirect, Route, Switch, useParams } from "wouter";
+import { AppShell } from "@/components/app/AppShell";
+import { PublicLayout } from "@/components/app/PublicLayout";
+import { PageSkeleton } from "@/components/app/ui";
+
+/* public */
+const Home = lazy(() => import("./pages/public/Home"));
+const Categories = lazy(() => import("./pages/public/Categories"));
+const CategoryDetail = lazy(() => import("./pages/public/CategoryDetail"));
+const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
+const Business = lazy(() => import("./pages/public/Business"));
+const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
+const Help = lazy(() => import("./pages/public/Help"));
+const CmsPage = lazy(() => import("./pages/public/CmsPage"));
+const Login = lazy(() => import("./pages/public/Login"));
+const DemoLogin = lazy(() => import("./pages/public/DemoLogin"));
+const NotFound = lazy(() => import("./pages/public/NotFound"));
+
+/* buyer */
+const BuyerDashboard = lazy(() => import("./pages/buyer/Dashboard"));
+const RequestsList = lazy(() => import("./pages/buyer/RequestsList"));
+const RequestWizard = lazy(() => import("./pages/buyer/RequestWizard"));
+const RequestDetail = lazy(() => import("./pages/buyer/RequestDetail"));
+const Assistant = lazy(() => import("./pages/ai/Assistant"));
+
+/* provider */
+const ProviderDashboard = lazy(() => import("./pages/provider/Dashboard"));
+const Opportunities = lazy(() => import("./pages/provider/Opportunities"));
+const OpportunityDetail = lazy(() => import("./pages/provider/OpportunityDetail"));
+const Auctions = lazy(() => import("./pages/provider/Auctions"));
+const Quotes = lazy(() => import("./pages/provider/Quotes"));
+const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
+const Verification = lazy(() => import("./pages/provider/Verification"));
+const Profile = lazy(() => import("./pages/provider/Profile"));
+
+/* company */
+const CompanyNew = lazy(() => import("./pages/company/CompanyNew"));
+const CompanyHome = lazy(() => import("./pages/company/CompanyHome"));
+const Members = lazy(() => import("./pages/company/Members"));
+const Approvals = lazy(() => import("./pages/company/Approvals"));
+const Branches = lazy(() => import("./pages/company/Branches"));
+const CompanyRequests = lazy(() => import("./pages/company/CompanyRequests"));
+const CompanyInvoices = lazy(() => import("./pages/company/CompanyInvoices"));
+const CompanySettings = lazy(() => import("./pages/company/CompanySettings"));
+const InviteAccept = lazy(() => import("./pages/company/InviteAccept"));
+
+/* supplier / merchant */
+const SupplierDashboard = lazy(() => import("./pages/supplier/SupplierDashboard"));
+const SupplierCatalog = lazy(() => import("./pages/supplier/SupplierCatalog"));
+
+/* admin */
+const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const AdminRequests = lazy(() => import("./pages/admin/AdminRequests"));
+const AdminOrganizations = lazy(() => import("./pages/admin/AdminOrganizations"));
+const AdminOperations = lazy(() => import("./pages/admin/AdminOperations"));
+const AdminBroadcast = lazy(() => import("./pages/admin/AdminBroadcast"));
+const VerificationQueue = lazy(() => import("./pages/admin/VerificationQueue"));
+const VerificationDetail = lazy(() => import("./pages/admin/VerificationDetail"));
+const AdminDisputes = lazy(() => import("./pages/admin/AdminDisputes"));
+const AdminTickets = lazy(() => import("./pages/admin/AdminTickets"));
+const Moderation = lazy(() => import("./pages/admin/Moderation"));
+const Users = lazy(() => import("./pages/admin/Users"));
+const Catalog = lazy(() => import("./pages/admin/Catalog"));
+const Cms = lazy(() => import("./pages/admin/Cms"));
+const Audit = lazy(() => import("./pages/admin/Audit"));
+const Flags = lazy(() => import("./pages/admin/Flags"));
+const AdminSettings = lazy(() => import("./pages/admin/Settings"));
+const AdminAI = lazy(() => import("./pages/admin/AI"));
+
+/* shared post-award views (both workspaces) */
+import {
+  AuctionRoom,
+  ContractDetail,
+  ContractsList,
+  DisputeDetail,
+  DisputesList,
+  InvoiceDetail,
+  InvoicesList,
+  MessagesView,
+  ProjectDetail,
+  ProjectsList,
+  SupportDetail,
+  SupportList,
+} from "./pages/shared/DealsViews";
+
+const Fallback = () => (
+  <div className="p-4 lg:p-8">
+    <PageSkeleton />
+  </div>
+);
+
+type AppErrorBoundaryState = { hasError: boolean };
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  AppErrorBoundaryState
+> {
+  state: AppErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): AppErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    if (import.meta.env.DEV) {
+      console.error("[UI render error]", error, info.componentStack);
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+
+    const arabic = document.documentElement.dir === "rtl";
+    return (
+      <main
+        className="flex min-h-[60vh] items-center justify-center px-4 py-16 text-center"
+        dir={arabic ? "rtl" : "ltr"}
+      >
+        <section className="surface w-full max-w-lg space-y-4 p-6" role="alert">
+          <h1 className="text-xl font-bold">
+            {arabic ? "حدث خطأ غير متوقع" : "Something went wrong"}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {arabic
+              ? "تعذر عرض هذه الصفحة. أعد المحاولة، وإذا استمرت المشكلة أعد تحميل الموقع."
+              : "This page could not be displayed. Try again, or reload the site if the problem continues."}
+          </p>
+          <button
+            type="button"
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+            onClick={() => window.location.reload()}
+          >
+            {arabic ? "إعادة تحميل الصفحة" : "Reload page"}
+          </button>
+        </section>
+      </main>
+    );
+  }
+}
+
+function pub(C: ComponentType) {
+  return function PublicPage() {
+    return (
+      <PublicLayout>
+        <Suspense fallback={<Fallback />}>
+          <C />
+        </Suspense>
+      </PublicLayout>
+    );
+  };
+}
+
+function area(Inner: ComponentType) {
+  return function PrivateArea() {
+    return (
+      <AppShell>
+        <Suspense fallback={<Fallback />}>
+          <Inner />
+        </Suspense>
+      </AppShell>
+    );
+  };
+}
+
+const HomePage = pub(Home);
+const CategoriesPage = pub(Categories);
+const CategoryDetailPage = pub(CategoryDetail);
+const HowItWorksPage = pub(HowItWorks);
+const BusinessPage = pub(Business);
+const ProviderJoinPage = pub(ProviderJoin);
+const HelpPage = pub(Help);
+const CmsPagePage = pub(CmsPage);
+const LoginPage = pub(Login);
+const DemoLoginPage = pub(DemoLogin);
+const InvitePage = pub(InviteAccept);
+const NotFoundPage = pub(NotFound);
+
+const BuyerArea = area(function BuyerRoutes() {
+  return (
+    <Switch>
+      <Route path="/app" component={BuyerDashboard} />
+      <Route path="/app/ai" component={() => <Assistant mode="buyer" />} />
+      <Route path="/app/requests" component={RequestsList} />
+      <Route path="/app/requests/new" component={RequestWizard} />
+      <Route path="/app/requests/:id/edit" component={RequestWizard} />
+      <Route path="/app/requests/:id" component={RequestDetail} />
+      <Route path="/app/projects" component={() => <ProjectsList scope="buyer" />} />
+      <Route path="/app/projects/:id" component={ProjectDetailRoute} />
+      <Route path="/app/contracts" component={() => <ContractsList scope="buyer" />} />
+      <Route path="/app/contracts/:id" component={ContractDetailRoute} />
+      <Route path="/app/invoices" component={() => <InvoicesList scope="buyer" />} />
+      <Route path="/app/invoices/:id" component={InvoiceDetailRoute} />
+      <Route path="/app/disputes" component={DisputesList} />
+      <Route path="/app/disputes/:id" component={DisputeDetailRoute} />
+      <Route path="/app/support" component={SupportList} />
+      <Route path="/app/support/:id" component={SupportDetailRoute} />
+      <Route path="/app/messages" component={MessagesRoute} />
+      <Route path="/app/messages/:id" component={MessagesRoute} />
+      <Route>
+        <Redirect to="/app" />
+      </Route>
+    </Switch>
+  );
+});
+
+const ProviderArea = area(function ProviderRoutes() {
+  return (
+    <Switch>
+      <Route path="/provider" component={ProviderDashboard} />
+      <Route path="/provider/ai" component={() => <Assistant mode="provider" />} />
+      <Route path="/provider/opportunities" component={Opportunities} />
+      <Route path="/provider/opportunities/:id" component={OpportunityDetail} />
+      <Route path="/provider/auctions" component={Auctions} />
+      <Route path="/provider/quote/:requestId" component={QuoteEditor} />
+      <Route path="/provider/quotes" component={Quotes} />
+      <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
+      <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
+      <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />
+      <Route path="/provider/contracts/:id" component={ContractDetailRoute} />
+      <Route path="/provider/invoices" component={() => <InvoicesList scope="provider" />} />
+      <Route path="/provider/invoices/:id" component={InvoiceDetailRoute} />
+      <Route path="/provider/disputes" component={DisputesList} />
+      <Route path="/provider/disputes/:id" component={DisputeDetailRoute} />
+      <Route path="/provider/support" component={SupportList} />
+      <Route path="/provider/support/:id" component={SupportDetailRoute} />
+      <Route path="/provider/messages" component={MessagesRoute} />
+      <Route path="/provider/messages/:id" component={MessagesRoute} />
+      <Route path="/provider/verification" component={Verification} />
+      <Route path="/provider/profile" component={Profile} />
+      <Route>
+        <Redirect to="/provider" />
+      </Route>
+    </Switch>
+  );
+});
+
+const CompanyArea = area(function CompanyRoutes() {
+  return (
+    <Switch>
+      <Route path="/company" component={CompanyHome} />
+      <Route path="/company/ai" component={() => <Assistant mode="company" />} />
+      <Route path="/company/new" component={CompanyNew} />
+      <Route path="/company/members" component={Members} />
+      <Route path="/company/approvals" component={Approvals} />
+      <Route path="/company/branches" component={Branches} />
+      <Route path="/company/requests" component={CompanyRequests} />
+      <Route path="/company/invoices" component={CompanyInvoices} />
+      <Route path="/company/settings" component={CompanySettings} />
+      <Route>
+        <Redirect to="/company" />
+      </Route>
+    </Switch>
+  );
+});
+
+const SupplierArea = area(function SupplierRoutes() {
+  return (
+    <Switch>
+      <Route path="/supplier" component={SupplierDashboard} />
+      <Route path="/supplier/opportunities" component={Opportunities} />
+      <Route path="/supplier/catalog" component={SupplierCatalog} />
+      <Route>
+        <Redirect to="/supplier" />
+      </Route>
+    </Switch>
+  );
+});
+
+const AdminArea = area(function AdminRoutes() {
+  return (
+    <Switch>
+      <Route path="/admin" component={AdminDashboard} />
+      <Route path="/admin/requests" component={AdminRequests} />
+      <Route path="/admin/organizations" component={AdminOrganizations} />
+      <Route path="/admin/operations" component={AdminOperations} />
+      <Route path="/admin/broadcast" component={AdminBroadcast} />
+      <Route path="/admin/verification" component={VerificationQueue} />
+      <Route path="/admin/verification/:id" component={VerificationDetail} />
+      <Route path="/admin/disputes" component={AdminDisputes} />
+      <Route path="/admin/disputes/:id" component={AdminDisputes} />
+      <Route path="/admin/tickets" component={AdminTickets} />
+      <Route path="/admin/tickets/:id" component={AdminTickets} />
+      <Route path="/admin/moderation" component={Moderation} />
+      <Route path="/admin/users" component={Users} />
+      <Route path="/admin/catalog" component={Catalog} />
+      <Route path="/admin/catalog/:id" component={Catalog} />
+      <Route path="/admin/cms" component={Cms} />
+      <Route path="/admin/audit" component={Audit} />
+      <Route path="/admin/flags" component={Flags} />
+      <Route path="/admin/settings" component={AdminSettings} />
+      <Route path="/admin/ai" component={AdminAI} />
+      <Route>
+        <Redirect to="/admin" />
+      </Route>
+    </Switch>
+  );
+});
+
+/* param adapters so shared views stay prop-explicit */
+function ProjectDetailRoute() {
+  return <ParamView>{({ id }) => <ProjectDetail id={id} scope={scopeFromPath()} />}</ParamView>;
+}
+function ContractDetailRoute() {
+  return <ParamView>{({ id }) => <ContractDetail id={id} scope={scopeFromPath()} />}</ParamView>;
+}
+function InvoiceDetailRoute() {
+  return <ParamView>{({ id }) => <InvoiceDetail id={id} scope={scopeFromPath()} />}</ParamView>;
+}
+function DisputeDetailRoute() {
+  return <ParamView>{({ id }) => <DisputeDetail id={id} />}</ParamView>;
+}
+function SupportDetailRoute() {
+  return <ParamView>{({ id }) => <SupportDetail id={id} />}</ParamView>;
+}
+function MessagesRoute() {
+  return <ParamView optional>{({ id }) => <MessagesView conversationId={id} />}</ParamView>;
+}
+
+function scopeFromPath(): "buyer" | "provider" {
+  return window.location.pathname.startsWith("/provider") ? "provider" : "buyer";
+}
+function ParamView({ children, optional }: { children: (p: { id: string }) => ReactNode; optional?: boolean }) {
+  const params = useParams<{ id?: string }>();
+  const id = params.id ?? "";
+  if (!id && !optional) return null;
+  return <>{children({ id })}</>;
+}
+
+export { AuctionRoom };
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <Switch>
+      <Route path="/" component={HomePage} />
+      <Route path="/categories" component={CategoriesPage} />
+      <Route path="/categories/:slug" component={CategoryDetailPage} />
+      <Route path="/how-it-works" component={HowItWorksPage} />
+      <Route path="/business" component={BusinessPage} />
+      <Route path="/providers/join" component={ProviderJoinPage} />
+      <Route path="/help" component={HelpPage} />
+      <Route path="/faq" component={HelpPage} />
+      <Route path="/page/:slug" component={CmsPagePage} />
+      <Route path="/login" component={LoginPage} />
+      <Route path="/login/" component={LoginPage} />
+      <Route path="/dev/demo" component={DemoLoginPage} />
+      <Route path="/invite/:token" component={InvitePage} />
+      <Route path="/app" component={BuyerArea} />
+      <Route path="/app/*?" component={BuyerArea} />
+      <Route path="/provider" component={ProviderArea} />
+      <Route path="/provider/*?" component={ProviderArea} />
+      <Route path="/company" component={CompanyArea} />
+      <Route path="/company/*?" component={CompanyArea} />
+      <Route path="/supplier" component={SupplierArea} />
+      <Route path="/supplier/*?" component={SupplierArea} />
+      <Route path="/admin" component={AdminArea} />
+      <Route path="/admin/*?" component={AdminArea} />
+      <Route component={NotFoundPage} />
+      </Switch>
+    </AppErrorBoundary>
+  );
+}

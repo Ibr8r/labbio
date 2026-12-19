@@ -1,0 +1,1210 @@
+/* eslint-disable no-console */
+/**
+ * Integration acceptance tests (spec §23 scenarios 1–10) against a REAL MySQL-compatible database.
+ *
+ * They only run inside the isolated test environment (`manus-webdev-test run -- pnpm exec vitest run server/integration.acceptance.test.ts`),
+ * because they WRITE data. Outside it (MANUS_WEBDEV_TEST_ACTIVE !== "1") the suite is skipped, so a plain `pnpm test` never touches the
+ * managed database. The test seed refuses to run unless APP_ENV=test.
+ *
+ * Run:  manus-webdev-test run -- pnpm exec vitest run server/integration.acceptance.test.ts
+ */
+import { execSync } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import express from "express";
+import { eq, inArray, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as s from "../drizzle/schema";
+import type { User } from "../drizzle/schema";
+import { getDb } from "./db";
+import { appRouter } from "./routers";
+import { computeQuote } from "./domain/money";
+import { FLAGS } from "./domain/constants";
+import { registerAppRoutes, sniffFile } from "./http/app";
+import { registerDevRoutes } from "./http/dev";
+import { invalidateMatchCache } from "./services/requests";
+import { sweepDeadlines } from "./services/workers";
+import { sdk } from "./_core/sdk";
+import { COOKIE_NAME } from "@shared/const";
+
+const ISOLATED = process.env.MANUS_WEBDEV_TEST_ACTIVE === "1";
+const suite = ISOLATED ? describe : describe.skip;
+
+type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+let _db: Db | null = null;
+const db = () => _db as Db;
+const caller = (user: User | null) => appRouter.createCaller({ user, req: { headers: {} } as never, res: {} as never });
+type Caller = ReturnType<typeof caller>;
+const anon = caller(null);
+
+let seq = 0;
+async function mkUser(label: string, role: "user" | "admin" = "user", email?: string): Promise<User> {
+  seq++;
+  const openId = `it-${process.pid}-${Date.now()}-${seq}`;
+  const d = db();
+  await d.insert(s.users).values({ openId, name: `${label}`, email: email ?? `${openId}@labbio.test`, loginMethod: "test", role, status: "active" });
+  return (await d.select().from(s.users).where(eq(s.users.openId, openId)))[0];
+}
+
+const day = 86_400_000;
+const inDays = (n: number) => new Date(Date.now() + n * day);
+const agoSec = (n: number) => new Date(Date.now() - n * 1000);
+const inSec = (n: number) => new Date(Date.now() + n * 1000);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Normalize a money value coming from the DB (DECIMAL scale 4) or a computation (2dp) to 2dp. */
+const money = (v: unknown) => Number(v).toFixed(2);
+
+let catIds: Record<string, string> = {};
+
+/** Create a provider user, save the profile and have staff approve verification. */
+async function newProvider(label: string, catId: string, emirates = ["DXB", "AUH"], displayName = `IT Provider ${label} ${Date.now()}`) {
+  const u = await mkUser(`Prov ${label}`, "user", `prov-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@labbio.test`);
+  const c = caller(u);
+  await c.provider.saveProfile({ displayName, legalName: `${displayName} LLC`, businessType: "independent", licenseNo: `LIC-${Math.floor(Math.random() * 1e6)}`, licenseAuthority: "Dubai DED", experienceYears: 6, headline: "Test provider", categoryIds: [catId], emirateCodes: emirates });
+  const p = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)))[0];
+  await adminC.admin.reviewVerification({ providerId: p.id, decision: "approve", note: "Integration test approval", validMonths: 12 });
+  invalidateMatchCache();
+  return { u, c, profileId: p.id, displayName };
+}
+
+/** Base request input; callers override fields. */
+function reqInput(catId: string, over: Record<string, unknown> = {}) {
+  return {
+    title: "Supply and install split AC units in a villa",
+    description: "We need three split AC units supplied and installed at our villa in Jumeirah. Existing units are old and noisy.",
+    categoryId: catId,
+    requestType: "service" as const,
+    competitionMode: "rfq" as const,
+    currency: "AED",
+    budget: "9000",
+    budgetVisible: false,
+    emirateCode: "DXB",
+    city: "Dubai",
+    area: "Jumeirah",
+    privateAddress: { line1: "Villa 12, Al Wasl Road", notes: "Gate code 4481" },
+    executionMode: "onsite" as const,
+    urgency: "normal" as const,
+    quotesDeadline: inDays(3),
+    warrantyMonths: 12,
+    paymentTerms: "50% advance, 50% on acceptance",
+    siteVisitRequired: false,
+    allowPartialAward: false,
+    visibility: "public" as const,
+    items: [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+      { description: "Copper piping 5 metre run", quantity: "1", unit: "lot", alternativesAllowed: true, isMandatory: true, sortOrder: 1 },
+    ],
+    fieldValues: [],
+    invitedUserIds: [],
+    attachmentIds: [],
+    contact: { name: "Buyer Contact", phone: "+971 50 123 4567", email: "buyer.contact@labbio.test" },
+    ...over,
+  } as never;
+}
+
+async function publish(c: Caller, input: ReturnType<typeof reqInput>) {
+  const r = await c.request.publish(input);
+  return r as { id: string; status: string; needsApproval: boolean };
+}
+
+async function quoteFor(c: Caller, requestId: string, lines: Array<{ description: string; quantity: string; unitPrice: string; requestItemId?: string }>, extra: Record<string, unknown> = {}) {
+  const d = await c.quote.saveDraft({ requestId, pricingModel: "fixed", taxInclusive: false, items: lines.map((l) => ({ ...l, taxRatePct: undefined })), ...extra } as never);
+  await c.quote.submit({ quotationId: (d as { id: string }).id, confirmAccuracy: true } as never);
+  return (d as { id: string }).id;
+}
+
+async function reqItems(requestId: string) {
+  return db().select().from(s.requestItems).where(eq(s.requestItems.requestId, requestId)).orderBy(s.requestItems.sortOrder);
+}
+const q1 = (requestId: string, providerUserId: number) =>
+  db().select().from(s.quotations).where(sql`${s.quotations.requestId} = ${requestId} AND ${s.quotations.providerUserId} = ${providerUserId}`).then((r) => r[0]);
+
+/* ------------------------------------------------------------------------------------------ */
+let admin: User, support: User, adminC: Caller;
+let ac: Array<{ u: User; c: Caller; profileId: string; displayName: string }>;
+let scaffold: { u: User; c: Caller; profileId: string; displayName: string };
+let sealedP: Array<{ u: User; c: Caller; profileId: string; displayName: string }>;
+let auctionP: Array<{ u: User; c: Caller; profileId: string; displayName: string }>;
+let buyer: User, buyerC: Caller, otherBuyer: User, otherC: Caller;
+let orgOwner: User, orgC: Caller, approver: User, approverC: Caller, finance: User, financeC: Caller;
+let orgId = "";
+let server: Server;
+let base = "";
+let seedRan = false;
+
+const cookieOf = async (u: User) => `${COOKIE_NAME}=${encodeURIComponent(await sdk.createSessionToken(u.openId, { name: u.name ?? "" }))}`;
+async function http(u: User | null, path: string, init: RequestInit = {}) {
+  const headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
+  if (u) headers.cookie = await cookieOf(u);
+  return fetch(`${base}${path}`, { ...init, headers });
+}
+function runSeed() {
+  return execSync("pnpm seed:test", { env: { ...process.env, APP_ENV: "test" }, stdio: "pipe", maxBuffer: 64 * 1024 * 1024 });
+}
+
+beforeAll(async () => {
+  if (!ISOLATED) return;
+  process.env.MANUS_JWT_SECRET = process.env.MANUS_JWT_SECRET || "integration-test-secret-0123456789abcdef";
+  process.env.MANUS_PROJECT_ID = process.env.MANUS_PROJECT_ID || "it-project";
+  _db = (await getDb()) as Db;
+  runSeed();
+  seedRan = true;
+
+  const d = db();
+  const cats = await d.select({ id: s.categories.id, slug: s.categories.slug, level: s.categories.level, isRegulated: s.categories.isRegulated }).from(s.categories);
+  for (const slug of ["air-conditioning-installation", "scaffolding-rental", "it-support-and-hardware-maintenance", "hvac-maintenance-cleaning"]) {
+    const c = cats.find((x) => x.slug === slug);
+    if (!c) throw new Error(`seed category missing: ${slug}`);
+    catIds[slug] = c.id;
+  }
+  const reg = cats.find((x) => x.isRegulated && x.level === 3);
+  if (reg) catIds.__regulated = reg.id;
+
+  const adminRow = (await d.select().from(s.users).where(eq(s.users.openId, "seed-test-admin")))[0];
+  support = (await d.select().from(s.users).where(eq(s.users.openId, "seed-test-support")))[0];
+  if (!adminRow || !support) throw new Error("test accounts were not seeded");
+  admin = adminRow;
+  adminC = caller(admin);
+
+  buyer = await mkUser("Buyer Tariq", "user", `buyer-${Date.now()}@labbio.test`);
+  buyerC = caller(buyer);
+  otherBuyer = await mkUser("Buyer Other", "user", `buyer-other-${Date.now()}@labbio.test`);
+  otherC = caller(otherBuyer);
+
+  ac = [];
+  for (const l of ["Alpha", "Bravo", "Charlie"]) ac.push(await newProvider(l, catIds["air-conditioning-installation"]));
+  scaffold = await newProvider("Scaffold", catIds["scaffolding-rental"], ["SHJ", "DXB"]);
+  sealedP = [await newProvider("Seal1", catIds["hvac-maintenance-cleaning"]), await newProvider("Seal2", catIds["hvac-maintenance-cleaning"])];
+  auctionP = [];
+  for (const l of ["Auc1", "Auc2", "Auc3"]) auctionP.push(await newProvider(l, catIds["it-support-and-hardware-maintenance"]));
+
+  orgOwner = await mkUser("Owner Sara", "user", `owner-${Date.now()}@labbio.test`);
+  orgC = caller(orgOwner);
+  approver = await mkUser("Approver Khalid", "user", `approver-${Date.now()}@labbio.test`);
+  approverC = caller(approver);
+  finance = await mkUser("Finance Noor", "user", `finance-${Date.now()}@labbio.test`);
+  financeC = caller(finance);
+  orgId = (await orgC.org.create({ name: "Test Tower Facilities LLC", type: "buyer_company", countryCode: "AE", emirateCode: "SHJ" })).id;
+  for (const [u, role] of [
+    [approver, "approver"],
+    [finance, "finance"],
+  ] as const) {
+    const inv = await orgC.org.invite({ orgId, email: u.email!, orgRole: role });
+    await caller(u).org.acceptInvite({ token: (inv.inviteUrl as string).split("/invite/")[1] });
+  }
+
+  const app = express();
+  app.use(express.json({ limit: "5mb" }));
+  app.get("/api/health", (_q, r) => r.json({ status: "ok" }));
+  registerAppRoutes(app);
+  registerDevRoutes(app);
+  server = createServer(app);
+  await new Promise<void>((res) => server.listen(0, "127.0.0.1", () => res()));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  invalidateMatchCache();
+}, 240_000);
+
+afterAll(async () => {
+  if (server) await new Promise<void>((r) => server.close(() => r()));
+});
+
+/* ========================================================================================== */
+suite("scenario 1: RFQ with three providers — anonymous compare, award, identity reveal", () => {
+  let reqId = "";
+  let qIds: string[] = [];
+  let award: { contractId: string; projectId: string; amount: string; requestStatus: string } | undefined;
+
+  it("publishes the RFQ and refuses to publish a regulated category", async () => {
+    const r = await publish(buyerC, reqInput(catIds["air-conditioning-installation"]));
+    reqId = r.id;
+    expect(r.status).toBe("published");
+    expect(r.needsApproval).toBe(false);
+    const got = await buyerC.request.get({ id: reqId });
+    expect(got?.status).toBe("published");
+    if (catIds.__regulated) {
+      await expect(publish(buyerC, reqInput(catIds.__regulated))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/regulated/i) });
+    }
+  });
+
+  it("receives three offers with server-computed tax (5% from tax_rules) and aliases", async () => {
+    const items = await reqItems(reqId);
+    const prices = [
+      ["500", "100"], // 1100 net + 55 tax = 1155
+      ["500", "200"], // 1200 net + 60 tax = 1260
+      ["600", "250"], // 1450 net + 72.50 tax = 1522.50
+    ];
+    qIds = [];
+    for (let i = 0; i < 3; i++) qIds.push(await quoteFor(ac[i].c, reqId, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: prices[i][0], requestItemId: items[0].id }, { description: "Copper piping 5 metre run", quantity: "1", unitPrice: prices[i][1], requestItemId: items[1].id }]));
+    const quotes = await db().select().from(s.quotations).where(inArray(s.quotations.id, qIds));
+    expect(quotes.map((q) => q.status)).toEqual(["submitted", "submitted", "submitted"]);
+    const byAlias = new Map(quotes.map((q) => [q.alias, q]));
+    const first = byAlias.get("A")!;
+    expect(money(first.subtotal)).toBe("1100.00");
+    expect(money(first.taxTotal)).toBe("55.00");
+    expect(money(first.grandTotal)).toBe("1155.00");
+    expect(new Set(quotes.map((q) => q.alias)).size).toBe(3);
+    expect(new Set(quotes.map((q) => q.quoteNo)).size).toBe(3);
+  });
+
+  it("compare shows anonymous providers, computed totals and a best-value score without leaking identities", async () => {
+    const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean; offers: Array<{ id: string; label: string; alias: string; total: number; flags: { cheapest: boolean }; verification: string; valueScore: number }>; bestValueId: string | null };
+    expect(cmp.sealed).toBe(false);
+    expect(cmp.offers).toHaveLength(3);
+    expect(cmp.offers.map((o) => o.label).sort()).toEqual(["Provider A", "Provider B", "Provider C"]);
+    expect(cmp.offers.map((o) => o.total).sort((a, b) => a - b)).toEqual([1155, 1260, 1522.5]);
+    expect(cmp.offers.filter((o) => o.flags.cheapest)).toHaveLength(1);
+    expect(cmp.offers.find((o) => o.flags.cheapest)!.total).toBe(1155);
+    expect(typeof cmp.bestValueId).toBe("string");
+    expect(cmp.offers.every((o) => o.verification === "verified")).toBe(true);
+    const json = JSON.stringify(cmp).toLowerCase();
+    for (const p of ac) {
+      expect(json).not.toContain(p.displayName.toLowerCase());
+      expect(json).not.toContain(p.u.email!.toLowerCase());
+    }
+    expect(json).not.toContain("licence");
+    expect(json).not.toContain("license");
+    expect(json).not.toContain("+971");
+  });
+
+  it("quote detail hides provider identity until award", async () => {
+    const det = (await buyerC.quote.detail({ quotationId: qIds[0] })) as { revealedIdentity: unknown; provider: { verification: string } };
+    expect(det.revealedIdentity).toBeNull();
+    expect(JSON.stringify(det)).not.toContain(ac[0].displayName);
+    expect(JSON.stringify(det)).not.toContain(ac[0].u.email!);
+  });
+
+  it("provider view of the request hides buyer contact details, private address and hidden budget", async () => {
+    const pv = (await ac[0].c.request.providerView({ id: reqId })) as Record<string, unknown>;
+    expect(pv).toBeTruthy();
+    expect(pv.budget).toBeNull();
+    expect(pv.contactPhone).toBeNull();
+    expect(pv.contactEmail).toBeNull();
+    expect(pv.contactName).toBeNull();
+    expect(pv.privateAddress).toBeNull();
+    expect(pv.buyerUserId).toBeNull();
+    expect(JSON.stringify(pv)).not.toContain("123 4567");
+    expect(JSON.stringify(pv)).not.toContain("Gate code");
+    expect(JSON.stringify(pv)).not.toContain(buyer.email!);
+  });
+
+  it("award: buyer accepts the middle offer; award + contract + project + reveal are atomic", async () => {
+    const r = (await buyerC.award.accept({ quotationId: qIds[1], confirm: true, reason: "Best timeline" })) as unknown as { awardId: string; contractId: string; projectId: string; amount: string; requestStatus: string; allDone: boolean };
+    award = r;
+    expect(r.amount).toBe("1260.00");
+    expect(r.requestStatus).toBe("awarded");
+    expect(r.allDone).toBe(true);
+    const req = (await buyerC.request.get({ id: reqId }))!;
+    expect(req.status).toBe("awarded");
+    const ctr = (await buyerC.contract.get({ id: r.contractId })) as Record<string, unknown>;
+    expect(ctr.status).toBe("issued");
+    expect(ctr.type).toBe("service_contract");
+    expect(String(ctr.contractNo)).toMatch(/^LAB-/);
+    const reveals = await db().select().from(s.identityReveals).where(eq(s.identityReveals.requestId, reqId));
+    expect(reveals.some((x) => x.scope === "award_buyer_identity" && x.revealedUserId === buyer.id)).toBe(true);
+    expect(reveals.some((x) => x.scope === "award_provider_identity" && x.revealedUserId === ac[1].u.id)).toBe(true);
+  });
+
+  it("reveals identity to both parties only after the award, and rejects a second award", async () => {
+    const det = (await buyerC.quote.detail({ quotationId: qIds[1] })) as { revealedIdentity: { displayName: string; userId: number } | null };
+    expect(det.revealedIdentity?.displayName).toBe(ac[1].displayName);
+    const proj = (await buyerC.project.get({ id: award!.projectId })) as Record<string, unknown>;
+    expect((proj.provider as { displayName: string }).displayName).toBe(ac[1].displayName);
+    const pProj = (await ac[1].c.project.get({ id: award!.projectId })) as Record<string, unknown>;
+    expect((pProj.buyerUser as { email: string }).email).toBe(buyer.email);
+    expect((pProj.request as { privateAddress: unknown }).privateAddress).not.toBeNull();
+    await expect(buyerC.award.accept({ quotationId: qIds[0], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const statuses = (await db().select().from(s.quotations).where(inArray(s.quotations.id, qIds))).map((q) => q.status).sort();
+    expect(statuses).toEqual(["accepted", "rejected", "rejected"]);
+  });
+
+  it("blocks IDOR, unauthenticated access and non-participants", async () => {
+    await expect(otherC.request.get({ id: reqId })).resolves.toBeNull();
+    await expect(otherC.quote.compare({ requestId: reqId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[0].c.quote.compare({ requestId: reqId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[2].c.quote.detail({ quotationId: qIds[0] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[2].c.award.accept({ quotationId: qIds[0], confirm: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(anon.request.mine({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(otherC.contract.get({ id: award!.contractId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(otherC.project.get({ id: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const n = await db().select().from(s.notifications).where(eq(s.notifications.userId, otherBuyer.id));
+    expect(n.length).toBe(0);
+  });
+
+  it("writes an audit trail for publish, verification and award", async () => {
+    const rows = await db().select({ action: s.auditLogs.action }).from(s.auditLogs);
+    const actions = new Set(rows.map((r) => r.action));
+    console.log("[audit] actions:", [...actions].sort().join(","));
+    for (const a of ["request.publish", "verification.approve", "quote.submit", "org.invite"]) expect(actions.has(a)).toBe(true);
+    const revealRows = await db().select().from(s.identityReveals).where(eq(s.identityReveals.requestId, reqId));
+    expect(revealRows.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 2: company approval, rental request, partial award, contract, milestones, invoice, payments", () => {
+  let reqId = "";
+  let quoteId = "";
+  let award: { contractId: string; projectId: string; amount: string; requestStatus: string } | undefined;
+  let invoiceId = "";
+  let receiptId = "";
+
+  it("publishing through an approval policy produces pending_approval; the creator cannot self-approve", async () => {
+    await orgC.org.saveApprovalPolicy({ orgId, name: "Purchases over AED 1,000", entityType: "service_request", minAmount: "1000", steps: [{ step: 1, orgRole: "approver" }], preventSelfApproval: true, isActive: true });
+    const items = [{ description: "Steel scaffolding, 12 months rental", quantity: "12", unit: "month", rentalPeriodValue: 12, rentalPeriodUnit: "month", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }, { description: "Second floor scaffolding", quantity: "6", unit: "month", rentalPeriodValue: 6, rentalPeriodUnit: "month", alternativesAllowed: false, isMandatory: true, sortOrder: 1 }, { description: "Safety nets", quantity: "1", unit: "lot", alternativesAllowed: true, isMandatory: true, sortOrder: 2 }];
+    const r = await publish(orgC, reqInput(catIds["scaffolding-rental"], { title: "Rent steel scaffolding for facade works", description: "We need scaffolding for facade works on a 5-storey building in Sharjah for up to 12 months, including inspection.", requestType: "rental", budget: "5000", buyerOrgId: orgId, emirateCode: "SHJ", city: "Sharjah", allowPartialAward: true, items }));
+    reqId = r.id;
+    expect(r.status).toBe("pending_approval");
+    expect(r.needsApproval).toBe(true);
+    await expect(scaffold.c.quote.saveDraft({ requestId: reqId, pricingModel: "unit_rental", items: [{ description: "Scaffolding rental", quantity: "1", unitPrice: "10" }] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not open/i) });
+    const pending = await approverC.org.myApprovals({ orgId });
+    const ar = pending.find((x) => x.entityId === reqId)!;
+    expect(ar).toBeTruthy();
+    await expect(orgC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/own request/i) });
+    const dec = await approverC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved", comment: "Approved" });
+    expect(dec.status).toBe("approved");
+    const req = (await orgC.request.get({ id: reqId }))!;
+    expect(req.status).toBe("published");
+  });
+
+  it("finance cannot publish a request (RBAC) while the owner can", async () => {
+    await expect(publish(financeC, reqInput(catIds["scaffolding-rental"], { buyerOrgId: orgId, title: "Finance tries to publish a request" }))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const m = await orgC.org.members({ orgId });
+    expect(m.find((x) => x.userId === approver.id)?.role).toBe("approver");
+    expect(m.find((x) => x.userId === finance.id)?.role).toBe("finance");
+  });
+
+  it("provider quotes 3 rental lines; buyer awards 2 of them (partial award)", async () => {
+    const items = await reqItems(reqId);
+    quoteId = await quoteFor(scaffold.c, reqId, [
+      { description: "Steel scaffolding, 12 months rental", quantity: "12", unitPrice: "10", requestItemId: items[0].id },
+      { description: "Second floor scaffolding", quantity: "6", unitPrice: "20", requestItemId: items[1].id },
+      { description: "Safety nets", quantity: "1", unitPrice: "100", requestItemId: items[2].id },
+    ], { pricingModel: "unit_rental" });
+    const q = (await q1(reqId, scaffold.u.id))!;
+    expect(money(q.grandTotal)).toBe("357.00");
+    expect(money(q.taxTotal)).toBe("17.00");
+    const r = (await orgC.award.accept({ quotationId: quoteId, itemIds: [items[0].id, items[1].id], confirm: true })) as unknown as { contractId: string; projectId: string; amount: string; requestStatus: string };
+    award = r;
+    expect(r.amount).toBe("252.00");
+    expect(r.requestStatus).toBe("partially_awarded");
+    const ctr = (await orgC.contract.get({ id: r.contractId })) as Record<string, unknown>;
+    expect(ctr.type).toBe("rental_agreement");
+    expect(ctr.total).toBe("252.00");
+    expect(ctr.status).toBe("issued");
+    const awarded = await reqItems(reqId);
+    expect(Number(awarded[2].awardedQuantity)).toBe(0);
+  });
+
+  it("contract signing by both parties makes it active; work then starts, milestones are accepted, delivery completes the project", async () => {
+    await expect(scaffold.c.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/sign/i) });
+    const a1 = await orgC.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Sara Owner" });
+    expect(a1.status).toBe("signed_buyer");
+    await expect(orgC.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Sara Owner" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const a2 = await scaffold.c.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Scaffold Owner" });
+    expect(a2.status).toBe("active");
+    await expect(orgC.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await scaffold.c.project.start({ id: award!.projectId });
+    let proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
+    expect(proj.status).toBe("in_progress");
+    expect(proj.milestones).toHaveLength(2);
+    await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[0].id });
+    await orgC.project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true });
+    proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
+    expect(proj.progress).toBe(50);
+    await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
+    await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: true });
+    const rc = (await scaffold.c.project.submitDelivery({ projectId: award!.projectId, type: "service_receipt", notes: "All units installed" })) as { receiptId: string; receiptNo: string };
+    receiptId = rc.receiptId;
+    const acc = (await orgC.project.decideDelivery({ receiptId, accept: true })) as { projectStatus: string; requestCompleted: boolean };
+    expect(acc.projectStatus).toBe("completed");
+    expect(acc.requestCompleted).toBe(true);
+    expect((await orgC.request.get({ id: reqId }))!.status).toBe("completed");
+  });
+
+  it("invoice (provider issues it; labbio issues none), overpay rejected, idempotent payment, counterparty confirms", async () => {
+    const inv = (await scaffold.c.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })) as { id: string; invoiceNo: string; total: string };
+    invoiceId = inv.id;
+    expect(inv.total).toBe("252.00");
+    const g = (await orgC.billing.get({ id: invoiceId })) as Record<string, unknown>;
+    expect(g.taxInvoiceBy).toBe("provider");
+    expect(String(g.disclaimer)).toMatch(/does not issue tax invoices|does not process/i);
+    expect((g.items as Array<{ lineNet?: string; net: string }>).length).toBe(1);
+    await expect(scaffold.c.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/invoiced/i) });
+    await expect(orgC.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(orgC.billing.reportPayment({ invoiceId, amount: "300", method: "bank_transfer", idempotencyKey: "pay-over-0001" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/outstanding/i) });
+    const p1 = (await orgC.billing.reportPayment({ invoiceId, amount: "252.00", method: "bank_transfer", reference: "TRX-1", idempotencyKey: "pay-key-0001" })) as { id: string; duplicate: boolean };
+    const p2 = (await orgC.billing.reportPayment({ invoiceId, amount: "252.00", method: "bank_transfer", idempotencyKey: "pay-key-0001" })) as { id: string; duplicate: boolean };
+    expect(p2.duplicate).toBe(true);
+    expect(p2.id).toBe(p1.id);
+    const payments = await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId));
+    expect(payments).toHaveLength(1);
+    await expect(orgC.billing.confirmPayment({ paymentId: p1.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await scaffold.c.billing.confirmPayment({ paymentId: p1.id, accept: true });
+    const g2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string };
+    expect(g2.status).toBe("paid");
+    expect(money(g2.amountPaid)).toBe("252.00");
+    await expect(orgC.billing.requestRefund({ paymentId: p1.id, amount: "10", reason: "Test refund" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("refunds: provider requests, buyer confirms; payment/invoice change only on confirmation (labbio holds no funds)", async () => {
+    const pay = (await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId)))[0];
+    expect(pay.status).toBe("confirmed");
+    await expect(orgC.billing.requestRefund({ paymentId: pay.id, amount: "52", reason: "Buyer cannot request its own refund" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const rf = (await scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "52", reason: "Partial refund for a missing item" })) as { id: string };
+    const inv1 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string; refunds: Array<{ id: string; status: string }> };
+    expect(inv1.status).toBe("paid");
+    expect(money(inv1.amountPaid)).toBe("252.00");
+    expect(inv1.refunds).toHaveLength(1);
+    expect(inv1.refunds[0].status).toBe("pending");
+    expect((await db().select().from(s.payments).where(eq(s.payments.id, pay.id)))[0].status).toBe("confirmed");
+    await expect(scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "10", reason: "Duplicate pending request" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(scaffold.c.billing.confirmRefund({ refundId: rf.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await orgC.billing.confirmRefund({ refundId: rf.id, accept: false, note: "Not received" });
+    expect((await db().select().from(s.payments).where(eq(s.payments.id, pay.id)))[0].status).toBe("confirmed");
+    expect(((await orgC.billing.get({ id: invoiceId })) as { status: string }).status).toBe("paid");
+    const rf2 = (await scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "252.00", reason: "Full refund agreed" })) as { id: string };
+    await orgC.billing.confirmRefund({ refundId: rf2.id, accept: true });
+    const inv2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string; refunds: Array<{ status: string }> };
+    expect(inv2.status).toBe("refunded");
+    expect(money(inv2.amountPaid)).toBe("0.00");
+    expect(inv2.refunds.map((r) => r.status).sort()).toEqual(["processed", "rejected"]);
+    expect((await db().select().from(s.payments).where(eq(s.payments.id, pay.id)))[0].status).toBe("refunded");
+    await expect(scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "10", reason: "Again" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("review after completion: buyer rates the provider, provider replies", async () => {
+    const r = (await orgC.review.create({ projectId: award!.projectId, rating: 5, quality: 5, commitment: 5, comment: "Excellent scaffolding work" })) as { id: string };
+    await expect(orgC.review.create({ projectId: award!.projectId, rating: 4 })).rejects.toBeTruthy();
+    await scaffold.c.review.reply({ reviewId: r.id, text: "Thank you!" });
+    const proj = (await orgC.project.get({ id: award!.projectId })) as { reviews: Array<{ rating: number; replyText: string | null }> };
+    expect(proj.reviews[0].rating).toBe(5);
+    expect(proj.reviews[0].replyText).toBe("Thank you!");
+    const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, scaffold.profileId)))[0];
+    expect(prof.reviewCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("no platform fee anywhere: invoice total equals contract total equals quotation total", async () => {
+    const ctr = (await orgC.contract.get({ id: award!.contractId })) as { total: string };
+    const inv = (await orgC.billing.get({ id: invoiceId })) as { total: string };
+    const q = (await q1(reqId, scaffold.u.id))!;
+    // the contract and the invoice cover the two awarded lines (240 net + 12 tax); the offer for all three lines was 357.00
+    expect(money(ctr.total)).toBe("252.00");
+    expect(money(inv.total)).toBe("252.00");
+    expect(money(q.grandTotal)).toBe("357.00");
+    expect(money(ctr.total)).toBe(money(inv.total));
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 3: reverse auction — decrement, idempotency, concurrency, anti-snipe cap, expiry is not an award", () => {
+  let reqId = "";
+  const quotes: Record<string, string> = {};
+
+  const auctionInput = (over: Record<string, unknown> = {}) => reqInput(catIds["it-support-and-hardware-maintenance"], {
+    title: "Managed IT support for our office for one year",
+    description: "We need managed IT support for 25 workstations: monitoring, patching, helpdesk and hardware maintenance for twelve months.",
+    requestType: "service",
+    competitionMode: "auction",
+    budget: "6000",
+    quotesDeadline: inSec(300),
+    emirateCode: "DXB",
+    items: [{ description: "Managed IT support for 25 workstations (12 months)", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+    auction: { startAt: agoSec(30), endAt: inSec(300), decrementType: "amount", decrementValue: "10", minBid: "500", maxBid: "5000", antiSnipeEnabled: true, antiSnipeWindowSec: 120, antiSnipeExtendSec: 120, maxExtensions: 2, showBestPrice: true, rulesText: "Only decreases of at least AED 10 are accepted." },
+    ...over,
+  });
+
+  it("publishes an auction request (rules are announced before start)", async () => {
+    reqId = (await publish(buyerC, auctionInput())).id;
+    const st = (await buyerC.auction.state({ requestId: reqId })) as Record<string, unknown>;
+    expect(st.role).toBe("buyer");
+    expect(Number(st.decrementValue)).toBe(10);
+    expect(st.maxExtensions).toBe(2);
+    expect(st.status).toBe("running");
+  });
+
+  it("accepts first bids within [minBid, maxBid]; rejects below min and above max", async () => {
+    const bid = (i: number, amount: string, key: string) => auctionP[i].c.auction.bid({ requestId: reqId, amount, idempotencyKey: key, confirm: true });
+    await expect(bid(0, "400", "key-auction-0400")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/BELOW_MIN_BID|minimum/i) });
+    await expect(bid(0, "6000", "key-auction-6000")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/ABOVE_MAX_BID|maximum/i) });
+    const r0 = (await bid(0, "1000", "key-auction-1000")) as { ok: boolean; duplicate: boolean; rank: number };
+    const r1 = (await bid(1, "980", "key-auction-0980")) as { ok: boolean; rank: number };
+    const r2 = (await bid(2, "990", "key-auction-0990")) as { ok: boolean; rank: number };
+    expect(r0.ok && r1.ok && r2.ok).toBe(true);
+    expect(r0.rank).toBe(1);
+    expect(r1.rank).toBe(1);
+    expect(r2.rank).toBe(2);
+    const provState = (await auctionP[0].c.auction.state({ requestId: reqId })) as Record<string, unknown>;
+    expect(provState.role).toBe("provider");
+    expect(Number(provState.myBest)).toBe(1000);
+    expect(provState.myRank).toBe(3);
+    expect(provState.participants).toBe(3);
+    expect(Number(provState.bestPrice)).toBe(980);
+    expect(JSON.stringify(provState)).not.toContain(auctionP[1].displayName);
+    const buyerState = (await buyerC.auction.state({ requestId: reqId })) as { bids: Array<{ alias: string; amount: string; rank: number }> };
+    expect(Number(buyerState.bids[0].amount)).toBe(980);
+    expect(buyerState.bids[0].alias).toBe("B");
+  });
+
+  it("a confirmed bid cannot be raised and must improve by the minimum decrement", async () => {
+    const bid = (i: number, amount: string, key: string) => auctionP[i].c.auction.bid({ requestId: reqId, amount, idempotencyKey: key, confirm: true });
+    await expect(bid(0, "1010", "key-auction-1010")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/cannot be raised/i) });
+    await expect(bid(0, "1000", "key-auction-same")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bid(0, "995", "key-auction-0995")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/BELOW_MIN_DECREMENT|at least/i) });
+    const ok = (await bid(0, "989", "key-auction-0989")) as { ok: boolean; rank: number };
+    expect(ok.ok).toBe(true);
+    expect(ok.rank).toBe(2);
+  });
+
+  it("is idempotent: replaying a bid with the same key returns the original and never creates a second active bid", async () => {
+    const again = (await auctionP[0].c.auction.bid({ requestId: reqId, amount: "989", idempotencyKey: "key-auction-0989", confirm: true })) as { ok: boolean; duplicate: boolean; amount: string };
+    expect(again.duplicate).toBe(true);
+    expect(Number(again.amount)).toBe(989);
+    const active = await db().select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.providerUserId} = ${auctionP[0].u.id} AND ${s.bids.status} = 'active'`);
+    expect(active).toHaveLength(1);
+    const all = await db().select().from(s.bids).where(eq(s.bids.requestId, reqId));
+    const keys = all.map((b) => b.idempotencyKey);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("handles concurrent bids safely (row lock): exactly one active bid per provider and a decreasing sequence", async () => {
+    const amounts = ["970", "960", "950", "940", "930", "920"];
+    const results = await Promise.allSettled(amounts.map((a, i) => auctionP[1].c.auction.bid({ requestId: reqId, amount: a, idempotencyKey: `key-conc-${i}-${a}`, confirm: true })));
+    const ok = results.filter((r) => r.status === "fulfilled");
+    expect(ok.length).toBeGreaterThanOrEqual(1);
+    const bids = await db().select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.providerUserId} = ${auctionP[1].u.id}`);
+    const activeBids = bids.filter((b) => b.status === "active");
+    expect(activeBids).toHaveLength(1);
+    const seqs = bids.map((b) => b.seq);
+    expect(new Set(seqs).size).toBe(seqs.length);
+    // every stored active bid of the provider is lower than the one it replaced
+    const invalid = bids.filter((b) => b.status === "invalid").map((b) => Number(b.amount));
+    expect(Math.min(...invalid.concat(Number(activeBids[0].amount)))).toBe(Number(activeBids[0].amount));
+    await expect(auctionP[1].c.auction.bid({ requestId: reqId, amount: String(Number(activeBids[0].amount) + 5), idempotencyKey: "key-conc-raise-1", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("anti-sniping extends the end inside the window, at most maxExtensions times", async () => {
+    const d = db();
+    const au = (await d.select().from(s.auctions).where(eq(s.auctions.requestId, reqId)))[0];
+    await d.update(s.auctions).set({ endAt: inSec(60), extensionsUsed: 0 }).where(eq(s.auctions.id, au.id));
+    const before = (await d.select().from(s.auctions).where(eq(s.auctions.id, au.id)))[0].endAt.getTime();
+    const b0 = (await auctionP[0].c.auction.bid({ requestId: reqId, amount: "979", idempotencyKey: "key-snipe-0979", confirm: true })) as { extended: boolean; endAt: Date };
+    expect(b0.extended).toBe(true);
+    expect(new Date(b0.endAt).getTime()).toBeGreaterThan(before);
+    await d.update(s.auctions).set({ endAt: inSec(60) }).where(eq(s.auctions.id, au.id)); // back inside the window for the next bid
+    const b1 = (await auctionP[1].c.auction.bid({ requestId: reqId, amount: String(Number((await activeOf(auctionP[1].u.id))?.amount) - 10), idempotencyKey: "key-snipe-2", confirm: true })) as { extended: boolean };
+    expect(b1.extended).toBe(true);
+    await d.update(s.auctions).set({ endAt: inSec(60) }).where(eq(s.auctions.id, au.id));
+    const b2 = (await auctionP[2].c.auction.bid({ requestId: reqId, amount: String(Number((await activeOf(auctionP[2].u.id))?.amount) - 10), idempotencyKey: "key-snipe-3", confirm: true })) as { extended: boolean };
+    expect(b2.extended).toBe(false);
+    const after = (await d.select().from(s.auctions).where(eq(s.auctions.id, au.id)))[0];
+    expect(after.extensionsUsed).toBe(2);
+    const ext = await d.select().from(s.auctionExtensions).where(eq(s.auctionExtensions.auctionId, au.id));
+    expect(ext).toHaveLength(2);
+  });
+
+  it("rejects a late bid after the end, and the sweep closes the auction without awarding it", async () => {
+    const d = db();
+    const au = (await d.select().from(s.auctions).where(eq(s.auctions.requestId, reqId)))[0];
+    await d.update(s.auctions).set({ endAt: agoSec(1) }).where(eq(s.auctions.id, au.id));
+    await expect(auctionP[0].c.auction.bid({ requestId: reqId, amount: "900", idempotencyKey: "key-late-0900", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/CLOSED|closed/i) });
+    await d.update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, reqId));
+    const sw = await sweepDeadlines(new Date());
+    expect(sw.auctionsClosed).toBeGreaterThanOrEqual(1);
+    expect(sw.requestsClosed).toBeGreaterThanOrEqual(1);
+    expect((await buyerC.request.get({ id: reqId }))!.status).toBe("closed");
+    expect(await d.select().from(s.awards).where(eq(s.awards.requestId, reqId))).toHaveLength(0);
+    // a closed auction can now be awarded by the buyer (not automatic)
+    const qs = await d.select().from(s.quotations).where(eq(s.quotations.requestId, reqId));
+    expect(qs.length).toBe(3);
+    const winnerQuote = qs.find((q) => q.providerUserId === auctionP[1].u.id)!;
+    const r = (await buyerC.award.accept({ quotationId: winnerQuote.id, confirm: true })) as unknown as { amount: string; requestStatus: string };
+    expect(r.requestStatus).toBe("awarded");
+    const best = (await d.select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.status} = 'active'`)).map((b) => Number(b.amount));
+    expect(Number(r.amount)).toBe(Math.min(...best));
+    await expect(buyerC.award.accept({ quotationId: qs.find((q) => q.providerUserId === auctionP[0].u.id)!.id, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(auctionP[0].c.auction.bid({ requestId: reqId, amount: "890", idempotencyKey: "key-after-award", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("percent decrement: improvement is measured against the provider's own previous bid", async () => {
+    const r = await publish(buyerC, auctionInput({ title: "Percent decrement auction for office IT support", quotesDeadline: inSec(300), auction: { startAt: agoSec(30), endAt: inSec(300), decrementType: "percent", decrementValue: "5", minBid: "100", maxBid: "5000", antiSnipeEnabled: false, antiSnipeWindowSec: 120, antiSnipeExtendSec: 120, maxExtensions: 0, showBestPrice: false } }));
+    const id = r.id;
+    const bid = (i: number, amount: string, k: string) => auctionP[i].c.auction.bid({ requestId: id, amount, idempotencyKey: k, confirm: true });
+    await bid(0, "1000", "key-pct-1000");
+    await expect(bid(0, "951", "key-pct-0951")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bid(0, "960", "key-pct-0960")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const ok = (await bid(0, "950", "key-pct-0950")) as { ok: boolean };
+    expect(ok.ok).toBe(true);
+    const st = (await auctionP[0].c.auction.state({ requestId: id })) as { myBest: string };
+    expect(Number(st.myBest)).toBe(950);
+  });
+
+  it("bid on a non-auction request is refused; a quote on an expired request is refused", async () => {
+    await expect(auctionP[0].c.auction.bid({ requestId: ac.length ? "" : "x", amount: "1", idempotencyKey: "key-x-0000001", confirm: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const r = await publish(buyerC, reqInput(catIds["it-support-and-hardware-maintenance"], { title: "Managed IT support RFQ (expires quickly)", description: "We need managed IT support for 25 workstations, with monitoring and helpdesk, for a short evaluation.", quotesDeadline: inSec(1) }));
+    await expect(auctionP[0].c.auction.bid({ requestId: r.id, amount: "1", idempotencyKey: "key-rfq-00001", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not an auction/i) });
+    await sleep(2500);
+    await sweepDeadlines(new Date());
+    await expect(auctionP[0].c.quote.saveDraft({ requestId: r.id, items: [{ description: "Managed IT support", quantity: "1", unitPrice: "100" }] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/deadline|not open/i) });
+    expect(await db().select().from(s.awards).where(eq(s.awards.requestId, r.id))).toHaveLength(0);
+    expect((await buyerC.request.get({ id: r.id }))!.status).toBe("closed");
+  });
+
+  async function activeOf(userId: number) {
+    return (await db().select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.providerUserId} = ${userId} AND ${s.bids.status} = 'active'`))[0];
+  }
+});
+
+/* ========================================================================================== */
+suite("scenario 4: sealed bidding — hidden from buyer until the official close", () => {
+  let reqId = "";
+  let qIds: string[] = [];
+  const sealedInput = (over: Record<string, unknown> = {}) => reqInput(catIds["hvac-maintenance-cleaning"], {
+    title: "Deep cleaning of 8 AC units in a clinic",
+    description: "We need deep cleaning and disinfection of eight split AC units and a maintenance report at a clinic in Abu Dhabi.",
+    competitionMode: "sealed",
+    emirateCode: "AUH",
+    city: "Abu Dhabi",
+    items: [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+    ...over,
+  });
+
+  it("publishes a sealed request and receives two sealed offers", async () => {
+    reqId = (await publish(buyerC, sealedInput())).id;
+    qIds = [];
+    qIds.push(await quoteFor(sealedP[0].c, reqId, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "150", requestItemId: (await reqItems(reqId))[0].id }]));
+    qIds.push(await quoteFor(sealedP[1].c, reqId, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "120", requestItemId: (await reqItems(reqId))[0].id }]));
+    expect(qIds).toHaveLength(2);
+  });
+
+  it("buyer sees only aliases and count before close — no prices, no items, no provider identity", async () => {
+    const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean; count: number; offers: Array<{ id: string; label: string }> };
+    expect(cmp.sealed).toBe(true);
+    expect(cmp.count).toBe(2);
+    expect(cmp.offers.map((o) => o.label).sort()).toEqual(["Provider A", "Provider B"]);
+    const json = JSON.stringify(cmp).toLowerCase();
+    expect(json).not.toContain("1008");
+    expect(json).not.toContain("1260");
+    for (const p of sealedP) expect(json).not.toContain(p.displayName.toLowerCase());
+    const det = (await buyerC.quote.detail({ quotationId: qIds[0] })) as { sealed: boolean; grandTotal: unknown; items: unknown[]; subtotal: unknown; notes: unknown };
+    expect(det.sealed).toBe(true);
+    expect(det.grandTotal).toBeNull();
+    expect(det.subtotal).toBeNull();
+    expect(det.notes).toBeNull();
+    expect(det.items).toEqual([]);
+    // a sealed offer cannot be awarded before the close
+    await expect(buyerC.award.accept({ quotationId: qIds[0], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/sealed|close/i) });
+  });
+
+  it("quotation PDF shown to the buyer before close is zeroed and leaks nothing (EN text, AR renders)", async () => {
+    const en = await http(buyer, `/api/pdf/quotation/${qIds[0]}?locale=en`);
+    expect(en.status).toBe(200);
+    expect(en.headers.get("content-type")).toContain("application/pdf");
+    const buf = Buffer.from(await en.arrayBuffer());
+    expect(buf.subarray(0, 4).toString("ascii")).toBe("%PDF");
+    const text = extractPdfText(buf);
+    for (const p of sealedP) expect(text.toLowerCase()).not.toContain(p.displayName.toLowerCase());
+    expect(text).not.toMatch(/1,?260\.00/);
+    expect(text).not.toMatch(/1,?008\.00/);
+    const ar = await http(buyer, `/api/pdf/quotation/${qIds[0]}?locale=ar`);
+    expect(ar.status).toBe(200);
+    expect(Buffer.from(await ar.arrayBuffer()).subarray(0, 4).toString("ascii")).toBe("%PDF");
+    // outsiders cannot download a quotation PDF
+    expect((await http(otherBuyer, `/api/pdf/quotation/${qIds[0]}?locale=en`)).status).toBe(404);
+    expect((await http(sealedP[0].u, `/api/pdf/quotation/${qIds[1]}?locale=en`)).status).toBe(404);
+    expect((await http(null, `/api/pdf/quotation/${qIds[0]}`)).status).toBeGreaterThanOrEqual(401);
+  });
+
+  it("closing the sealed request reveals the offers, then the buyer awards the chosen one", async () => {
+    await buyerC.quote.close({ requestId: reqId });
+    const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean; offers: Array<{ total: number; label: string }> };
+    expect(cmp.sealed).toBe(false);
+    expect(cmp.offers.map((o) => o.total).sort((a, b) => a - b)).toEqual([1008, 1260]);
+    const det = (await buyerC.quote.detail({ quotationId: qIds[1] })) as { sealed: boolean; grandTotal: string; items: unknown[] };
+    expect(det.sealed).toBe(false);
+    expect(money(det.grandTotal)).toBe("1008.00");
+    expect(det.items.length).toBe(1);
+    const r = (await buyerC.award.accept({ quotationId: qIds[1], confirm: true })) as unknown as { amount: string };
+    expect(r.amount).toBe("1008.00");
+    const rev = (await buyerC.quote.detail({ quotationId: qIds[1] })) as { revealedIdentity: { displayName: string } | null };
+    expect(rev.revealedIdentity?.displayName).toBe(sealedP[1].displayName);
+  });
+
+  it("provider cannot read another provider's sealed offer or bid before the award", async () => {
+    await expect(sealedP[0].c.quote.detail({ quotationId: qIds[1] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 5: uploads, session and HTTP hardening", () => {
+  it("sniffs magic bytes and rejects disguised or active files", () => {
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n", "latin1");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+    expect("error" in sniffFile(pdf, "quote.pdf")).toBe(false);
+    expect((sniffFile(png, "x.png") as { kind: { mime: string } }).kind.mime).toBe("image/png");
+    expect((sniffFile(jpg, "x.jpg") as { kind: { mime: string } }).kind.mime).toBe("image/jpeg");
+    expect("error" in sniffFile(Buffer.from("<html><script>alert(1)</script></html>"), "evil.pdf")).toBe(true);
+    expect("error" in sniffFile(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>"), "evil.svg")).toBe(true);
+    expect("error" in sniffFile(Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03]), "run.exe")).toBe(true);
+    expect("error" in sniffFile(Buffer.alloc(0), "empty.pdf")).toBe(true);
+    expect("error" in sniffFile(Buffer.alloc(10 * 1024 * 1024 + 1, 0x25), "big.pdf")).toBe(true);
+    // a PDF with a .jpg name is stored as PDF (the declared name/type is not trusted)
+    expect((sniffFile(pdf, "lie.jpg") as { kind: { mime: string } }).kind.mime).toBe("application/pdf");
+  });
+
+  it("upload endpoint refuses active content, foreign requests and anonymous callers", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Attachment context test request", description: "This request exists to test the attachment endpoint ownership checks only." }))) as { id: string };
+    const bad = new FormData();
+    bad.append("context", "request");
+    bad.append("requestId", r.id);
+    bad.append("files", new Blob([Buffer.from("<html><script>alert(1)</script></html>")], { type: "application/pdf" }), "evil.pdf");
+    const res = await http(buyer, "/api/files", { method: "POST", body: bad });
+    expect(res.status).toBe(400);
+    const foreign = new FormData();
+    foreign.append("context", "request");
+    foreign.append("requestId", r.id);
+    foreign.append("files", new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }), "a.png");
+    expect((await http(otherBuyer, "/api/files", { method: "POST", body: foreign })).status).toBe(404);
+    expect((await http(null, "/api/files", { method: "POST", body: foreign })).status).toBeGreaterThanOrEqual(401);
+    const badCtx = new FormData();
+    badCtx.append("context", "nonsense");
+    badCtx.append("files", new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }), "a.png");
+    expect((await http(buyer, "/api/files", { method: "POST", body: badCtx })).status).toBe(400);
+  });
+
+  it("the dev sign-in endpoints are disabled in production and the health route works", async () => {
+    expect((await http(null, "/api/health")).status).toBe(200);
+    const old = process.env.APP_ENV;
+    process.env.APP_ENV = "production";
+    try {
+      expect((await http(null, "/api/dev/demo-users")).status).toBe(404);
+      expect((await http(null, "/api/dev/login", { method: "POST", body: JSON.stringify({ email: "x@y.z" }), headers: { "content-type": "application/json" } })).status).toBe(404);
+    } finally {
+      process.env.APP_ENV = old;
+    }
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 6: seeding, flags and money rules", () => {
+  it("seed is idempotent (re-running adds no duplicate rows)", async () => {
+    expect(seedRan).toBe(true);
+    const d = db();
+    const count = async () => ({
+      cats: Number(((await d.execute(sql`SELECT COUNT(*) c FROM categories`)) as unknown as [Array<{ c: number }>])[0][0].c),
+      cms: Number(((await d.execute(sql`SELECT COUNT(*) c FROM cms_pages`)) as unknown as [Array<{ c: number }>])[0][0].c),
+      tax: Number(((await d.execute(sql`SELECT COUNT(*) c FROM tax_rules`)) as unknown as [Array<{ c: number }>])[0][0].c),
+      flags: Number(((await d.execute(sql`SELECT COUNT(*) c FROM feature_flags`)) as unknown as [Array<{ c: number }>])[0][0].c),
+    });
+    const before = await count();
+    runSeed();
+    expect(await count()).toEqual(before);
+  }, 180_000);
+
+  it("contains no demo data (demo users are never seeded into a test/production database)", async () => {
+    const d = db();
+    const demo = await d.select().from(s.users).where(eq(s.users.loginMethod, "demo"));
+    expect(demo).toHaveLength(0);
+    const demoOpen = await d.select().from(s.users).where(sql`${s.users.openId} LIKE 'demo:%' OR ${s.users.openId} LIKE 'seed-demo-%'`);
+    expect(demoOpen).toHaveLength(0);
+  });
+
+  it("all growth/billing flags are OFF at launch", async () => {
+    const rows = await db().select().from(s.featureFlags);
+    expect(rows.length).toBeGreaterThan(5);
+    expect(rows.filter((r) => r.enabled)).toEqual([]);
+    const keys = new Set(rows.map((r) => r.key));
+    for (const k of Object.values(FLAGS)) expect(keys.has(k)).toBe(true);
+  });
+
+  it("tax rules are data (UAE 5%) and money math uses decimals without float errors", () => {
+    const uae = computeQuote({ items: [{ description: "x", quantity: "3", unitPrice: "0.1" }, { description: "y", quantity: "1", unitPrice: "0.2" }] });
+    expect(uae.subtotal).toBe("0.50");
+    const t = computeQuote({ items: [{ description: "x", quantity: "1", unitPrice: "19.99", taxRatePct: "5" }] });
+    expect(t.subtotal).toBe("19.99");
+    expect(t.taxTotal).toBe("1.00");
+    expect(t.grandTotal).toBe("20.99");
+    const incl = computeQuote({ items: [{ description: "x", quantity: "1", unitPrice: "105.00", taxRatePct: "5" }], taxInclusive: true });
+    expect(incl.grandTotal).toBe("105.00");
+    expect(incl.taxTotal).toBe("5.00");
+    const keys = Object.keys(t);
+    expect(keys.join(",")).not.toMatch(/platform|commission|servicefee|convenience/i);
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
+  it("a provider's thread with the buyer is private (another provider cannot read or join it)", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Messaging privacy test request", description: "This request exists to test that provider threads are private between buyer and one provider." }))) as { id: string };
+    await quoteFor(ac[0].c, r.id, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "1", unitPrice: "500" }]);
+    await quoteFor(ac[1].c, r.id, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "1", unitPrice: "480" }]);
+    const opened = (await ac[0].c.messaging.open({ requestId: r.id })) as { id: string };
+    await ac[0].c.messaging.send({ conversationId: opened.id, body: "Hi, I can start next week." });
+    await expect(ac[1].c.messaging.messages({ conversationId: opened.id, page: 1, pageSize: 50 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const mine2 = (await ac[1].c.messaging.open({ requestId: r.id })) as { id: string };
+    expect(mine2.id).not.toBe(opened.id);
+    const buyerThread = (await buyerC.messaging.messages({ conversationId: opened.id, page: 1, pageSize: 50 })) as { items: Array<{ body: string }> };
+    expect(buyerThread.items.some((m) => m.body.includes("next week"))).toBe(true);
+  });
+
+  it("contact details typed in a pre-award message are removed and flagged", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Contact filter test request", description: "This request exists to test that contact details are removed from messages before the award." }))) as { id: string };
+    await quoteFor(ac[0].c, r.id, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "1", unitPrice: "500" }]);
+    const conv = (await ac[0].c.messaging.open({ requestId: r.id })) as { id: string };
+    const sent = (await ac[0].c.messaging.send({ conversationId: conv.id, body: "Call me on 050 123 4567 or mail me at secret@example.com" })) as { blocked: boolean };
+    expect(sent.blocked).toBe(true);
+    const th = (await buyerC.messaging.messages({ conversationId: conv.id, page: 1, pageSize: 50 })) as { items: Array<{ body: string; contactBlocked: boolean }> };
+    expect(JSON.stringify(th)).not.toContain("secret@example.com");
+    expect(JSON.stringify(th)).not.toContain("050 123 4567");
+    expect(th.items[0].contactBlocked).toBe(true);
+  });
+
+  it("message attachments: only conversation members can upload; files are linked on send and stay private", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Message attachment test request", description: "This request exists to test private attachments inside a buyer-provider conversation." }))) as { id: string };
+    await quoteFor(ac[0].c, r.id, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "1", unitPrice: "500" }]);
+    const conv = (await ac[0].c.messaging.open({ requestId: r.id })) as { id: string };
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const mk = (name = "site-photo.png") => { const fd = new FormData(); fd.append("context", "message"); fd.append("conversationId", conv.id); fd.append("files", new Blob([PNG], { type: "image/png" }), name); return fd; };
+    expect((await http(ac[1].u, "/api/files", { method: "POST", body: mk() })).status).toBe(404);
+    const noConv = new FormData(); noConv.append("context", "message"); noConv.append("files", new Blob([PNG], { type: "image/png" }), "a.png");
+    expect((await http(buyer, "/api/files", { method: "POST", body: noConv })).status).toBe(404);
+    const up = await http(buyer, "/api/files", { method: "POST", body: mk() });
+    expect(up.status).toBe(200);
+    const attId = ((await up.json()) as { files: Array<{ id: string }> }).files[0].id;
+    // a draft is private to its owner; the provider cannot read or attach it, and cannot replay it
+    expect((await http(ac[0].u, `/api/files/${attId}`)).status).toBe(403);
+    await expect(ac[0].c.messaging.send({ conversationId: conv.id, body: "x", attachmentIds: [attId] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const sent = (await buyerC.messaging.send({ conversationId: conv.id, attachmentIds: [attId] })) as { id: string };
+    const th = (await ac[0].c.messaging.messages({ conversationId: conv.id, page: 1, pageSize: 50 })) as { items: Array<{ id: string; type: string; attachments: Array<{ id: string; name: string }> }> };
+    const msg = th.items.find((x) => x.id === sent.id)!;
+    expect(msg.type).toBe("attachment");
+    expect(msg.attachments[0]).toMatchObject({ id: attId, name: "site-photo.png" });
+    await expect(buyerC.messaging.send({ conversationId: conv.id, body: "again", attachmentIds: [attId] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(buyerC.messaging.send({ conversationId: conv.id, body: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const row = (await db().select().from(s.attachments).where(eq(s.attachments.id, attId)))[0];
+    expect(row.messageId).toBe(sent.id);
+    expect(row.conversationId).toBe(conv.id);
+    // an outsider provider cannot download it; the other participant is not denied by authorization
+    expect((await http(ac[1].u, `/api/files/${attId}`)).status).toBe(403);
+    expect([200, 302, 500]).toContain((await http(ac[0].u, `/api/files/${attId}`, { redirect: "manual" })).status);
+    // pre-award, file names must not smuggle contact details
+    const bad = await http(buyer, "/api/files", { method: "POST", body: mk("call 050 123 4567.png") });
+    expect(bad.status).toBe(200);
+    const badId = ((await bad.json()) as { files: Array<{ id: string }> }).files[0].id;
+    await expect(buyerC.messaging.send({ conversationId: conv.id, attachmentIds: [badId] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("request and quotation attachments: eligible providers read request files; quote files stay private on drafts and sealed bids", async () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82]);
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], {
+      title: "Private attachments RFQ test",
+      description: "Testing request and quotation attachment visibility and filename anonymization.",
+      items: [{ description: "Split AC unit supply", quantity: "2", unit: "unit", isMandatory: true, alternativesAllowed: false, sortOrder: 0 }],
+    }))) as { id: string };
+    const reqFd = new FormData();
+    reqFd.append("context", "request");
+    reqFd.append("requestId", r.id);
+    reqFd.append("files", new Blob([PNG], { type: "image/png" }), "floorplan-0501234567.png");
+    const reqUp = await http(buyer, "/api/files", { method: "POST", body: reqFd });
+    expect(reqUp.status).toBe(200);
+    const reqFile = ((await reqUp.json()) as { files: Array<{ id: string; name: string }> }).files[0];
+    expect(reqFile.name).not.toContain("0501234567");
+    const pv = (await ac[0].c.request.providerView({ id: r.id })) as { attachments: Array<{ id: string; displayName: string }>; attachmentCount: number };
+    expect(pv.attachmentCount).toBe(1);
+    expect(pv.attachments[0]?.id).toBe(reqFile.id);
+    expect([200, 302, 500]).toContain((await http(ac[0].u, `/api/files/${reqFile.id}`, { redirect: "manual" })).status);
+    expect((await http(otherBuyer, `/api/files/${reqFile.id}`)).status).toBe(403);
+
+    const items = await reqItems(r.id);
+    const draft = (await ac[0].c.quote.saveDraft({
+      requestId: r.id,
+      pricingModel: "fixed",
+      defaultTaxRatePct: "5",
+      items: [{ requestItemId: items[0].id, description: "Split AC unit supply", quantity: "2", unit: "unit", unitPrice: "1500" }],
+    })) as { id: string };
+    const qFd = new FormData();
+    qFd.append("context", "quotation");
+    qFd.append("quotationId", draft.id);
+    const ac0Prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, ac[0].profileId)))[0];
+    qFd.append("files", new Blob([PNG], { type: "image/png" }), `${ac0Prof.displayName} catalog.png`);
+    const qUp = await http(ac[0].u, "/api/files", { method: "POST", body: qFd });
+    expect(qUp.status).toBe(200);
+    const qFile = ((await qUp.json()) as { files: Array<{ id: string; name: string }> }).files[0];
+    expect(qFile.name.toLowerCase()).not.toContain(ac0Prof.displayName.toLowerCase());
+    // buyer cannot read draft quotation attachments
+    expect((await http(buyer, `/api/files/${qFile.id}`)).status).toBe(403);
+    await ac[0].c.quote.submit({ quotationId: draft.id, confirmAccuracy: true });
+    // after submission on open RFQ, buyer sees and can download the attachment
+    const qDetail = (await buyerC.quote.detail({ quotationId: draft.id })) as { attachments: Array<{ id: string; displayName: string }> };
+    expect(qDetail.attachments.map((x) => x.id)).toContain(qFile.id);
+    expect([200, 302, 500]).toContain((await http(buyer, `/api/files/${qFile.id}`, { redirect: "manual" })).status);
+    expect((await http(otherBuyer, `/api/files/${qFile.id}`)).status).toBe(403);
+    // cannot upload more files after submission
+    const afterSubFd = new FormData();
+    afterSubFd.append("context", "quotation");
+    afterSubFd.append("quotationId", draft.id);
+    afterSubFd.append("files", new Blob([PNG], { type: "image/png" }), "late.png");
+    expect((await http(ac[0].u, "/api/files", { method: "POST", body: afterSubFd })).status).toBe(400);
+  });
+
+  it("partial award supports awarding remaining items to a second provider until fully awarded", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], {
+      title: "Multi-provider partial award test",
+      description: "Verify that a buyer can award line 1 to provider A and line 2 to provider B.",
+      allowPartialAward: true,
+      items: [
+        { description: "Hallway ducted unit", quantity: "1", unit: "unit", isMandatory: true, alternativesAllowed: false, sortOrder: 0 },
+        { description: "Bedroom split unit", quantity: "1", unit: "unit", isMandatory: true, alternativesAllowed: false, sortOrder: 1 },
+      ],
+    }))) as { id: string };
+    const items = await reqItems(r.id);
+    const qA = await quoteFor(ac[0].c, r.id, [
+      { description: "Hallway ducted unit", quantity: "1", unitPrice: "4000", requestItemId: items[0].id },
+      { description: "Bedroom split unit", quantity: "1", unitPrice: "2500", requestItemId: items[1].id },
+    ]);
+    const qB = await quoteFor(ac[1].c, r.id, [
+      { description: "Hallway ducted unit", quantity: "1", unitPrice: "4500", requestItemId: items[0].id },
+      { description: "Bedroom split unit", quantity: "1", unitPrice: "2000", requestItemId: items[1].id },
+    ]);
+    const a1 = (await buyerC.award.accept({ quotationId: qA, itemIds: [items[0].id], confirm: true })) as { requestStatus: string; amount: string };
+    expect(a1.requestStatus).toBe("partially_awarded");
+    const a2 = (await buyerC.award.accept({ quotationId: qB, itemIds: [items[1].id], confirm: true })) as { requestStatus: string; amount: string };
+    expect(a2.requestStatus).toBe("awarded");
+    const after = await reqItems(r.id);
+    expect(Number(after[0].awardedQuantity)).toBe(1);
+    expect(Number(after[1].awardedQuantity)).toBe(1);
+  });
+
+  it("provider profile save invalidates match cache, preserves verification when identity is unchanged, matches level-2 parent/child categories, and previews public opportunities before verification", async () => {
+    const d = db();
+    const childCat = (await d.select().from(s.categories).where(eq(s.categories.id, catIds["air-conditioning-installation"])).limit(1))[0];
+    expect(childCat?.parentId).toBeTruthy();
+    const parentCatId = childCat.parentId!;
+
+    // Publish a request on the level-2 parent category in AUH
+    const parentReq = (await publish(buyerC, reqInput(parentCatId, {
+      title: "Level-2 parent category matching test",
+      description: "Verify that a request published on a level-2 subcategory matches providers specialized in its level-3 child services.",
+      emirateCode: "AUH",
+    }))) as { id: string };
+
+    // Verified AC provider (specialized in level-3 child) immediately matches the level-2 parent request
+    const verifiedOpps = (await ac[0].c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; requiresVerification: boolean }> };
+    expect(verifiedOpps.items.some((x) => x.id === parentReq.id && x.requiresVerification === false)).toBe(true);
+
+    // Create a brand new unverified independent provider and save profile with child category + AUH
+    const freshUser = await mkUser("Fresh Preview Provider", "user", `fresh-prov-${Date.now()}@test.labbio.local`);
+    const freshC = caller(freshUser);
+    const saved = (await freshC.provider.saveProfile({
+      displayName: "Fresh Preview Contracting",
+      businessType: "independent",
+      experienceYears: 4,
+      categoryIds: [childCat.id],
+      emirateCodes: ["AUH"],
+    })) as { ok: boolean; verificationStatus: string };
+    expect(saved.ok).toBe(true);
+    expect(saved.verificationStatus).toBe("not_submitted");
+
+    // Unverified active provider can preview matching public opportunities (requiresVerification=true) but cannot submit quotes
+    const previewOpps = (await freshC.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; requiresVerification: boolean }> };
+    const previewHit = previewOpps.items.find((x) => x.id === parentReq.id);
+    expect(previewHit?.requiresVerification).toBe(true);
+    const previewDetail = (await freshC.request.providerView({ id: parentReq.id })) as { id: string; attachments: unknown[] } | null;
+    expect(previewDetail?.id).toBe(parentReq.id);
+    expect(previewDetail?.attachments).toEqual([]);
+    await expect(freshC.quote.saveDraft({
+      requestId: parentReq.id,
+      pricingModel: "fixed",
+      items: [{ description: "Test", quantity: "1", unitPrice: "100" }],
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Verify the provider, then re-save profile leaving legalName/licenseNo omitted (undefined vs null): verification must remain verified
+    await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 90 * 86400_000) }).where(eq(s.providerProfiles.userId, freshUser.id));
+    const resaved = (await freshC.provider.saveProfile({
+      displayName: "Fresh Preview Contracting",
+      businessType: "independent",
+      experienceYears: 5,
+      categoryIds: [childCat.id],
+      emirateCodes: ["AUH", "DXB"],
+    })) as { ok: boolean; verificationStatus: string };
+    expect(resaved.verificationStatus).toBe("verified");
+    const postVerifyOpps = (await freshC.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; requiresVerification: boolean }> };
+    expect(postVerifyOpps.items.some((x) => x.id === parentReq.id && x.requiresVerification === false)).toBe(true);
+  });
+
+  it("support tickets and disputes are scoped to their participants and staff", async () => {
+    const t = (await buyerC.support.create({ subject: "Cannot upload a document", category: "technical", message: "The upload button does not work for my PDF document." })) as { id: string };
+    await expect(otherC.support.get({ id: t.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const got = (await buyerC.support.get({ id: t.id })) as { ticket: { status: string } } | Record<string, unknown>;
+    expect(JSON.stringify(got)).toContain("Cannot upload");
+    await expect(buyerC.dispute.open({ requestId: "", reason: "other", description: "This is only a validation probe for dispute access rules." })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(buyerC.dispute.get({ id: "nonexistent-id-1234" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 8: admin console is staff-only", () => {
+  it("support-level accounts without staff capability and non-staff users are rejected", async () => {
+    await expect(support && caller(support).admin.users({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(buyerC.admin.users({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(otherC.admin.verificationQueue({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(ac[0].c.admin.dashboard()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const dash = (await adminC.admin.dashboard()) as Record<string, unknown>;
+    expect(dash).toBeTruthy();
+    const queue = (await adminC.admin.verificationQueue({ page: 1, pageSize: 10 } as never)) as { items: unknown[] };
+    expect(Array.isArray(queue.items)).toBe(true);
+    const all = (await adminC.dispute.list({ page: 1, pageSize: 10, mine: false } as never)) as { items: unknown[] };
+    expect(Array.isArray(all.items)).toBe(true);
+    await expect(buyerC.dispute.list({ page: 1, pageSize: 10, mine: false } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("admin requests oversight, organizations management, operations analytics, anti-leak monitor, and maintenance are staff-only and return live data", async () => {
+    // Non-staff are blocked from all new admin procedures
+    await expect(buyerC.admin.requests({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(buyerC.admin.organizations({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(buyerC.admin.operationsOverview()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(buyerC.admin.outboxList({ page: 1, pageSize: 10 } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(ac[0].c.admin.runMaintenance({ task: "invalidate_match_cache" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Publish a test request and verify it appears in admin.requests with zero quotes, then moderate/cancel it
+    const probe = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], {
+      title: "Admin oversight probe request",
+      description: "Probe request created to test admin requests register and moderation cancellation.",
+    }))) as { id: string };
+
+    const reqList = (await adminC.admin.requests({ page: 1, pageSize: 50, zeroQuotesOnly: true, q: "Admin oversight probe" } as never)) as {
+      items: Array<{ id: string; quotesCount: number; matchingCount: number }>;
+      summary: { totalAll: number; published: number; zeroQuotesPublished: number };
+    };
+    const hit = reqList.items.find((x) => x.id === probe.id);
+    expect(hit).toBeTruthy();
+    expect(hit?.quotesCount).toBe(0);
+    expect(hit?.matchingCount).toBeGreaterThan(0);
+    expect(reqList.summary.published).toBeGreaterThan(0);
+
+    const mod = (await adminC.admin.moderateRequest({ requestId: probe.id, action: "cancel", reason: "Policy compliance test cancellation" })) as { ok: boolean; status: string };
+    expect(mod).toEqual({ ok: true, status: "cancelled" });
+
+    // Organizations & expiring verifications return live rows
+    const orgs = (await adminC.admin.organizations({ page: 1, pageSize: 20 } as never)) as { items: Array<{ id: string; membersCount: number }> };
+    expect(orgs.items.length).toBeGreaterThan(0);
+    const expiring = (await adminC.admin.expiringVerifications({ withinDays: 90 } as never)) as unknown[];
+    expect(Array.isArray(expiring)).toBe(true);
+
+    // Operations overview: funnel, supply-demand gaps, and anti-leak (scenario 7 already triggered a blocked contact message)
+    const ops = (await adminC.admin.operationsOverview()) as {
+      funnel: { publishedOrBeyond: number; withQuotes: number; awarded: number };
+      supplyDemandGaps: Array<{ categoryId: string; requestsCount: number; verifiedProvidersCount: number }>;
+      antiLeak: { totalBlockedMessages: number; repeatOffenders: Array<{ userId: number; blockedCount: number }> };
+    };
+    expect(ops.funnel.publishedOrBeyond).toBeGreaterThan(0);
+    expect(ops.supplyDemandGaps.length).toBeGreaterThan(0);
+    expect(ops.antiLeak.totalBlockedMessages).toBeGreaterThan(0);
+    expect(ops.antiLeak.repeatOffenders.length).toBeGreaterThan(0);
+
+    // Outbox & maintenance
+    const outbox = (await adminC.admin.outboxList({ page: 1, pageSize: 10, status: "all" } as never)) as { items: unknown[] };
+    expect(Array.isArray(outbox.items)).toBe(true);
+    const maint = (await adminC.admin.runMaintenance({ task: "invalidate_match_cache" })) as { ok: boolean; task: string };
+    expect(maint.ok).toBe(true);
+  });
+
+  it("targeted admin broadcasts and top announcement banner are staff-only, validate links, deliver only to targeted recipients, and appear in publicInfo", async () => {
+    // Non-staff blocked
+    await expect(buyerC.admin.broadcastPreview({ segment: "all_active" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(ac[0].c.admin.sendBroadcast({ segment: "all_active", titleAr: "اختبار", titleEn: "Test", bodyAr: "نص اختبار", bodyEn: "Test body", priority: "normal" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(buyerC.admin.saveAnnouncement({ enabled: true, tone: "teal", messageAr: "إعلان", messageEn: "Banner" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // External links rejected
+    await expect(
+      adminC.admin.sendBroadcast({
+        segment: "providers_verified",
+        titleAr: "رابط خارجي",
+        titleEn: "External link",
+        bodyAr: "نص تجريبي للرابط",
+        bodyEn: "External link body",
+        link: "https://evil.example/phish",
+        priority: "normal",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      adminC.admin.saveAnnouncement({
+        enabled: true,
+        tone: "info",
+        messageAr: "إعلان برابط",
+        messageEn: "Banner with bad link",
+        link: "//evil.example",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Preview & send targeted broadcast to verified providers only
+    const preview = (await adminC.admin.broadcastPreview({ segment: "providers_verified" })) as { recipientCount: number };
+    expect(preview.recipientCount).toBeGreaterThanOrEqual(2);
+
+    const marker = `BC-${Date.now()}`;
+    const sent = (await adminC.admin.sendBroadcast({
+      segment: "providers_verified",
+      titleAr: `تحديث للمزودين الموثقين ${marker}`,
+      titleEn: `Verified providers update ${marker}`,
+      bodyAr: "فرص جديدة متاحة الآن في لوحة الفرص.",
+      bodyEn: "New opportunities are available now.",
+      link: "/provider/opportunities",
+      priority: "high",
+    })) as { ok: boolean; campaignId: string; recipientCount: number };
+    expect(sent.ok).toBe(true);
+    expect(sent.recipientCount).toBe(preview.recipientCount);
+
+    // Verified provider received the notification; unrelated buyer did not
+    const provNotifs = (await ac[0].c.notification.list({ page: 1, pageSize: 20 })) as { items: Array<{ type: string; titleEn: string; link: string | null }> };
+    const hit = provNotifs.items.find((n) => n.titleEn.includes(marker));
+    expect(hit).toMatchObject({ type: "admin.broadcast", link: "/provider/opportunities" });
+
+    const buyerNotifs = (await buyerC.notification.list({ page: 1, pageSize: 20 })) as { items: Array<{ titleEn: string }> };
+    expect(buyerNotifs.items.some((n) => n.titleEn.includes(marker))).toBe(false);
+
+    // History recorded in audit log
+    const hist = (await adminC.admin.broadcastHistory()) as Array<{ campaignId: string; recipientCount: number; segment: string }>;
+    expect(hist.some((h) => h.campaignId === sent.campaignId && h.recipientCount === sent.recipientCount && h.segment === "providers_verified")).toBe(true);
+
+    // Announcement banner enable -> visible in publicInfo -> disable -> null in publicInfo
+    await adminC.admin.saveAnnouncement({
+      enabled: true,
+      tone: "teal",
+      messageAr: "إطلاق منصة LABBIO المجاني",
+      messageEn: "LABBIO free launch announcement",
+      link: "/providers/join",
+      linkLabelAr: "سجّل الآن",
+      linkLabelEn: "Join now",
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+    const pubOn = (await anon.catalog.publicInfo()) as { announcement: { enabled: boolean; messageEn: string; link: string | null } | null };
+    expect(pubOn.announcement).toMatchObject({ enabled: true, messageEn: "LABBIO free launch announcement", link: "/providers/join" });
+
+    await adminC.admin.saveAnnouncement({
+      enabled: false,
+      tone: "teal",
+      messageAr: "",
+      messageEn: "",
+    });
+    const pubOff = (await anon.catalog.publicInfo()) as { announcement: unknown };
+    expect(pubOff.announcement).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+function extractPdfText(buf: Buffer): string {
+  const fs = require("node:fs") as typeof import("node:fs");
+  const os = require("node:os") as typeof import("node:os");
+  const path = require("node:path") as typeof import("node:path");
+  const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
+  const f = path.join(os.tmpdir(), `labbio-it-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`);
+  fs.writeFileSync(f, buf);
+  try {
+    return execFileSync("pdftotext", ["-layout", f, "-"], { encoding: "utf8" });
+  } finally {
+    try {
+      fs.unlinkSync(f);
+    } catch {
+      /* ignore */
+    }
+  }
+}

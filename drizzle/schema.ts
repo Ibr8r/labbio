@@ -1,0 +1,1191 @@
+/**
+ * labbio database schema (MySQL / TiDB compatible).
+ *
+ * Conventions
+ * - `users.id` is the platform auth user (int, Manus OAuth). Every other table uses ULID varchar(26) ids.
+ * - Money/quantities: decimal(18,4) strings; all math is done in TypeScript with decimal.js.
+ * - Timestamps are UTC (MySQL timestamp) and rendered in the viewer's locale/timezone.
+ * - We intentionally do NOT declare FOREIGN KEY / CHECK / FULLTEXT constraints: the managed
+ *   MySQL-compatible backend (TiDB) behaves inconsistently with them across DDL. Referential
+ *   integrity and state machines are enforced in the application layer (see docs/ERD.md);
+ *   uniqueness is enforced with UNIQUE indexes. Tenant isolation is enforced in queries.
+ */
+import { bigint, boolean, decimal, index, int, json, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+
+const id = () => varchar("id", { length: 26 }).primaryKey();
+const created = () => timestamp("createdAt").defaultNow().notNull();
+const updated = () => timestamp("updatedAt").defaultNow().onUpdateNow().notNull();
+const money = (name: string) => decimal(name, { precision: 18, scale: 4 });
+
+/* ------------------------------------------------------------------ auth */
+export const users = mysqlTable("users", {
+  id: int("id").autoincrement().primaryKey(),
+  openId: varchar("openId", { length: 64 }).notNull().unique(),
+  name: text("name"),
+  email: varchar("email", { length: 320 }),
+  loginMethod: varchar("loginMethod", { length: 64 }),
+  teamRole: varchar("teamRole", { length: 64 }),
+  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  status: mysqlEnum("status", ["active", "suspended", "closed"]).default("active").notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+});
+export type User = typeof users.$inferSelect;
+export type InsertUser = typeof users.$inferInsert;
+
+export const userSettings = mysqlTable("user_settings", {
+  userId: int("userId").primaryKey(),
+  locale: mysqlEnum("locale", ["ar", "en"]).default("ar").notNull(),
+  theme: varchar("theme", { length: 16 }).default("light").notNull(),
+  activeWorkspace: varchar("activeWorkspace", { length: 32 }).default("buyer").notNull(),
+  notifPrefs: json("notifPrefs"),
+  quietHours: json("quietHours"),
+  updatedAt: updated(),
+});
+
+/** Multi-workspace roles: one identity, several role profiles. */
+export const userRoles = mysqlTable(
+  "user_roles",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    role: mysqlEnum("role", [
+      "buyer_individual",
+      "company_employee",
+      "provider_individual",
+      "provider_company",
+      "supplier",
+      "support",
+      "supervisor",
+      "super_admin",
+    ]).notNull(),
+    orgId: varchar("orgId", { length: 26 }),
+    status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ userRole: uniqueIndex("ur_user_role_org").on(t.userId, t.role, t.orgId) }),
+);
+
+/* ----------------------------------------------------------- organizations */
+export const organizations = mysqlTable("organizations", {
+  id: id(),
+  name: varchar("name", { length: 200 }).notNull(),
+  legalName: varchar("legalName", { length: 300 }),
+  type: mysqlEnum("type", ["buyer_company", "provider_company", "supplier"]).notNull(),
+  countryCode: varchar("countryCode", { length: 2 }).default("AE").notNull(),
+  emirateCode: varchar("emirateCode", { length: 8 }),
+  taxRegNo: varchar("taxRegNo", { length: 40 }),
+  email: varchar("email", { length: 320 }),
+  phone: varchar("phone", { length: 40 }),
+  website: varchar("website", { length: 300 }),
+  logoKey: varchar("logoKey", { length: 500 }),
+  status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
+  verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
+  createdByUserId: int("createdByUserId"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const organizationMembers = mysqlTable(
+  "organization_members",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    userId: int("userId"),
+    email: varchar("email", { length: 320 }),
+    orgRole: mysqlEnum("orgRole", ["owner", "manager", "procurement", "project_manager", "finance", "approver", "employee", "reader"]).notNull(),
+    status: mysqlEnum("status", ["invited", "active", "removed"]).notNull(),
+    invitedByUserId: int("invitedByUserId"),
+    inviteTokenHash: varchar("inviteTokenHash", { length: 128 }),
+    inviteExpiresAt: timestamp("inviteExpiresAt"),
+    acceptedAt: timestamp("acceptedAt"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byOrg: index("om_org").on(t.orgId), byUser: index("om_user").on(t.userId) }),
+);
+
+/* ------------------------------------------------------ supplier catalog */
+export const supplierProducts = mysqlTable(
+  "supplier_products",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    sku: varchar("sku", { length: 80 }),
+    name: varchar("name", { length: 240 }).notNull(),
+    description: text("description"),
+    categoryId: varchar("categoryId", { length: 26 }),
+    kind: mysqlEnum("kind", ["product", "service"]).default("product").notNull(),
+    status: mysqlEnum("status", ["draft", "active", "archived"]).default("draft").notNull(),
+    unit: varchar("unit", { length: 32 }).default("unit").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    minOrderQty: decimal("minOrderQty", { precision: 18, scale: 4 }).default("1").notNull(),
+    leadTimeDays: int("leadTimeDays"),
+    warrantyMonths: int("warrantyMonths"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byOrg: index("sp_org").on(t.orgId), byStatus: index("sp_org_status").on(t.orgId, t.status), bySku: index("sp_org_sku").on(t.orgId, t.sku) }),
+);
+
+export const supplierInventory = mysqlTable(
+  "supplier_inventory",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    productId: varchar("productId", { length: 26 }).notNull(),
+    warehouseLabel: varchar("warehouseLabel", { length: 120 }).default("Default").notNull(),
+    quantity: decimal("quantity", { precision: 18, scale: 4 }).default("0").notNull(),
+    reservedQuantity: decimal("reservedQuantity", { precision: 18, scale: 4 }).default("0").notNull(),
+    reorderPoint: decimal("reorderPoint", { precision: 18, scale: 4 }).default("0").notNull(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byOrg: index("si_org").on(t.orgId), byProduct: index("si_product").on(t.productId), uniqueWarehouse: uniqueIndex("si_product_warehouse").on(t.productId, t.warehouseLabel) }),
+);
+
+export const branches = mysqlTable("branches", {
+  id: id(),
+  orgId: varchar("orgId", { length: 26 }).notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  emirateCode: varchar("emirateCode", { length: 8 }),
+  city: varchar("city", { length: 100 }),
+  address: varchar("address", { length: 500 }),
+  phone: varchar("phone", { length: 40 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  createdAt: created(),
+});
+
+export const costCenters = mysqlTable("cost_centers", {
+  id: id(),
+  orgId: varchar("orgId", { length: 26 }).notNull(),
+  branchId: varchar("branchId", { length: 26 }),
+  code: varchar("code", { length: 40 }).notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  budgetAmount: money("budgetAmount"),
+  createdAt: created(),
+});
+
+export const approvalPolicies = mysqlTable("approval_policies", {
+  id: id(),
+  orgId: varchar("orgId", { length: 26 }).notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  entityType: mysqlEnum("entityType", ["service_request", "purchase_order", "change_order", "award"]).notNull(),
+  isActive: boolean("isActive").default(true).notNull(),
+  minAmount: money("minAmount"),
+  maxAmount: money("maxAmount"),
+  /** [{step:1, orgRole:'manager'|'finance'|'approver'|'procurement', userId?, slaHours}] */
+  steps: json("steps").notNull(),
+  preventSelfApproval: boolean("preventSelfApproval").default(true).notNull(),
+  createdAt: created(),
+});
+
+export const approvalRequests = mysqlTable("approval_requests", {
+  id: id(),
+  orgId: varchar("orgId", { length: 26 }).notNull(),
+  entityType: mysqlEnum("entityType", ["service_request", "purchase_order", "change_order", "award"]).notNull(),
+  entityId: varchar("entityId", { length: 26 }).notNull(),
+  policyId: varchar("policyId", { length: 26 }),
+  status: mysqlEnum("status", ["pending", "approved", "rejected", "cancelled"]).default("pending").notNull(),
+  requestedByUserId: int("requestedByUserId").notNull(),
+  currentStep: int("currentStep").default(1).notNull(),
+  amount: money("amount"),
+  note: text("note"),
+  createdAt: created(),
+  decidedAt: timestamp("decidedAt"),
+});
+
+export const approvalDecisions = mysqlTable("approval_decisions", {
+  id: id(),
+  approvalRequestId: varchar("approvalRequestId", { length: 26 }).notNull(),
+  step: int("step").notNull(),
+  approverUserId: int("approverUserId").notNull(),
+  decision: mysqlEnum("decision", ["approved", "rejected"]).notNull(),
+  comment: text("comment"),
+  decidedAt: timestamp("decidedAt").defaultNow().notNull(),
+});
+
+/* --------------------------------------------------------------- profiles */
+export const buyerProfiles = mysqlTable("buyer_profiles", {
+  userId: int("userId").primaryKey(),
+  fullName: varchar("fullName", { length: 200 }),
+  phone: varchar("phone", { length: 40 }),
+  defaultEmirate: varchar("defaultEmirate", { length: 8 }),
+  defaultArea: varchar("defaultArea", { length: 120 }),
+  onboardedAt: timestamp("onboardedAt"),
+  updatedAt: updated(),
+});
+
+export const providerProfiles = mysqlTable("provider_profiles", {
+  id: id(),
+  userId: int("userId").notNull().unique(),
+  /** Legal/display name: PRIVATE before award. Never serialized to buyers/competitors pre-award. */
+  displayName: varchar("displayName", { length: 200 }).notNull(),
+  legalName: varchar("legalName", { length: 300 }),
+  businessType: mysqlEnum("businessType", ["independent", "company", "supplier"]).notNull(),
+  orgId: varchar("orgId", { length: 26 }),
+  licenseNo: varchar("licenseNo", { length: 60 }),
+  licenseAuthority: varchar("licenseAuthority", { length: 120 }),
+  experienceYears: int("experienceYears").default(0).notNull(),
+  bio: text("bio"),
+  headline: varchar("headline", { length: 300 }),
+  businessHours: json("businessHours"),
+  capacityNote: varchar("capacityNote", { length: 300 }),
+  verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
+  verificationExpiresAt: timestamp("verificationExpiresAt"),
+  verificationNote: text("verificationNote"),
+  status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
+  ratingSum: int("ratingSum").default(0).notNull(),
+  reviewCount: int("reviewCount").default(0).notNull(),
+  completedCount: int("completedCount").default(0).notNull(),
+  quotesSubmitted: int("quotesSubmitted").default(0).notNull(),
+  quotesWon: int("quotesWon").default(0).notNull(),
+  responseMinutesSum: bigint("responseMinutesSum", { mode: "number" }).default(0).notNull(),
+  responseCount: int("responseCount").default(0).notNull(),
+  onboardedAt: timestamp("onboardedAt"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const providerCategories = mysqlTable(
+  "provider_categories",
+  {
+    id: id(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("pc_unique").on(t.providerProfileId, t.categoryId) }),
+);
+
+export const serviceAreas = mysqlTable("service_areas", {
+  id: id(),
+  providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+  emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
+  city: varchar("city", { length: 100 }),
+});
+
+export const portfolioItems = mysqlTable("portfolio_items", {
+  id: id(),
+  providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+  title: varchar("title", { length: 200 }).notNull(),
+  description: text("description"),
+  imageKey: varchar("imageKey", { length: 500 }),
+  anonymizedSummary: varchar("anonymizedSummary", { length: 500 }),
+  consentConfirmed: boolean("consentConfirmed").default(false).notNull(),
+  status: mysqlEnum("status", ["pending", "approved", "rejected"]).default("pending").notNull(),
+  createdAt: created(),
+});
+
+export const verificationDocuments = mysqlTable("verification_documents", {
+  id: id(),
+  ownerUserId: int("ownerUserId").notNull(),
+  providerProfileId: varchar("providerProfileId", { length: 26 }),
+  orgId: varchar("orgId", { length: 26 }),
+  type: mysqlEnum("type", ["trade_license", "identity", "insurance", "certification", "other"]).notNull(),
+  storageKey: varchar("storageKey", { length: 500 }).notNull(),
+  /** Random display name: never derived from the user's file name. */
+  displayName: varchar("displayName", { length: 120 }).notNull(),
+  mime: varchar("mime", { length: 120 }).notNull(),
+  size: int("size").notNull(),
+  sha256: varchar("sha256", { length: 64 }),
+  expiresAt: timestamp("expiresAt"),
+  status: mysqlEnum("status", ["pending", "approved", "rejected", "expired", "quarantined"]).default("pending").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: text("reviewNote"),
+  createdAt: created(),
+});
+
+/* ---------------------------------------------------------------- catalog */
+export const countries = mysqlTable("countries", {
+  code: varchar("code", { length: 2 }).primaryKey(),
+  nameAr: varchar("nameAr", { length: 100 }).notNull(),
+  nameEn: varchar("nameEn", { length: 100 }).notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  timezone: varchar("timezone", { length: 64 }).notNull(),
+  isActive: boolean("isActive").default(false).notNull(),
+  settings: json("settings"),
+});
+
+export const regions = mysqlTable(
+  "regions",
+  {
+    id: id(),
+    countryCode: varchar("countryCode", { length: 2 }).notNull(),
+    code: varchar("code", { length: 16 }).notNull(),
+    nameAr: varchar("nameAr", { length: 100 }).notNull(),
+    nameEn: varchar("nameEn", { length: 100 }).notNull(),
+    parentId: varchar("parentId", { length: 26 }),
+    kind: mysqlEnum("kind", ["emirate", "city", "area"]).notNull(),
+    sortOrder: int("sortOrder").default(0).notNull(),
+    isActive: boolean("isActive").default(true).notNull(),
+  },
+  (t) => ({ code: uniqueIndex("rg_code").on(t.countryCode, t.code) }),
+);
+
+export const categories = mysqlTable(
+  "categories",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    parentId: varchar("parentId", { length: 26 }),
+    level: int("level").notNull(),
+    path: varchar("path", { length: 40 }).notNull(),
+    slug: varchar("slug", { length: 160 }).notNull(),
+    nameAr: varchar("nameAr", { length: 200 }).notNull(),
+    nameEn: varchar("nameEn", { length: 200 }).notNull(),
+    descriptionAr: text("descriptionAr"),
+    descriptionEn: text("descriptionEn"),
+    icon: varchar("icon", { length: 60 }),
+    imageKey: varchar("imageKey", { length: 500 }),
+    aliases: json("aliases"),
+    sortOrder: int("sortOrder").default(0).notNull(),
+    isActive: boolean("isActive").default(true).notNull(),
+    requiresLicense: boolean("requiresLicense").default(false).notNull(),
+    /** Regulated: contracting disabled until the market/licensing review is complete. */
+    isRegulated: boolean("isRegulated").default(false).notNull(),
+    regulatedReason: varchar("regulatedReason", { length: 300 }),
+    countryAvailability: json("countryAvailability"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ slug: uniqueIndex("cat_slug").on(t.slug), path: uniqueIndex("cat_path").on(t.path), parent: index("cat_parent").on(t.parentId), level: index("cat_level").on(t.level) }),
+);
+
+export const categoryFields = mysqlTable("category_fields", {
+  id: id(),
+  categoryId: varchar("categoryId", { length: 26 }).notNull(),
+  key: varchar("key", { length: 60 }).notNull(),
+  type: mysqlEnum("type", ["text", "number", "unit", "date", "select", "multiselect", "file", "location", "boolean"]).notNull(),
+  labelAr: varchar("labelAr", { length: 200 }).notNull(),
+  labelEn: varchar("labelEn", { length: 200 }).notNull(),
+  required: boolean("required").default(false).notNull(),
+  options: json("options"),
+  validation: json("validation"),
+  /** [{field, equals, value}] — field shown only when condition holds */
+  conditional: json("conditional"),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  isActive: boolean("isActive").default(true).notNull(),
+});
+
+/* --------------------------------------------------------------- requests */
+export const serviceRequests = mysqlTable(
+  "service_requests",
+  {
+    id: id(),
+    requestNo: varchar("requestNo", { length: 32 }).notNull().unique(),
+    buyerUserId: int("buyerUserId").notNull(),
+    buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+    branchId: varchar("branchId", { length: 26 }),
+    costCenterId: varchar("costCenterId", { length: 26 }),
+    title: varchar("title", { length: 300 }).notNull(),
+    description: text("description"),
+    categoryId: varchar("categoryId", { length: 26 }),
+    requestType: mysqlEnum("requestType", ["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"]).default("service").notNull(),
+    competitionMode: mysqlEnum("competitionMode", ["rfq", "auction", "sealed"]).default("rfq").notNull(),
+    status: mysqlEnum("status", ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"]).default("draft").notNull(),
+    version: int("version").default(1).notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    budget: money("budget"),
+    budgetVisible: boolean("budgetVisible").default(false).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    city: varchar("city", { length: 120 }),
+    area: varchar("area", { length: 200 }),
+    /** {line1, notes} — PRIVATE, never sent to providers before a reveal. */
+    privateAddress: json("privateAddress"),
+    executionMode: mysqlEnum("executionMode", ["onsite", "remote", "hybrid"]).default("onsite").notNull(),
+    urgency: mysqlEnum("urgency", ["low", "normal", "high"]).default("normal").notNull(),
+    startDate: timestamp("startDate"),
+    quotesDeadline: timestamp("quotesDeadline").notNull(),
+    warrantyMonths: int("warrantyMonths"),
+    paymentTerms: varchar("paymentTerms", { length: 400 }),
+    siteVisitRequired: boolean("siteVisitRequired").default(false).notNull(),
+    visitWindow: varchar("visitWindow", { length: 200 }),
+    evaluationCriteria: json("evaluationCriteria"),
+    allowPartialAward: boolean("allowPartialAward").default(false).notNull(),
+    visibility: mysqlEnum("visibility", ["public", "invited", "approved_suppliers"]).default("public").notNull(),
+    contactName: varchar("contactName", { length: 200 }),
+    contactPhone: varchar("contactPhone", { length: 40 }),
+    contactEmail: varchar("contactEmail", { length: 320 }),
+    searchText: text("searchText"),
+    createdByUserId: int("createdByUserId").notNull(),
+    publishedAt: timestamp("publishedAt"),
+    closedAt: timestamp("closedAt"),
+    cancelledReason: varchar("cancelledReason", { length: 400 }),
+    sourceTemplateId: varchar("sourceTemplateId", { length: 26 }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({
+    buyer: index("sr_buyer").on(t.buyerUserId, t.status),
+    org: index("sr_org").on(t.buyerOrgId, t.status),
+    statusDeadline: index("sr_status_deadline").on(t.status, t.quotesDeadline),
+    category: index("sr_category").on(t.categoryId),
+  }),
+);
+
+export const requestVersions = mysqlTable(
+  "request_versions",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    version: int("version").notNull(),
+    snapshot: json("snapshot").notNull(),
+    changedByUserId: int("changedByUserId").notNull(),
+    changeSummary: varchar("changeSummary", { length: 500 }),
+    isMaterial: boolean("isMaterial").default(false).notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("rv_unique").on(t.requestId, t.version) }),
+);
+
+export const requestItems = mysqlTable("request_items", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  itemNo: int("itemNo").notNull(),
+  description: varchar("description", { length: 1000 }).notNull(),
+  specs: text("specs"),
+  quantity: decimal("quantity", { precision: 18, scale: 4 }).default("1").notNull(),
+  unit: varchar("unit", { length: 40 }),
+  deliveryDate: timestamp("deliveryDate"),
+  alternativesAllowed: boolean("alternativesAllowed").default(false).notNull(),
+  isMandatory: boolean("isMandatory").default(true).notNull(),
+  awardedQuantity: decimal("awardedQuantity", { precision: 18, scale: 4 }).default("0").notNull(),
+  rentalPeriodValue: int("rentalPeriodValue"),
+  rentalPeriodUnit: varchar("rentalPeriodUnit", { length: 16 }),
+  sortOrder: int("sortOrder").default(0).notNull(),
+});
+
+export const requestFieldValues = mysqlTable("request_field_values", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  fieldId: varchar("fieldId", { length: 26 }).notNull(),
+  value: json("value"),
+});
+
+export const requestInvitations = mysqlTable("request_invitations", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  providerUserId: int("providerUserId").notNull(),
+  invitedByUserId: int("invitedByUserId").notNull(),
+  status: mysqlEnum("status", ["sent", "accepted", "declined"]).default("sent").notNull(),
+  createdAt: created(),
+});
+
+export const savedSearches = mysqlTable("saved_searches", {
+  id: id(),
+  userId: int("userId").notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  filters: json("filters").notNull(),
+  createdAt: created(),
+});
+
+export const attachments = mysqlTable("attachments", {
+  id: id(),
+  ownerUserId: int("ownerUserId").notNull(),
+  requestId: varchar("requestId", { length: 26 }),
+  quotationId: varchar("quotationId", { length: 26 }),
+  messageId: varchar("messageId", { length: 26 }),
+  /** Conversation a draft attachment was uploaded to (messages context); set before messageId exists. */
+  conversationId: varchar("conversationId", { length: 26 }),
+  disputeId: varchar("disputeId", { length: 26 }),
+  context: mysqlEnum("context", ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"]).notNull(),
+  storageKey: varchar("storageKey", { length: 500 }).notNull(),
+  displayName: varchar("displayName", { length: 200 }).notNull(),
+  mime: varchar("mime", { length: 120 }).notNull(),
+  size: int("size").notNull(),
+  sha256: varchar("sha256", { length: 64 }),
+  scanStatus: mysqlEnum("scanStatus", ["pending", "clean", "quarantined", "rejected"]).default("pending").notNull(),
+  scanNote: varchar("scanNote", { length: 400 }),
+  visibility: mysqlEnum("visibility", ["participants", "buyer_only", "owner_only", "support"]).default("participants").notNull(),
+  createdAt: created(),
+});
+
+/* --------------------------------------------------------------- auctions */
+export const auctions = mysqlTable(
+  "auctions",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull().unique(),
+    status: mysqlEnum("status", ["scheduled", "running", "closed", "cancelled"]).default("scheduled").notNull(),
+    startAt: timestamp("startAt").notNull(),
+    endAt: timestamp("endAt").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    decrementType: mysqlEnum("decrementType", ["amount", "percent"]).default("amount").notNull(),
+    decrementValue: money("decrementValue").notNull(),
+    minBid: money("minBid"),
+    maxBid: money("maxBid"),
+    antiSnipeEnabled: boolean("antiSnipeEnabled").default(true).notNull(),
+    antiSnipeWindowSec: int("antiSnipeWindowSec").default(120).notNull(),
+    antiSnipeExtendSec: int("antiSnipeExtendSec").default(120).notNull(),
+    maxExtensions: int("maxExtensions").default(5).notNull(),
+    extensionsUsed: int("extensionsUsed").default(0).notNull(),
+    showBestPrice: boolean("showBestPrice").default(true).notNull(),
+    rulesText: text("rulesText"),
+    version: int("version").default(1).notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ statusEnd: index("au_status_end").on(t.status, t.endAt) }),
+);
+
+export const auctionExtensions = mysqlTable("auction_extensions", {
+  id: id(),
+  auctionId: varchar("auctionId", { length: 26 }).notNull(),
+  previousEndAt: timestamp("previousEndAt").notNull(),
+  newEndAt: timestamp("newEndAt").notNull(),
+  triggeredByBidId: varchar("triggeredByBidId", { length: 26 }),
+  createdAt: created(),
+});
+
+export const bids = mysqlTable(
+  "bids",
+  {
+    id: id(),
+    auctionId: varchar("auctionId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    quotationId: varchar("quotationId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    amount: money("amount").notNull(),
+    seq: int("seq").notNull(),
+    status: mysqlEnum("status", ["active", "withdrawn", "invalid"]).default("active").notNull(),
+    idempotencyKey: varchar("idempotencyKey", { length: 80 }).notNull(),
+    createdAt: created(),
+  },
+  (t) => ({
+    uniq: uniqueIndex("bid_idem").on(t.auctionId, t.idempotencyKey),
+    provider: index("bid_provider").on(t.auctionId, t.providerUserId, t.status),
+  }),
+);
+
+export const auctionWithdrawals = mysqlTable("auction_withdrawals", {
+  id: id(),
+  bidId: varchar("bidId", { length: 26 }).notNull(),
+  auctionId: varchar("auctionId", { length: 26 }).notNull(),
+  providerUserId: int("providerUserId").notNull(),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  status: mysqlEnum("status", ["requested", "approved", "rejected"]).default("requested").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  createdAt: created(),
+});
+
+/* ------------------------------------------------------------- quotations */
+export const quotations = mysqlTable(
+  "quotations",
+  {
+    id: id(),
+    quoteNo: varchar("quoteNo", { length: 32 }).notNull().unique(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    providerOrgId: varchar("providerOrgId", { length: 26 }),
+    /** Per-request anonymous alias: A, B, C ... unique per request. */
+    alias: varchar("alias", { length: 4 }).notNull(),
+    version: int("version").default(1).notNull(),
+    status: mysqlEnum("status", ["draft", "submitted", "revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"]).default("draft").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    pricingModel: mysqlEnum("pricingModel", ["fixed", "hourly", "daily", "monthly", "unit_price", "unit_rental"]).default("fixed").notNull(),
+    subtotal: money("subtotal").default("0").notNull(),
+    discountTotal: money("discountTotal").default("0").notNull(),
+    transportFee: money("transportFee").default("0").notNull(),
+    installationFee: money("installationFee").default("0").notNull(),
+    taxTotal: money("taxTotal").default("0").notNull(),
+    taxInclusive: boolean("taxInclusive").default(false).notNull(),
+    grandTotal: money("grandTotal").default("0").notNull(),
+    timelineDays: int("timelineDays"),
+    warrantyMonths: int("warrantyMonths"),
+    validUntil: timestamp("validUntil"),
+    paymentTerms: varchar("paymentTerms", { length: 400 }),
+    inclusions: text("inclusions"),
+    exclusions: text("exclusions"),
+    alternatives: text("alternatives"),
+    notes: text("notes"),
+    taxSnapshot: json("taxSnapshot"),
+    submittedAt: timestamp("submittedAt"),
+    decidedAt: timestamp("decidedAt"),
+    decisionReason: varchar("decisionReason", { length: 500 }),
+    withdrawnReason: varchar("withdrawnReason", { length: 500 }),
+    shortlisted: boolean("shortlisted").default(false).notNull(),
+    needsReconfirmation: boolean("needsReconfirmation").default(false).notNull(),
+    forRequestVersion: int("forRequestVersion").notNull(),
+    currentVersionId: varchar("currentVersionId", { length: 26 }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({
+    uniq: uniqueIndex("qt_req_provider").on(t.requestId, t.providerUserId),
+    req: index("qt_req").on(t.requestId, t.status),
+    provider: index("qt_provider").on(t.providerUserId, t.status),
+  }),
+);
+
+export const quotationVersions = mysqlTable(
+  "quotation_versions",
+  {
+    id: id(),
+    quotationId: varchar("quotationId", { length: 26 }).notNull(),
+    version: int("version").notNull(),
+    snapshot: json("snapshot").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("qv_unique").on(t.quotationId, t.version) }),
+);
+
+export const quotationItems = mysqlTable("quotation_items", {
+  id: id(),
+  quotationId: varchar("quotationId", { length: 26 }).notNull(),
+  requestItemId: varchar("requestItemId", { length: 26 }),
+  description: varchar("description", { length: 1000 }).notNull(),
+  quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
+  unit: varchar("unit", { length: 40 }),
+  unitPrice: decimal("unitPrice", { precision: 18, scale: 4 }).notNull(),
+  discountPct: decimal("discountPct", { precision: 6, scale: 4 }).default("0").notNull(),
+  taxRatePct: decimal("taxRatePct", { precision: 6, scale: 4 }).default("0").notNull(),
+  lineNet: money("lineNet").notNull(),
+  taxAmount: money("taxAmount").notNull(),
+  lineTotal: money("lineTotal").notNull(),
+  isAlternative: boolean("isAlternative").default(false).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+});
+
+/* ------------------------------------------------------ awards & contracts */
+export const awards = mysqlTable(
+  "awards",
+  {
+    id: id(),
+    awardNo: varchar("awardNo", { length: 32 }).notNull().unique(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    quotationId: varchar("quotationId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    buyerUserId: int("buyerUserId").notNull(),
+    buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+    amount: money("amount").notNull(),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    status: mysqlEnum("status", ["active", "cancelled"]).default("active").notNull(),
+    reason: varchar("reason", { length: 500 }),
+    decidedByUserId: int("decidedByUserId").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ req: index("aw_req").on(t.requestId, t.status), uniq: uniqueIndex("aw_quote").on(t.quotationId) }),
+);
+
+export const awardItems = mysqlTable("award_items", {
+  id: id(),
+  awardId: varchar("awardId", { length: 26 }).notNull(),
+  requestItemId: varchar("requestItemId", { length: 26 }).notNull(),
+  quotationId: varchar("quotationId", { length: 26 }).notNull(),
+  quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
+  unitPrice: money("unitPrice").notNull(),
+  lineTotal: money("lineTotal").notNull(),
+});
+
+export const contracts = mysqlTable("contracts", {
+  id: id(),
+  contractNo: varchar("contractNo", { length: 32 }).notNull().unique(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  awardId: varchar("awardId", { length: 26 }).notNull(),
+  type: mysqlEnum("type", ["service_contract", "purchase_order", "lpo", "rental_agreement"]).default("service_contract").notNull(),
+  buyerUserId: int("buyerUserId").notNull(),
+  buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+  providerUserId: int("providerUserId").notNull(),
+  providerOrgId: varchar("providerOrgId", { length: 26 }),
+  status: mysqlEnum("status", ["draft", "issued", "signed_buyer", "signed_provider", "active", "completed", "cancelled", "disputed"]).default("issued").notNull(),
+  snapshot: json("snapshot").notNull(),
+  total: money("total").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  version: int("version").default(1).notNull(),
+  issuedAt: timestamp("issuedAt").defaultNow().notNull(),
+  buyerSignedAt: timestamp("buyerSignedAt"),
+  buyerSignedBy: int("buyerSignedBy"),
+  providerSignedAt: timestamp("providerSignedAt"),
+  providerSignedBy: int("providerSignedBy"),
+  identityRevealedAt: timestamp("identityRevealedAt"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const contractSignatures = mysqlTable(
+  "contract_signatures",
+  {
+    id: id(),
+    contractId: varchar("contractId", { length: 26 }).notNull(),
+    side: mysqlEnum("side", ["buyer", "provider"]).notNull(),
+    signerUserId: int("signerUserId").notNull(),
+    typedName: varchar("typedName", { length: 200 }).notNull(),
+    method: mysqlEnum("method", ["typed_electronic_acceptance"]).default("typed_electronic_acceptance").notNull(),
+    documentHash: varchar("documentHash", { length: 64 }).notNull(),
+    signedAt: timestamp("signedAt").defaultNow().notNull(),
+    ipAddress: varchar("ipAddress", { length: 64 }),
+    userAgent: varchar("userAgent", { length: 500 }),
+    createdAt: created(),
+  },
+  (t) => ({ contract: index("cs_contract").on(t.contractId), uniqueSide: uniqueIndex("cs_contract_side").on(t.contractId, t.side) }),
+);
+
+export const projects = mysqlTable("projects", {
+  id: id(),
+  projectNo: varchar("projectNo", { length: 32 }).notNull().unique(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  awardId: varchar("awardId", { length: 26 }).notNull(),
+  contractId: varchar("contractId", { length: 26 }).notNull(),
+  buyerUserId: int("buyerUserId").notNull(),
+  buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+  providerUserId: int("providerUserId").notNull(),
+  providerOrgId: varchar("providerOrgId", { length: 26 }),
+  title: varchar("title", { length: 300 }).notNull(),
+  status: mysqlEnum("status", ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance", "completed", "cancelled", "disputed"]).default("awaiting_confirmation").notNull(),
+  scopeSnapshot: json("scopeSnapshot"),
+  priceSnapshot: json("priceSnapshot"),
+  startDate: timestamp("startDate"),
+  endDate: timestamp("endDate"),
+  rentalReturnDate: timestamp("rentalReturnDate"),
+  progress: int("progress").default(0).notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const milestones = mysqlTable("milestones", {
+  id: id(),
+  projectId: varchar("projectId", { length: 26 }).notNull(),
+  title: varchar("title", { length: 300 }).notNull(),
+  dueDate: timestamp("dueDate"),
+  status: mysqlEnum("status", ["pending", "in_progress", "completed", "accepted", "rejected"]).default("pending").notNull(),
+  amount: money("amount"),
+  completedAt: timestamp("completedAt"),
+  acceptedAt: timestamp("acceptedAt"),
+  notes: text("notes"),
+  sortOrder: int("sortOrder").default(0).notNull(),
+});
+
+export const changeOrders = mysqlTable("change_orders", {
+  id: id(),
+  projectId: varchar("projectId", { length: 26 }).notNull(),
+  changeNo: int("changeNo").notNull(),
+  description: text("description").notNull(),
+  priceDelta: money("priceDelta").default("0").notNull(),
+  timeDeltaDays: int("timeDeltaDays").default(0).notNull(),
+  status: mysqlEnum("status", ["pending", "buyer_approved", "provider_approved", "approved", "rejected", "cancelled"]).default("pending").notNull(),
+  requestedByUserId: int("requestedByUserId").notNull(),
+  buyerApprovedAt: timestamp("buyerApprovedAt"),
+  providerApprovedAt: timestamp("providerApprovedAt"),
+  createdAt: created(),
+});
+
+export const deliveryReceipts = mysqlTable("delivery_receipts", {
+  id: id(),
+  receiptNo: varchar("receiptNo", { length: 32 }).notNull().unique(),
+  projectId: varchar("projectId", { length: 26 }).notNull(),
+  type: mysqlEnum("type", ["service_receipt", "delivery_note", "partial_delivery"]).default("service_receipt").notNull(),
+  items: json("items"),
+  notes: text("notes"),
+  status: mysqlEnum("status", ["draft", "submitted", "accepted", "rejected"]).default("submitted").notNull(),
+  submittedByUserId: int("submittedByUserId").notNull(),
+  acceptedByUserId: int("acceptedByUserId"),
+  acceptedAt: timestamp("acceptedAt"),
+  rejectionReason: varchar("rejectionReason", { length: 400 }),
+  createdAt: created(),
+});
+
+export const siteVisits = mysqlTable("site_visits", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  providerUserId: int("providerUserId").notNull(),
+  proposedAt: timestamp("proposedAt").notNull(),
+  status: mysqlEnum("status", ["requested", "approved", "declined", "completed", "cancelled"]).default("requested").notNull(),
+  decidedByUserId: int("decidedByUserId"),
+  note: varchar("note", { length: 400 }),
+  createdAt: created(),
+});
+
+/* ------------------------------------------------------------ billing */
+export const invoices = mysqlTable("invoices", {
+  id: id(),
+  invoiceNo: varchar("invoiceNo", { length: 32 }).notNull().unique(),
+  type: mysqlEnum("type", ["invoice", "payment_claim", "receipt", "credit_note"]).default("invoice").notNull(),
+  projectId: varchar("projectId", { length: 26 }),
+  contractId: varchar("contractId", { length: 26 }),
+  requestId: varchar("requestId", { length: 26 }),
+  buyerUserId: int("buyerUserId").notNull(),
+  buyerOrgId: varchar("buyerOrgId", { length: 26 }),
+  providerUserId: int("providerUserId").notNull(),
+  providerOrgId: varchar("providerOrgId", { length: 26 }),
+  status: mysqlEnum("status", ["draft", "issued", "pending", "partially_paid", "paid", "overdue", "failed", "refunded", "cancelled"]).default("draft").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  subtotal: money("subtotal").notNull(),
+  taxTotal: money("taxTotal").notNull(),
+  total: money("total").notNull(),
+  amountPaid: money("amountPaid").default("0").notNull(),
+  dueDate: timestamp("dueDate"),
+  issuedAt: timestamp("issuedAt"),
+  notes: text("notes"),
+  /** labbio issues no tax invoices itself: tax invoice is issued by the legally responsible party. */
+  taxInvoiceBy: varchar("taxInvoiceBy", { length: 20 }).default("provider").notNull(),
+  taxRuleSnapshot: json("taxRuleSnapshot"),
+  externalRef: varchar("externalRef", { length: 120 }),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const invoiceItems = mysqlTable("invoice_items", {
+  id: id(),
+  invoiceId: varchar("invoiceId", { length: 26 }).notNull(),
+  description: varchar("description", { length: 1000 }).notNull(),
+  quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
+  unitPrice: money("unitPrice").notNull(),
+  taxRatePct: decimal("taxRatePct", { precision: 6, scale: 4 }).notNull(),
+  lineTotal: money("lineTotal").notNull(),
+});
+
+export const payments = mysqlTable(
+  "payments",
+  {
+    id: id(),
+    paymentNo: varchar("paymentNo", { length: 32 }).notNull().unique(),
+    invoiceId: varchar("invoiceId", { length: 26 }).notNull(),
+    amount: money("amount").notNull(),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    method: mysqlEnum("method", ["bank_transfer", "cash", "cheque", "online_provider"]).default("bank_transfer").notNull(),
+    /** `reported` = claimed by a party; `confirmed` = verified by the counterparty or provider. */
+    status: mysqlEnum("status", ["reported", "pending_confirmation", "confirmed", "failed", "refunded"]).default("reported").notNull(),
+    reportedByUserId: int("reportedByUserId").notNull(),
+    confirmedByUserId: int("confirmedByUserId"),
+    reference: varchar("reference", { length: 120 }),
+    note: varchar("note", { length: 400 }),
+    idempotencyKey: varchar("idempotencyKey", { length: 80 }),
+    paidAt: timestamp("paidAt"),
+    createdAt: created(),
+  },
+  (t) => ({ idem: uniqueIndex("pay_idem").on(t.idempotencyKey) }),
+);
+
+export const refunds = mysqlTable("refunds", {
+  id: id(),
+  paymentId: varchar("paymentId", { length: 26 }).notNull(),
+  amount: money("amount").notNull(),
+  reason: varchar("reason", { length: 400 }).notNull(),
+  status: mysqlEnum("status", ["pending", "processed", "rejected"]).default("pending").notNull(),
+  approvedByUserId: int("approvedByUserId"),
+  createdAt: created(),
+});
+
+/* ---------------------------------------------------- trust & messaging */
+export const reviews = mysqlTable(
+  "reviews",
+  {
+    id: id(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    authorUserId: int("authorUserId").notNull(),
+    targetUserId: int("targetUserId").notNull(),
+    targetType: mysqlEnum("targetType", ["provider", "buyer"]).notNull(),
+    rating: int("rating").notNull(),
+    qualityRating: int("qualityRating"),
+    commitmentRating: int("commitmentRating"),
+    priceRating: int("priceRating"),
+    communicationRating: int("communicationRating"),
+    comment: text("comment"),
+    status: mysqlEnum("status", ["published", "hidden", "flagged", "removed"]).default("published").notNull(),
+    moderationNote: varchar("moderationNote", { length: 400 }),
+    replyText: text("replyText"),
+    replyAt: timestamp("replyAt"),
+    editCount: int("editCount").default(0).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ uniq: uniqueIndex("rv_once").on(t.projectId, t.authorUserId), target: index("rv_target").on(t.targetUserId, t.status) }),
+);
+
+export const conversations = mysqlTable("conversations", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }),
+  projectId: varchar("projectId", { length: 26 }),
+  quotationId: varchar("quotationId", { length: 26 }),
+  type: mysqlEnum("type", ["request", "project", "support", "dispute"]).default("request").notNull(),
+  subject: varchar("subject", { length: 300 }),
+  lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
+  lastMessagePreview: varchar("lastMessagePreview", { length: 200 }),
+  createdAt: created(),
+});
+
+export const conversationMembers = mysqlTable(
+  "conversation_members",
+  {
+    id: id(),
+    conversationId: varchar("conversationId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    role: mysqlEnum("role", ["buyer", "provider", "support"]).notNull(),
+    lastReadAt: timestamp("lastReadAt"),
+    blocked: boolean("blocked").default(false).notNull(),
+  },
+  (t) => ({ uniq: uniqueIndex("cm_unique").on(t.conversationId, t.userId) }),
+);
+
+export const messages = mysqlTable("messages", {
+  id: id(),
+  conversationId: varchar("conversationId", { length: 26 }).notNull(),
+  senderUserId: int("senderUserId"),
+  body: text("body").notNull(),
+  messageType: mysqlEnum("messageType", ["text", "attachment", "system", "clarification"]).default("text").notNull(),
+  contactBlocked: boolean("contactBlocked").default(false).notNull(),
+  blockReason: varchar("blockReason", { length: 200 }),
+  createdAt: created(),
+});
+
+/* ------------------------------------------------------------- labbio AI */
+export const aiConversations = mysqlTable(
+  "ai_conversations",
+  {
+    id: id(),
+    ownerUserId: int("ownerUserId").notNull(),
+    orgId: varchar("orgId", { length: 26 }),
+    mode: mysqlEnum("mode", ["buyer", "provider", "company", "admin"]).default("buyer").notNull(),
+    title: varchar("title", { length: 200 }),
+    status: mysqlEnum("status", ["active", "archived"]).default("active").notNull(),
+    lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ owner: index("aic_owner_status").on(t.ownerUserId, t.status, t.lastMessageAt), tenant: index("aic_org_status").on(t.orgId, t.status, t.lastMessageAt) }),
+);
+
+export const aiMessages = mysqlTable(
+  "ai_messages",
+  {
+    id: id(),
+    conversationId: varchar("conversationId", { length: 26 }).notNull(),
+    role: mysqlEnum("role", ["user", "assistant"]).notNull(),
+    content: text("content").notNull(),
+    provider: varchar("provider", { length: 40 }),
+    model: varchar("model", { length: 120 }),
+    promptVersion: varchar("promptVersion", { length: 40 }).notNull(),
+    promptTokens: int("promptTokens"),
+    completionTokens: int("completionTokens"),
+    createdAt: created(),
+  },
+  (t) => ({ conversation: index("aim_conversation_created").on(t.conversationId, t.createdAt) }),
+);
+
+export const notifications = mysqlTable(
+  "notifications",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    type: varchar("type", { length: 60 }).notNull(),
+    titleAr: varchar("titleAr", { length: 300 }).notNull(),
+    titleEn: varchar("titleEn", { length: 300 }).notNull(),
+    bodyAr: varchar("bodyAr", { length: 600 }),
+    bodyEn: varchar("bodyEn", { length: 600 }),
+    link: varchar("link", { length: 300 }),
+    priority: mysqlEnum("priority", ["low", "normal", "high", "security"]).default("normal").notNull(),
+    dedupeKey: varchar("dedupeKey", { length: 120 }),
+    readAt: timestamp("readAt"),
+    createdAt: created(),
+  },
+  (t) => ({ user: index("nt_user").on(t.userId, t.createdAt), dedupe: uniqueIndex("nt_dedupe").on(t.userId, t.dedupeKey) }),
+);
+
+/* -------------------------------------------------- disputes & support */
+export const disputes = mysqlTable("disputes", {
+  id: id(),
+  disputeNo: varchar("disputeNo", { length: 32 }).notNull().unique(),
+  requestId: varchar("requestId", { length: 26 }),
+  projectId: varchar("projectId", { length: 26 }),
+  contractId: varchar("contractId", { length: 26 }),
+  openedByUserId: int("openedByUserId").notNull(),
+  againstUserId: int("againstUserId").notNull(),
+  reason: mysqlEnum("reason", ["non_delivery", "quality", "scope_dispute", "late", "payment", "other"]).notNull(),
+  description: text("description").notNull(),
+  status: mysqlEnum("status", ["open", "under_review", "awaiting_response", "resolved_buyer", "resolved_provider", "resolved_split", "cancelled", "escalated"]).default("open").notNull(),
+  resolution: text("resolution"),
+  resolvedByUserId: int("resolvedByUserId"),
+  resolvedAt: timestamp("resolvedAt"),
+  dueAt: timestamp("dueAt"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const disputeEvidence = mysqlTable("dispute_evidence", {
+  id: id(),
+  disputeId: varchar("disputeId", { length: 26 }).notNull(),
+  uploadedByUserId: int("uploadedByUserId").notNull(),
+  storageKey: varchar("storageKey", { length: 500 }).notNull(),
+  displayName: varchar("displayName", { length: 120 }).notNull(),
+  mime: varchar("mime", { length: 120 }).notNull(),
+  note: varchar("note", { length: 400 }),
+  createdAt: created(),
+});
+
+export const supportTickets = mysqlTable("support_tickets", {
+  id: id(),
+  ticketNo: varchar("ticketNo", { length: 32 }).notNull().unique(),
+  userId: int("userId").notNull(),
+  subject: varchar("subject", { length: 300 }).notNull(),
+  requestId: varchar("requestId", { length: 26 }),
+  category: varchar("category", { length: 60 }),
+  status: mysqlEnum("status", ["open", "in_progress", "pending_user", "resolved", "closed"]).default("open").notNull(),
+  priority: mysqlEnum("priority", ["low", "normal", "high", "urgent"]).default("normal").notNull(),
+  assignedToUserId: int("assignedToUserId"),
+  slaDueAt: timestamp("slaDueAt"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+export const moderationReports = mysqlTable("moderation_reports", {
+  id: id(),
+  reporterUserId: int("reporterUserId").notNull(),
+  targetType: mysqlEnum("targetType", ["message", "review", "quotation", "request", "attachment", "user"]).notNull(),
+  targetId: varchar("targetId", { length: 26 }).notNull(),
+  reason: varchar("reason", { length: 120 }).notNull(),
+  details: text("details"),
+  status: mysqlEnum("status", ["open", "investigating", "actioned", "dismissed"]).default("open").notNull(),
+  handledByUserId: int("handledByUserId"),
+  resolution: varchar("resolution", { length: 400 }),
+  createdAt: created(),
+});
+
+/* ----------------------------------------------------- admin & platform */
+export const plans = mysqlTable("plans", {
+  id: id(),
+  key: varchar("key", { length: 40 }).notNull().unique(),
+  nameAr: varchar("nameAr", { length: 120 }).notNull(),
+  nameEn: varchar("nameEn", { length: 120 }).notNull(),
+  price: money("price").default("0").notNull(),
+  currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+  interval: mysqlEnum("interval", ["monthly", "yearly", "one_time"]).default("monthly").notNull(),
+  features: json("features"),
+  isActive: boolean("isActive").default(false).notNull(),
+});
+
+export const subscriptions = mysqlTable("subscriptions", {
+  id: id(),
+  orgId: varchar("orgId", { length: 26 }),
+  userId: int("userId"),
+  planId: varchar("planId", { length: 26 }).notNull(),
+  status: mysqlEnum("status", ["trialing", "active", "past_due", "cancelled"]).default("trialing").notNull(),
+  startAt: timestamp("startAt").notNull(),
+  endAt: timestamp("endAt"),
+  createdAt: created(),
+});
+
+export const featureFlags = mysqlTable("feature_flags", {
+  key: varchar("key", { length: 60 }).primaryKey(),
+  enabled: boolean("enabled").default(false).notNull(),
+  descriptionAr: varchar("descriptionAr", { length: 300 }),
+  descriptionEn: varchar("descriptionEn", { length: 300 }),
+  updatedByUserId: int("updatedByUserId"),
+  updatedAt: updated(),
+});
+
+export const taxRules = mysqlTable("tax_rules", {
+  id: id(),
+  countryCode: varchar("countryCode", { length: 2 }).notNull(),
+  nameAr: varchar("nameAr", { length: 120 }).notNull(),
+  nameEn: varchar("nameEn", { length: 120 }).notNull(),
+  rate: decimal("rate", { precision: 6, scale: 4 }).notNull(),
+  isInclusive: boolean("isInclusive").default(false).notNull(),
+  effectiveFrom: timestamp("effectiveFrom").notNull(),
+  effectiveTo: timestamp("effectiveTo"),
+  isActive: boolean("isActive").default(true).notNull(),
+});
+
+export const systemSettings = mysqlTable("system_settings", {
+  key: varchar("key", { length: 60 }).primaryKey(),
+  value: json("value").notNull(),
+  updatedByUserId: int("updatedByUserId"),
+  updatedAt: updated(),
+});
+
+export const auditLogs = mysqlTable(
+  "audit_logs",
+  {
+    id: id(),
+    actorUserId: int("actorUserId"),
+    actorRole: varchar("actorRole", { length: 40 }),
+    action: varchar("action", { length: 80 }).notNull(),
+    entityType: varchar("entityType", { length: 40 }).notNull(),
+    entityId: varchar("entityId", { length: 60 }),
+    reason: varchar("reason", { length: 500 }),
+    before: json("before"),
+    after: json("after"),
+    requestId: varchar("requestId", { length: 60 }),
+    ip: varchar("ip", { length: 60 }),
+    createdAt: created(),
+  },
+  (t) => ({ entity: index("al_entity").on(t.entityType, t.entityId), actor: index("al_actor").on(t.actorUserId, t.createdAt) }),
+);
+
+export const identityReveals = mysqlTable("identity_reveals", {
+  id: id(),
+  requestId: varchar("requestId", { length: 26 }).notNull(),
+  awardId: varchar("awardId", { length: 26 }),
+  revealedUserId: int("revealedUserId").notNull(),
+  revealedToUserId: int("revealedToUserId").notNull(),
+  scope: varchar("scope", { length: 80 }).notNull(),
+  revealedByUserId: int("revealedByUserId"),
+  createdAt: created(),
+});
+
+export const outboxEvents = mysqlTable(
+  "outbox_events",
+  {
+    id: id(),
+    type: varchar("type", { length: 80 }).notNull(),
+    aggregateType: varchar("aggregateType", { length: 40 }).notNull(),
+    aggregateId: varchar("aggregateId", { length: 40 }).notNull(),
+    payload: json("payload").notNull(),
+    status: mysqlEnum("status", ["pending", "processing", "done", "failed"]).default("pending").notNull(),
+    attempts: int("attempts").default(0).notNull(),
+    availableAt: timestamp("availableAt").defaultNow().notNull(),
+    lockedUntil: timestamp("lockedUntil"),
+    dedupeKey: varchar("dedupeKey", { length: 120 }),
+    lastError: varchar("lastError", { length: 500 }),
+    processedAt: timestamp("processedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ poll: index("ob_poll").on(t.status, t.availableAt), dedupe: uniqueIndex("ob_dedupe").on(t.dedupeKey) }),
+);
+
+export const integrationEvents = mysqlTable(
+  "integration_events",
+  {
+    id: id(),
+    provider: varchar("provider", { length: 40 }).notNull(),
+    eventType: varchar("eventType", { length: 80 }).notNull(),
+    externalId: varchar("externalId", { length: 120 }).notNull(),
+    payload: json("payload"),
+    signatureVerified: boolean("signatureVerified").default(false).notNull(),
+    processedAt: timestamp("processedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("ie_unique").on(t.provider, t.externalId) }),
+);
+
+export const cmsPages = mysqlTable("cms_pages", {
+  id: id(),
+  slug: varchar("slug", { length: 120 }).notNull().unique(),
+  kind: mysqlEnum("kind", ["legal", "help", "faq", "page", "policy"]).default("page").notNull(),
+  titleAr: varchar("titleAr", { length: 200 }).notNull(),
+  titleEn: varchar("titleEn", { length: 200 }).notNull(),
+  bodyAr: text("bodyAr").notNull(),
+  bodyEn: text("bodyEn").notNull(),
+  isPublished: boolean("isPublished").default(true).notNull(),
+  /** Legal drafts require professional review before launch. */
+  needsLegalReview: boolean("needsLegalReview").default(true).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  updatedAt: updated(),
+});
+
+export const faqEntries = mysqlTable("faq_entries", {
+  id: id(),
+  questionAr: varchar("questionAr", { length: 400 }).notNull(),
+  questionEn: varchar("questionEn", { length: 400 }).notNull(),
+  answerAr: text("answerAr").notNull(),
+  answerEn: text("answerEn").notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  isPublished: boolean("isPublished").default(true).notNull(),
+});
+
+export const documentCounters = mysqlTable("document_counters", {
+  key: varchar("key", { length: 60 }).primaryKey(),
+  value: int("value").default(0).notNull(),
+});

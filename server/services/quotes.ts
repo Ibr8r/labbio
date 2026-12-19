@@ -1,0 +1,378 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import * as s from "../../drizzle/schema";
+import { router } from "../_core/trpc";
+import { actorProcedure, audit, actorLabel, badRequest, db, enqueue, forbidden, newId, notFound, notify, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { nextDocNo } from "../domain/docnum";
+import { computeQuote, D, type QuoteLineInput } from "../domain/money";
+import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
+import { matchProviders, providerView } from "./requests";
+import { aliasFor } from "../domain/ids";
+import { aliasLabel, containsIdentityLeak, filterContactInfo } from "../domain/privacy";
+
+const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
+const lineInput = z.object({
+  requestItemId: z.string().max(26).optional(),
+  description: z.string().trim().min(2).max(1000),
+  quantity: dec,
+  unit: z.string().max(40).optional(),
+  unitPrice: dec,
+  discountPct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
+  taxRatePct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
+  isAlternative: z.boolean().default(false),
+});
+
+export const quoteDraftInput = z.object({
+  requestId: z.string().max(26),
+  pricingModel: z.enum(["fixed", "hourly", "daily", "monthly", "unit_price", "unit_rental"]).default("fixed"),
+  taxInclusive: z.boolean().default(false),
+  transportFee: dec.optional(),
+  installationFee: dec.optional(),
+  transportTaxRatePct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
+  installationTaxRatePct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
+  timelineDays: z.number().int().min(0).max(3650).optional(),
+  warrantyMonths: z.number().int().min(0).max(120).optional(),
+  validUntil: z.coerce.date().optional(),
+  paymentTerms: z.string().max(400).optional(),
+  inclusions: z.string().max(4000).optional(),
+  exclusions: z.string().max(4000).optional(),
+  alternatives: z.string().max(4000).optional(),
+  notes: z.string().max(4000).optional(),
+  items: z.array(lineInput).min(1).max(200),
+  /** Standard rate is taken from tax_rules (data), but a provider may override per line. */
+  defaultTaxRatePct: z.string().regex(/^\d+(\.\d+)?$/).max(10).optional(),
+});
+export type QuoteDraftInput = z.infer<typeof quoteDraftInput>;
+
+/** Eligibility gate: verified active provider offering the category subtree and area, request open. */
+export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string) {
+  if (!actor.provider) throw forbidden("Create a provider profile first");
+  const p = actor.provider;
+  if (p.status !== "active") throw forbidden("Provider account is suspended");
+  if (p.verificationStatus !== "verified") throw forbidden("Your account must be verified before you can quote");
+  const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
+  if (!r) throw notFound("Request");
+  if (r.status !== "published") throw badRequest(`Request is not open for offers (status: ${r.status})`);
+  if (r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The offers deadline has passed");
+  if (r.buyerUserId === actor.user.id) throw badRequest("You cannot quote on your own request");
+  const matches = await matchProviders(tx, r);
+  const hit = matches.find((m) => m.userId === actor.user.id);
+  if (!hit) throw forbidden("You are not eligible for this request (category, service area, verification or invitation)");
+  return r;
+}
+
+/** Standard tax rate for the request currency country at a given time (from tax_rules table). */
+export async function standardTaxRate(tx: DbOrTx, countryCode = "AE", at = new Date()) {
+  const rows = await tx.select().from(s.taxRules).where(and(eq(s.taxRules.countryCode, countryCode), eq(s.taxRules.isActive, true)));
+  const hit = rows.filter((r) => r.effectiveFrom <= at && (!r.effectiveTo || r.effectiveTo > at)).sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime())[0];
+  return hit ? { id: hit.id, nameAr: hit.nameAr, nameEn: hit.nameEn, rate: hit.rate, isInclusive: hit.isInclusive } : { id: null, nameAr: "No tax", nameEn: "No tax", rate: "0", isInclusive: false };
+}
+
+async function nextAlias(tx: DbOrTx, requestId: string) {
+  const rows = await tx.select({ alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.requestId, requestId));
+  const used = new Set(rows.map((r) => r.alias));
+  for (let i = 0; i < 2000; i++) if (!used.has(aliasFor(i))) return aliasFor(i);
+  throw badRequest("Too many providers");
+}
+
+async function computeAndValidate(input: QuoteDraftInput, tx: DbOrTx) {
+  const tax = await standardTaxRate(tx);
+  const defRate = input.defaultTaxRatePct ?? tax.rate;
+  const lines: QuoteLineInput[] = input.items.map((i) => ({ ...i, taxRatePct: i.taxRatePct ?? defRate }));
+  try {
+    const totals = computeQuote({ items: lines, transportFee: input.transportFee, installationFee: input.installationFee, taxInclusive: input.taxInclusive, transportTaxRatePct: input.transportTaxRatePct, installationTaxRatePct: input.installationTaxRatePct });
+    if (D(totals.grandTotal).lte(0)) throw badRequest("Total must be greater than zero");
+    return { totals, tax, defRate };
+  } catch (e) {
+    if (e instanceof TRPCError) throw e;
+    throw badRequest((e as Error).message);
+  }
+}
+
+/** Returns the stored quotation row for a provider (draft or submitted) on a request. */
+async function findQuote(tx: DbOrTx, requestId: string, providerUserId: number) {
+  return (await tx.select().from(s.quotations).where(and(eq(s.quotations.requestId, requestId), eq(s.quotations.providerUserId, providerUserId))))[0] ?? null;
+}
+
+export const quoteRouter = router({
+  /** Provider: save or replace the draft quotation (recomputes everything server-side). */
+  saveDraft: actorProcedure.input(quoteDraftInput).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    rateLimit(`quote-save:${a.user.id}`, 90, 60_000);
+    const d = db();
+    return d.transaction(async (tx) => {
+      const r = await assertCanQuote(tx, a, input.requestId);
+      const existing = await findQuote(tx, r.id, a.user.id);
+      if (existing && !["draft", "submitted", "revised"].includes(existing.status)) throw badRequest(`Quotation is ${existing.status} and cannot be edited`);
+      const { totals, tax, defRate } = await computeAndValidate(input, tx);
+      // identity leak guard on free text the buyer can see
+      const prov = a.provider!;
+      const texts = [input.notes, input.inclusions, input.exclusions, input.alternatives, ...input.items.map((i) => `${i.description}`)].filter(Boolean) as string[];
+      for (const t of texts) if (containsIdentityLeak(t, prov)) throw badRequest("Remove your business name, email or phone from the quotation text — offers are anonymous until award");
+      let id = existing?.id;
+      const vals = {
+        pricingModel: input.pricingModel, taxInclusive: input.taxInclusive, subtotal: totals.subtotal, discountTotal: totals.discountTotal,
+        transportFee: totals.transportFee, installationFee: totals.installationFee, taxTotal: totals.taxTotal, grandTotal: totals.grandTotal,
+        timelineDays: input.timelineDays ?? null, warrantyMonths: input.warrantyMonths ?? null, validUntil: input.validUntil ?? null, paymentTerms: input.paymentTerms ?? null,
+        inclusions: input.inclusions ?? null, exclusions: input.exclusions ?? null, alternatives: input.alternatives ?? null, notes: input.notes ?? null,
+        taxSnapshot: { ...tax, defaultRatePct: defRate, computedAt: new Date().toISOString(), policy: "per-line HALF_UP 2dp; tax = sum of rounded line taxes" } as object,
+        forRequestVersion: r.version,
+      };
+      if (!id) {
+        id = newId();
+        const quoteNo = await nextDocNo(tx, "LAB-QTN");
+        await tx.insert(s.quotations).values({ id, quoteNo, requestId: r.id, providerUserId: a.user.id, providerProfileId: prov.id, providerOrgId: prov.orgId ?? null, alias: await nextAlias(tx, r.id), status: "draft", currency: r.currency, ...vals });
+      } else {
+        if (existing!.status !== "draft") throw badRequest("Submitted quotations cannot be edited; use submitRevision");
+        await tx.update(s.quotations).set(vals).where(eq(s.quotations.id, id));
+        await tx.delete(s.quotationItems).where(eq(s.quotationItems.quotationId, id));
+      }
+      for (const [i, line] of totals.items.entries()) {
+        await tx.insert(s.quotationItems).values({ id: newId(), quotationId: id!, requestItemId: line.requestItemId ?? null, description: line.description, quantity: String(line.quantity), unit: line.unit ?? null, unitPrice: String(line.unitPrice), discountPct: String(line.discountPct ?? "0"), taxRatePct: String(line.taxRatePct ?? "0"), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, isAlternative: Boolean(line.isAlternative), sortOrder: i });
+      }
+      return { id, grandTotal: totals.grandTotal, taxTotal: totals.taxTotal, subtotal: totals.subtotal };
+    });
+  }),
+
+  /** Provider: submit (or re-submit a revision of) the quotation. Snapshots the version. */
+  submit: actorProcedure.input(z.object({ quotationId: z.string().max(26), confirmAccuracy: z.literal(true) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+      if (!q || q.providerUserId !== a.user.id) throw notFound("Quotation");
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+      if (!r) throw notFound("Request");
+      if (!["draft", "submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Quotation is ${q.status}`);
+      if (r.status !== "published" || r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The request is closed for new offers");
+      await assertCanQuote(tx, a, r.id);
+      const isRevision = q.status !== "draft";
+      const newStatus = isRevision ? "revised" : "submitted";
+      if (isRevision) assertTransition(QUOTE_SM, q.status as never, newStatus, "provider");
+      const now = new Date();
+      const version = q.status === "draft" ? 1 : q.version + 1;
+      const items = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder));
+      const snapshot = { quotation: { ...q, status: newStatus, version, submittedAt: now, validUntil: q.validUntil }, items };
+      await tx.insert(s.quotationVersions).values({ id: newId(), quotationId: q.id, version, snapshot: snapshot as object });
+      await tx.update(s.quotations).set({ status: newStatus, version, submittedAt: now, needsReconfirmation: false, forRequestVersion: r.version, validUntil: q.validUntil ?? new Date(now.getTime() + 30 * 86400_000), currentVersionId: null }).where(eq(s.quotations.id, q.id));
+      // provider response-time metric
+      const minutes = Math.max(0, Math.round((now.getTime() - r.publishedAt!.getTime()) / 60_000));
+      await tx.update(s.providerProfiles).set({ quotesSubmitted: sql`${s.providerProfiles.quotesSubmitted} + 1`, responseMinutesSum: sql`${s.providerProfiles.responseMinutesSum} + ${minutes}`, responseCount: sql`${s.providerProfiles.responseCount} + 1` }).where(eq(s.providerProfiles.id, a.provider!.id));
+      if (r.competitionMode !== "auction") {
+        await notify(tx, [r.buyerUserId], { type: isRevision ? "quote.revised" : "quote.new", titleAr: isRevision ? "تعديل على عرض" : "عرض جديد", titleEn: isRevision ? "Revised offer" : "New offer", bodyEn: `A new offer arrived for ${r.requestNo}.`, bodyAr: `وصل عرض جديد على الطلب ${r.requestNo}.`, link: `/app/requests/${r.id}`, dedupeKey: `quote:${q.id}:${version}` });
+      }
+      await enqueue(tx, "notify.email", "quotation", q.id, { template: isRevision ? "quote_revised" : "quote_new" }, `email:quote:${q.id}:${version}`);
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: isRevision ? "quote.revise" : "quote.submit", entityType: "quotation", entityId: q.id, after: { version, total: q.grandTotal } });
+      return { id: q.id, status: newStatus, version };
+    });
+  }),
+
+  /** Provider: withdraw a submitted quotation (RFQ/sealed). Auction withdrawals require the documented request. */
+  withdraw: actorProcedure.input(z.object({ quotationId: z.string().max(26), reason: z.string().min(5).max(400) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+      if (!q || q.providerUserId !== a.user.id) throw notFound("Quotation");
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+      if (r.competitionMode === "auction") throw badRequest("In an auction use the bid withdrawal request; a confirmed bid cannot be raised or silently removed");
+      try { assertTransition(QUOTE_SM, q.status as never, "withdrawn", "provider"); } catch (e) { if (e instanceof TransitionError) throw badRequest(e.message); throw e; }
+      await tx.update(s.quotations).set({ status: "withdrawn", withdrawnReason: input.reason }).where(eq(s.quotations.id, q.id));
+      await notify(tx, [r.buyerUserId], { type: "quote.withdrawn", titleEn: "An offer was withdrawn", titleAr: "سُحب عرض", bodyEn: `An offer on ${r.requestNo} was withdrawn by its provider.`, bodyAr: `سحب أحد المزودين عرضه على ${r.requestNo}.`, link: `/app/requests/${r.id}` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "quote.withdraw", entityType: "quotation", entityId: q.id, reason: input.reason });
+      return { ok: true };
+    });
+  }),
+
+  /** Provider: list my quotations. */
+  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional() })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const conds = [eq(s.quotations.providerUserId, a.user.id)];
+    if (input.status) conds.push(eq(s.quotations.status, input.status as never));
+    const where = and(...conds);
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM quotations WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select({ q: s.quotations, requestNo: s.serviceRequests.requestNo, requestTitle: s.serviceRequests.title, requestStatus: s.serviceRequests.status, buyerAlias: sql<string>`'Client'` }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId)).where(where).orderBy(desc(s.quotations.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    return paged(rows.map((r) => ({ ...r.q, requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
+  }),
+
+  /** Buyer: list offers on a request. Sealed-bid prices are withheld until the official close. */
+  forBuyer: actorProcedure.input(z.object({ requestId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
+    if (!r) throw notFound("Request");
+    assertBuyerAccess(a, r, "quote.view");
+    const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','accepted','rejected','withdrawn','expired')`)).orderBy(asc(s.quotations.alias));
+    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    const activeBids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))).orderBy(asc(s.bids.amount)) : [];
+    const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
+    const pMap = new Map(profiles.map((p) => [p.id, p]));
+    const bidByQuote = new Map(activeBids.map((b) => [b.quotationId, b]));
+    return rows.map((q) => {
+      const p = pMap.get(q.providerProfileId);
+      const hide = !sealedOpen;
+      const bid = bidByQuote.get(q.id);
+      return {
+        id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en"), status: q.status, submittedAt: q.submittedAt, shortlisted: q.shortlisted, version: q.version,
+        grandTotal: hide ? null : bid ? bid.amount : q.grandTotal, subtotal: hide ? null : q.subtotal, taxTotal: hide ? null : q.taxTotal,
+        timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, validUntil: q.validUntil, needsReconfirmation: q.needsReconfirmation, pricingModel: q.pricingModel, currency: q.currency,
+        provider: p ? { verification: p.verificationStatus, rating: p.reviewCount ? Math.round((p.ratingSum / p.reviewCount) * 10) / 10 : null, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears } : null,
+        isAuctionBid: Boolean(bid),
+      };
+    });
+  }),
+
+  /** Buyer: detailed offer (masked provider identity, no contact info). */
+  detail: actorProcedure.input(z.object({ quotationId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+    if (!q) throw notFound("Quotation");
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+    if (!r) throw notFound("Request");
+    const isProvider = q.providerUserId === a.user.id;
+    if (!isProvider) assertBuyerAccess(a, r, "quote.view");
+    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    const hide = !sealedOpen && !isProvider;
+    const [items, p, versions, bids, atts] = await Promise.all([
+      d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder)),
+      d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)),
+      d.select({ version: s.quotationVersions.version, createdAt: s.quotationVersions.createdAt }).from(s.quotationVersions).where(eq(s.quotationVersions.quotationId, q.id)).orderBy(desc(s.quotationVersions.version)),
+      d.select({ amount: s.bids.amount, status: s.bids.status, seq: s.bids.seq, createdAt: s.bids.createdAt }).from(s.bids).where(eq(s.bids.quotationId, q.id)).orderBy(asc(s.bids.seq)),
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.quotationId, q.id), eq(s.attachments.context, "quotation"))).orderBy(asc(s.attachments.createdAt)),
+    ]);
+    const prof = p[0];
+    const latestBid = bids.filter((b) => b.status === "active").at(-1);
+    const revealed = q.status === "accepted";
+    const visibleAtts = hide
+      ? []
+      : atts
+          .filter((att) => att.scanStatus !== "rejected" && att.scanStatus !== "quarantined")
+          .map((att) => {
+            const leaked = !revealed && !isProvider && (
+              filterContactInfo(att.displayName).blocked ||
+              (prof ? containsIdentityLeak(att.displayName, { displayName: prof.displayName, legalName: prof.legalName }) : false)
+            );
+            return { id: att.id, displayName: leaked ? `offer-file-${att.id.slice(-6)}` : att.displayName, mime: att.mime, size: att.size };
+          });
+    const base = {
+      id: q.id, quoteNo: q.quoteNo, alias: q.alias, status: q.status, version: q.version, pricingModel: q.pricingModel, timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, validUntil: q.validUntil,
+      paymentTerms: hide ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
+      grandTotal: hide ? null : latestBid?.amount ?? q.grandTotal, subtotal: hide ? null : q.subtotal, taxTotal: hide ? null : q.taxTotal, discountTotal: hide ? null : q.discountTotal,
+      transportFee: hide ? null : q.transportFee, installationFee: hide ? null : q.installationFee, taxSnapshot: hide ? null : q.taxSnapshot, currency: q.currency, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
+      items: hide ? [] : items, attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
+      provider: prof ? { verification: prof.verificationStatus, rating: prof.reviewCount ? Math.round((prof.ratingSum / prof.reviewCount) * 10) / 10 : null, reviewCount: prof.reviewCount, completedCount: prof.completedCount, experienceYears: prof.experienceYears, headline: prof.headline, bio: prof.bio?.slice(0, 600) ?? null } : null,
+      revealedIdentity: revealed ? { displayName: prof?.displayName, legalName: prof?.legalName, licenseNo: prof?.licenseNo, userId: q.providerUserId } : null,
+    };
+    if (hide && !isProvider) return { ...base, sealed: true as const, message: "Sealed bidding: prices and offer details are revealed only after the official close" };
+    return { ...base, sealed: false as const };
+  }),
+
+  /** Buyer: side-by-side comparison. Never exposes provider identity or competitor data to providers. */
+  compare: actorProcedure.input(z.object({ requestId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
+    if (!r) throw notFound("Request");
+    assertBuyerAccess(a, r, "quote.view");
+    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).orderBy(asc(s.quotations.alias));
+    const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
+    const pMap = new Map(profiles.map((p) => [p.id, p]));
+    const bids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))) : [];
+    const bidByQuote = new Map(bids.map((b) => [b.quotationId, b]));
+    if (!sealedOpen) return { sealed: true as const, request: providerView(r), offers: rows.map((q) => ({ id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en") })), count: rows.length };
+    const criteria = ((r.evaluationCriteria as { criteria: Array<{ key: string; weight: number }> } | null)?.criteria) ?? [];
+    const w = (k: string) => criteria.find((c) => c.key === k)?.weight ?? 0;
+    const totals = rows.map((q) => Number(bidByQuote.get(q.id)?.amount ?? q.grandTotal));
+    const minT = totals.length ? Math.min(...totals) : null;
+    const maxT = totals.length ? Math.max(...totals) : null;
+    const tls = rows.map((q) => q.timelineDays ?? Infinity);
+    const minTl = tls.length ? Math.min(...tls) : Infinity;
+    const wSum = criteria.reduce((s2, c) => s2 + c.weight, 0) || 1;
+    const offers = rows.map((q, i) => {
+      const p = pMap.get(q.providerProfileId)!;
+      const rating = p.reviewCount ? p.ratingSum / p.reviewCount : null;
+      const total = totals[i];
+      const score = (w("price") * (minT ? (minT / total) * 100 : 0) + w("timeline") * (q.timelineDays ? (minTl / q.timelineDays) * 100 : 0) + w("rating") * ((rating ?? 0) * 20) + w("verification") * (p.verificationStatus === "verified" ? 100 : 0) + w("warranty") * Math.min(100, ((q.warrantyMonths ?? 0) / 24) * 100)) / wSum;
+      return {
+        id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en"), status: q.status, total, currency: q.currency, subtotal: q.subtotal, taxTotal: q.taxTotal, transportFee: q.transportFee, installationFee: q.installationFee, discountTotal: q.discountTotal,
+        timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, inclusions: q.inclusions, exclusions: q.exclusions, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
+        verification: p.verificationStatus, rating: rating === null ? null : Math.round(rating * 10) / 10, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears,
+        pricingModel: q.pricingModel, isAuctionBid: Boolean(bidByQuote.get(q.id)),
+        valueScore: Math.round(score * 10) / 10,
+        flags: { cheapest: total === minT, fastest: q.timelineDays !== null && q.timelineDays === minTl },
+        dataCompleteness: { hasRating: p.reviewCount > 0, hasTimeline: q.timelineDays !== null, hasWarranty: q.warrantyMonths !== null },
+      };
+    });
+    const best = offers.length ? offers.reduce((m, o) => (o.valueScore > m.valueScore ? o : m), offers[0]) : null;
+    return { sealed: false as const, request: providerView(r), offers, bestValueId: best?.id ?? null, weights: criteria, cheapestNote: "The cheapest offer is shown as a fact, not as a recommendation." };
+  }),
+
+  shortlist: actorProcedure.input(z.object({ quotationId: z.string().max(26), shortlisted: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+      if (!q) throw notFound("Quotation");
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+      assertBuyerAccess(a, r, "quote.decide");
+      if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest("Only submitted offers can be shortlisted");
+      const status = input.shortlisted ? (q.status === "shortlisted" ? "shortlisted" : "shortlisted") : "submitted";
+      await tx.update(s.quotations).set({ shortlisted: input.shortlisted, status }).where(eq(s.quotations.id, q.id));
+      return { ok: true };
+    });
+  }),
+
+  requestRevision: actorProcedure.input(z.object({ quotationId: z.string().max(26), message: z.string().min(5).max(2000) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+    if (!q) throw notFound("Quotation");
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+    assertBuyerAccess(a, r, "quote.decide");
+    if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest("Offer cannot be revised in its current status");
+    await d.update(s.quotations).set({ needsReconfirmation: true }).where(eq(s.quotations.id, q.id));
+    await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes/${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "quote.requestRevision", entityType: "quotation", entityId: q.id, reason: input.message.slice(0, 400) });
+    return { ok: true };
+  }),
+
+  /** Buyer: close the request early (auction or sealed must be at/after the deadline; RFQ can close at any time). */
+  close: actorProcedure.input(z.object({ requestId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
+      if (!r) throw notFound("Request");
+      assertBuyerAccess(a, r, "quote.decide");
+      if (r.status !== "published") throw badRequest(`Request is ${r.status}`);
+      if (r.competitionMode === "auction" && r.quotesDeadline.getTime() > Date.now()) throw badRequest("An auction can only be closed at or after its end time");
+      assertTransition(QUOTE_SM, "submitted", "rejected", "system"); // no-op sanity for state machine import usage
+      const bids = r.competitionMode === "auction" ? await tx.select({ u: s.bids.providerUserId }).from(s.bids).where(eq(s.bids.requestId, r.id)) : [];
+      await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r.id));
+      await tx.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), sql`${s.auctions.status} IN ('scheduled','running')`));
+      await notify(tx, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.`, link: `/app/requests/${r.id}` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.close", entityType: "service_request", entityId: r.id });
+      return { ok: true };
+    });
+  }),
+});
+
+export function assertBuyerAccess(a: Actor, r: typeof s.serviceRequests.$inferSelect | undefined, cap: "quote.view" | "quote.decide" | "request.publish" | "request.cancel") {
+  if (!r) throw notFound("Request");
+  if (r.buyerUserId === a.user.id) return;
+  if (r.buyerOrgId) {
+    const m = orgMembership(a, r.buyerOrgId);
+    if (m) {
+      requireOrgCap(a, r.buyerOrgId, cap);
+      return;
+    }
+  }
+  if (a.staff && false) return; // staff never get implicit access to a request's commercial content
+  throw notFound("Request");
+}
+
+export { providerView, orgMembership };

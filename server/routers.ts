@@ -1,0 +1,49 @@
+import { COOKIE_NAME } from "@shared/const";
+import { getSessionCookieOptions } from "./_core/cookies";
+import { systemRouter } from "./_core/systemRouter";
+import { publicProcedure, router } from "./_core/trpc";
+import { catalogRouter, cmsRouter } from "./services/catalog";
+import { meRouter, buyerRouter, providerRouter, orgRouter } from "./services/onboarding";
+import { requestRouter } from "./services/requests";
+import { quoteRouter } from "./services/quotes";
+import { auctionRouter } from "./services/auction";
+import { awardRouter, contractRouter, projectRouter, billingRouter, reviewRouter, disputeRouter, supportRouter } from "./services/deals";
+import { messagingRouter, notificationRouter } from "./services/messaging";
+import { adminRouter } from "./services/admin";
+import { aiRouter } from "./services/ai";
+import { supplierRouter } from "./services/supplier";
+
+export const appRouter = router({
+  system: systemRouter,
+  auth: router({
+    me: publicProcedure.query(opts => opts.ctx.user),
+    logout: publicProcedure.mutation(({ ctx }) => {
+      const cookieOptions = getSessionCookieOptions(ctx.req);
+      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      return { success: true } as const;
+    }),
+  }),
+  catalog: catalogRouter,
+  cms: cmsRouter,
+  me: meRouter,
+  buyer: buyerRouter,
+  provider: providerRouter,
+  org: orgRouter,
+  request: requestRouter,
+  quote: quoteRouter,
+  auction: auctionRouter,
+  award: awardRouter,
+  contract: contractRouter,
+  project: projectRouter,
+  billing: billingRouter,
+  review: reviewRouter,
+  dispute: disputeRouter,
+  support: supportRouter,
+  messaging: messagingRouter,
+  notification: notificationRouter,
+  admin: adminRouter,
+  ai: aiRouter,
+  supplier: supplierRouter,
+});
+
+export type AppRouter = typeof appRouter;

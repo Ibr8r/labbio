@@ -1,0 +1,269 @@
+import { useState } from "react";
+import { AlertTriangle, Ban, ClipboardList, Gavel, Search } from "lucide-react";
+import { toast } from "sonner";
+import { useI18n } from "@/i18n";
+import { trpc } from "@/lib/trpc";
+import { errMsg, fmtDateTime, fmtNum } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DataTable, type Column } from "@/components/app/DataTable";
+import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
+
+type AdminReqRow = PagedRow<"requests">;
+
+const STATUS_OPTS = ["all", "published", "pending_approval", "closed", "awarded", "partially_awarded", "in_progress", "completed", "cancelled", "expired", "draft"] as const;
+const MODE_OPTS = ["all", "rfq", "auction", "sealed"] as const;
+
+function RequestsContent() {
+  const { t, L, locale } = useI18n();
+  const canModerate = useCan("moderation.manage");
+  const utils = trpc.useUtils();
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState<(typeof STATUS_OPTS)[number]>("all");
+  const [mode, setMode] = useState<(typeof MODE_OPTS)[number]>("all");
+  const [emirateCode, setEmirateCode] = useState("");
+  const [zeroQuotesOnly, setZeroQuotesOnly] = useState(false);
+  const [q, setQ] = useState("");
+  const [target, setTarget] = useState<AdminReqRow | null>(null);
+  const [reason, setReason] = useState("");
+
+  const regions = trpc.catalog.regions.useQuery();
+  const query = trpc.admin.requests.useQuery({
+    page,
+    pageSize: 25,
+    status,
+    mode,
+    ...(emirateCode ? { emirateCode } : {}),
+    zeroQuotesOnly,
+    ...(q ? { q } : {}),
+  });
+
+  const cancelMut = trpc.admin.moderateRequest.useMutation({
+    onSuccess: async () => {
+      toast.success(L("تم إيقاف الطلب وتسجيل السبب في سجل التدقيق.", "Request cancelled and recorded in the audit log."));
+      setTarget(null);
+      setReason("");
+      await Promise.all([utils.admin.requests.invalidate(), utils.admin.dashboard.invalidate(), utils.admin.operationsOverview.invalidate()]);
+    },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+
+  const emirates = (regions.data ?? []).filter((r) => r.kind === "emirate");
+  const regionLabel = (code: string | null) => {
+    if (!code) return L("كل الإمارات", "All emirates");
+    const found = emirates.find((r) => r.code === code);
+    return found ? (locale === "ar" ? found.nameAr : found.nameEn) : code;
+  };
+
+  const columns: Column<AdminReqRow>[] = [
+    {
+      key: "request",
+      header: L("الطلب", "Request"),
+      searchValue: (r) => `${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""}`,
+      cell: (r) => (
+        <div className="min-w-52 max-w-sm">
+          <p className="font-semibold text-navy dark:text-white">{r.title}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            <Num>{r.requestNo}</Num> · {locale === "ar" ? r.categoryNameAr ?? "—" : r.categoryNameEn ?? "—"}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {L("المشتري:", "Buyer:")} {r.buyerName ?? `#${r.buyerUserId}`}{r.buyerEmail ? ` (${r.buyerEmail})` : ""}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      header: t("a.status"),
+      cell: (r) => (
+        <div className="flex flex-wrap gap-1.5">
+          <StatusBadge kind="request" status={r.status} />
+          <Tag tone={r.competitionMode === "auction" ? "gold" : r.competitionMode === "sealed" ? "blue" : "neutral"}>{t(`mode.${r.competitionMode}`)}</Tag>
+          {r.auctionStatus && <StatusBadge kind="auction" status={r.auctionStatus} />}
+        </div>
+      ),
+    },
+    {
+      key: "area",
+      header: L("المنطقة", "Area"),
+      cell: (r) => <span>{regionLabel(r.emirateCode)}{r.city ? ` · ${r.city}` : ""}</span>,
+    },
+    {
+      key: "supply",
+      header: L("العروض / المطابقون", "Offers / matches"),
+      sortValue: (r) => r.quotesCount,
+      cell: (r) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tag tone={r.status === "published" && r.quotesCount === 0 ? "red" : "teal"}>
+            <Num>{r.quotesCount}</Num> {L("عروض", "offers")}
+          </Tag>
+          {r.status === "published" && (
+            <Tag tone={r.matchingCount === 0 ? "amber" : "neutral"}>
+              <Num>{r.matchingCount}</Num> {L("مزود مطابق", "matched")}
+            </Tag>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "budget",
+      header: t("m.budget"),
+      cell: (r) => (r.budget != null ? <Money value={r.budget} currency={r.currency} /> : "—"),
+    },
+    {
+      key: "deadline",
+      header: L("آخر موعد", "Deadline"),
+      cell: (r) => <span className="whitespace-nowrap text-xs">{fmtDateTime(r.quotesDeadline, locale)}</span>,
+    },
+    {
+      key: "actions",
+      header: t("a.actions"),
+      cell: (r) => (
+        <div className="flex flex-wrap gap-1.5">
+          {canModerate && r.status !== "cancelled" && r.status !== "completed" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive hover:text-destructive"
+              onClick={() => {
+                setTarget(r);
+                setReason("");
+              }}
+            >
+              <Ban className="size-3.5" aria-hidden />
+              {L("إيقاف", "Cancel")}
+            </Button>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const sum = query.data?.summary;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("nav.adminRequests")}
+        subtitle={L("متابعة جميع الطلبات والمزادات المنشورة ورصد الطلبات بلا عروض أو بلا مزودين مطابقين للتدخل السريع.", "Monitor all requests and auctions, and spot published requests with zero offers or zero matched providers.")}
+      />
+
+      {sum && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label={L("إجمالي الطلبات المحمّلة", "Total tracked requests")} value={<Num>{fmtNum(sum.totalAll)}</Num>} icon={<ClipboardList className="size-5" />} />
+          <StatCard label={L("طلبات منشورة الآن", "Published now")} value={<Num>{fmtNum(sum.published)}</Num>} icon={<Search className="size-5" />} tone="teal" />
+          <StatCard label={L("منشورة بلا عروض", "Published with 0 offers")} value={<Num>{fmtNum(sum.zeroQuotesPublished)}</Num>} icon={<AlertTriangle className="size-5" />} tone={sum.zeroQuotesPublished > 0 ? "gold" : "default"} />
+          <StatCard label={L("منشورة بلا مزودين مطابقين", "Published with 0 matched providers")} value={<Num>{fmtNum(sum.zeroMatchesPublished)}</Num>} icon={<Gavel className="size-5" />} tone={sum.zeroMatchesPublished > 0 ? "danger" : "default"} />
+        </div>
+      )}
+
+      <Section title={L("سجل الطلبات والمزادات", "Requests & auctions register")}>
+        <div className="mb-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <RequiredSearch
+              value={q}
+              onSearch={(v) => {
+                setQ(v);
+                setPage(1);
+              }}
+              placeholder={L("ابحث برقم الطلب أو العنوان أو اسم المشتري", "Search by request no., title, or buyer")}
+              busy={query.isFetching}
+            />
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
+              <Checkbox
+                checked={zeroQuotesOnly}
+                onCheckedChange={(v) => {
+                  setZeroQuotesOnly(v === true);
+                  setPage(1);
+                }}
+              />
+              <span>{L("الطلبات المنشورة بلا عروض فقط", "Published with 0 offers only")}</span>
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <SimpleSelect
+              value={status}
+              onChange={(v) => {
+                setStatus(v as (typeof STATUS_OPTS)[number]);
+                setPage(1);
+              }}
+              options={STATUS_OPTS.map((s) => ({ value: s, label: s === "all" ? L("كل الحالات", "All statuses") : t(`st.request.${s}`) }))}
+              ariaLabel={t("a.status")}
+            />
+            <SimpleSelect
+              value={mode}
+              onChange={(v) => {
+                setMode(v as (typeof MODE_OPTS)[number]);
+                setPage(1);
+              }}
+              options={MODE_OPTS.map((m) => ({ value: m, label: m === "all" ? L("كل أنواع المنافسة", "All competition modes") : t(`mode.${m}`) }))}
+              ariaLabel={L("نوع المنافسة", "Competition mode")}
+            />
+            <SimpleSelect
+              value={emirateCode}
+              onChange={(v) => {
+                setEmirateCode(v);
+                setPage(1);
+              }}
+              options={[{ value: "", label: L("كل الإمارات", "All emirates") }, ...emirates.map((e) => ({ value: e.code, label: locale === "ar" ? e.nameAr : e.nameEn }))]}
+              ariaLabel={L("الإمارة", "Emirate")}
+            />
+          </div>
+        </div>
+
+        {query.error ? (
+          <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+        ) : (
+          <>
+            <DataTable
+              data={query.data?.items}
+              columns={columns}
+              rowKey={(r) => r.id}
+              isLoading={query.isLoading}
+              exportName="admin-requests"
+              initialPageSize={25}
+              pageSizeOptions={[25]}
+              emptyTitle={L("لا توجد طلبات مطابقة للمرشحات", "No matching requests")}
+            />
+            {query.data && <ServerPager total={query.data.total} page={page} pageSize={25} onPage={setPage} busy={query.isFetching} />}
+          </>
+        )}
+      </Section>
+
+      {!canModerate && (
+        <Note tone="info">
+          {L("صلاحيتك تتيح المراقبة فقط؛ يلزم دور إشراف أو مدير منصة لإيقاف طلب مخالف.", "Your role allows read-only monitoring; moderation capability is required to cancel a request.")}
+        </Note>
+      )}
+
+      <ReasonDialog
+        open={Boolean(target)}
+        onOpenChange={(open) => {
+          if (!open) setTarget(null);
+        }}
+        title={L("إيقاف الطلب من قبل الإدارة", "Cancel request (admin moderation)")}
+        description={target ? `${target.requestNo} — ${target.title}` : undefined}
+        reason={reason}
+        setReason={setReason}
+        destructive
+        pending={cancelMut.isPending}
+        confirmLabel={L("تأكيد إيقاف الطلب", "Confirm cancellation")}
+        onConfirm={() => {
+          if (!target) return;
+          cancelMut.mutate({ requestId: target.id, action: "cancel", reason: reason.trim() });
+        }}
+      />
+    </div>
+  );
+}
+
+export default function AdminRequests() {
+  return (
+    <CapGate cap="reports.view">
+      <RequestsContent />
+    </CapGate>
+  );
+}

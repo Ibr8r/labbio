@@ -1,0 +1,1042 @@
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import * as s from "../../drizzle/schema";
+import { router } from "../_core/trpc";
+import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx } from "./core";
+import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
+import { invalidateCatalog } from "./catalog";
+import { evaluateMatches, invalidateMatchCache, loadMatchData } from "./requests";
+import { sweepDeadlines } from "./workers";
+import { listLLMModels } from "../_core/llm";
+import { getAiProvider } from "./ai/provider";
+
+const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string, unknown>>])[0][i]?.c ?? 0);
+
+const BROADCAST_SEGMENTS = ["all_active", "buyers", "providers_all", "providers_verified", "providers_unverified", "suppliers"] as const;
+type BroadcastSegment = (typeof BROADCAST_SEGMENTS)[number];
+
+async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: BroadcastSegment, emirateCode?: string): Promise<number[]> {
+  const activeUsers = await d.select({ id: s.users.id }).from(s.users).where(eq(s.users.status, "active"));
+  const activeSet = new Set(activeUsers.map((u) => u.id));
+  if (!activeSet.size) return [];
+
+  const emirate = emirateCode?.trim() || undefined;
+
+  if (segment === "all_active") {
+    if (!emirate) return [...activeSet];
+    const [bp, sa] = await Promise.all([
+      d.select({ userId: s.buyerProfiles.userId }).from(s.buyerProfiles).where(eq(s.buyerProfiles.defaultEmirate, emirate)),
+      d
+        .select({ userId: s.providerProfiles.userId })
+        .from(s.serviceAreas)
+        .innerJoin(s.providerProfiles, eq(s.providerProfiles.id, s.serviceAreas.providerProfileId))
+        .where(eq(s.serviceAreas.emirateCode, emirate)),
+    ]);
+    return [...new Set([...bp.map((x) => x.userId), ...sa.map((x) => x.userId)])].filter((id) => activeSet.has(id));
+  }
+
+  if (segment === "buyers") {
+    const [bp, roles, orgMems] = await Promise.all([
+      d.select({ userId: s.buyerProfiles.userId, defaultEmirate: s.buyerProfiles.defaultEmirate }).from(s.buyerProfiles),
+      d
+        .select({ userId: s.userRoles.userId })
+        .from(s.userRoles)
+        .where(and(eq(s.userRoles.status, "active"), inArray(s.userRoles.role, ["buyer_individual", "company_employee"]))),
+      d.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers).where(eq(s.organizationMembers.status, "active")),
+    ]);
+    if (emirate) {
+      return [...new Set(bp.filter((x) => x.defaultEmirate === emirate).map((x) => x.userId))].filter((id) => activeSet.has(id));
+    }
+    return [...new Set([...bp.map((x) => x.userId), ...roles.map((x) => x.userId), ...orgMems.map((x) => x.userId)])].filter(
+      (id): id is number => typeof id === "number" && activeSet.has(id),
+    );
+  }
+
+  const provs = await d
+    .select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status })
+    .from(s.providerProfiles)
+    .where(eq(s.providerProfiles.status, "active"));
+
+  let areaProvIds: Set<string> | null = null;
+  if (emirate) {
+    const areas = await d.select({ providerProfileId: s.serviceAreas.providerProfileId }).from(s.serviceAreas).where(eq(s.serviceAreas.emirateCode, emirate));
+    areaProvIds = new Set(areas.map((a) => a.providerProfileId));
+  }
+
+  if (segment === "suppliers") {
+    const supRoles = await d
+      .select({ userId: s.userRoles.userId })
+      .from(s.userRoles)
+      .where(and(eq(s.userRoles.status, "active"), eq(s.userRoles.role, "supplier")));
+    const supRoleIds = new Set(supRoles.map((r) => r.userId));
+    const matchingProvs = provs.filter((p) => (p.businessType === "supplier" || supRoleIds.has(p.userId)) && (!areaProvIds || areaProvIds.has(p.id)));
+    const ids = emirate ? matchingProvs.map((p) => p.userId) : [...supRoleIds, ...matchingProvs.map((p) => p.userId)];
+    return [...new Set(ids)].filter((id) => activeSet.has(id));
+  }
+
+  const filteredProvs = provs.filter((p) => {
+    if (areaProvIds && !areaProvIds.has(p.id)) return false;
+    if (segment === "providers_verified") return p.verificationStatus === "verified";
+    if (segment === "providers_unverified") return p.verificationStatus !== "verified";
+    return true;
+  });
+  return [...new Set(filteredProvs.map((p) => p.userId))].filter((id) => activeSet.has(id));
+}
+
+export const adminRouter = router({
+  aiStatus: staffProcedure("ai.manage").query(async () => {
+    const configured = getAiProvider();
+    try {
+      const catalog = await listLLMModels();
+      return { provider: configured.name, model: configured.model, available: catalog.data.some((model) => model.id === configured.model), checkedAt: new Date().toISOString() };
+    } catch {
+      return { provider: configured.name, model: configured.model, available: false, checkedAt: new Date().toISOString() };
+    }
+  }),
+
+  /** Real-data dashboard (no fabricated numbers). */
+  dashboard: staffProcedure("reports.view").query(async () => {
+    const d = db();
+    const q = async (sqlq: ReturnType<typeof sql>) => num(await d.execute(sqlq));
+    const [users, providers, pendingVerif, requests, published, quotes, awards, projects, completed, disputesOpen, ticketsOpen, outboxFailed, gmv, docsPending, convs] = await Promise.all([
+      q(sql`SELECT COUNT(*) c FROM users`),
+      q(sql`SELECT COUNT(*) c FROM provider_profiles`),
+      q(sql`SELECT COUNT(*) c FROM provider_profiles WHERE verificationStatus IN ('pending','needs_information')`),
+      q(sql`SELECT COUNT(*) c FROM service_requests WHERE status <> 'draft'`),
+      q(sql`SELECT COUNT(*) c FROM service_requests WHERE status='published'`),
+      q(sql`SELECT COUNT(*) c FROM quotations WHERE status IN ('submitted','revised','shortlisted')`),
+      q(sql`SELECT COUNT(*) c FROM awards WHERE status='active'`),
+      q(sql`SELECT COUNT(*) c FROM projects WHERE status NOT IN ('cancelled')`),
+      q(sql`SELECT COUNT(*) c FROM projects WHERE status='completed'`),
+      q(sql`SELECT COUNT(*) c FROM disputes WHERE status NOT IN ('cancelled','resolved_buyer','resolved_provider','resolved_split')`),
+      q(sql`SELECT COUNT(*) c FROM support_tickets WHERE status NOT IN ('resolved','closed')`),
+      q(sql`SELECT COUNT(*) c FROM outbox_events WHERE status='failed'`),
+      q(sql`SELECT COALESCE(SUM(amount),0) c FROM awards WHERE status='active' AND currency='AED'`),
+      q(sql`SELECT COUNT(*) c FROM verification_documents WHERE status='pending'`),
+      q(sql`SELECT COUNT(*) c FROM conversations`),
+    ]);
+    const weekly = await d.execute(sql`SELECT DATE_FORMAT(createdAt, '%Y-%m-%d') day, COUNT(*) c FROM service_requests WHERE status <> 'draft' AND createdAt > DATE_SUB(NOW(), INTERVAL 60 DAY) GROUP BY day ORDER BY day`);
+    const awardsWeekly = await d.execute(sql`SELECT DATE_FORMAT(createdAt, '%Y-%m-%d') day, COUNT(*) c, COALESCE(SUM(amount),0) v FROM awards WHERE createdAt > DATE_SUB(NOW(), INTERVAL 60 DAY) GROUP BY day ORDER BY day`);
+    const topCats = await d.execute(sql`SELECT c.nameEn nameEn, c.nameAr nameAr, COUNT(*) c FROM service_requests r JOIN categories c ON c.id = r.categoryId WHERE r.status <> 'draft' GROUP BY c.id, c.nameEn, c.nameAr ORDER BY c DESC LIMIT 10`);
+    const funnel = await d.execute(sql`SELECT verificationStatus st, COUNT(*) c FROM provider_profiles GROUP BY verificationStatus`);
+    const byStatus = await d.execute(sql`SELECT status st, COUNT(*) c FROM service_requests WHERE status <> 'draft' GROUP BY status`);
+    return {
+      users, providers, pendingVerif, requests, published, quotes, awards, projects, completed, disputesOpen, ticketsOpen, outboxFailed, gmvAed: String(gmv), docsPending, conversations: convs,
+      weekly: (weekly as unknown as [Array<Record<string, unknown>>])[0], awardsWeekly: (awardsWeekly as unknown as [Array<Record<string, unknown>>])[0], topCategories: (topCats as unknown as [Array<Record<string, unknown>>])[0], verificationFunnel: (funnel as unknown as [Array<Record<string, unknown>>])[0], requestsByStatus: (byStatus as unknown as [Array<Record<string, unknown>>])[0],
+      note: "All numbers are computed live from the database.",
+    };
+  }),
+
+  /* ---------------------------------------------------------- verification */
+  verificationQueue: staffProcedure("verification.review").input(pageInput.extend({ status: z.enum(["pending", "needs_information", "verified", "rejected", "expired", "suspended", "all"]).default("pending") })).query(async ({ input }) => {
+    const d = db();
+    const conds = [];
+    if (input.status !== "all") conds.push(eq(s.providerProfiles.verificationStatus, input.status));
+    const where = conds.length ? and(...conds) : undefined;
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM provider_profiles WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select().from(s.providerProfiles).where(where).orderBy(desc(s.providerProfiles.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const ids = rows.map((r) => r.id);
+    const docs = ids.length ? await d.select({ providerProfileId: s.verificationDocuments.providerProfileId, status: s.verificationDocuments.status }).from(s.verificationDocuments).where(inArray(s.verificationDocuments.providerProfileId, ids)) : [];
+    return paged(rows.map((p) => ({ ...p, docCounts: { total: docs.filter((x) => x.providerProfileId === p.id).length, pending: docs.filter((x) => x.providerProfileId === p.id && x.status === "pending").length } })), total, input);
+  }),
+
+  verificationDetail: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26) })).query(async ({ input }) => {
+    const d = db();
+    const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, input.providerId)).limit(1))[0];
+    if (!p) throw notFound("Provider");
+    const docs = await d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.providerProfileId, p.id)).orderBy(desc(s.verificationDocuments.createdAt));
+    const org = p.orgId ? (await d.select().from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0] ?? null : null;
+    const user = (await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
+    return { provider: p, org, user, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
+  }),
+
+  reviewVerification: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26), decision: z.enum(["approve", "reject", "needs_information", "suspend", "reinstate"]), note: z.string().max(1000), validMonths: z.number().int().min(1).max(60).default(12) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const p = (await tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, input.providerId)).limit(1))[0];
+      if (!p) throw notFound("Provider");
+      if (input.decision !== "approve" && input.note.trim().length < 3) throw badRequest("A note is required");
+      const map = { approve: "verified", reject: "rejected", needs_information: "needs_information", suspend: "suspended", reinstate: "verified" } as const;
+      const status = map[input.decision];
+      const expires = input.decision === "approve" || input.decision === "reinstate" ? new Date(Date.now() + input.validMonths * 30 * 86400_000) : null;
+      await tx.update(s.providerProfiles).set({ verificationStatus: status, verificationExpiresAt: expires, verificationNote: input.note || null, ...(input.decision === "suspend" ? { status: "suspended" as const } : input.decision === "reinstate" ? { status: "active" as const } : {}) }).where(eq(s.providerProfiles.id, p.id));
+      if (p.orgId && input.decision === "approve") await tx.update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, p.orgId));
+      if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: a.user.id, reviewedAt: new Date(), reviewNote: input.note || null }).where(and(eq(s.verificationDocuments.providerProfileId, p.id), eq(s.verificationDocuments.status, "pending")));
+      const title = input.decision === "approve" ? { ar: "تم توثيق حسابك", en: "Your account is verified" } : input.decision === "reject" ? { ar: "رُفض التوثيق", en: "Verification rejected" } : input.decision === "needs_information" ? { ar: "مطلوب معلومات إضافية للتوثيق", en: "More information needed" } : input.decision === "suspend" ? { ar: "تم تعليق حسابك", en: "Your account is suspended" } : { ar: "أُعيد تنشيط حسابك", en: "Account reinstated" };
+      await notify(tx, [p.userId], { type: "verification.reviewed", titleAr: title.ar, titleEn: title.en, bodyAr: input.note, bodyEn: input.note, link: "/provider/verification", priority: input.decision === "approve" ? "normal" : "high" });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: `verification.${input.decision}`, entityType: "provider_profile", entityId: p.id, reason: input.note || null, before: { status: p.verificationStatus }, after: { status, expires } });
+      invalidateMatchCache();
+      return { status };
+    });
+  }),
+
+  reviewDocument: staffProcedure("verification.review").input(z.object({ documentId: z.string().max(26), decision: z.enum(["approved", "rejected", "quarantined"]), note: z.string().max(500).optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const doc = (await d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, input.documentId)).limit(1))[0];
+    if (!doc) throw notFound("Document");
+    await d.update(s.verificationDocuments).set({ status: input.decision, reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.note ?? null }).where(eq(s.verificationDocuments.id, doc.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `verification_document.${input.decision}`, entityType: "verification_document", entityId: doc.id, reason: input.note ?? null });
+    return { ok: true };
+  }),
+
+  /* ----------------------------------------------------------------- users */
+  users: staffProcedure("users.manage").input(pageInput.extend({ status: z.enum(["active", "suspended", "closed", "all"]).default("all"), staffOnly: z.boolean().default(false) })).query(async ({ input }) => {
+    const d = db();
+    const conds = [];
+    if (input.status !== "all") conds.push(eq(s.users.status, input.status));
+    if (input.q) conds.push(sql`(${s.users.name} LIKE ${"%" + input.q + "%"} OR ${s.users.email} LIKE ${"%" + input.q + "%"})`);
+    if (input.staffOnly) conds.push(sql`(${s.users.role}='admin' OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.userId = users.id AND ur.role IN ('support','supervisor','super_admin')))`);
+    const where = conds.length ? and(...conds) : undefined;
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM users WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const ids = rows.map((r) => r.id);
+    const roles = ids.length ? await d.select().from(s.userRoles).where(inArray(s.userRoles.userId, ids)) : [];
+    const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
+    return paged(rows.map((u) => ({ ...u, roles: roles.filter((r) => r.userId === u.id).map((r) => ({ role: r.role, orgId: r.orgId, status: r.status })), provider: provs.find((p) => p.userId === u.id) ?? null })), total, input);
+  }),
+
+  setUserStatus: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), status: z.enum(["active", "suspended", "closed"]), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (input.userId === a.user.id) throw badRequest("You cannot change your own status");
+    const d = db();
+    const u = (await d.select().from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    if (!u) throw notFound("User");
+    if (u.role === "admin" && input.status !== "active" && !a.platformAdmin) throw badRequest("Only a platform admin can change another admin");
+    await d.update(s.users).set({ status: input.status }).where(eq(s.users.id, u.id));
+    if (input.status === "suspended") await d.update(s.providerProfiles).set({ status: "suspended" }).where(eq(s.providerProfiles.userId, u.id));
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "user.status", entityType: "user", entityId: String(u.id), reason: input.reason, before: { status: u.status }, after: { status: input.status } });
+    await notify(d, [u.id], { type: "account.status", titleAr: "تغيّرت حالة حسابك", titleEn: "Your account status changed", bodyAr: input.reason, bodyEn: input.reason, priority: "security" });
+    return { ok: true };
+  }),
+
+  grantStaffRole: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), role: z.enum(["support", "supervisor", "super_admin"]), grant: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.platformAdmin) throw badRequest("Only a platform admin can change staff roles");
+    if (input.userId === a.user.id) throw badRequest("You cannot change your own staff role");
+    const d = db();
+    if (input.grant) {
+      await d.execute(sql`INSERT INTO user_roles (id, userId, role, orgId, status) VALUES (${newId()}, ${input.userId}, ${input.role}, NULL, 'active') ON DUPLICATE KEY UPDATE status='active'`);
+    } else {
+      await d.execute(sql`UPDATE user_roles SET status='suspended' WHERE userId=${input.userId} AND role=${input.role} AND orgId IS NULL`);
+    }
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.grant ? "staff.grant" : "staff.revoke", entityType: "user", entityId: String(input.userId), reason: input.reason, after: { role: input.role } });
+    return { ok: true };
+  }),
+
+  /* --------------------------------------------------------------- catalog */
+  catalog: staffProcedure("catalog.manage").input(z.object({ parentId: z.string().max(26).optional(), q: z.string().max(120).optional() })).query(async ({ input }) => {
+    const d = db();
+    const conds = [];
+    if (input.parentId) conds.push(eq(s.categories.parentId, input.parentId));
+    if (input.q) conds.push(sql`(${s.categories.nameAr} LIKE ${"%" + input.q + "%"} OR ${s.categories.nameEn} LIKE ${"%" + input.q + "%"} OR ${s.categories.slug} LIKE ${"%" + input.q + "%"})`);
+    const rows = await d.select().from(s.categories).where(conds.length ? and(...conds) : undefined).orderBy(s.categories.level, s.categories.sortOrder).limit(500);
+    const counts = await d.execute(sql`SELECT parentId, COUNT(*) c FROM categories GROUP BY parentId`);
+    const cm = new Map(((counts as unknown as [Array<{ parentId: string; c: number }>])[0]).map((r) => [r.parentId, Number(r.c)]));
+    return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0 }));
+  }),
+
+  saveCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      let level = 1, path = input.slug;
+      if (input.id && input.parentId === input.id) throw badRequest("A category cannot be its own parent");
+      if (input.parentId) {
+        const parent = (await tx.select().from(s.categories).where(eq(s.categories.id, input.parentId)).limit(1))[0];
+        if (!parent) throw badRequest("Parent category not found");
+        if (parent.level >= 3) throw badRequest("Maximum depth is 3");
+        if (input.id) {
+          const current = (await tx.select({ path: s.categories.path }).from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+          if (!current) throw notFound("Category");
+          if (parent.id === input.id || parent.path === current.path || parent.path.startsWith(`${current.path}/`)) throw badRequest("A category cannot be moved below itself or its descendant");
+        }
+        level = parent.level + 1;
+        path = `${parent.path}/${input.slug}`;
+      }
+      const vals = { parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder };
+      let id = input.id;
+      if (id) {
+        const before = (await tx.select().from(s.categories).where(eq(s.categories.id, id)).limit(1))[0];
+        if (!before) throw notFound("Category");
+        await tx.update(s.categories).set(vals).where(eq(s.categories.id, id));
+        // keep descendants' path in sync
+        if (before.path !== path) {
+          const desc = await tx.execute(sql`SELECT id, path FROM categories WHERE path LIKE ${before.path + "/%"}`);
+          for (const r of (desc as unknown as [Array<{ id: string; path: string }>])[0]) await tx.update(s.categories).set({ path: path + r.path.slice(before.path.length) }).where(eq(s.categories.id, r.id));
+        }
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "catalog.update", entityType: "category", entityId: id, before, after: vals });
+      } else {
+        id = newId();
+        await tx.insert(s.categories).values({ id, ...vals });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "catalog.create", entityType: "category", entityId: id, after: vals });
+      }
+      invalidateCatalog();
+      return { id };
+    });
+  }),
+
+  /** Merge: move all children of `fromId` under `intoId` and deactivate the source. Leaves become children of the target. */
+  mergeCategory: staffProcedure("catalog.manage").input(z.object({ fromId: z.string().max(26), intoId: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    if (input.fromId === input.intoId) throw badRequest("Choose a different target");
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const from = (await tx.select().from(s.categories).where(eq(s.categories.id, input.fromId)).limit(1))[0];
+      const into = (await tx.select().from(s.categories).where(eq(s.categories.id, input.intoId)).limit(1))[0];
+      if (!from || !into) throw notFound("Category");
+      const kids = await tx.select().from(s.categories).where(eq(s.categories.parentId, from.id));
+      for (const k of kids) await tx.update(s.categories).set({ parentId: into.id, level: into.level + 1, path: `${into.path}/${k.slug}` }).where(eq(s.categories.id, k.id));
+      await tx.update(s.serviceRequests).set({ categoryId: into.id }).where(eq(s.serviceRequests.categoryId, from.id));
+      await tx.update(s.categories).set({ isActive: false }).where(eq(s.categories.id, from.id));
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "catalog.merge", entityType: "category", entityId: from.id, reason: input.reason, after: { into: into.id, moved: kids.length } });
+      invalidateCatalog();
+      return { ok: true, moved: kids.length };
+    });
+  }),
+
+  /* ---------------------------------------------------------- flags & settings */
+  flags: staffProcedure("flags.manage").query(async () => {
+    const rows = await db().select().from(s.featureFlags);
+    return rows.map((f) => ({ ...f, externalRequirement: FLAG_EXTERNAL_REQUIREMENTS[f.key] ?? null })).sort((a, b) => a.key.localeCompare(b.key));
+  }),
+
+  setFlag: staffProcedure("flags.manage").input(z.object({ key: z.string().max(60), enabled: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.platformAdmin) throw badRequest("Only a platform admin can toggle feature flags");
+    const d = db();
+    const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
+    if (!f) throw notFound("Flag");
+    if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
+    await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));
+    invalidateFlags();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "flag.set", entityType: "feature_flag", entityId: f.key, reason: input.reason, before: { enabled: f.enabled }, after: { enabled: input.enabled } });
+    return { ok: true };
+  }),
+
+  settings: staffProcedure("settings.manage").query(async () => {
+    const rows = await db().select().from(s.systemSettings);
+    return rows;
+  }),
+
+  saveSettings: staffProcedure("settings.manage").input(z.object({ key: z.enum(["brand", "platform"]), value: z.record(z.string(), z.unknown()) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const before = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, input.key)).limit(1))[0];
+    const value = JSON.stringify(input.value).length > 8000 ? (() => { throw badRequest("Settings value is too large"); })() : input.value;
+    await d.execute(sql`INSERT INTO system_settings (\`key\`, value, updatedByUserId) VALUES (${input.key}, ${JSON.stringify(value)}, ${a.user.id}) ON DUPLICATE KEY UPDATE value=VALUES(value), updatedByUserId=VALUES(updatedByUserId)`);
+    invalidateSettings();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "settings.save", entityType: "settings", entityId: input.key, before: before?.value ?? null, after: value });
+    return { ok: true };
+  }),
+
+  /* ------------------------------------------------------------------- CMS */
+  cmsPages: staffProcedure("settings.manage").query(async () => db().select().from(s.cmsPages).orderBy(s.cmsPages.sortOrder)),
+  saveCmsPage: staffProcedure("settings.manage").input(z.object({ id: z.string().max(26), titleAr: z.string().min(2).max(200), titleEn: z.string().min(2).max(200), bodyAr: z.string().max(100000), bodyEn: z.string().max(100000), isPublished: z.boolean(), needsLegalReview: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const p = (await d.select().from(s.cmsPages).where(eq(s.cmsPages.id, input.id)).limit(1))[0];
+    if (!p) throw notFound("Page");
+    await d.update(s.cmsPages).set({ titleAr: input.titleAr, titleEn: input.titleEn, bodyAr: input.bodyAr, bodyEn: input.bodyEn, isPublished: input.isPublished, needsLegalReview: input.needsLegalReview }).where(eq(s.cmsPages.id, p.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "cms.update", entityType: "cms_page", entityId: p.id, after: { titleEn: input.titleEn, isPublished: input.isPublished } });
+    return { ok: true };
+  }),
+  faq: staffProcedure("settings.manage").query(async () => db().select().from(s.faqEntries).orderBy(s.faqEntries.sortOrder)),
+  saveFaq: staffProcedure("settings.manage").input(z.object({ id: z.string().max(26).optional(), questionAr: z.string().min(3).max(400), questionEn: z.string().min(3).max(400), answerAr: z.string().min(3).max(4000), answerEn: z.string().min(3).max(4000), sortOrder: z.number().int().default(0), isPublished: z.boolean().default(true) })).mutation(async ({ input }) => {
+    const d = db();
+    if (input.id) await d.update(s.faqEntries).set({ questionAr: input.questionAr, questionEn: input.questionEn, answerAr: input.answerAr, answerEn: input.answerEn, sortOrder: input.sortOrder, isPublished: input.isPublished }).where(eq(s.faqEntries.id, input.id));
+    else await d.insert(s.faqEntries).values({ id: newId(), questionAr: input.questionAr, questionEn: input.questionEn, answerAr: input.answerAr, answerEn: input.answerEn, sortOrder: input.sortOrder, isPublished: input.isPublished });
+    return { ok: true };
+  }),
+  deleteFaq: staffProcedure("settings.manage").input(z.object({ id: z.string().max(26) })).mutation(async ({ input }) => {
+    await db().delete(s.faqEntries).where(eq(s.faqEntries.id, input.id));
+    return { ok: true };
+  }),
+
+  /* ----------------------------------------------------------------- audit */
+  audit: staffProcedure("audit.view").input(pageInput.extend({ entityType: z.string().max(40).optional(), entityId: z.string().max(60).optional(), action: z.string().max(80).optional(), actorUserId: z.number().int().optional() })).query(async ({ input }) => {
+    const d = db();
+    const conds = [];
+    if (input.entityType) conds.push(eq(s.auditLogs.entityType, input.entityType));
+    if (input.entityId) conds.push(eq(s.auditLogs.entityId, input.entityId));
+    if (input.action) conds.push(sql`${s.auditLogs.action} LIKE ${input.action + "%"}`);
+    if (input.actorUserId) conds.push(eq(s.auditLogs.actorUserId, input.actorUserId));
+    const where = conds.length ? and(...conds) : undefined;
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM audit_logs WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select().from(s.auditLogs).where(where).orderBy(desc(s.auditLogs.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    return paged(rows, total, input);
+  }),
+
+  /* ------------------------------------------------------- moderation & tickets */
+  moderation: staffProcedure("moderation.manage").input(pageInput.extend({ status: z.enum(["open", "investigating", "actioned", "dismissed", "all"]).default("open") })).query(async ({ input }) => {
+    const d = db();
+    const where = input.status === "all" ? undefined : eq(s.moderationReports.status, input.status);
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM moderation_reports WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select().from(s.moderationReports).where(where).orderBy(desc(s.moderationReports.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    return paged(rows, total, input);
+  }),
+
+  resolveModeration: staffProcedure("moderation.manage").input(z.object({ reportId: z.string().max(26), action: z.enum(["dismiss", "hide", "remove", "warn"]), resolution: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    return d.transaction(async (tx) => {
+      const r = (await tx.select().from(s.moderationReports).where(eq(s.moderationReports.id, input.reportId)).limit(1))[0];
+      if (!r) throw notFound("Report");
+      let targetUserId: number | null = null;
+      if (r.targetType === "review") {
+        const rv = (await tx.select().from(s.reviews).where(eq(s.reviews.id, r.targetId)).limit(1))[0];
+        if (rv) {
+          if (input.action === "hide" || input.action === "remove") {
+            await tx.update(s.reviews).set({ status: input.action === "remove" ? "removed" : "hidden", moderationNote: input.resolution }).where(eq(s.reviews.id, rv.id));
+            if (rv.targetType === "provider" && rv.status === "published") await tx.update(s.providerProfiles).set({ ratingSum: sql`GREATEST(0, ${s.providerProfiles.ratingSum} - ${rv.rating})`, reviewCount: sql`GREATEST(0, ${s.providerProfiles.reviewCount} - 1)` }).where(eq(s.providerProfiles.userId, rv.targetUserId));
+          }
+          targetUserId = rv.authorUserId;
+        }
+      } else if (r.targetType === "message") {
+        const m = (await tx.select().from(s.messages).where(eq(s.messages.id, r.targetId)).limit(1))[0];
+        if (m) {
+          if (input.action === "hide" || input.action === "remove") await tx.update(s.messages).set({ body: "[removed by moderation]", contactBlocked: true, blockReason: "Removed by moderation" }).where(eq(s.messages.id, m.id));
+          targetUserId = m.senderUserId;
+        }
+      }
+      await tx.update(s.moderationReports).set({ status: input.action === "dismiss" ? "dismissed" : "actioned", handledByUserId: ctx.actor.user.id, resolution: input.resolution }).where(eq(s.moderationReports.id, r.id));
+      if (targetUserId) await notify(tx, [targetUserId], { type: "moderation.warn", titleAr: "إشعار من الإدارة", titleEn: "Notice from the moderation team", bodyAr: input.resolution, bodyEn: input.resolution, priority: "high" });
+      await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `moderation.${input.action}`, entityType: "moderation_report", entityId: r.id, reason: input.resolution });
+      return { ok: true };
+    });
+  }),
+
+  tickets: staffProcedure("support.manage").input(pageInput.extend({ status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed", "all"]).default("all"), priority: z.enum(["low", "normal", "high", "urgent"]).optional() })).query(async ({ input }) => {
+    const d = db();
+    const conds = [];
+    if (input.status !== "all") conds.push(eq(s.supportTickets.status, input.status));
+    if (input.priority) conds.push(eq(s.supportTickets.priority, input.priority));
+    const where = conds.length ? and(...conds) : undefined;
+    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM support_tickets WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const rows = await d.select().from(s.supportTickets).where(where).orderBy(desc(s.supportTickets.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const uids = [...new Set(rows.map((r) => r.userId))];
+    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, uids)) : [];
+    return paged(rows.map((t) => ({ ...t, user: users.find((u) => u.id === t.userId) ?? null })), total, input);
+  }),
+
+  updateTicket: staffProcedure("support.manage").input(z.object({ ticketId: z.string().max(26), status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed"]).optional(), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), assignedToUserId: z.number().int().positive().nullable().optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const t = (await d.select().from(s.supportTickets).where(eq(s.supportTickets.id, input.ticketId)).limit(1))[0];
+    if (!t) throw notFound("Ticket");
+    await d.update(s.supportTickets).set({ ...(input.status ? { status: input.status } : {}), ...(input.priority ? { priority: input.priority } : {}), ...(input.assignedToUserId !== undefined ? { assignedToUserId: input.assignedToUserId } : {}) }).where(eq(s.supportTickets.id, t.id));
+    if (input.status && ["resolved", "closed"].includes(input.status)) await notify(d, [t.userId], { type: "ticket.status", titleAr: `تحديث على التذكرة ${t.ticketNo}`, titleEn: `Ticket ${t.ticketNo} updated`, bodyAr: input.status === "resolved" ? "تم حل تذكرتك." : "تم إغلاق تذكرتك.", bodyEn: input.status === "resolved" ? "Your ticket was resolved." : "Your ticket was closed.", link: `/support/${t.id}` });
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "ticket.update", entityType: "support_ticket", entityId: t.id, after: input });
+    return { ok: true };
+  }),
+
+  /** Audit helper for sensitive views (used by admin UI for disputes/tickets detail). */
+  logView: actorProcedure.input(z.object({ entityType: z.string().max(40), entityId: z.string().max(60), action: z.string().max(80) })).mutation(async ({ ctx, input }) => {
+    if (!ctx.actor.staff) throw badRequest("Staff only");
+    await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.action, entityType: input.entityType, entityId: input.entityId });
+    return { ok: true };
+  }),
+
+  /* ------------------------------------------------- requests oversight */
+  requests: staffProcedure("reports.view")
+    .input(pageInput.extend({
+      status: z.enum(["all", "published", "pending_approval", "closed", "awarded", "partially_awarded", "in_progress", "completed", "cancelled", "expired", "draft"]).default("all"),
+      mode: z.enum(["all", "rfq", "auction", "sealed"]).default("all"),
+      emirateCode: z.string().max(8).optional(),
+      zeroQuotesOnly: z.boolean().default(false),
+      q: z.string().max(120).optional(),
+    }))
+    .query(async ({ input }) => {
+      const d = db();
+      const allRows = await d.select().from(s.serviceRequests).orderBy(desc(s.serviceRequests.createdAt)).limit(500);
+      const reqIds = allRows.map((r) => r.id);
+      const buyerIds = [...new Set(allRows.map((r) => r.buyerUserId))];
+      const [quoteRows, auctionRows, buyers, matchData] = await Promise.all([
+        reqIds.length
+          ? d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(inArray(s.quotations.requestId, reqIds))
+          : Promise.resolve([]),
+        reqIds.length
+          ? d.select({ requestId: s.auctions.requestId, status: s.auctions.status }).from(s.auctions).where(inArray(s.auctions.requestId, reqIds))
+          : Promise.resolve([]),
+        buyerIds.length
+          ? d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, buyerIds))
+          : Promise.resolve([]),
+        loadMatchData(d),
+      ]);
+      const catMetaRows = await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn }).from(s.categories);
+      const catMap = new Map(catMetaRows.map((c) => [c.id, c]));
+      const buyerMap = new Map(buyers.map((u) => [u.id, u]));
+      const auctionMap = new Map(auctionRows.map((a) => [a.requestId, a.status]));
+      const quoteCountMap = new Map<string, number>();
+      for (const q of quoteRows) {
+        if (q.status !== "draft" && q.status !== "withdrawn") {
+          quoteCountMap.set(q.requestId, (quoteCountMap.get(q.requestId) ?? 0) + 1);
+        }
+      }
+
+      const enriched = allRows.map((r) => {
+        const cat = r.categoryId ? catMap.get(r.categoryId) : undefined;
+        const buyer = buyerMap.get(r.buyerUserId);
+        const quotesCount = quoteCountMap.get(r.id) ?? 0;
+        const matchingCount = r.status === "published" ? evaluateMatches(matchData, r).length : 0;
+        return {
+          id: r.id,
+          requestNo: r.requestNo,
+          title: r.title,
+          status: r.status,
+          competitionMode: r.competitionMode,
+          requestType: r.requestType,
+          visibility: r.visibility,
+          emirateCode: r.emirateCode,
+          city: r.city,
+          budget: r.budget,
+          budgetVisible: r.budgetVisible,
+          currency: r.currency,
+          quotesDeadline: r.quotesDeadline,
+          createdAt: r.createdAt,
+          buyerUserId: r.buyerUserId,
+          buyerName: buyer?.name ?? null,
+          buyerEmail: buyer?.email ?? null,
+          categoryId: r.categoryId,
+          categoryNameAr: cat?.nameAr ?? null,
+          categoryNameEn: cat?.nameEn ?? null,
+          quotesCount,
+          matchingCount,
+          auctionStatus: auctionMap.get(r.id) ?? null,
+        };
+      });
+
+      const publishedRows = enriched.filter((r) => r.status === "published");
+      const summary = {
+        totalAll: enriched.length,
+        published: publishedRows.length,
+        zeroQuotesPublished: publishedRows.filter((r) => r.quotesCount === 0).length,
+        zeroMatchesPublished: publishedRows.filter((r) => r.matchingCount === 0).length,
+      };
+
+      const needle = input.q?.trim().toLowerCase() ?? "";
+      const filtered = enriched.filter((r) => {
+        if (input.status !== "all" && r.status !== input.status) return false;
+        if (input.mode !== "all" && r.competitionMode !== input.mode) return false;
+        if (input.emirateCode && r.emirateCode !== input.emirateCode) return false;
+        if (input.zeroQuotesOnly && !(r.status === "published" && r.quotesCount === 0)) return false;
+        if (needle) {
+          const hay = `${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""} ${r.categoryNameAr ?? ""} ${r.categoryNameEn ?? ""}`.toLowerCase();
+          if (!hay.includes(needle)) return false;
+        }
+        return true;
+      });
+
+      const total = filtered.length;
+      const items = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
+      return { ...paged(items, total, input), summary };
+    }),
+
+  moderateRequest: staffProcedure("moderation.manage")
+    .input(z.object({ requestId: z.string().max(26), action: z.enum(["cancel"]), reason: z.string().min(3).max(400) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      return d.transaction(async (tx) => {
+        const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).limit(1))[0];
+        if (!r) throw notFound("Request");
+        if (r.status === "cancelled" || r.status === "completed") throw badRequest("Request cannot be cancelled in its current status");
+        await tx.update(s.serviceRequests).set({ status: "cancelled" }).where(eq(s.serviceRequests.id, r.id));
+        await tx.update(s.auctions).set({ status: "cancelled" }).where(and(eq(s.auctions.requestId, r.id), inArray(s.auctions.status, ["scheduled", "running"])));
+        await notify(tx, [r.buyerUserId], {
+          type: "request.moderated",
+          titleAr: `تم إيقاف الطلب ${r.requestNo} من قبل الإدارة`,
+          titleEn: `Request ${r.requestNo} was cancelled by platform administration`,
+          bodyAr: input.reason,
+          bodyEn: input.reason,
+          link: `/app/requests/${r.id}`,
+          priority: "high",
+        });
+        await audit(tx, {
+          actorUserId: ctx.actor.user.id,
+          actorRole: actorLabel(ctx.actor),
+          action: "request.admin_cancel",
+          entityType: "service_request",
+          entityId: r.id,
+          reason: input.reason,
+          before: { status: r.status },
+          after: { status: "cancelled" },
+        });
+        invalidateMatchCache();
+        return { ok: true, status: "cancelled" as const };
+      });
+    }),
+
+  /* ---------------------------------------------- organizations & expiry */
+  organizations: staffProcedure("users.manage")
+    .input(pageInput.extend({
+      type: z.enum(["all", "buyer_company", "provider_company", "supplier"]).default("all"),
+      verificationStatus: z.enum(["all", "not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("all"),
+      q: z.string().max(120).optional(),
+    }))
+    .query(async ({ input }) => {
+      const d = db();
+      const conds = [];
+      if (input.type !== "all") conds.push(eq(s.organizations.type, input.type));
+      if (input.verificationStatus !== "all") conds.push(eq(s.organizations.verificationStatus, input.verificationStatus));
+      const where = conds.length ? and(...conds) : undefined;
+      const rows = await d.select().from(s.organizations).where(where).orderBy(desc(s.organizations.createdAt)).limit(500);
+      const needle = input.q?.trim().toLowerCase() ?? "";
+      const filtered = needle
+        ? rows.filter((o) => `${o.name} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""}`.toLowerCase().includes(needle))
+        : rows;
+      const total = filtered.length;
+      const pageRows = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
+      const ids = pageRows.map((o) => o.id);
+      const [members, branchRows, reqRows, prodRows, provRows] = ids.length
+        ? await Promise.all([
+            d.select({ orgId: s.organizationMembers.orgId, status: s.organizationMembers.status }).from(s.organizationMembers).where(inArray(s.organizationMembers.orgId, ids)),
+            d.select({ orgId: s.branches.orgId }).from(s.branches).where(inArray(s.branches.orgId, ids)),
+            d.select({ orgId: s.serviceRequests.buyerOrgId }).from(s.serviceRequests).where(inArray(s.serviceRequests.buyerOrgId, ids)),
+            d.select({ orgId: s.supplierProducts.orgId, status: s.supplierProducts.status }).from(s.supplierProducts).where(inArray(s.supplierProducts.orgId, ids)),
+            d.select({ id: s.providerProfiles.id, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, verificationStatus: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.orgId, ids)),
+          ])
+        : [[], [], [], [], []];
+      return paged(
+        pageRows.map((o) => {
+          const prov = provRows.find((p) => p.orgId === o.id) ?? null;
+          return {
+            ...o,
+            membersCount: members.filter((m) => m.orgId === o.id && m.status === "active").length,
+            branchesCount: branchRows.filter((b) => b.orgId === o.id).length,
+            requestsCount: reqRows.filter((r) => r.orgId === o.id).length,
+            productsCount: prodRows.filter((p) => p.orgId === o.id && p.status !== "archived").length,
+            providerProfile: prov ? { id: prov.id, displayName: prov.displayName, verificationStatus: prov.verificationStatus } : null,
+          };
+        }),
+        total,
+        input,
+      );
+    }),
+
+  setOrganizationStatus: staffProcedure("verification.review")
+    .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate"]), reason: z.string().min(3).max(400) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      return d.transaction(async (tx) => {
+        const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
+        if (!org) throw notFound("Organization");
+        const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : "suspended";
+        const nextStatus = input.decision === "suspend" ? "suspended" : "active";
+        await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus }).where(eq(s.organizations.id, org.id));
+        const owners = await tx
+          .select({ userId: s.organizationMembers.userId })
+          .from(s.organizationMembers)
+          .where(and(eq(s.organizationMembers.orgId, org.id), eq(s.organizationMembers.orgRole, "owner"), eq(s.organizationMembers.status, "active")));
+        const recipientIds = [...new Set([...owners.map((x) => x.userId).filter((x): x is number => typeof x === "number"), ...(org.createdByUserId ? [org.createdByUserId] : [])])];
+        if (recipientIds.length) {
+          await notify(tx, recipientIds, {
+            type: "organization.status",
+            titleAr: input.decision === "suspend" ? `تم تعليق المنظمة ${org.name}` : `تم اعتماد المنظمة ${org.name}`,
+            titleEn: input.decision === "suspend" ? `Organization ${org.name} suspended` : `Organization ${org.name} verified`,
+            bodyAr: input.reason,
+            bodyEn: input.reason,
+            link: "/company",
+            priority: input.decision === "suspend" ? "high" : "normal",
+          });
+        }
+        await audit(tx, {
+          actorUserId: ctx.actor.user.id,
+          actorRole: actorLabel(ctx.actor),
+          action: `organization.${input.decision}`,
+          entityType: "organization",
+          entityId: org.id,
+          reason: input.reason,
+          before: { status: org.status, verificationStatus: org.verificationStatus },
+          after: { status: nextStatus, verificationStatus: nextVerif },
+        });
+        invalidateMatchCache();
+        return { ok: true, status: nextStatus, verificationStatus: nextVerif };
+      });
+    }),
+
+  expiringVerifications: staffProcedure("verification.review")
+    .input(z.object({ withinDays: z.number().int().min(1).max(180).default(30) }))
+    .query(async ({ input }) => {
+      const d = db();
+      const cutoff = new Date(Date.now() + input.withinDays * 86_400_000);
+      const rows = await d
+        .select()
+        .from(s.providerProfiles)
+        .where(sql`${s.providerProfiles.verificationExpiresAt} IS NOT NULL AND ${s.providerProfiles.verificationExpiresAt} <= ${cutoff}`)
+        .orderBy(s.providerProfiles.verificationExpiresAt)
+        .limit(100);
+      const uids = [...new Set(rows.map((r) => r.userId))];
+      const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, uids)) : [];
+      const now = Date.now();
+      return rows.map((p) => {
+        const expMs = p.verificationExpiresAt ? new Date(p.verificationExpiresAt).getTime() : now;
+        const daysLeft = Math.ceil((expMs - now) / 86_400_000);
+        const u = users.find((x) => x.id === p.userId) ?? null;
+        return {
+          id: p.id,
+          userId: p.userId,
+          displayName: p.displayName,
+          businessType: p.businessType,
+          licenseNo: p.licenseNo,
+          verificationStatus: p.verificationStatus,
+          verificationExpiresAt: p.verificationExpiresAt,
+          daysLeft,
+          expired: daysLeft <= 0,
+          userEmail: u?.email ?? null,
+        };
+      });
+    }),
+
+  sendRenewalReminder: staffProcedure("verification.review")
+    .input(z.object({ providerId: z.string().max(26), note: z.string().max(400).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, input.providerId)).limit(1))[0];
+      if (!p) throw notFound("Provider");
+      const msgAr = input.note?.trim() || "يرجى تحديث مستندات التوثيق والترخيص قبل انتهاء صلاحية حسابك لتجنب توقف ظهور الفرص.";
+      const msgEn = input.note?.trim() || "Please renew your verification documents and licence before expiry to keep receiving opportunities.";
+      await notify(d, [p.userId], {
+        type: "verification.renewal_reminder",
+        titleAr: "تذكير بتجديد مستندات التوثيق",
+        titleEn: "Verification renewal reminder",
+        bodyAr: msgAr,
+        bodyEn: msgEn,
+        link: "/provider/verification",
+        priority: "high",
+      });
+      await audit(d, {
+        actorUserId: ctx.actor.user.id,
+        actorRole: actorLabel(ctx.actor),
+        action: "verification.renewal_reminder",
+        entityType: "provider_profile",
+        entityId: p.id,
+        reason: input.note?.trim() || "Renewal reminder sent",
+      });
+      return { ok: true };
+    }),
+
+  /* -------------------------------------- operations, gaps, anti-leak */
+  operationsOverview: staffProcedure("reports.view").query(async () => {
+    const d = db();
+    const q = async (sqlq: ReturnType<typeof sql>) => num(await d.execute(sqlq));
+    const [publishedOrBeyond, withQuotes, awardedReqs, activeContracts, completedProjects, totalBlockedMessages, matchData, reqRows, blockedRows] = await Promise.all([
+      q(sql`SELECT COUNT(*) c FROM service_requests WHERE status <> 'draft'`),
+      q(sql`SELECT COUNT(DISTINCT requestId) c FROM quotations WHERE status NOT IN ('draft','withdrawn')`),
+      q(sql`SELECT COUNT(*) c FROM service_requests WHERE status IN ('awarded','partially_awarded','in_progress','completed')`),
+      q(sql`SELECT COUNT(*) c FROM contracts WHERE status IN ('active','completed')`),
+      q(sql`SELECT COUNT(*) c FROM projects WHERE status = 'completed'`),
+      q(sql`SELECT COUNT(*) c FROM messages WHERE contactBlocked = 1`),
+      loadMatchData(d),
+      d.select({ categoryId: s.serviceRequests.categoryId, status: s.serviceRequests.status }).from(s.serviceRequests).where(sql`${s.serviceRequests.status} <> 'draft'`),
+      d.select({ id: s.messages.id, conversationId: s.messages.conversationId, senderUserId: s.messages.senderUserId, blockReason: s.messages.blockReason, createdAt: s.messages.createdAt }).from(s.messages).where(eq(s.messages.contactBlocked, true)).orderBy(desc(s.messages.createdAt)).limit(50),
+    ]);
+
+    // Supply vs demand per category (accounting for parent/child hierarchy)
+    const reqByCat = new Map<string, { total: number; published: number }>();
+    for (const r of reqRows) {
+      if (!r.categoryId) continue;
+      const cur = reqByCat.get(r.categoryId) ?? { total: 0, published: 0 };
+      cur.total++;
+      if (r.status === "published") cur.published++;
+      reqByCat.set(r.categoryId, cur);
+    }
+    const verifiedProvs = matchData.providers.filter((p) => p.status === "active" && p.verificationStatus === "verified");
+    const catMetaRows = await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, path: s.categories.path }).from(s.categories);
+    const catById = new Map(catMetaRows.map((c) => [c.id, c]));
+    const supplyDemandGaps = [...reqByCat.entries()]
+      .map(([catId, counts]) => {
+        const cat = catById.get(catId);
+        if (!cat) return null;
+        const relatedIds = new Set(
+          matchData.allCats
+            .filter((c) => c.id === cat.id || cat.path.startsWith(c.path + ".") || c.path.startsWith(cat.path + "."))
+            .map((c) => c.id),
+        );
+        const verifiedProvidersCount = verifiedProvs.filter((p) =>
+          matchData.cats.some((pc) => pc.providerProfileId === p.id && relatedIds.has(pc.categoryId)),
+        ).length;
+        const severity: "critical" | "warning" | "healthy" =
+          verifiedProvidersCount === 0 ? "critical" : counts.total > verifiedProvidersCount * 2 ? "warning" : "healthy";
+        return {
+          categoryId: cat.id,
+          nameAr: cat.nameAr,
+          nameEn: cat.nameEn,
+          path: cat.path,
+          requestsCount: counts.total,
+          publishedCount: counts.published,
+          verifiedProvidersCount,
+          severity,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .sort((a, b) => {
+        const rank = { critical: 0, warning: 1, healthy: 2 } as const;
+        if (rank[a.severity] !== rank[b.severity]) return rank[a.severity] - rank[b.severity];
+        return b.requestsCount - a.requestsCount;
+      })
+      .slice(0, 25);
+
+    // Anti-leak repeat offenders (no raw message text exposed)
+    const senderCounts = new Map<number, { count: number; lastAt: Date; lastReason: string | null }>();
+    for (const m of blockedRows) {
+      if (!m.senderUserId) continue;
+      const cur = senderCounts.get(m.senderUserId);
+      if (!cur) senderCounts.set(m.senderUserId, { count: 1, lastAt: m.createdAt, lastReason: m.blockReason });
+      else cur.count++;
+    }
+    const offenderIds = [...senderCounts.keys()];
+    const offenderUsers = offenderIds.length
+      ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, status: s.users.status }).from(s.users).where(inArray(s.users.id, offenderIds))
+      : [];
+    const repeatOffenders = [...senderCounts.entries()]
+      .map(([uid, info]) => {
+        const u = offenderUsers.find((x) => x.id === uid);
+        return {
+          userId: uid,
+          name: u?.name ?? null,
+          email: u?.email ?? null,
+          userStatus: u?.status ?? "active",
+          blockedCount: info.count,
+          lastBlockedAt: info.lastAt,
+          lastReason: info.lastReason,
+        };
+      })
+      .sort((a, b) => b.blockedCount - a.blockedCount);
+
+    return {
+      funnel: { publishedOrBeyond, withQuotes, awarded: awardedReqs, activeContracts, completedProjects },
+      supplyDemandGaps,
+      antiLeak: {
+        totalBlockedMessages,
+        recentBlocked: blockedRows.slice(0, 15).map((m) => {
+          const u = offenderUsers.find((x) => x.id === m.senderUserId);
+          return {
+            id: m.id,
+            conversationId: m.conversationId,
+            senderUserId: m.senderUserId,
+            senderName: u?.name ?? null,
+            blockReason: m.blockReason,
+            createdAt: m.createdAt,
+          };
+        }),
+        repeatOffenders,
+      },
+    };
+  }),
+
+  outboxList: staffProcedure("settings.manage")
+    .input(pageInput.extend({ status: z.enum(["all", "failed", "pending", "processing", "done"]).default("failed") }))
+    .query(async ({ input }) => {
+      const d = db();
+      const where = input.status !== "all" ? eq(s.outboxEvents.status, input.status) : undefined;
+      const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM outbox_events WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+      const rows = await d
+        .select({
+          id: s.outboxEvents.id,
+          type: s.outboxEvents.type,
+          aggregateType: s.outboxEvents.aggregateType,
+          aggregateId: s.outboxEvents.aggregateId,
+          status: s.outboxEvents.status,
+          attempts: s.outboxEvents.attempts,
+          lastError: s.outboxEvents.lastError,
+          availableAt: s.outboxEvents.availableAt,
+          processedAt: s.outboxEvents.processedAt,
+          createdAt: s.outboxEvents.createdAt,
+        })
+        .from(s.outboxEvents)
+        .where(where)
+        .orderBy(desc(s.outboxEvents.createdAt))
+        .limit(input.pageSize)
+        .offset((input.page - 1) * input.pageSize);
+      return paged(rows, total, input);
+    }),
+
+  retryOutbox: staffProcedure("settings.manage")
+    .input(z.object({ eventId: z.string().max(26) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const ev = (await d.select().from(s.outboxEvents).where(eq(s.outboxEvents.id, input.eventId)).limit(1))[0];
+      if (!ev) throw notFound("Outbox event");
+      await d.update(s.outboxEvents).set({ status: "pending", availableAt: new Date(), lastError: null, lockedUntil: null }).where(eq(s.outboxEvents.id, ev.id));
+      await audit(d, {
+        actorUserId: ctx.actor.user.id,
+        actorRole: actorLabel(ctx.actor),
+        action: "outbox.retry",
+        entityType: "outbox_event",
+        entityId: ev.id,
+        before: { status: ev.status, attempts: ev.attempts },
+        after: { status: "pending" },
+      });
+      return { ok: true };
+    }),
+
+  runMaintenance: staffProcedure("settings.manage")
+    .input(z.object({ task: z.enum(["sweep_deadlines", "invalidate_match_cache"]) }))
+    .mutation(async ({ ctx, input }) => {
+      if (input.task === "sweep_deadlines") {
+        await sweepDeadlines();
+      } else {
+        invalidateMatchCache();
+      }
+      await audit(db(), {
+        actorUserId: ctx.actor.user.id,
+        actorRole: actorLabel(ctx.actor),
+        action: `maintenance.${input.task}`,
+        entityType: "system",
+        entityId: input.task,
+      });
+      return { ok: true, task: input.task, ranAt: new Date().toISOString() };
+    }),
+
+  /* ------------------------------------------ broadcast & announcements */
+  broadcastPreview: staffProcedure("settings.manage")
+    .input(z.object({ segment: z.enum(BROADCAST_SEGMENTS), emirateCode: z.string().max(8).optional() }))
+    .query(async ({ input }) => {
+      const ids = await resolveBroadcastRecipients(db(), input.segment, input.emirateCode);
+      return { recipientCount: ids.length };
+    }),
+
+  sendBroadcast: staffProcedure("settings.manage")
+    .input(z.object({
+      segment: z.enum(BROADCAST_SEGMENTS),
+      emirateCode: z.string().max(8).optional(),
+      titleAr: z.string().trim().min(3).max(200),
+      titleEn: z.string().trim().min(3).max(200),
+      bodyAr: z.string().trim().min(3).max(600),
+      bodyEn: z.string().trim().min(3).max(600),
+      link: z.string().trim().max(240).optional(),
+      priority: z.enum(["normal", "high"]).default("normal"),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      rateLimit(`admin-broadcast:${ctx.actor.user.id}`, 10, 600_000);
+      const link = input.link?.trim() || undefined;
+      if (link && (!link.startsWith("/") || link.startsWith("//"))) {
+        throw badRequest("Broadcast link must be an internal path starting with /");
+      }
+      const d = db();
+      const recipientIds = await resolveBroadcastRecipients(d, input.segment, input.emirateCode);
+      if (!recipientIds.length) throw badRequest("No active recipients match the selected audience");
+      const campaignId = newId();
+      await notify(d, recipientIds, {
+        type: "admin.broadcast",
+        titleAr: input.titleAr,
+        titleEn: input.titleEn,
+        bodyAr: input.bodyAr,
+        bodyEn: input.bodyEn,
+        link,
+        priority: input.priority,
+        dedupeKey: `broadcast:${campaignId}`,
+      });
+      await audit(d, {
+        actorUserId: ctx.actor.user.id,
+        actorRole: actorLabel(ctx.actor),
+        action: "admin.broadcast",
+        entityType: "broadcast",
+        entityId: campaignId,
+        after: {
+          segment: input.segment,
+          emirateCode: input.emirateCode ?? null,
+          recipientCount: recipientIds.length,
+          titleAr: input.titleAr,
+          titleEn: input.titleEn,
+          priority: input.priority,
+          link: link ?? null,
+        },
+      });
+      return { ok: true, campaignId, recipientCount: recipientIds.length };
+    }),
+
+  broadcastHistory: staffProcedure("settings.manage").query(async () => {
+    const d = db();
+    const rows = await d
+      .select()
+      .from(s.auditLogs)
+      .where(eq(s.auditLogs.action, "admin.broadcast"))
+      .orderBy(desc(s.auditLogs.createdAt))
+      .limit(30);
+    const uids = [...new Set(rows.map((r) => r.actorUserId).filter((x): x is number => typeof x === "number"))];
+    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, uids)) : [];
+    return rows.map((r) => {
+      let after: Record<string, unknown> = {};
+      if (typeof r.after === "string") {
+        try {
+          after = JSON.parse(r.after) as Record<string, unknown>;
+        } catch {
+          after = {};
+        }
+      } else if (r.after && typeof r.after === "object") {
+        after = r.after as Record<string, unknown>;
+      }
+      return {
+        id: r.id,
+        campaignId: r.entityId ?? r.id,
+        actorName: users.find((u) => u.id === r.actorUserId)?.name ?? null,
+        segment: String(after.segment ?? "all_active"),
+        emirateCode: (after.emirateCode as string | null) ?? null,
+        recipientCount: Number(after.recipientCount ?? 0),
+        titleAr: String(after.titleAr ?? ""),
+        titleEn: String(after.titleEn ?? ""),
+        priority: String(after.priority ?? "normal"),
+        link: (after.link as string | null) ?? null,
+        createdAt: r.createdAt,
+      };
+    });
+  }),
+
+  getAnnouncement: staffProcedure("settings.manage").query(async () => {
+    const settings = await getSettings();
+    return settings.announcement;
+  }),
+
+  saveAnnouncement: staffProcedure("settings.manage")
+    .input(z.object({
+      enabled: z.boolean(),
+      tone: z.enum(["info", "warn", "teal"]).default("teal"),
+      messageAr: z.string().trim().max(300),
+      messageEn: z.string().trim().max(300),
+      link: z.string().trim().max(240).optional().nullable(),
+      linkLabelAr: z.string().trim().max(80).optional().nullable(),
+      linkLabelEn: z.string().trim().max(80).optional().nullable(),
+      expiresAt: z.string().trim().max(40).optional().nullable(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const link = input.link?.trim() || null;
+      if (link && (!link.startsWith("/") || link.startsWith("//"))) {
+        throw badRequest("Announcement link must be an internal path starting with /");
+      }
+      if (input.enabled && (input.messageAr.length < 3 || input.messageEn.length < 3)) {
+        throw badRequest("Arabic and English announcement messages are required when enabled");
+      }
+      let expiresIso: string | null = null;
+      if (input.expiresAt?.trim()) {
+        const parsed = new Date(input.expiresAt.trim());
+        if (Number.isNaN(parsed.getTime())) throw badRequest("Invalid expiry date");
+        expiresIso = parsed.toISOString();
+      }
+      const payload: AnnouncementBanner = {
+        enabled: input.enabled,
+        tone: input.tone,
+        messageAr: input.messageAr,
+        messageEn: input.messageEn,
+        link,
+        linkLabelAr: input.linkLabelAr?.trim() || null,
+        linkLabelEn: input.linkLabelEn?.trim() || null,
+        expiresAt: expiresIso,
+        updatedAt: new Date().toISOString(),
+      };
+      const d = db();
+      await d.execute(sql`INSERT INTO system_settings (\`key\`, value, updatedByUserId) VALUES ('announcement', ${JSON.stringify(payload)}, ${ctx.actor.user.id}) ON DUPLICATE KEY UPDATE value = ${JSON.stringify(payload)}, updatedByUserId = ${ctx.actor.user.id}`);
+      invalidateSettings();
+      await audit(d, {
+        actorUserId: ctx.actor.user.id,
+        actorRole: actorLabel(ctx.actor),
+        action: "announcement.update",
+        entityType: "system_setting",
+        entityId: "announcement",
+        after: payload,
+      });
+      return { ok: true, announcement: payload };
+    }),
+});
+
+export type AdminRouter = typeof adminRouter;
+export async function staffAudit(tx: DbOrTx, userId: number, role: string, action: string, type: string, id: string, reason?: string) {
+  await audit(tx, { actorUserId: userId, actorRole: role, action, entityType: type, entityId: id, reason: reason ?? null });
+}

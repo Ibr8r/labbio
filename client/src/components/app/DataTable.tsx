@@ -1,0 +1,270 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { useI18n } from "@/i18n";
+import { downloadText, toCsv } from "@/lib/format";
+import { EmptyState, ErrorState, SkeletonRows, SimpleSelect } from "./ui";
+
+export type Column<T> = {
+  key: string;
+  header: ReactNode;
+  cell: (row: T) => ReactNode;
+  /** sortable when provided */
+  sortValue?: (row: T) => string | number | boolean | null | undefined;
+  /** free-text search over these values */
+  searchValue?: (row: T) => string | number | boolean | null | undefined;
+  /** CSV value (defaults to searchValue or "") */
+  csv?: (row: T) => string | number | boolean | null | undefined;
+  className?: string;
+  headerClassName?: string;
+  hideOnMobile?: boolean;
+};
+
+export type FilterDef<T> = {
+  key: string;
+  label: string;
+  options: Array<{ value: string; label: string }>;
+  predicate: (row: T, value: string) => boolean;
+};
+
+export function DataTable<T>({
+  data,
+  columns,
+  rowKey,
+  isLoading,
+  error,
+  onRetry,
+  filters = [],
+  searchPlaceholder,
+  empty,
+  emptyTitle,
+  exportName,
+  pageSizeOptions = [10, 25, 50],
+  initialPageSize = 10,
+  onRowClick,
+  toolbar,
+  dense,
+  className,
+  footer,
+}: {
+  data: T[] | undefined;
+  columns: Column<T>[];
+  rowKey: (row: T) => string;
+  isLoading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  filters?: FilterDef<T>[];
+  searchPlaceholder?: string;
+  empty?: ReactNode;
+  emptyTitle?: string;
+  exportName?: string;
+  pageSizeOptions?: number[];
+  initialPageSize?: number;
+  onRowClick?: (row: T) => void;
+  toolbar?: ReactNode;
+  dense?: boolean;
+  className?: string;
+  footer?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const [fvals, setFvals] = useState<Record<string, string>>({});
+
+  const rows = useMemo(() => {
+    let out = [...(data ?? [])];
+    const term = q.trim().toLowerCase();
+    if (term) {
+      out = out.filter((r) =>
+        columns.some((c) => {
+          if (!c.searchValue) return false;
+          try {
+            return String(c.searchValue(r) ?? "").toLowerCase().includes(term);
+          } catch {
+            return false;
+          }
+        }),
+      );
+    }
+    for (const f of filters) {
+      const v = fvals[f.key];
+      if (v) out = out.filter((r) => f.predicate(r, v));
+    }
+    if (sort) {
+      const col = columns.find((c) => c.key === sort.key);
+      if (col?.sortValue) {
+        const sv = col.sortValue;
+        out.sort((a, b) => {
+          const x = sv(a);
+          const y = sv(b);
+          if (x == null && y == null) return 0;
+          if (x == null) return 1;
+          if (y == null) return -1;
+          const cmp = typeof x === "number" && typeof y === "number" ? x - y : typeof x === "boolean" && typeof y === "boolean" ? Number(x) - Number(y) : String(x).localeCompare(String(y), "ar");
+          return sort.dir === "asc" ? cmp : -cmp;
+        });
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, q, fvals, sort, columns, filters]);
+
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const cur = Math.min(page, pages);
+  const slice = rows.slice((cur - 1) * pageSize, cur * pageSize);
+
+  function toggleSort(key: string) {
+    setPage(1);
+    setSort((s) => (s?.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
+  }
+
+  function exportCsv() {
+    const headers = columns.map((c) => (typeof c.header === "string" ? c.header : c.key));
+    const body = rows.map((r) =>
+      columns.map((c) => {
+        if (c.csv) return c.csv(r);
+        if (c.searchValue) return c.searchValue(r);
+        return "";
+      }),
+    );
+    downloadText(`${exportName ?? "export"}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(headers, body));
+    toast.success(t("dt.exported"));
+  }
+
+  if (error) return <ErrorState error={error} onRetry={onRetry} />;
+
+  const hasControls = Boolean(columns.some((c) => c.searchValue)) || filters.length > 0 || exportName || toolbar;
+
+  return (
+    <div className={cn("space-y-3", className)}>
+      {hasControls && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          {columns.some((c) => c.searchValue) && (
+            <div className="relative min-w-0 flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground" aria-hidden />
+              <Input
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+                placeholder={searchPlaceholder ?? t("dt.searchPlaceholder")}
+                className="ps-9"
+                aria-label={t("a.search")}
+              />
+            </div>
+          )}
+          {filters.map((f) => (
+            <SimpleSelect
+              key={f.key}
+              value={fvals[f.key] ?? ""}
+              onChange={(v) => {
+                setFvals((s) => ({ ...s, [f.key]: v }));
+                setPage(1);
+              }}
+              ariaLabel={f.label}
+              className="sm:w-44"
+              options={[{ value: "", label: f.label }, ...f.options]}
+            />
+          ))}
+          <div className="flex items-center gap-2 sm:ms-auto">
+            {toolbar}
+            {exportName && (
+              <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rows.length}>
+                <Download className="size-4" aria-hidden /> <span className="hidden sm:inline">{t("a.export")}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="surface overflow-hidden">
+        <div className="scroll-x">
+          {isLoading ? (
+            <div className="p-5">
+              <SkeletonRows rows={6} />
+            </div>
+          ) : rows.length === 0 ? (
+            <EmptyState title={(data ?? []).length ? t("dt.noMatch") : emptyTitle ?? t("a.noData")} hint={(data ?? []).length ? undefined : empty} className="border-0 bg-transparent" />
+          ) : (
+            <table className="w-full min-w-[40rem] border-collapse text-sm">
+              <thead className="bg-muted/60 text-start">
+                <tr>
+                  {columns.map((c) => (
+                    <th
+                      key={c.key}
+                      scope="col"
+                      className={cn("px-4 py-3 text-start text-xs font-semibold uppercase tracking-wide text-muted-foreground whitespace-nowrap", c.hideOnMobile && "hidden md:table-cell", c.headerClassName)}
+                      aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
+                    >
+                      {c.sortValue ? (
+                        <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => toggleSort(c.key)}>
+                          {c.header}
+                          {sort?.key === c.key ? sort.dir === "asc" ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden /> : <ArrowUpDown className="size-3.5 opacity-60" aria-hidden />}
+                        </button>
+                      ) : (
+                        c.header
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {slice.map((r) => (
+                  <tr
+                    key={rowKey(r)}
+                    onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(r) : undefined}
+                    className={cn("border-t border-border align-middle", onRowClick && "cursor-pointer hover:bg-muted/40 focus-visible:bg-muted/40")}
+                  >
+                    {columns.map((c) => (
+                      <td key={c.key} className={cn(dense ? "px-4 py-2" : "px-4 py-3.5", "text-foreground", c.hideOnMobile && "hidden md:table-cell", c.className)}>
+                        {c.cell(r)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {rows.length > pageSizeOptions[0] && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <span>
+              {t("a.showing")} <span className="num">{rows.length ? (cur - 1) * pageSize + 1 : 0}–{Math.min(cur * pageSize, rows.length)}</span> {t("a.of")} <span className="num">{rows.length}</span>
+            </span>
+            <SimpleSelect
+              value={String(pageSize)}
+              onChange={(v) => {
+                setPageSize(Number(v));
+                setPage(1);
+              }}
+              options={pageSizeOptions.map((n) => ({ value: String(n), label: `${n} / ${t("a.page")}` }))}
+              className="h-8 w-28"
+              ariaLabel={t("dt.perPage")}
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="icon" className="size-8" disabled={cur <= 1} onClick={() => setPage(cur - 1)} aria-label={t("a.prev")}>
+              <ChevronLeft className="size-4 rtl:rotate-180" />
+            </Button>
+            <span className="num px-2">{cur} / {pages}</span>
+            <Button variant="outline" size="icon" className="size-8" disabled={cur >= pages} onClick={() => setPage(cur + 1)} aria-label={t("a.next")}>
+              <ChevronRight className="size-4 rtl:rotate-180" />
+            </Button>
+          </div>
+        </div>
+      )}
+      {footer}
+    </div>
+  );
+}

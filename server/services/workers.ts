@@ -1,0 +1,171 @@
+import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import * as s from "../../drizzle/schema";
+import { db, notify, audit, newId } from "./core";
+
+/**
+ * In-process worker: outbox dispatcher + deadline sweeper.
+ * Single-instance limitation: the sweeper is idempotent (all updates are guarded by status predicates), but the
+ * interval runner is not coordinated across replicas. Move to a queue/scheduler when running more than one instance
+ * (see architecture.md). External delivery (email/SMS/push) is an external requirement: without a transport the
+ * outbox events are marked failed with a clear reason instead of being silently dropped.
+ */
+
+export function emailTransportConfigured(): boolean {
+  return Boolean(process.env.SMTP_URL && process.env.SMTP_FROM);
+}
+
+type OutboxRow = typeof s.outboxEvents.$inferSelect;
+
+async function handleEvent(ev: OutboxRow) {
+  if (ev.type === "notify.email") {
+    if (!emailTransportConfigured()) {
+      return { ok: false as const, reason: "email_transport_not_configured: no SMTP_URL/SMTP_FROM. In-app notifications were delivered; email delivery requires an external provider." };
+    }
+    return { ok: false as const, reason: "email_transport_not_implemented: SMTP transport is not wired in this build; in-app notifications were delivered." };
+  }
+  return { ok: false as const, reason: `unknown_event_type:${ev.type}` };
+}
+
+export async function processOutbox(limit = 20): Promise<{ processed: number; failed: number }> {
+  const d = db();
+  const now = new Date();
+  const due = await d
+    .select()
+    .from(s.outboxEvents)
+    .where(sql`(${s.outboxEvents.status} = 'pending' OR (${s.outboxEvents.status} = 'processing' AND ${s.outboxEvents.lockedUntil} < ${now})) AND ${s.outboxEvents.availableAt} <= ${now}`)
+    .orderBy(asc(s.outboxEvents.createdAt))
+    .limit(limit);
+  let processed = 0, failed = 0;
+  for (const ev of due) {
+    // claim: only one worker wins the row
+    const [res] = await d.execute(sql`UPDATE outbox_events SET status='processing', attempts=attempts+1, lockedUntil=DATE_ADD(NOW(), INTERVAL 60 SECOND) WHERE id=${ev.id} AND (status='pending' OR (status='processing' AND lockedUntil < NOW()))`);
+    if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
+    try {
+      const out = await handleEvent(ev);
+      if (out.ok) {
+        await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null }).where(eq(s.outboxEvents.id, ev.id));
+        processed++;
+      } else {
+        const retryable = ev.attempts + 1 < 5 && !out.reason.startsWith("unknown_event_type");
+        await d
+          .update(s.outboxEvents)
+          .set({ status: retryable ? "pending" : "failed", lockedUntil: null, lastError: out.reason.slice(0, 500), availableAt: new Date(Date.now() + Math.min(600_000, 30_000 * Math.pow(2, ev.attempts))) })
+          .where(eq(s.outboxEvents.id, ev.id));
+        failed++;
+      }
+    } catch (e) {
+      await d.update(s.outboxEvents).set({ status: ev.attempts + 1 >= 5 ? "failed" : "pending", lockedUntil: null, lastError: String((e as Error).message).slice(0, 500) }).where(eq(s.outboxEvents.id, ev.id));
+      failed++;
+    }
+  }
+  return { processed, failed };
+}
+
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number };
+
+/** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
+export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
+  const d = db();
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0 };
+
+  // 1. auctions that reached their start time
+  const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
+  for (const au of toStart) {
+    const [res] = await d.execute(sql`UPDATE auctions SET status='running' WHERE id=${au.id} AND status='scheduled'`);
+    if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
+    out.auctionsStarted++;
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
+    if (r) {
+      const qs = await d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
+      await notify(d, [r.buyerUserId, ...qs.map((q) => q.u)], { type: "auction.started", titleAr: "بدأ المزاد العكسي", titleEn: "Reverse auction started", bodyAr: `بدأ المزاد على ${r.requestNo}.`, bodyEn: `The auction on ${r.requestNo} has started.`, link: `/app/requests/${r.id}`, dedupeKey: `au-start:${au.id}` });
+    }
+  }
+
+  // 2. auctions past their end time → closed. A closed auction is NOT an automatic award: the buyer decides.
+  const toClose = await d.select().from(s.auctions).where(and(inArray(s.auctions.status, ["running", "scheduled"]), lte(s.auctions.endAt, now)));
+  for (const au of toClose) {
+    const [res] = await d.execute(sql`UPDATE auctions SET status='closed' WHERE id=${au.id} AND status IN ('running','scheduled') AND endAt <= ${now}`);
+    if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
+    out.auctionsClosed++;
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
+    if (!r) continue;
+    const bids = await d.select({ u: s.bids.providerUserId }).from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active")));
+    await notify(d, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "auction.ended", titleAr: "انتهى المزاد", titleEn: "Auction ended", bodyAr: `انتهى المزاد على ${r.requestNo}. سيختار المشتري دون ترسية تلقائية.`, bodyEn: `The auction on ${r.requestNo} has ended. The buyer will choose; there is no automatic award.`, link: `/app/requests/${r.id}`, dedupeKey: `au-end:${au.id}` });
+  }
+
+  // 3. published requests past the offers deadline → closed (results ready for the buyer)
+  const due = await d.select().from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), lte(s.serviceRequests.quotesDeadline, now)));
+  for (const r of due) {
+    if (r.competitionMode === "auction") {
+      const au = (await d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)).limit(1))[0];
+      if (au && au.endAt > now) continue; // anti-snipe may extend the auction end past the original deadline
+    }
+    const [res] = await d.execute(sql`UPDATE service_requests SET status='closed', closedAt=${now} WHERE id=${r.id} AND status='published'`);
+    if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
+    out.requestsClosed++;
+    await d.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), inArray(s.auctions.status, ["scheduled", "running"])));
+    const provs = await d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
+    await notify(d, [r.buyerUserId], { type: "request.results_ready", titleAr: "العروض جاهزة للمقارنة", titleEn: "Offers are ready to compare", bodyAr: `أُغلق الطلب ${r.requestNo}. قارن العروض واختر الأفضل لك.`, bodyEn: `${r.requestNo} closed. Compare the offers and choose what suits you.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `results:${r.id}` });
+    await notify(d, provs.map((p) => p.u), { type: "request.closed", titleAr: "أُغلق الطلب", titleEn: "Request closed", bodyAr: `أُغلق الطلب ${r.requestNo} أمام العروض.`, bodyEn: `${r.requestNo} is now closed for offers.`, link: "/provider/quotes", dedupeKey: `req-closed:${r.id}` });
+  }
+
+  // 4. quote expiry (only for open requests that are closed/finished — open requests keep offers valid until they close)
+  const expired = await d.select().from(s.quotations).where(and(inArray(s.quotations.status, ["submitted", "revised", "shortlisted"]), isNotNull(s.quotations.validUntil), lte(s.quotations.validUntil, now)));
+  for (const q of expired) {
+    const r = (await d.select({ status: s.serviceRequests.status }).from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)).limit(1))[0];
+    if (!r || r.status === "published") continue;
+    const [res] = await d.execute(sql`UPDATE quotations SET status='expired' WHERE id=${q.id} AND status IN ('submitted','revised','shortlisted')`);
+    if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
+    out.quotesExpired++;
+    await notify(d, [q.providerUserId], { type: "quote.expired", titleAr: "انتهت صلاحية عرضك", titleEn: "Your offer expired", bodyAr: "انتهت صلاحية عرضك ولم يتم قبوله بعد.", bodyEn: "Your offer passed its validity date before it was accepted.", link: "/provider/quotes", dedupeKey: `qexp:${q.id}` });
+  }
+
+  // 5. provider verification expiry
+  const exp = await d.execute(sql`UPDATE provider_profiles SET verificationStatus='expired' WHERE verificationStatus='verified' AND verificationExpiresAt IS NOT NULL AND verificationExpiresAt < ${now}`);
+  out.verificationsExpired = Number((exp as { affectedRows?: number }[])[0]?.affectedRows ?? 0) || 0;
+  await d.execute(sql`UPDATE verification_documents SET status='expired' WHERE status='approved' AND expiresAt IS NOT NULL AND expiresAt < ${now}`);
+
+  // 6. disputes past due → escalated
+  const dsp = await d.execute(sql`UPDATE disputes SET status='escalated' WHERE status IN ('open','awaiting_response') AND dueAt IS NOT NULL AND dueAt < ${now}`);
+  out.disputesEscalated = Number((dsp as { affectedRows?: number }[])[0]?.affectedRows ?? 0) || 0;
+
+  // 7. near-deadline buyer reminders (within 24h, at most one per request)
+  const soon = await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, buyerUserId: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), lte(s.serviceRequests.quotesDeadline, new Date(now.getTime() + 24 * 3600_000))));
+  for (const r of soon) {
+    await notify(d, [r.buyerUserId], { type: "request.deadline", titleAr: "الطلب يقترب من موعد الإغلاق", titleEn: "Your request closes soon", bodyAr: `يُغلق الطلب ${r.requestNo} خلال أقل من 24 ساعة.`, bodyEn: `${r.requestNo} closes in less than 24 hours.`, link: `/app/requests/${r.id}`, dedupeKey: `deadline24:${r.id}` });
+    out.nearDeadline++;
+  }
+  return out;
+}
+
+export async function runSweep(reason: string): Promise<SweepResult> {
+  const t0 = Date.now();
+  const ob = await processOutbox(50);
+  const sw = await sweepDeadlines();
+  if (ob.processed || ob.failed || sw.requestsClosed || sw.auctionsClosed) console.log(`[worker:${reason}] outbox=${ob.processed}/${ob.failed} sweep=${JSON.stringify(sw)} ${Date.now() - t0}ms`);
+  return sw;
+}
+
+let timer: NodeJS.Timeout | null = null;
+export function startWorkers() {
+  if (timer || process.env.APP_ENV === "test" || process.env.DISABLE_WORKERS === "1") return;
+  let running = false;
+  timer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      await processOutbox(50);
+      await sweepDeadlines();
+    } catch (e) {
+      console.error("[worker] sweep failed", (e as Error).message);
+    } finally {
+      running = false;
+    }
+  }, 30_000);
+  timer.unref?.();
+  console.log("[worker] deadline sweeper + outbox dispatcher started (30s interval; single-instance)");
+}
+export function stopWorkers() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}

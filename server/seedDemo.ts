@@ -1,0 +1,176 @@
+/**
+ * Demo seed (opt-in: `pnpm tsx server/seed.ts --demo`). Runs ONLY with APP_ENV != production.
+ * Every action goes through the real tRPC procedures (callers) so the demo data obeys the same
+ * validation, permissions and state machines as user actions. All people/companies are fictional.
+ */
+import { and, eq, inArray, sql } from "drizzle-orm";
+import * as s from "../drizzle/schema";
+import { db, newId } from "./services/core";
+import { appRouter } from "./routers";
+import { sweepDeadlines } from "./services/workers";
+import type { User } from "../drizzle/schema";
+
+const DAY = 86400_000;
+const log = (...a: unknown[]) => console.log("[seed:demo]", ...a);
+
+async function findCat(slugs: string[]) {
+  const rows = await db().select({ id: s.categories.id, slug: s.categories.slug }).from(s.categories).where(inArray(s.categories.slug, slugs));
+  const m = new Map(rows.map((r) => [r.slug, r.id]));
+  for (const sl of slugs) if (!m.get(sl)) throw new Error(`demo seed: missing category ${sl}`);
+  return m;
+}
+
+async function upsertUser(name: string, email: string): Promise<User> {
+  const d = db();
+  const openId = `demo:${email}`;
+  const ex = await d.select().from(s.users).where(eq(s.users.openId, openId)).limit(1);
+  if (ex[0]) return ex[0];
+  await d.insert(s.users).values({ openId, name, email, loginMethod: "demo", role: "user", status: "active" });
+  const u = await d.select().from(s.users).where(eq(s.users.openId, openId)).limit(1);
+  return u[0];
+}
+
+const caller = (user: User) => appRouter.createCaller({ user, req: { headers: {} } as never, res: {} as never });
+
+export async function seedDemo() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  // staff console demo account (super_admin in this dev database only; never created by the prod seed)
+  const staffUser2 = await upsertUser("Layla (labbio staff)", "admin.staff@demo.labbio.test");
+  const hasStaff = await d.select().from(s.userRoles).where(eq(s.userRoles.userId, staffUser2.id));
+  if (!hasStaff.some((r) => r.role === "super_admin")) await d.insert(s.userRoles).values({ id: newId(), userId: staffUser2.id, role: "super_admin", orgId: null, status: "active" });
+  await d.execute(sql`UPDATE users SET role='admin' WHERE id=${staffUser2.id}`);
+  const done = await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
+  if (done[0]) {
+    log("already seeded — skipping");
+    return;
+  }
+  const cat = await findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "waterproofing"]).catch(async () => findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "roof-bathroom-waterproofing"]));
+
+  // ---------------------------------------------------------------- users
+  const maryam = await upsertUser("مريم الحمادي", "maryam.buyer@demo.labbio.test");
+  const khalid = await upsertUser("Khalid Al Hosani", "khalid.approver@demo.labbio.test");
+  const sara = await upsertUser("Sara Ahmed", "sara.finance@demo.labbio.test");
+  const ahmed = await upsertUser("Ahmed Al Mansoori", "ahmed.school@demo.labbio.test");
+  const provUsers = {
+    ac: await upsertUser("Gulf Cool AC Owner", "owner.gulfcool@demo.labbio.test"),
+    clean: await upsertUser("Bright Nest Owner", "owner.brightnest@demo.labbio.test"),
+    it: await upsertUser("Falcon IT Owner", "owner.falconit@demo.labbio.test"),
+    scaff: await upsertUser("SafeScaff Owner", "owner.safescaff@demo.labbio.test"),
+    ac2: await upsertUser("Cool Line Owner", "owner.coolline@demo.labbio.test"),
+    water: await upsertUser("AquaShield Owner", "owner.aquashield@demo.labbio.test"),
+  };
+  await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${maryam.id}, 'ar') ON DUPLICATE KEY UPDATE userId=userId`);
+  await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${provUsers.ac.id}, 'en') ON DUPLICATE KEY UPDATE userId=userId`);
+
+  // buyer onboarding (company workspace for maryam)
+  for (const u of [maryam, ahmed]) {
+    await caller(u).buyer.completeOnboarding({ fullName: u.name ?? "", phone: "+971500000001", defaultEmirate: u === maryam ? "AUH" : "DXB" } as never).catch((e) => log("onboard buyer skip", u.email, (e as Error).message));
+  }
+  const orgEx = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, "Reem Property Management LLC")).limit(1);
+  const org = orgEx[0] ?? (await caller(maryam).org.create({ name: "Reem Property Management LLC", type: "buyer_company", emirateCode: "AUH", email: "ops@reem-property.example.test" } as never));
+  const orgId = org.id as string;
+  for (const [u, role] of [[khalid, "approver"], [sara, "finance"]] as const) {
+    const existing = await d.select({ id: s.organizationMembers.id }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.userId, u.id), eq(s.organizationMembers.status, "active"))).limit(1);
+    if (!existing[0]) await d.insert(s.organizationMembers).values({ id: newId(), orgId, userId: u.id, orgRole: role, status: "active", acceptedAt: new Date() });
+    await d.insert(s.userRoles).values({ id: newId(), userId: u.id, role: "company_employee", orgId, status: "active" }).catch(() => undefined);
+  }
+  await caller(maryam).org.saveBranch({ orgId, name: "Al Reem Tower — Facility Office", emirateCode: "AUH", city: "Abu Dhabi", address: "Al Reem Island" } as never).catch(() => undefined);
+  await caller(maryam)
+    .org.saveApprovalPolicy({ orgId, name: "Requests above AED 50,000 need approval", entityType: "service_request", minAmount: "50000", steps: [{ step: 1, orgRole: "approver", slaHours: 48 }], preventSelfApproval: true } as never)
+    .catch((e) => log("approval policy skip", (e as Error).message));
+
+  // ------------------------------------------------------------- providers
+  const mkProv = async (user: User, displayName: string, legalName: string, type: "independent" | "company", cats: string[], emirates: string[], license: string) => {
+    const c = caller(user);
+    let orgId: string | undefined;
+    if (type === "company") {
+      const ex = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, displayName)).limit(1);
+      orgId = ex[0]?.id ?? ((await c.org.create({ name: displayName, type: "provider_company", emirateCode: "AUH", email: user.email ?? undefined } as never).catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
+    }
+    await c.provider.saveProfile({ displayName, legalName, businessType: type, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", experienceYears: 7, bio: "Demo provider account (fictional).", headline: "Demo provider", categoryIds: cats, emirateCodes: emirates, orgId } as never).catch((e) => log("provider skip", displayName, (e as Error).message));
+    await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 365 * DAY) }).where(eq(s.providerProfiles.userId, user.id));
+  };
+  await mkProv(provUsers.ac, "Gulf Cool Air Conditioning LLC", "Gulf Cool Air Conditioning LLC", "company", [cat.get("hvac-maintenance-cleaning")!], ["AUH", "DXB"], "CN-DEMO-0001");
+  await mkProv(provUsers.ac2, "Cool Line Technical Services", "Cool Line Technical Services", "company", [cat.get("hvac-maintenance-cleaning")!], ["AUH", "SHJ"], "CN-DEMO-0002");
+  await mkProv(provUsers.clean, "Bright Nest Cleaning Services", "Bright Nest Cleaning Services", "company", [cat.get("office-commercial-cleaning")!], ["AUH", "DXB"], "CN-DEMO-0003");
+  await mkProv(provUsers.it, "Falcon IT Solutions", "Falcon IT Solutions", "company", [cat.get("it-support-and-hardware-maintenance")!], ["DXB", "AUH"], "CN-DEMO-0004");
+  await mkProv(provUsers.scaff, "SafeScaff Rentals", "SafeScaff Rentals", "company", [cat.get("scaffolding-rental")!], ["AUH", "DXB", "AJM"], "CN-DEMO-0005");
+  await mkProv(provUsers.water, "AquaShield Waterproofing", "AquaShield Waterproofing", "company", [cat.get("roof-bathroom-waterproofing")!], ["DXB", "AUH", "SHJ"], "CN-DEMO-0006");
+
+  const m = caller(maryam);
+  const soon = (days: number) => new Date(Date.now() + days * DAY);
+  const base = { emirateCode: "AUH", city: "Abu Dhabi", executionMode: "onsite" as const, currency: "AED" };
+
+  /* ---- 1. published RFQ (AC maintenance) with 3 offers ------------------ */
+  const acReq = await m.request.publish({ ...base, title: "AC maintenance for 12 units — Al Reem Tower", description: "Quarterly preventive maintenance for 12 split AC units in an office tower, including filter cleaning, gas check and a written report.", categoryId: cat.get("hvac-maintenance-cleaning")!, requestType: "recurring", competitionMode: "rfq", quotesDeadline: soon(5), privateAddress: { line1: "Floor 14, Al Reem Tower", notes: "Site access via reception; 8am–4pm" }, items: [{ description: "Quarterly preventive maintenance per AC unit", quantity: "12", unit: "unit", sortOrder: 0 }], buyerOrgId: orgId } as never).catch((e) => { log("req1 skip", (e as Error).message); return null; });
+  const quoteFor = async (u: User, requestId: string, price: string, timeline: number, extra: Record<string, unknown> = {}) => {
+    const c = caller(u);
+    const draft = await c.quote.saveDraft({ requestId, pricingModel: "unit_price", items: [{ description: "Quarterly preventive maintenance per AC unit", quantity: "12", unit: "unit", unitPrice: price }], timelineDays: timeline, warrantyMonths: 6, paymentTerms: "30 days from acceptance", validUntil: soon(20), ...extra } as never).catch((e) => { log("quote skip", u.email, (e as Error).message); return null; });
+    if (!draft) return null;
+    await c.quote.submit({ quotationId: draft.id, confirmAccuracy: true }).catch((e) => log("submit skip", (e as Error).message));
+    return draft.id;
+  };
+  if (acReq?.id) {
+    await quoteFor(provUsers.ac, acReq.id, "85", 3, { inclusions: "Labour, consumables and filters up to AED 50 per unit" });
+    await quoteFor(provUsers.ac2, acReq.id, "72", 5, { inclusions: "Labour and filters" });
+    await quoteFor(provUsers.it, acReq.id, "80", 4).catch(() => undefined);
+  }
+
+  /* ---- 2. sealed-bid cleaning (closed after deadline) ------------------- */
+  const cleanReq = await m.request.publish({ ...base, emirateCode: "DXB", city: "Dubai", title: "Annual office cleaning — Dubai campus", description: "Daily office cleaning for a 40-desk campus: 5 days a week, supplies included, monthly performance report.", categoryId: cat.get("office-commercial-cleaning")!, requestType: "recurring", competitionMode: "sealed", quotesDeadline: soon(3), items: [{ description: "Monthly cleaning service (12 months)", quantity: "12", unit: "month", sortOrder: 0 }] } as never).catch((e) => { log("req2 skip", (e as Error).message); return null; });
+  if (cleanReq?.id) {
+    await quoteFor(provUsers.clean, cleanReq.id, "4800", 7);
+    await quoteFor(provUsers.ac, cleanReq.id, "5300", 9);
+    await d.update(s.serviceRequests).set({ quotesDeadline: new Date(Date.now() - 60_000) }).where(eq(s.serviceRequests.id, cleanReq.id));
+    await sweepDeadlines();
+  }
+
+  /* ---- 3. reverse auction (IT support retainer) ------------------------- */
+  const itReq = await m.request.publish({ ...base, title: "IT support retainer for 25 users", description: "Remote and on-site IT support for 25 users: ticketing, hardware support, monthly reporting. Auction: please bid your best price.", categoryId: cat.get("it-support-and-hardware-maintenance")!, requestType: "recurring", competitionMode: "auction", quotesDeadline: soon(1), items: [{ description: "Monthly IT support retainer", quantity: "12", unit: "month", sortOrder: 0 }], auction: { startAt: new Date(Date.now() - 3600_000), endAt: soon(1), decrementType: "amount", decrementValue: "250", maxBid: "12000", minBid: "6000", antiSnipeEnabled: true, antiSnipeWindowSec: 120, antiSnipeExtendSec: 120, maxExtensions: 3 } } as never).catch((e) => { log("req3 skip", (e as Error).message); return null; });
+  if (itReq?.id) {
+    await sweepDeadlines();
+    let n = 0;
+    for (const [u, amt] of [[provUsers.it, "11500"], [provUsers.ac2, "11000"], [provUsers.it, "10500"]] as const) {
+      await caller(u).auction.bid({ requestId: itReq.id, amount: amt, idempotencyKey: `demo-bid-${itReq.id}-${n++}`, confirm: true }).catch((e) => log("bid skip", (e as Error).message));
+    }
+  }
+
+  /* ---- 4. scaffolding rental with BOQ (partial award enabled) ---------- */
+  const scaffReq = await m.request.publish({ ...base, title: "Scaffolding rental for façade works — 6 weeks", description: "Rental of modular scaffolding for façade maintenance: approx. 400 m², 6-week period, delivery and collection included. See BOQ.", categoryId: cat.get("scaffolding-rental")!, requestType: "rental", competitionMode: "rfq", quotesDeadline: soon(7), allowPartialAward: true, items: [{ description: "Scaffolding hire (per m²) — 6 weeks", quantity: "400", unit: "m²", rentalPeriodValue: 6, rentalPeriodUnit: "month", sortOrder: 0 }, { description: "Delivery, collection and erection", quantity: "1", unit: "lot", sortOrder: 1 }] } as never).catch((e) => { log("req4 skip", (e as Error).message); return null; });
+  if (scaffReq?.id) {
+    await caller(provUsers.scaff).quote.saveDraft({ requestId: scaffReq.id, pricingModel: "unit_rental", items: [{ description: "Scaffolding hire (per m²) — 6 weeks", quantity: "400", unit: "m²", unitPrice: "38" }, { description: "Delivery, collection and erection", quantity: "1", unit: "lot", unitPrice: "4500" }], timelineDays: 7, warrantyMonths: 0, validUntil: soon(20) } as never).then((q) => caller(provUsers.scaff).quote.submit({ quotationId: q.id, confirmAccuracy: true })).catch((e) => log("scaff quote skip", (e as Error).message));
+  }
+
+  /* ---- 5. awarded project: completed + reviewed ------------------------ */
+  const wpReq = await caller(ahmed).request.publish({ emirateCode: "DXB", city: "Dubai", executionMode: "onsite", currency: "AED", title: "Roof waterproofing for school building", description: "Waterproofing of approx. 300 m² roof with inspection report and 5-year warranty.", categoryId: cat.get("roof-bathroom-waterproofing")!, requestType: "service", competitionMode: "rfq", quotesDeadline: soon(4), items: [{ description: "Roof waterproofing (per m²)", quantity: "300", unit: "m²", sortOrder: 0 }] } as never).catch((e) => { log("req5 skip", (e as Error).message); return null; });
+  if (wpReq?.id) {
+    // pick any verified provider that can quote on this category: temporarily register the cleaning provider is not eligible,
+    // so use Gulf Cool (eligible in AUH/DU, any category? no) → skip if no eligible provider (keeps demo honest).
+    const q = await quoteFor(provUsers.water, wpReq.id, "55", 10).catch(() => null);
+    if (q) {
+      const acc = await caller(ahmed).award.accept({ quotationId: q, confirm: true }).catch((e) => { log("award skip", (e as Error).message); return null; });
+      if (acc) {
+        await caller(ahmed).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "Ahmed Al Mansoori" });
+        await caller(provUsers.water).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "AquaShield Waterproofing" });
+        await caller(provUsers.water).project.start({ id: acc.projectId });
+        const ms = await d.select().from(s.milestones).where(eq(s.milestones.projectId, acc.projectId));
+        for (const x of ms) await caller(provUsers.water).project.completeMilestone({ projectId: acc.projectId, milestoneId: x.id, notes: "Completed on site" });
+        await caller(provUsers.water).project.submitDelivery({ projectId: acc.projectId, notes: "Work completed; inspection photos shared via site visit." });
+        const rc = (await d.select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, acc.projectId)))[0];
+        if (rc) await caller(ahmed).project.decideDelivery({ receiptId: rc.id, accept: true });
+        await caller(ahmed).review.create({ projectId: acc.projectId, rating: 5, quality: 5, commitment: 5, price: 4, communication: 5, comment: "Fast, clean work and a clear written report." }).catch((e) => log("review skip", (e as Error).message));
+        await caller(provUsers.water).review.reply({ reviewId: (await d.select().from(s.reviews).where(eq(s.reviews.projectId, acc.projectId)))[0]?.id ?? "_", text: "Thank you! It was a pleasure working with you." }).catch(() => undefined);
+        await caller(provUsers.water).billing.createInvoice({ projectId: acc.projectId, type: "invoice", dueInDays: 14 }).catch((e) => log("invoice skip", (e as Error).message));
+        log("completed project flow done");
+      }
+    } else log("req5: no eligible provider could quote (skipped award flow)");
+  }
+
+  // public demo ratings for providers (shown as anonymous reviews need projects; use real reviews only)
+  const provCount = await d.execute(sql`SELECT COUNT(*) c FROM provider_profiles`);
+  if (Number(((provCount as unknown as [Array<{ c: number }>])[0][0]?.c) ?? 0) < 3) throw new Error("Demo seed failed: providers were not created (see logs)");
+  await d.execute(sql`INSERT INTO system_settings (\`key\`, value) VALUES ('demo_seeded', ${JSON.stringify({ at: new Date().toISOString() })}) ON DUPLICATE KEY UPDATE \`key\`=\`key\``);
+  log("done. demo users: maryam.buyer@demo.labbio.test (buyer), owner.gulfcool@demo.labbio.test (provider)");
+  log("To sign in as a demo user, use the developer session switcher on /dev/demo (only available when APP_ENV is not production).");
+}

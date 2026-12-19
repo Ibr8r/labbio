@@ -1,0 +1,379 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { z } from "zod";
+import * as s from "../../drizzle/schema";
+import { router } from "../_core/trpc";
+import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
+import { newToken, tokenHash } from "../domain/ids";
+import type { OrgRole } from "../domain/constants";
+import { invalidateMatchCache } from "./requests";
+
+const localeInput = z.enum(["ar", "en"]);
+const emirate = z.string().max(8);
+
+export const meRouter = router({
+  bootstrap: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    const d = db();
+    const members = a.memberships.map((m) => ({
+      orgId: m.orgId,
+      role: m.role,
+      name: m.org.name,
+      legalName: m.org.legalName,
+      type: m.org.type,
+      status: m.org.status,
+      verificationStatus: m.org.verificationStatus,
+      countryCode: m.org.countryCode,
+      emirateCode: m.org.emirateCode,
+    }));
+    const pendingInvites = await d.select({ id: s.organizationMembers.id, orgId: s.organizationMembers.orgId, orgRole: s.organizationMembers.orgRole }).from(s.organizationMembers).where(and(eq(s.organizationMembers.userId, a.user.id), eq(s.organizationMembers.status, "invited")));
+    return {
+      user: { id: a.user.id, name: a.user.name, email: a.user.email, role: a.user.role, status: a.user.status },
+      roles: a.roles,
+      staff: a.staff,
+      platformAdmin: a.platformAdmin,
+      buyerProfile: a.buyerProfile,
+      provider: a.provider,
+      memberships: members,
+      pendingInvites,
+      settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer" },
+      capabilities: {
+        canBuy: true,
+        canProvide: Boolean(a.provider && a.provider.status === "active"),
+        canCompany: members.length > 0,
+        canSupply: a.roles.some((r) => r.role === "supplier"),
+        staff: a.staff,
+      },
+    };
+  }),
+
+  saveSettings: actorProcedure
+    .input(z.object({ locale: localeInput.optional(), theme: z.enum(["light", "dark"]).optional(), activeWorkspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]).optional(), notifPrefs: z.record(z.string(), z.boolean()).optional(), quietHours: z.object({ from: z.string().max(5), to: z.string().max(5), enabled: z.boolean() }).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const userId = ctx.actor.user.id;
+      const existing = await d.select().from(s.userSettings).where(eq(s.userSettings.userId, userId));
+      if (existing[0]) {
+        await d.update(s.userSettings).set({ ...(input.locale ? { locale: input.locale } : {}), ...(input.theme ? { theme: input.theme } : {}), ...(input.activeWorkspace ? { activeWorkspace: input.activeWorkspace } : {}), ...(input.notifPrefs ? { notifPrefs: input.notifPrefs } : {}), ...(input.quietHours ? { quietHours: input.quietHours } : {}) }).where(eq(s.userSettings.userId, userId));
+      } else {
+        await d.insert(s.userSettings).values({ userId, locale: input.locale ?? "ar", theme: input.theme ?? "light", activeWorkspace: input.activeWorkspace ?? "buyer", notifPrefs: input.notifPrefs ?? null, quietHours: input.quietHours ?? null });
+      }
+      return { ok: true };
+    }),
+
+  /** Workspace switch: only allowed to a workspace the actor actually has. */
+  switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (input.workspace === "provider" && !a.provider) throw forbidden("No provider profile");
+    if (input.workspace === "company" && !a.memberships.length) throw forbidden("No company membership");
+    if (input.workspace === "supplier" && !a.roles.some((r) => r.role === "supplier")) throw forbidden("Supplier role required");
+    if (input.workspace === "admin" && !a.staff) throw forbidden("Staff only");
+    await meSettingsUpsert(a.user.id, { activeWorkspace: input.workspace });
+    return { ok: true };
+  }),
+});
+
+async function meSettingsUpsert(userId: number, set: { activeWorkspace: string; locale?: string }) {
+  const d = db();
+  const ex = await d.select().from(s.userSettings).where(eq(s.userSettings.userId, userId));
+  if (ex[0]) await d.update(s.userSettings).set({ activeWorkspace: set.activeWorkspace }).where(eq(s.userSettings.userId, userId));
+  else await d.insert(s.userSettings).values({ userId, activeWorkspace: set.activeWorkspace, locale: (set.locale as "ar" | "en") ?? "ar" });
+}
+
+export const buyerRouter = router({
+  completeOnboarding: actorProcedure
+    .input(z.object({ fullName: z.string().trim().min(2).max(200), phone: z.string().trim().max(40).optional(), emirateCode: emirate.optional(), area: z.string().max(120).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const userId = ctx.actor.user.id;
+      const ex = await d.select().from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, userId));
+      const vals = { fullName: input.fullName, phone: input.phone ?? null, defaultEmirate: input.emirateCode ?? null, defaultArea: input.area ?? null };
+      if (ex[0]) await d.update(s.buyerProfiles).set({ ...vals, onboardedAt: ex[0].onboardedAt ?? new Date() }).where(eq(s.buyerProfiles.userId, userId));
+      else await d.insert(s.buyerProfiles).values({ userId, ...vals, onboardedAt: new Date() });
+      await ensureRole(userId, "buyer_individual", null);
+      return { ok: true };
+    }),
+});
+
+async function ensureRole(userId: number, role: "buyer_individual" | "company_employee" | "provider_individual" | "provider_company" | "supplier", orgId: string | null) {
+  const d = db();
+  const ex = await d.select().from(s.userRoles).where(and(eq(s.userRoles.userId, userId), eq(s.userRoles.role, role), orgId ? eq(s.userRoles.orgId, orgId) : sql`${s.userRoles.orgId} IS NULL`));
+  if (!ex.length) await d.insert(s.userRoles).values({ id: newId(), userId, role, orgId, status: "active" });
+}
+
+const providerProfileInput = z.object({
+  displayName: z.string().trim().min(2).max(200),
+  legalName: z.string().trim().max(300).optional(),
+  businessType: z.enum(["independent", "company", "supplier"]),
+  licenseNo: z.string().max(60).optional(),
+  licenseAuthority: z.string().max(120).optional(),
+  experienceYears: z.number().int().min(0).max(80).default(0),
+  bio: z.string().max(3000).optional(),
+  headline: z.string().max(300).optional(),
+  capacityNote: z.string().max(300).optional(),
+  businessHours: z.string().max(500).optional(),
+  categoryIds: z.array(z.string().max(26)).max(60).default([]),
+  emirateCodes: z.array(z.string().max(8)).max(10).default([]),
+  orgId: z.string().max(26).optional(),
+});
+
+export const providerRouter = router({
+  /** Create or update the provider profile (onboarding). */
+  saveProfile: actorProcedure.input(providerProfileInput).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    rateLimit(`prov-save:${a.user.id}`, 30, 60_000);
+    if (input.businessType !== "independent" && !input.orgId) throw badRequest("A provider company/supplier must be linked to a company workspace (create the company first)");
+    if (input.orgId) {
+      const m = orgMembership(a, input.orgId);
+      if (!m || !["owner", "manager"].includes(m.role)) throw forbidden("Only the company owner or manager can edit the provider profile");
+      if (m.org.type === "buyer_company") throw badRequest("Not a provider organization");
+    }
+    // categories must exist and be level 3 services (or level 2 for broad specialization)
+    if (input.categoryIds.length) {
+      const rows = await d.select({ id: s.categories.id, level: s.categories.level }).from(s.categories).where(sql`${s.categories.id} IN (${sql.join(input.categoryIds.map((i) => sql`${i}`), sql`, `)})`);
+      if (rows.length !== new Set(input.categoryIds).size) throw badRequest("Unknown category");
+    }
+    const vals = {
+      displayName: input.displayName,
+      legalName: input.legalName ?? null,
+      businessType: input.businessType,
+      licenseNo: input.licenseNo ?? null,
+      licenseAuthority: input.licenseAuthority ?? null,
+      experienceYears: input.experienceYears,
+      bio: input.bio ?? null,
+      headline: input.headline ?? null,
+      capacityNote: input.capacityNote ?? null,
+      businessHours: input.businessHours ?? null,
+      orgId: input.orgId ?? null,
+    };
+    let profile = a.provider;
+    if (!profile) {
+      const id = newId();
+      await d.insert(s.providerProfiles).values({ id, userId: a.user.id, ...vals, onboardedAt: new Date() });
+      profile = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, id)))[0];
+      await ensureRole(a.user.id, input.businessType === "independent" ? "provider_individual" : input.businessType === "supplier" ? "supplier" : "provider_company", input.orgId ?? null);
+    } else {
+      await d.update(s.providerProfiles).set(vals).where(eq(s.providerProfiles.id, profile.id));
+      await ensureRole(a.user.id, input.businessType === "independent" ? "provider_individual" : input.businessType === "supplier" ? "supplier" : "provider_company", input.orgId ?? null);
+      if (profile.verificationStatus === "verified" && (vals.displayName !== profile.displayName || vals.legalName !== profile.legalName || vals.licenseNo !== profile.licenseNo)) {
+        // legal identity change invalidates verification until re-reviewed
+        await d.update(s.providerProfiles).set({ verificationStatus: "needs_information", verificationNote: "Legal details changed — re-verification required" }).where(eq(s.providerProfiles.id, profile.id));
+      }
+    }
+    await d.delete(s.providerCategories).where(eq(s.providerCategories.providerProfileId, profile.id));
+    for (const cid of [...new Set(input.categoryIds)]) await d.insert(s.providerCategories).values({ id: newId(), providerProfileId: profile.id, categoryId: cid });
+    await d.delete(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, profile.id));
+    for (const code of [...new Set(input.emirateCodes)]) await d.insert(s.serviceAreas).values({ id: newId(), providerProfileId: profile.id, emirateCode: code });
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.saveProfile", entityType: "provider_profile", entityId: profile.id, after: { businessType: input.businessType, categories: input.categoryIds.length, areas: input.emirateCodes } });
+    return { ok: true, id: profile.id, verificationStatus: (await d.select({ v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(eq(s.providerProfiles.id, profile.id)))[0]?.v };
+  }),
+
+  profile: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    if (!a.provider) return null;
+    const d = db();
+    const cats = await d.select().from(s.providerCategories).where(eq(s.providerCategories.providerProfileId, a.provider.id));
+    const areas = await d.select().from(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, a.provider.id));
+    return { ...a.provider, categoryIds: cats.map((c) => c.categoryId), emirateCodes: areas.map((x) => x.emirateCode) };
+  }),
+
+  docs: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    if (!a.provider) return [];
+    const rows = await db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, status: s.verificationDocuments.status, reviewNote: s.verificationDocuments.reviewNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt }).from(s.verificationDocuments).where(eq(s.verificationDocuments.providerProfileId, a.provider.id)).orderBy(asc(s.verificationDocuments.createdAt));
+    return rows;
+  }),
+
+  /** Public (masked) provider stats used in buyer comparisons: rating, reviews, verification, completed jobs. */
+  publicStats: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    if (!a.provider) return null;
+    const p = a.provider;
+    return { verificationStatus: p.verificationStatus, rating: p.reviewCount ? Math.round((p.ratingSum / p.reviewCount) * 10) / 10 : null, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears, verificationExpiresAt: p.verificationExpiresAt };
+  }),
+
+  dashboard: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const d = db();
+    const pid = a.provider.id;
+    const one = async (q: ReturnType<typeof sql>) => Number(((await d.execute(q)) as unknown as [Array<{ c: number }>])[0]?.[0]?.c ?? 0);
+    const [openOpportunities, activeQuotes, won, lost, projectsActive, completed] = await Promise.all([
+      one(sql`SELECT COUNT(DISTINCT r.id) as c FROM service_requests r WHERE r.status='published' AND r.quotesDeadline > NOW()`),
+      one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('submitted','revised','shortlisted')`),
+      one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status='accepted'`),
+      one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('rejected','expired')`),
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status IN ('scheduled','in_progress','awaiting_acceptance','awaiting_confirmation')`),
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status='completed'`),
+    ]);
+    const decided = won + lost;
+    const p = a.provider;
+    return {
+      openOpportunities,
+      activeQuotes,
+      won,
+      lost,
+      winRate: decided ? Math.round((won / decided) * 1000) / 10 : null,
+      winRateDefinition: "won / (won + rejected + expired) quotations",
+      projectsActive,
+      completed,
+      rating: p.reviewCount ? Math.round((p.ratingSum / p.reviewCount) * 10) / 10 : null,
+      reviewCount: p.reviewCount,
+      responseMinutes: p.responseCount ? Math.round(p.responseMinutesSum / p.responseCount) : null,
+      verificationStatus: p.verificationStatus,
+    };
+  }),
+});
+
+/* ---------------------------------------------------------- organizations */
+
+export const orgRouter = router({
+  create: actorProcedure
+    .input(z.object({ name: z.string().trim().min(2).max(200), legalName: z.string().trim().max(300).optional(), type: z.enum(["buyer_company", "provider_company", "supplier"]), countryCode: z.enum(["AE"]).default("AE"), emirateCode: emirate.optional(), taxRegNo: z.string().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const a = ctx.actor;
+      const d = db();
+      rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
+      const orgId = newId();
+      await d.transaction(async (tx) => {
+        await tx.insert(s.organizations).values({ id: orgId, ...input, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, website: input.website ?? null, createdByUserId: a.user.id });
+        await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
+        await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "company_employee", orgId, status: "active" });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: input.name, type: input.type } });
+      });
+      return { id: orgId };
+    }),
+
+  get: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    const m = orgMembership(ctx.actor, input.orgId);
+    if (!m) throw notFound("Organization");
+    return { ...m.org, myRole: m.role };
+  }),
+
+  update: actorProcedure
+    .input(z.object({ orgId: z.string().max(26), name: z.string().trim().min(2).max(200), legalName: z.string().max(300).optional(), emirateCode: emirate.optional(), taxRegNo: z.string().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      requireOrgCap(ctx.actor, input.orgId, "org.manage");
+      const before = (await db().select().from(s.organizations).where(eq(s.organizations.id, input.orgId)))[0];
+      await db().update(s.organizations).set({ name: input.name, legalName: input.legalName ?? null, emirateCode: input.emirateCode ?? null, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, website: input.website ?? null }).where(eq(s.organizations.id, input.orgId));
+      await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.update", entityType: "organization", entityId: input.orgId, before, after: input });
+      return { ok: true };
+    }),
+
+  members: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    const d = db();
+    const rows = await d.select({ id: s.organizationMembers.id, userId: s.organizationMembers.userId, email: s.organizationMembers.email, role: s.organizationMembers.orgRole, status: s.organizationMembers.status, acceptedAt: s.organizationMembers.acceptedAt, name: s.users.name, userEmail: s.users.email }).from(s.organizationMembers).leftJoin(s.users, eq(s.users.id, s.organizationMembers.userId)).where(and(eq(s.organizationMembers.orgId, input.orgId), sql`${s.organizationMembers.status} <> 'removed'`));
+    return rows;
+  }),
+
+  invite: actorProcedure.input(z.object({ orgId: z.string().max(26), email: z.string().email().max(320), orgRole: z.enum(["manager", "procurement", "project_manager", "finance", "approver", "employee", "reader"]) })).mutation(async ({ ctx, input }) => {
+    requireOrgCap(ctx.actor, input.orgId, "org.members.invite");
+    const d = db();
+    rateLimit(`invite:${ctx.actor.user.id}`, 20, 3600_000);
+    const ex = await d.select().from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, input.orgId), eq(s.organizationMembers.email, input.email.toLowerCase())));
+    if (ex[0] && ex[0].status !== "removed") throw badRequest("This email is already a member or invited");
+    const token = newToken();
+    const id = ex[0]?.id ?? newId();
+    const expires = new Date(Date.now() + 7 * 86400_000);
+    if (ex[0]) await d.update(s.organizationMembers).set({ orgRole: input.orgRole, status: "invited", inviteTokenHash: tokenHash(token), inviteExpiresAt: expires, email: input.email.toLowerCase(), userId: null }).where(eq(s.organizationMembers.id, id));
+    else await d.insert(s.organizationMembers).values({ id, orgId: input.orgId, email: input.email.toLowerCase(), orgRole: input.orgRole, status: "invited", invitedByUserId: ctx.actor.user.id, inviteTokenHash: tokenHash(token), inviteExpiresAt: expires });
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.invite", entityType: "organization_member", entityId: id, reason: `role=${input.orgRole}` });
+    // Email delivery is disabled (no provider configured). The link is returned once to the inviter to share.
+    return { id, inviteUrl: `/invite/${token}`, expiresAt: expires, emailDelivery: "disabled_no_email_provider" as const };
+  }),
+
+  revokeInvite: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    requireOrgCap(ctx.actor, input.orgId, "org.members.remove");
+    const d = db();
+    const r = await d.update(s.organizationMembers).set({ status: "removed" }).where(and(eq(s.organizationMembers.id, input.memberId), eq(s.organizationMembers.orgId, input.orgId)));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.member.remove", entityType: "organization_member", entityId: input.memberId, before: r });
+    return { ok: true };
+  }),
+
+  updateRole: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26), orgRole: z.enum(["manager", "procurement", "project_manager", "finance", "approver", "employee", "reader"]) })).mutation(async ({ ctx, input }) => {
+    requireOrgCap(ctx.actor, input.orgId, "org.members.invite");
+    const d = db();
+    const target = (await d.select().from(s.organizationMembers).where(and(eq(s.organizationMembers.id, input.memberId), eq(s.organizationMembers.orgId, input.orgId))))[0];
+    if (!target) throw notFound("Member");
+    if (target.orgRole === "owner") throw forbidden("Owner role cannot be changed here");
+    await d.update(s.organizationMembers).set({ orgRole: input.orgRole }).where(and(eq(s.organizationMembers.id, input.memberId), eq(s.organizationMembers.orgId, input.orgId)));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.member.updateRole", entityType: "organization_member", entityId: input.memberId, before: { role: target.orgRole }, after: { role: input.orgRole } });
+    return { ok: true };
+  }),
+
+  inviteInfo: actorProcedure.input(z.object({ token: z.string().min(10).max(200) })).query(async ({ input }) => {
+    const d = db();
+    const rows = await d.select({ m: s.organizationMembers, org: s.organizations }).from(s.organizationMembers).innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId)).where(eq(s.organizationMembers.inviteTokenHash, tokenHash(input.token)));
+    const r = rows[0];
+    if (!r || r.m.status !== "invited") return null;
+    if (!r.m.inviteExpiresAt || r.m.inviteExpiresAt < new Date()) return null;
+    return { orgName: r.org.name, orgType: r.org.type, role: r.m.orgRole, email: r.m.email, expiresAt: r.m.inviteExpiresAt };
+  }),
+
+  acceptInvite: actorProcedure.input(z.object({ token: z.string().min(10).max(200) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const rows = await d.select().from(s.organizationMembers).where(eq(s.organizationMembers.inviteTokenHash, tokenHash(input.token)));
+    const m = rows[0];
+    if (!m || m.status !== "invited" || !m.inviteExpiresAt || m.inviteExpiresAt < new Date()) throw badRequest("Invitation is invalid or expired");
+    if (m.email && ctx.actor.user.email && m.email.toLowerCase() !== ctx.actor.user.email.toLowerCase()) throw forbidden("This invitation was issued to a different email address");
+    await d.transaction(async (tx) => {
+      await tx.update(s.organizationMembers).set({ userId: ctx.actor.user.id, status: "active", acceptedAt: new Date(), inviteTokenHash: null }).where(eq(s.organizationMembers.id, m.id));
+      await tx.insert(s.userRoles).values({ id: newId(), userId: ctx.actor.user.id, role: "company_employee", orgId: m.orgId, status: "active" });
+      await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.member.acceptInvite", entityType: "organization_member", entityId: m.id, after: { orgRole: m.orgRole } });
+    });
+    return { ok: true, orgId: m.orgId };
+  }),
+
+  branches: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    return db().select().from(s.branches).where(eq(s.branches.orgId, input.orgId)).orderBy(asc(s.branches.name));
+  }),
+
+  saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
+    requireOrgCap(ctx.actor, input.orgId, "org.branches.manage");
+    const d = db();
+    const vals = { name: input.name, emirateCode: input.emirateCode ?? null, city: input.city ?? null, address: input.address ?? null, phone: input.phone ?? null, isActive: input.isActive };
+    if (input.id) {
+      await d.update(s.branches).set(vals).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId)));
+      const hit = (await d.select({ id: s.branches.id }).from(s.branches).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId))).limit(1))[0];
+      if (!hit) throw notFound("Branch");
+    } else await d.insert(s.branches).values({ id: newId(), orgId: input.orgId, ...vals });
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.branch.save", entityType: "branch", entityId: input.id ?? null, after: { name: input.name } });
+    return { ok: true };
+  }),
+
+  approvalPolicies: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    return db().select().from(s.approvalPolicies).where(eq(s.approvalPolicies.orgId, input.orgId));
+  }),
+
+  saveApprovalPolicy: actorProcedure
+    .input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().min(2).max(200), entityType: z.enum(["service_request", "purchase_order", "change_order", "award"]), minAmount: z.string().regex(/^\d+(\.\d+)?$/).optional(), maxAmount: z.string().regex(/^\d+(\.\d+)?$/).optional(), steps: z.array(z.object({ step: z.number().int().min(1).max(10), orgRole: z.enum(["manager", "procurement", "finance", "approver", "owner"]), userId: z.number().int().optional(), slaHours: z.number().int().min(1).max(720).optional() })).min(1).max(10), preventSelfApproval: z.boolean().default(true), isActive: z.boolean().default(true) }))
+    .mutation(async ({ ctx, input }) => {
+      requireOrgCap(ctx.actor, input.orgId, "org.approvalPolicies.manage");
+      const d = db();
+      const vals = { name: input.name, entityType: input.entityType, minAmount: input.minAmount ?? null, maxAmount: input.maxAmount ?? null, steps: input.steps, preventSelfApproval: input.preventSelfApproval, isActive: input.isActive };
+      if (input.id) {
+        await d.update(s.approvalPolicies).set(vals).where(and(eq(s.approvalPolicies.id, input.id), eq(s.approvalPolicies.orgId, input.orgId)));
+        const hit = (await d.select({ id: s.approvalPolicies.id }).from(s.approvalPolicies).where(and(eq(s.approvalPolicies.id, input.id), eq(s.approvalPolicies.orgId, input.orgId))).limit(1))[0];
+        if (!hit) throw notFound("Approval policy");
+      }
+      else await d.insert(s.approvalPolicies).values({ id: newId(), orgId: input.orgId, ...vals });
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.approvalPolicy.save", entityType: "approval_policy", entityId: input.id ?? null, after: vals });
+      return { ok: true };
+    }),
+
+  /** Approvals inbox for the signed-in approver. */
+  myApprovals: actorProcedure.input(z.object({ orgId: z.string().max(26) }).optional()).query(async ({ ctx, input }) => {
+    const d = db();
+    const orgIds = input?.orgId ? [input.orgId] : ctx.actor.memberships.map((m) => m.orgId);
+    if (!orgIds.length) return [];
+    const rows = await d.select().from(s.approvalRequests).where(sql`${s.approvalRequests.orgId} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)}) AND ${s.approvalRequests.status}='pending'`).orderBy(asc(s.approvalRequests.createdAt));
+    return rows;
+  }),
+});
+
+export { ensureRole };

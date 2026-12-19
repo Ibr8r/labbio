@@ -1,0 +1,472 @@
+import crypto from "node:crypto";
+import type { Express, Request, Response } from "express";
+import multer from "multer";
+import { and, eq } from "drizzle-orm";
+import * as s from "../../drizzle/schema";
+import { ENV } from "../_core/env";
+import { sdk } from "../_core/sdk";
+import { loadActor, audit, db, isDup, newId, orgMembership, getSettings, type Actor } from "../services/core";
+import { storageGetSignedUrl, storagePutPrivate } from "../storage";
+import { staffCan } from "../domain/permissions";
+import { containsIdentityLeak, filterContactInfo } from "../domain/privacy";
+import { matchProviders } from "../services/requests";
+import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
+
+/* ------------------------------------------------------------------ uploads */
+
+const MAX_FILE = 10 * 1024 * 1024;
+const MAX_FILES = 5;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE, files: MAX_FILES, fields: 20 } });
+
+type Kind = { mime: string; ext: string; family: "pdf" | "image" | "ooxml" | "zip" | "text" };
+const PDF: Kind = { mime: "application/pdf", ext: "pdf", family: "pdf" };
+const PNG: Kind = { mime: "image/png", ext: "png", family: "image" };
+const JPG: Kind = { mime: "image/jpeg", ext: "jpg", family: "image" };
+const WEBP: Kind = { mime: "image/webp", ext: "webp", family: "image" };
+
+function startsWith(buf: Buffer, bytes: number[], at = 0) {
+  if (buf.length < at + bytes.length) return false;
+  return bytes.every((b, i) => buf[at + i] === b);
+}
+
+/** Magic-byte sniffing. The declared MIME type and file name are never trusted. SVG/HTML/scripts are rejected. */
+export function sniffFile(buf: Buffer, originalName: string): { kind: Kind; warning?: string } | { error: string } {
+  if (!buf.length) return { error: "Empty file" };
+  if (buf.length > MAX_FILE) return { error: "File is too large (max 10 MB)" };
+  if (startsWith(buf, [0x25, 0x50, 0x44, 0x46])) return { kind: PDF };
+  if (startsWith(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return { kind: PNG };
+  if (startsWith(buf, [0xff, 0xd8, 0xff])) return { kind: JPG };
+  if (startsWith(buf, [0x52, 0x49, 0x46, 0x46]) && buf.subarray(8, 12).toString("ascii") === "WEBP") return { kind: WEBP };
+  const ext = (originalName.split(".").pop() ?? "").toLowerCase();
+  if (startsWith(buf, [0x50, 0x4b, 0x03, 0x04])) {
+    const asText = buf.toString("latin1");
+    if (asText.includes("[Content_Types].xml")) {
+      if (ext === "docx") return { kind: { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ext: "docx", family: "ooxml" } };
+      if (ext === "xlsx") return { kind: { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ext: "xlsx", family: "ooxml" } };
+      if (ext === "pptx") return { kind: { mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ext: "pptx", family: "ooxml" } };
+      return { error: "Office document extension does not match its contents (docx, xlsx or pptx expected)" };
+    }
+    if (ext === "zip") return { kind: { mime: "application/zip", ext: "zip", family: "zip" } };
+    return { error: "Zip archive with an unsupported extension" };
+  }
+  if ((ext === "csv" || ext === "txt") && !buf.includes(0) && buf.length < MAX_FILE) {
+    const txt = buf.toString("utf8");
+    if (/\uFFFD/.test(txt)) return { error: "Text file is not valid UTF-8" };
+    return { kind: { mime: ext === "csv" ? "text/csv" : "text/plain", ext, family: "text" }, warning: "No malware scanner is configured; attachments are stored unopened and are never rendered in the browser." };
+  }
+  return { error: "Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, DOCX, XLSX, PPTX, ZIP, CSV, TXT" };
+}
+
+const safeName = (name: string) => name.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "file";
+const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
+
+async function reqActor(req: Request): Promise<Actor | null> {
+  try {
+    const user = await sdk.authenticateRequest(req);
+    if (!user || user.isCron || user.status !== "active") return null;
+    return await loadActor(user);
+  } catch {
+    return null;
+  }
+}
+
+const deny = (res: Response, code = 401) => res.status(code).json({ error: code === 401 ? "Authentication required" : code === 404 ? "Not found" : "You do not have permission to access this file" });
+const notFoundRes = (res: Response) => res.status(404).json({ error: "Not found" });
+
+export function hasValidCronSecret(req: Request): boolean {
+  const configured = ENV.cronSecret;
+  const supplied = req.get("x-labbio-cron-secret") ?? "";
+  if (!configured || !supplied) return false;
+  const expectedBytes = Buffer.from(configured, "utf8");
+  const suppliedBytes = Buffer.from(supplied, "utf8");
+  return expectedBytes.length === suppliedBytes.length && crypto.timingSafeEqual(expectedBytes, suppliedBytes);
+}
+
+/* ---------------------------------------------------------------- authorization */
+
+type Att = typeof s.attachments.$inferSelect;
+
+async function isBuyerOf(a: Actor, buyerUserId: number, buyerOrgId: string | null) {
+  if (buyerUserId === a.user.id) return true;
+  return Boolean(buyerOrgId && orgMembership(a, buyerOrgId));
+}
+async function isProviderOf(a: Actor, providerUserId: number, providerOrgId: string | null) {
+  if (providerUserId === a.user.id) return true;
+  return Boolean(providerOrgId && orgMembership(a, providerOrgId));
+}
+async function isConversationMember(a: Actor, conversationId: string) {
+  const m = await db().select({ id: s.conversationMembers.id }).from(s.conversationMembers).where(and(eq(s.conversationMembers.conversationId, conversationId), eq(s.conversationMembers.userId, a.user.id))).limit(1);
+  return m.length > 0;
+}
+
+async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "denied"> {
+  if (att.ownerUserId === a.user.id) return "owner";
+  if (att.context === "verification") return a.staff && (a.platformAdmin || staffCan(a.roles.map((r) => r.role), "verification.review")) ? "ok" : "denied";
+  if (att.context === "dispute") {
+    if (a.staff) return "ok";
+    if (!att.disputeId) return "denied";
+    const d = await db().select().from(s.disputes).where(eq(s.disputes.id, att.disputeId)).limit(1);
+    return d[0] && (d[0].openedByUserId === a.user.id || d[0].againstUserId === a.user.id) ? "ok" : "denied";
+  }
+  if (att.context === "message" && att.messageId) {
+    const m = await db().select().from(s.messages).where(eq(s.messages.id, att.messageId)).limit(1);
+    if (!m[0]) return "denied";
+    return (await isConversationMember(a, m[0].conversationId)) || a.staff ? "ok" : "denied";
+  }
+  if (att.context === "request" && att.requestId) {
+    const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, att.requestId)).limit(1);
+    if (!r[0]) return "denied";
+    if (await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId)) return "ok";
+    if (a.staff) return "denied"; // staff have no implicit access to commercial documents
+    const q = await db().select({ id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, r[0].id), eq(s.quotations.providerUserId, a.user.id))).limit(1);
+    if (q.length) return "ok";
+    if (!a.provider) return "denied";
+    const inv = await db().select({ id: s.requestInvitations.id }).from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r[0].id), eq(s.requestInvitations.providerUserId, a.user.id))).limit(1);
+    if (inv.length) return "ok";
+    if (r[0].status === "published") {
+      const matches = await matchProviders(db(), r[0]);
+      if (matches.some((m) => m.userId === a.user.id)) return "ok";
+    }
+    return "denied";
+  }
+  if (att.context === "quotation" && att.quotationId) {
+    const q = await db().select().from(s.quotations).where(eq(s.quotations.id, att.quotationId)).limit(1);
+    if (!q[0]) return "denied";
+    if (q[0].providerUserId === a.user.id) return "ok";
+    if (q[0].status === "draft") return "denied";
+    const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q[0].requestId)).limit(1);
+    if (!r[0] || !(await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId))) return "denied";
+    return r[0].competitionMode === "sealed" && r[0].status === "published" ? "denied" : "ok";
+  }
+  if (att.context === "delivery" && att.requestId) {
+    const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
+    if (!p[0]) return "denied";
+    return (await isBuyerOf(a, p[0].buyerUserId, p[0].buyerOrgId)) || (await isProviderOf(a, p[0].providerUserId, p[0].providerOrgId)) ? "ok" : "denied";
+  }
+  return "denied";
+}
+
+/* ---------------------------------------------------------------- handlers */
+
+export function registerAppRoutes(app: Express) {
+  app.post("/api/files", (req, res) => {
+    upload.array("files", MAX_FILES)(req, res, async (err) => {
+      if (err) {
+        const code = err instanceof multer.MulterError ? 400 : 500;
+        return res.status(code).json({ error: err instanceof multer.MulterError ? (err.code === "LIMIT_FILE_SIZE" ? "File exceeds the 10 MB limit" : err.message) : "Upload failed" });
+      }
+      try {
+        const actor = await reqActor(req);
+        if (!actor) return deny(res);
+        const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+        if (!files.length) return res.status(400).json({ error: "No files" });
+        const context = String((req.body?.context ?? "message")) as Att["context"];
+        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"];
+        if (!allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
+        const ids = { requestId: String(req.body?.requestId ?? "") || null, quotationId: String(req.body?.quotationId ?? "") || null, messageId: String(req.body?.messageId ?? "") || null, conversationId: String(req.body?.conversationId ?? "") || null, disputeId: String(req.body?.disputeId ?? "") || null };
+        // ownership checks per context
+        if (context === "request") {
+          if (!ids.requestId) return res.status(400).json({ error: "requestId required" });
+          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ids.requestId)).limit(1))[0];
+          if (!r || !(await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId))) return deny(res, 404);
+        }
+        if (context === "quotation") {
+          if (!ids.quotationId) return res.status(400).json({ error: "quotationId required" });
+          const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, ids.quotationId)).limit(1))[0];
+          if (!q || q.providerUserId !== actor.user.id) return deny(res, 404);
+          if (q.status !== "draft") return res.status(400).json({ error: "Attachments can only be added while the offer is a draft" });
+        }
+        if (context === "message") {
+          // Message attachments are uploaded as drafts into a conversation the actor belongs to; they are linked
+          // to a message only by messaging.send (which also applies the pre-award file-name contact filter).
+          if (!ids.conversationId || !(await isConversationMember(actor, ids.conversationId))) return deny(res, 404);
+        }
+        if (context === "dispute") {
+          if (!ids.disputeId) return res.status(400).json({ error: "disputeId required" });
+          const d = (await db().select().from(s.disputes).where(eq(s.disputes.id, ids.disputeId)).limit(1))[0];
+          if (!d || (d.openedByUserId !== actor.user.id && d.againstUserId !== actor.user.id)) return deny(res, 404);
+        }
+        if (context === "verification" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
+        if (context === "portfolio" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
+
+        const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
+        for (const f of files) {
+          const sniff = sniffFile(f.buffer, f.originalname);
+          if ("error" in sniff) return res.status(400).json({ error: `${safeName(f.originalname)}: ${sniff.error}` });
+          const { kind } = sniff;
+          const keyBase = `att/${new Date().getUTCFullYear()}/${newId()}`;
+          const stored = await storagePutPrivate(`${keyBase}.${kind.ext}`, f.buffer, kind.mime);
+          const id = newId();
+          let display = safeName(f.originalname);
+          let extraWarning: string | undefined;
+          if (context === "request" && filterContactInfo(display).blocked) {
+            display = `request-file-${id.slice(-6)}.${kind.ext}`;
+            extraWarning = "File name was anonymized to protect contact details.";
+          } else if (context === "quotation") {
+            const identityLeak = actor.provider
+              ? containsIdentityLeak(display, { displayName: actor.provider.displayName, legalName: actor.provider.legalName, email: actor.user.email })
+              : false;
+            if (filterContactInfo(display).blocked || identityLeak) {
+              display = `offer-file-${id.slice(-6)}.${kind.ext}`;
+              extraWarning = "File name was anonymized to protect provider anonymity before award.";
+            }
+          }
+          if (context === "verification") {
+            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: (String(req.body?.docType ?? "other") as "trade_license" | "identity" | "insurance" | "certification" | "other"), storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+            if (actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
+            await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
+          } else {
+            try {
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: context === "message" ? null : ids.messageId, conversationId: context === "message" ? ids.conversationId : null, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
+            } catch (e) {
+              if (isDup(e)) continue;
+              throw e;
+            }
+            if (context === "dispute" && ids.disputeId) await db().insert(s.disputeEvidence).values({ id: newId(), disputeId: ids.disputeId, uploadedByUserId: actor.user.id, storageKey: stored.key, displayName: display, mime: kind.mime, note: String(req.body?.note ?? "").slice(0, 400) || null });
+            await audit(db(), { actorUserId: actor.user.id, actorRole: "buyer", action: "attachment.upload", entityType: "attachment", entityId: id, requestId: ids.requestId, after: { mime: kind.mime, size: f.buffer.length, context } });
+          }
+          out.push({ id, name: display, mime: kind.mime, size: f.buffer.length, warning: [sniff.warning, extraWarning].filter(Boolean).join(" ") || undefined });
+        }
+        return res.json({ files: out });
+      } catch (e) {
+        console.error("[upload] failed", (e as Error).message);
+        return res.status(500).json({ error: "Upload failed" });
+      }
+    });
+  });
+
+  app.get("/api/files/:id", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const id = String(req.params.id);
+      const att = (await db().select().from(s.attachments).where(eq(s.attachments.id, id)).limit(1))[0];
+      if (att) {
+        const ok = await canReadAttachment(actor, att);
+        if (ok === "denied") return deny(res, 403);
+        if (att.scanStatus === "quarantined" || att.scanStatus === "rejected") return res.status(451).json({ error: "File quarantined" });
+        if (ok === "ok" && att.context !== "request") await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "attachment.access", entityType: "attachment", entityId: att.id, requestId: att.requestId });
+        res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
+        return res.redirect(302, await storageGetSignedUrl(att.storageKey, 300));
+      }
+      const vd = (await db().select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, id)).limit(1))[0];
+      if (vd) {
+        const staff = actor.staff && (actor.platformAdmin || staffCan(actor.roles.map((r) => r.role), "verification.review"));
+        if (vd.ownerUserId !== actor.user.id && !staff) return deny(res, 403);
+        if (vd.status === "quarantined") return res.status(451).json({ error: "File quarantined" });
+        if (staff) await audit(db(), { actorUserId: actor.user.id, actorRole: "staff", action: "verification.document_access", entityType: "verification_document", entityId: vd.id });
+        res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
+        return res.redirect(302, await storageGetSignedUrl(vd.storageKey, 300));
+      }
+      return notFoundRes(res);
+    } catch (e) {
+      console.error("[file] failed", (e as Error).message);
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  registerPdfRoutes(app);
+  registerScheduledRoutes(app);
+  registerSeoRoutes(app);
+}
+
+/* -------------------------------------------------------------------- PDFs */
+
+function pdfRes(res: Response, buffer: Buffer, filename: string) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `inline; filename="${filename.replace(/[^a-zA-Z0-9_.-]/g, "")}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  return res.send(buffer);
+}
+
+function registerPdfRoutes(app: Express) {
+  const localeOf = (q: unknown): "ar" | "en" => (String(q ?? "ar").startsWith("en") ? "en" : "ar");
+  const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
+
+  app.get("/api/pdf/quotation/:id", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const d = db();
+      const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, String(req.params.id))).limit(1))[0];
+      if (!q) return notFoundRes(res);
+      const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)).limit(1))[0];
+      if (!r) return notFoundRes(res);
+      const isProvider = q.providerUserId === actor.user.id;
+      const isBuyer = !isProvider && (await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId));
+      if (!isProvider && !isBuyer) return deny(res, 404);
+      const sealed = r.competitionMode === "sealed" && r.status === "published" && !isProvider;
+      const items = sealed ? [] : await d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id));
+      const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)).limit(1))[0];
+      const revealed = isBuyer && r.status !== "published" && q.status === "accepted";
+      const buffer = await buildQuotationPdf(
+        {
+          locale: localeOf(req.query.locale),
+          request: { requestNo: r.requestNo, title: r.title, description: sealed ? null : r.description, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, quotesDeadline: r.quotesDeadline },
+          quotation: { ...q, subtotal: sealed ? "0" : q.subtotal, discountTotal: sealed ? "0" : q.discountTotal, transportFee: sealed ? "0" : q.transportFee, installationFee: sealed ? "0" : q.installationFee, taxTotal: sealed ? "0" : q.taxTotal, grandTotal: sealed ? "0" : q.grandTotal, inclusions: sealed ? null : q.inclusions, exclusions: sealed ? null : q.exclusions, alternatives: sealed ? null : q.alternatives, notes: sealed ? null : q.notes },
+          items: items.map((i) => ({ description: i.description, quantity: i.quantity, unit: i.unit, unitPrice: i.unitPrice, discountPct: i.discountPct, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal, isAlternative: i.isAlternative })),
+          providerStats: p ? { rating: p.reviewCount ? Math.round((p.ratingSum / p.reviewCount) * 10) / 10 : null, reviews: p.reviewCount, completed: p.completedCount, experience: p.experienceYears, verified: p.verificationStatus === "verified" } : null,
+          revealedProvider: revealed && p ? { displayName: p.displayName, legalName: p.legalName, licenseNo: p.licenseNo } : null,
+        },
+        await brandOf(),
+      );
+      await audit(d, { actorUserId: actor.user.id, actorRole: isProvider ? "provider" : "buyer", action: "pdf.quotation", entityType: "quotation", entityId: q.id });
+      return pdfRes(res, buffer, `quotation-${q.quoteNo}-${localeOf(req.query.locale)}.pdf`);
+    } catch (e) {
+      console.error("[pdf:quotation]", (e as Error).message);
+      return res.status(500).json({ error: "Could not generate document" });
+    }
+  });
+
+  app.get("/api/pdf/contract/:id", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const d = db();
+      const c = (await d.select().from(s.contracts).where(eq(s.contracts.id, String(req.params.id))).limit(1))[0];
+      if (!c) return notFoundRes(res);
+      if (!(await isBuyerOf(actor, c.buyerUserId, c.buyerOrgId)) && !(await isProviderOf(actor, c.providerUserId, c.providerOrgId))) return deny(res, 404);
+      const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, c.requestId)).limit(1))[0];
+      const p = (await d.select().from(s.projects).where(eq(s.projects.contractId, c.id)).limit(1))[0];
+      const signatures = await d.select().from(s.contractSignatures).where(eq(s.contractSignatures.contractId, c.id));
+      const snap = (c.snapshot ?? {}) as Record<string, unknown>;
+      const items = (snap.items as Array<Record<string, string>> | undefined) ?? [];
+      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, c.providerUserId)).limit(1))[0];
+      const buyer = (await d.select({ name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.buyerUserId)).limit(1))[0];
+      const buyerOrg = c.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, c.buyerOrgId)).limit(1))[0] : null;
+      const providerOrg = prov?.orgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, prov.orgId)).limit(1))[0] : null;
+      const changes = p ? await d.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), eq(s.changeOrders.status, "approved"))) : [];
+      const reqSnap = (snap.request ?? {}) as Record<string, unknown>;
+      const buffer = await buildContractPdf(
+        {
+          locale: localeOf(req.query.locale),
+          contract: { contractNo: c.contractNo, type: c.type, status: c.status, total: c.total, currency: c.currency, issuedAt: c.issuedAt, buyerSignedAt: c.buyerSignedAt, providerSignedAt: c.providerSignedAt },
+          request: { requestNo: r.requestNo, title: r.title, description: r.description, emirateCode: r.emirateCode, city: r.city, paymentTerms: r.paymentTerms, warrantyMonths: r.warrantyMonths, startDate: r.startDate },
+          items: items.map((i) => ({ description: i.description, quantity: i.quantity, unit: i.unit, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
+          buyer: { name: buyer?.name, email: buyer?.email, orgName: buyerOrg?.name ?? null, address: (() => { const pa = reqSnap.buyerPrivateAddress as { line1?: string; notes?: string } | null | undefined; return [pa?.line1, pa?.notes].filter(Boolean).join(" — ") || null; })() },
+          provider: { displayName: prov?.displayName ?? "", legalName: prov?.legalName, licenseNo: prov?.licenseNo, licenseAuthority: prov?.licenseAuthority },
+          changeOrders: changes.map((x) => ({ changeNo: x.changeNo, description: x.description, priceDelta: x.priceDelta })),
+          signatures: {
+            buyer: signatures.find((x) => x.side === "buyer") ? { typedName: signatures.find((x) => x.side === "buyer")!.typedName, signedAt: signatures.find((x) => x.side === "buyer")!.signedAt, documentHash: signatures.find((x) => x.side === "buyer")!.documentHash } : null,
+            provider: signatures.find((x) => x.side === "provider") ? { typedName: signatures.find((x) => x.side === "provider")!.typedName, signedAt: signatures.find((x) => x.side === "provider")!.signedAt, documentHash: signatures.find((x) => x.side === "provider")!.documentHash } : null,
+          },
+          partial: Boolean(snap.partial),
+        },
+        await brandOf(),
+      );
+      await audit(d, { actorUserId: actor.user.id, actorRole: "user", action: "pdf.contract", entityType: "contract", entityId: c.id, requestId: c.requestId });
+      return pdfRes(res, buffer, `contract-${c.contractNo}-${localeOf(req.query.locale)}.pdf`);
+    } catch (e) {
+      console.error("[pdf:contract]", (e as Error).message);
+      return res.status(500).json({ error: "Could not generate document" });
+    }
+  });
+
+  app.get("/api/pdf/invoice/:id", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const d = db();
+      const inv = (await d.select().from(s.invoices).where(eq(s.invoices.id, String(req.params.id))).limit(1))[0];
+      if (!inv) return notFoundRes(res);
+      if (!(await isBuyerOf(actor, inv.buyerUserId, inv.buyerOrgId)) && !(await isProviderOf(actor, inv.providerUserId, inv.providerOrgId))) return deny(res, 404);
+      const items = await d.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, inv.id));
+      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, inv.providerUserId)).limit(1))[0];
+      const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, inv.buyerUserId)).limit(1))[0];
+      const buyerOrg = inv.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, inv.buyerOrgId)).limit(1))[0] : null;
+      const proj = inv.projectId ? (await d.select({ projectNo: s.projects.projectNo }).from(s.projects).where(eq(s.projects.id, inv.projectId)).limit(1))[0] : null;
+      const tax = (inv.taxRuleSnapshot ?? null) as { nameEn?: string; nameAr?: string; rate?: string } | null;
+      const buffer = await buildInvoicePdf(
+        {
+          locale: localeOf(req.query.locale),
+          invoice: { invoiceNo: inv.invoiceNo, type: inv.type, status: inv.status, currency: inv.currency, subtotal: inv.subtotal, taxTotal: inv.taxTotal, total: inv.total, amountPaid: inv.amountPaid, issuedAt: inv.issuedAt, dueDate: inv.dueDate, notes: inv.notes },
+          items: items.map((i) => ({ description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
+          projectNo: proj?.projectNo ?? null,
+          buyer: { name: buyer?.name, orgName: buyerOrg?.name ?? null },
+          provider: { displayName: prov?.displayName ?? "", legalName: prov?.legalName, licenseNo: prov?.licenseNo },
+          taxRule: tax,
+        },
+        await brandOf(),
+      );
+      await audit(d, { actorUserId: actor.user.id, actorRole: "user", action: "pdf.invoice", entityType: "invoice", entityId: inv.id, requestId: inv.requestId });
+      return pdfRes(res, buffer, `invoice-${inv.invoiceNo}-${localeOf(req.query.locale)}.pdf`);
+    } catch (e) {
+      console.error("[pdf:invoice]", (e as Error).message);
+      return res.status(500).json({ error: "Could not generate document" });
+    }
+  });
+
+  app.get("/api/pdf/receipt/:id", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const d = db();
+      const rc = (await d.select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.id, String(req.params.id))).limit(1))[0];
+      if (!rc) return notFoundRes(res);
+      const p = (await d.select().from(s.projects).where(eq(s.projects.id, rc.projectId)).limit(1))[0];
+      if (!p) return notFoundRes(res);
+      if (!(await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) && !(await isProviderOf(actor, p.providerUserId, p.providerOrgId))) return deny(res, 404);
+      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, p.providerUserId)).limit(1))[0];
+      const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, p.buyerUserId)).limit(1))[0];
+      const buyerOrg = p.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, p.buyerOrgId)).limit(1))[0] : null;
+      const buffer = await buildReceiptPdf(
+        {
+          locale: localeOf(req.query.locale),
+          receipt: { receiptNo: rc.receiptNo, type: rc.type, status: rc.status, createdAt: rc.createdAt, notes: rc.notes },
+          project: { projectNo: p.projectNo, title: p.title },
+          requestNo: (await d.select({ requestNo: s.serviceRequests.requestNo }).from(s.serviceRequests).where(eq(s.serviceRequests.id, p.requestId)).limit(1))[0]?.requestNo ?? "—",
+          items: ((rc.items ?? []) as Array<{ title: string; status: string; amount?: string | null }>),
+          buyer: { name: buyer?.name, orgName: buyerOrg?.name ?? null },
+          provider: { displayName: prov?.displayName ?? "", legalName: prov?.legalName },
+        },
+        await brandOf(),
+      );
+      return pdfRes(res, buffer, `receipt-${rc.receiptNo}-${localeOf(req.query.locale)}.pdf`);
+    } catch (e) {
+      console.error("[pdf:receipt]", (e as Error).message);
+      return res.status(500).json({ error: "Could not generate document" });
+    }
+  });
+}
+
+/* ------------------------------------------------------- scheduled callbacks */
+
+function registerScheduledRoutes(app: Express) {
+  app.post("/api/scheduled/cron", async (_req, res) => {
+    if (!ENV.cronSecret) return res.status(404).json({ error: "Not found" });
+    if (!hasValidCronSecret(_req)) return res.status(401).json({ error: "Invalid scheduler credentials" });
+    try {
+      const { runSweep } = await import("../services/workers");
+      const result = await runSweep("scheduled");
+      res.json({ ok: true, ...result });
+    } catch (e) {
+      console.error("[scheduled] failed", (e as Error).message);
+      res.status(500).json({ ok: false, error: "Sweep failed" });
+    }
+  });
+}
+
+/* ----------------------------------------------------------------- SEO files */
+
+async function registerSeoRoutes(app: Express) {
+  const base = () => "https://labbio.app";
+  app.get("/robots.txt", (_req, res) => {
+    res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
+  });
+  app.get("/sitemap.xml", async (_req, res) => {
+    try {
+      const cats = await db().select({ slug: s.categories.slug, level: s.categories.level, updatedAt: s.categories.updatedAt }).from(s.categories).where(and(eq(s.categories.isActive, true), eq(s.categories.level, 1)));
+      const pages = await db().select({ slug: s.cmsPages.slug, kind: s.cmsPages.kind, updatedAt: s.cmsPages.updatedAt }).from(s.cmsPages).where(eq(s.cmsPages.isPublished, true));
+      const urls = [
+        "/", "/categories", "/how-it-works", "/business", "/providers", "/providers/join", "/help", "/faq", "/privacy", "/terms",
+        ...cats.map((c) => `/categories/${c.slug}`),
+        ...pages.filter((p) => p.kind !== "faq").map((p) => `/page/${p.slug}`),
+      ];
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${base()}${u}</loc></url>`).join("\n")}\n</urlset>`;
+      res.type("application/xml").setHeader("Cache-Control", "public, max-age=3600").send(xml);
+    } catch {
+      res.status(500).type("application/xml").send("<urlset/>");
+    }
+  });
+}

@@ -1,0 +1,5738 @@
+[
+ {
+  "level": 1,
+  "path": "01",
+  "slug": "construction-and-contracting",
+  "nameAr": "المقاولات والبناء",
+  "nameEn": "Construction and Contracting",
+  "icon": "Hammer",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "01.01",
+    "slug": "general-contracting",
+    "nameAr": "المقاولات العامة",
+    "nameEn": "General Contracting",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.01.01",
+      "slug": "residential-building-construction",
+      "nameAr": "مقاولات مباني سكنية",
+      "nameEn": "Residential Building Construction",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.01.02",
+      "slug": "commercial-building-construction",
+      "nameAr": "مباني تجارية",
+      "nameEn": "Commercial Building Construction",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.01.03",
+      "slug": "villas-and-palaces",
+      "nameAr": "فلل وقصور",
+      "nameEn": "Villas and Palaces",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.01.04",
+      "slug": "warehouses-and-factories",
+      "nameAr": "مستودعات ومصانع",
+      "nameEn": "Warehouses and Factories",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.01.05",
+      "slug": "schools-and-hospitals",
+      "nameAr": "مدارس ومستشفيات",
+      "nameEn": "Schools and Hospitals",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.01.06",
+      "slug": "subcontracting",
+      "nameAr": "مقاولات من الباطن",
+      "nameEn": "Subcontracting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.02",
+    "slug": "structural-and-framing-works",
+    "nameAr": "أعمال الهيكل والإنشاء",
+    "nameEn": "Structural and Framing Works",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.02.01",
+      "slug": "concrete-works-and-pouring",
+      "nameAr": "خرسانة وصبّات",
+      "nameEn": "Concrete Works and Pouring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.02.02",
+      "slug": "reinforcement-steel-works",
+      "nameAr": "حديد تسليح",
+      "nameEn": "Reinforcement Steel Works",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.02.03",
+      "slug": "foundation-works",
+      "nameAr": "أعمال الأساسات",
+      "nameEn": "Foundation Works",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.02.04",
+      "slug": "steel-structures",
+      "nameAr": "هياكل معدنية",
+      "nameEn": "Steel Structures",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.02.05",
+      "slug": "ready-mix-concrete-batch-plant",
+      "nameAr": "خرسانة جاهزة (باتش بلانت)",
+      "nameEn": "Ready-Mix Concrete (Batch Plant)",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.03",
+    "slug": "scaffolding-and-formwork",
+    "nameAr": "السقالات والشدات",
+    "nameEn": "Scaffolding and Formwork",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.03.01",
+      "slug": "scaffolding-rental",
+      "nameAr": "تأجير سقالات",
+      "nameEn": "Scaffolding Rental",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.03.02",
+      "slug": "scaffolding-installation-and-dismantling",
+      "nameAr": "تركيب وفك سقالات",
+      "nameEn": "Scaffolding Installation and Dismantling",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.03.03",
+      "slug": "timber-and-metal-formwork",
+      "nameAr": "شدات خشبية ومعدنية",
+      "nameEn": "Timber and Metal Formwork",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.03.04",
+      "slug": "access-platforms",
+      "nameAr": "منصات رفع",
+      "nameEn": "Access Platforms",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.03.05",
+      "slug": "suspended-facade-scaffolding",
+      "nameAr": "سقالات معلقة للواجهات",
+      "nameEn": "Suspended Façade Scaffolding",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.04",
+    "slug": "excavation-and-earthworks",
+    "nameAr": "الحفر والأعمال الترابية",
+    "nameEn": "Excavation and Earthworks",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.04.01",
+      "slug": "excavation",
+      "nameAr": "حفريات",
+      "nameEn": "Excavation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.04.02",
+      "slug": "backfilling-and-compaction",
+      "nameAr": "ردم ودك",
+      "nameEn": "Backfilling and Compaction",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.04.03",
+      "slug": "land-grading",
+      "nameAr": "تسوية أراضي",
+      "nameEn": "Land Grading",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.04.04",
+      "slug": "trenching",
+      "nameAr": "حفر خنادق",
+      "nameEn": "Trenching",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.04.05",
+      "slug": "excavation-shoring",
+      "nameAr": "تدعيم جوانب الحفر",
+      "nameEn": "Excavation Shoring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.04.06",
+      "slug": "soil-and-sand-hauling",
+      "nameAr": "نقل تربة ورمل",
+      "nameEn": "Soil and Sand Hauling",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.05",
+    "slug": "building-construction",
+    "nameAr": "البناء والمباني",
+    "nameEn": "Building Construction",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.05.01",
+      "slug": "block-and-brickwork",
+      "nameAr": "بناء بلوك وطوب",
+      "nameEn": "Block and Brickwork",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.05.02",
+      "slug": "plastering-and-rendering",
+      "nameAr": "لياسة ومحارة",
+      "nameEn": "Plastering and Rendering",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.05.03",
+      "slug": "prefabricated-buildings-and-cabins",
+      "nameAr": "مباني جاهزة وكرفانات",
+      "nameEn": "Prefabricated Buildings and Cabins",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.05.04",
+      "slug": "timber-and-metal-houses",
+      "nameAr": "بيوت خشبية ومعدنية",
+      "nameEn": "Timber and Metal Houses",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.05.05",
+      "slug": "fences-and-gates",
+      "nameAr": "أسوار وبوابات",
+      "nameEn": "Fences and Gates",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.06",
+    "slug": "building-renovation-and-restoration",
+    "nameAr": "الترميم والتجديد",
+    "nameEn": "Building Renovation and Restoration",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.06.01",
+      "slug": "old-building-restoration",
+      "nameAr": "ترميم مباني قديمة",
+      "nameEn": "Old Building Restoration",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.06.02",
+      "slug": "structural-strengthening",
+      "nameAr": "تقوية إنشائية",
+      "nameEn": "Structural Strengthening",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.06.03",
+      "slug": "crack-and-leak-repair",
+      "nameAr": "إصلاح تشققات وتسربات",
+      "nameEn": "Crack and Leak Repair",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.06.04",
+      "slug": "building-extensions-and-additions",
+      "nameAr": "توسعات وإضافات",
+      "nameEn": "Building Extensions and Additions",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.06.05",
+      "slug": "demolition-and-removal",
+      "nameAr": "هدم وإزالة",
+      "nameEn": "Demolition and Removal",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.07",
+    "slug": "infrastructure-works",
+    "nameAr": "البنية التحتية",
+    "nameEn": "Infrastructure Works",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.07.01",
+      "slug": "roads-sidewalks",
+      "nameAr": "طرق وأرصفة",
+      "nameEn": "Roads and Sidewalks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.07.02",
+      "slug": "asphalt-paving",
+      "nameAr": "سفلتة",
+      "nameEn": "Asphalt Paving",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.07.03",
+      "slug": "sewerage-drainage",
+      "nameAr": "مجاري وصرف",
+      "nameEn": "Sewerage and Drainage",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.07.04",
+      "slug": "water-networks",
+      "nameAr": "شبكات مياه",
+      "nameEn": "Water Networks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.07.05",
+      "slug": "public-lighting-works",
+      "nameAr": "أعمال الإنارة العامة",
+      "nameEn": "Public Lighting Works",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.07.06",
+      "slug": "bridges-tunnels",
+      "nameAr": "جسور وأنفاق",
+      "nameEn": "Bridges and Tunnels",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "01.08",
+    "slug": "heavy-equipment",
+    "nameAr": "المعدات الثقيلة",
+    "nameEn": "Heavy Equipment",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "01.08.01",
+      "slug": "crane-rental",
+      "nameAr": "تأجير رافعات",
+      "nameEn": "Crane Rental",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.08.02",
+      "slug": "excavators-loaders",
+      "nameAr": "حفارات وشيولات",
+      "nameEn": "Excavators and Loaders",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.08.03",
+      "slug": "concrete-mixers",
+      "nameAr": "خلاطات خرسانة",
+      "nameEn": "Concrete Mixers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "01.08.04",
+      "slug": "generators-construction-equipment",
+      "nameAr": "مولدات ومعدات بناء",
+      "nameEn": "Generators and Construction Equipment",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "02",
+  "slug": "interior-finishing-decoration",
+  "nameAr": "التشطيبات والديكور الداخلي",
+  "nameEn": "Interior Finishing and Decoration",
+  "icon": "Paintbrush",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "02.01",
+    "slug": "painting-services",
+    "nameAr": "الدهانات",
+    "nameEn": "Painting Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.01.01",
+      "slug": "interior-exterior-painting",
+      "nameAr": "دهان داخلي وخارجي",
+      "nameEn": "Interior and Exterior Painting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.01.02",
+      "slug": "wallpaper-installation",
+      "nameAr": "ورق جدران",
+      "nameEn": "Wallpaper Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.01.03",
+      "slug": "decorative-spray-painting",
+      "nameAr": "دهانات ديكورية وسبراي",
+      "nameEn": "Decorative and Spray Painting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.01.04",
+      "slug": "epoxy-floor-coating",
+      "nameAr": "دهان أرضيات إيبوكسي",
+      "nameEn": "Epoxy Floor Coating",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.02",
+    "slug": "gypsum-ceilings",
+    "nameAr": "الجبس والأسقف",
+    "nameEn": "Gypsum and Ceilings",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.02.01",
+      "slug": "gypsum-board",
+      "nameAr": "جبس بورد",
+      "nameEn": "Gypsum Board",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.02.02",
+      "slug": "suspended-ceilings",
+      "nameAr": "أسقف مستعارة",
+      "nameEn": "Suspended Ceilings",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.02.03",
+      "slug": "gypsum-cornices-decorative-features",
+      "nameAr": "كرانيش وديكورات جبسية",
+      "nameEn": "Gypsum Cornices and Decorative Features",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.02.04",
+      "slug": "stretch-ceilings",
+      "nameAr": "أسقف مشدودة",
+      "nameEn": "Stretch Ceilings",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.03",
+    "slug": "flooring",
+    "nameAr": "الأرضيات",
+    "nameEn": "Flooring",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.03.01",
+      "slug": "ceramic-porcelain-tiles",
+      "nameAr": "سيراميك وبورسلان",
+      "nameEn": "Ceramic and Porcelain Tiles",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.03.02",
+      "slug": "marble-granite",
+      "nameAr": "رخام وجرانيت",
+      "nameEn": "Marble and Granite",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.03.03",
+      "slug": "parquet-wood-flooring",
+      "nameAr": "باركيه وخشب",
+      "nameEn": "Parquet and Wood Flooring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.03.04",
+      "slug": "vinyl-carpet-flooring",
+      "nameAr": "فينيل وسجاد",
+      "nameEn": "Vinyl and Carpet Flooring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.03.05",
+      "slug": "epoxy-flooring",
+      "nameAr": "أرضيات إيبوكسي",
+      "nameEn": "Epoxy Flooring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.03.06",
+      "slug": "floor-polishing-grinding",
+      "nameAr": "تلميع وجلي",
+      "nameEn": "Floor Polishing and Grinding",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.04",
+    "slug": "carpentry-furniture",
+    "nameAr": "النجارة والأثاث",
+    "nameEn": "Carpentry and Furniture",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.04.01",
+      "slug": "kitchens",
+      "nameAr": "مطابخ",
+      "nameEn": "Kitchens",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.04.02",
+      "slug": "wardrobes-walk-in-closets",
+      "nameAr": "خزائن وغرف ملابس",
+      "nameEn": "Wardrobes and Walk-in Closets",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.04.03",
+      "slug": "wooden-doors-windows",
+      "nameAr": "أبواب وشبابيك خشبية",
+      "nameEn": "Wooden Doors and Windows",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.04.04",
+      "slug": "custom-made-furniture",
+      "nameAr": "أثاث حسب الطلب",
+      "nameEn": "Custom-Made Furniture",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.04.05",
+      "slug": "furniture-restoration",
+      "nameAr": "ترميم أثاث",
+      "nameEn": "Furniture Restoration",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.05",
+    "slug": "aluminium-glass",
+    "nameAr": "الألمنيوم والزجاج",
+    "nameEn": "Aluminium and Glass",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.05.01",
+      "slug": "aluminium-windows-doors",
+      "nameAr": "نوافذ وأبواب ألمنيوم",
+      "nameEn": "Aluminium Windows and Doors",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.05.02",
+      "slug": "glass-facades",
+      "nameAr": "واجهات زجاجية",
+      "nameEn": "Glass Facades",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.05.03",
+      "slug": "shades-pergolas",
+      "nameAr": "مظلات وبرجولات",
+      "nameEn": "Shades and Pergolas",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.05.04",
+      "slug": "handrails",
+      "nameAr": "درابزين",
+      "nameEn": "Handrails",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.05.05",
+      "slug": "glass-shower-enclosures",
+      "nameAr": "شاور وحمامات زجاج",
+      "nameEn": "Glass Shower Enclosures",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.06",
+    "slug": "metal-fabrication-welding",
+    "nameAr": "الحدادة واللحام",
+    "nameEn": "Metal Fabrication and Welding",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.06.01",
+      "slug": "iron-doors-gates",
+      "nameAr": "أبواب وبوابات حديد",
+      "nameEn": "Iron Doors and Gates",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.06.02",
+      "slug": "handrails-staircases",
+      "nameAr": "درابزين وسلالم",
+      "nameEn": "Handrails and Staircases",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.06.03",
+      "slug": "warehouses-canopies",
+      "nameAr": "هناجر وسقائف",
+      "nameEn": "Warehouses and Canopies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.06.04",
+      "slug": "decorative-ironwork",
+      "nameAr": "ديكورات حديدية",
+      "nameEn": "Decorative Ironwork",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.07",
+    "slug": "curtains-furnishings",
+    "nameAr": "الستائر والمفروشات",
+    "nameEn": "Curtains and Furnishings",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.07.01",
+      "slug": "curtains-blinds",
+      "nameAr": "ستائر وبلايند",
+      "nameEn": "Curtains and Blinds",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.07.02",
+      "slug": "rugs-carpets",
+      "nameAr": "سجاد وموكيت",
+      "nameEn": "Rugs and Carpets",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.07.03",
+      "slug": "upholstery",
+      "nameAr": "تنجيد",
+      "nameEn": "Upholstery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.07.04",
+      "slug": "hotel-office-furnishings",
+      "nameAr": "مفروشات فنادق ومكاتب",
+      "nameEn": "Hotel and Office Furnishings",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "02.08",
+    "slug": "lighting-decor",
+    "nameAr": "الإضاءة والديكور",
+    "nameEn": "Lighting and Decor",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "02.08.01",
+      "slug": "lighting-design",
+      "nameAr": "تصميم إضاءة",
+      "nameEn": "Lighting Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.08.02",
+      "slug": "chandeliers-decorative-lighting",
+      "nameAr": "ثريات وإنارة ديكورية",
+      "nameEn": "Chandeliers and Decorative Lighting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.08.03",
+      "slug": "decorative-art-wall-panels",
+      "nameAr": "لوحات وجدران ديكورية",
+      "nameEn": "Decorative Art and Wall Panels",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "02.08.04",
+      "slug": "green-walls-artificial-plants",
+      "nameAr": "جدران خضراء ونباتات صناعية",
+      "nameEn": "Green Walls and Artificial Plants",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "03",
+  "slug": "electrical-plumbing-hvac-mep",
+  "nameAr": "الكهرباء والسباكة والتكييف (MEP)",
+  "nameEn": "Electrical, Plumbing and HVAC (MEP)",
+  "icon": "Zap",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "03.01",
+    "slug": "electrical-services",
+    "nameAr": "الكهرباء",
+    "nameEn": "Electrical Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "03.01.01",
+      "slug": "electrical-wiring",
+      "nameAr": "تمديدات كهربائية",
+      "nameEn": "Electrical Wiring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.02",
+      "slug": "electrical-distribution-boards",
+      "nameAr": "لوحات توزيع",
+      "nameEn": "Electrical Distribution Boards",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.03",
+      "slug": "lighting-installation",
+      "nameAr": "إنارة",
+      "nameEn": "Lighting Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.04",
+      "slug": "electrical-maintenance",
+      "nameAr": "صيانة كهرباء",
+      "nameEn": "Electrical Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.05",
+      "slug": "backup-generators",
+      "nameAr": "مولدات احتياطية",
+      "nameEn": "Backup Generators",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.06",
+      "slug": "ups-systems",
+      "nameAr": "أنظمة UPS",
+      "nameEn": "UPS Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.07",
+      "slug": "industrial-electrical-services",
+      "nameAr": "كهرباء صناعية",
+      "nameEn": "Industrial Electrical Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.01.08",
+      "slug": "solar-energy-systems",
+      "nameAr": "طاقة شمسية",
+      "nameEn": "Solar Energy Systems",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "03.02",
+    "slug": "plumbing-services",
+    "nameAr": "السباكة",
+    "nameEn": "Plumbing Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "03.02.01",
+      "slug": "water-drainage-piping",
+      "nameAr": "تمديدات مياه وصرف",
+      "nameEn": "Water and Drainage Piping",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.02",
+      "slug": "drain-unblocking",
+      "nameAr": "تسليك مجاري",
+      "nameEn": "Drain Unblocking",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.03",
+      "slug": "leak-detection-repair",
+      "nameAr": "إصلاح تسربات",
+      "nameEn": "Leak Detection and Repair",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.04",
+      "slug": "water-heaters",
+      "nameAr": "سخانات",
+      "nameEn": "Water Heaters",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.05",
+      "slug": "water-tanks",
+      "nameAr": "خزانات مياه",
+      "nameEn": "Water Tanks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.06",
+      "slug": "pumps-irrigation-systems",
+      "nameAr": "مضخات وأنظمة ري",
+      "nameEn": "Pumps and Irrigation Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.02.07",
+      "slug": "swimming-pools",
+      "nameAr": "حمامات سباحة",
+      "nameEn": "Swimming Pools",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "03.03",
+    "slug": "hvac-refrigeration",
+    "nameAr": "التكييف والتبريد",
+    "nameEn": "HVAC and Refrigeration",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "03.03.01",
+      "slug": "air-conditioning-installation",
+      "nameAr": "تركيب مكيفات",
+      "nameEn": "Air Conditioning Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.03.02",
+      "slug": "hvac-maintenance-cleaning",
+      "nameAr": "صيانة وتنظيف",
+      "nameEn": "HVAC Maintenance and Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.03.03",
+      "slug": "central-air-conditioning-chiller-vrf",
+      "nameAr": "تكييف مركزي (Chiller/VRF)",
+      "nameEn": "Central Air Conditioning (Chiller/VRF)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.03.04",
+      "slug": "refrigeration-cold-rooms",
+      "nameAr": "تبريد وغرف مبردة",
+      "nameEn": "Refrigeration and Cold Rooms",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.03.05",
+      "slug": "ventilation-exhaust-systems",
+      "nameAr": "تهوية وشفط",
+      "nameEn": "Ventilation and Exhaust Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.03.06",
+      "slug": "air-ducts",
+      "nameAr": "قنوات هواء (Ducts)",
+      "nameEn": "Air Ducts",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "03.04",
+    "slug": "safety-systems",
+    "nameAr": "أنظمة السلامة",
+    "nameEn": "Safety Systems",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "03.04.01",
+      "slug": "fire-alarm-systems",
+      "nameAr": "إنذار حريق",
+      "nameEn": "Fire Alarm Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.04.02",
+      "slug": "firefighting-networks",
+      "nameAr": "شبكات إطفاء",
+      "nameEn": "Firefighting Networks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.04.03",
+      "slug": "fire-sprinklers",
+      "nameAr": "مرشات",
+      "nameEn": "Fire Sprinklers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.04.04",
+      "slug": "emergency-exits",
+      "nameAr": "مخارج طوارئ",
+      "nameEn": "Emergency Exits",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.04.05",
+      "slug": "safety-equipment-inspection-maintenance",
+      "nameAr": "فحص وصيانة معدات السلامة",
+      "nameEn": "Safety Equipment Inspection and Maintenance",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "03.05",
+    "slug": "elevators-escalators",
+    "nameAr": "المصاعد والسلالم المتحركة",
+    "nameEn": "Elevators and Escalators",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "03.05.01",
+      "slug": "supply-installation",
+      "nameAr": "توريد وتركيب",
+      "nameEn": "Supply and Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.05.02",
+      "slug": "routine-maintenance",
+      "nameAr": "صيانة دورية",
+      "nameEn": "Routine Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.05.03",
+      "slug": "elevator-modernization",
+      "nameAr": "تحديث",
+      "nameEn": "Elevator Modernization",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "03.05.04",
+      "slug": "home-elevators",
+      "nameAr": "مصاعد منزلية",
+      "nameEn": "Home Elevators",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "04",
+  "slug": "insulation-facades-landscaping",
+  "nameAr": "العزل والواجهات والحدائق",
+  "nameEn": "Insulation, Facades and Landscaping",
+  "icon": "Umbrella",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "04.01",
+    "slug": "insulation",
+    "nameAr": "العزل",
+    "nameEn": "Insulation",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "04.01.01",
+      "slug": "roof-bathroom-waterproofing",
+      "nameAr": "عزل مائي أسطح وحمامات",
+      "nameEn": "Roof and Bathroom Waterproofing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.01.02",
+      "slug": "thermal-insulation",
+      "nameAr": "عزل حراري",
+      "nameEn": "Thermal Insulation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.01.03",
+      "slug": "sound-insulation",
+      "nameAr": "عزل صوتي",
+      "nameEn": "Sound Insulation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.01.04",
+      "slug": "water-tank-waterproofing",
+      "nameAr": "عزل خزانات",
+      "nameEn": "Water Tank Waterproofing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.01.05",
+      "slug": "foundation-waterproofing",
+      "nameAr": "عزل أساسات",
+      "nameEn": "Foundation Waterproofing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "04.02",
+    "slug": "facades",
+    "nameAr": "الواجهات",
+    "nameEn": "Facades",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "04.02.01",
+      "slug": "cladding",
+      "nameAr": "كلادينج",
+      "nameEn": "Cladding",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.02.02",
+      "slug": "stone-facades",
+      "nameAr": "واجهات حجرية",
+      "nameEn": "Stone Facades",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.02.03",
+      "slug": "glass-facades-2",
+      "nameAr": "واجهات زجاجية",
+      "nameEn": "Glass Facades",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.02.04",
+      "slug": "panel-facades",
+      "nameAr": "واجهات ألواح",
+      "nameEn": "Panel Facades",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.02.05",
+      "slug": "facade-lighting",
+      "nameAr": "إضاءة واجهات",
+      "nameEn": "Facade Lighting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "04.03",
+    "slug": "gardens-landscaping",
+    "nameAr": "الحدائق وتنسيق المواقع",
+    "nameEn": "Gardens and Landscaping",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "04.03.01",
+      "slug": "garden-design",
+      "nameAr": "تصميم حدائق",
+      "nameEn": "Garden Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.02",
+      "slug": "natural-artificial-grass",
+      "nameAr": "عشب طبيعي وصناعي",
+      "nameEn": "Natural and Artificial Grass",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.03",
+      "slug": "irrigation-systems",
+      "nameAr": "أنظمة ري",
+      "nameEn": "Irrigation Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.04",
+      "slug": "tree-palm-planting",
+      "nameAr": "زراعة أشجار ونخيل",
+      "nameEn": "Tree and Palm Planting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.05",
+      "slug": "garden-maintenance",
+      "nameAr": "صيانة حدائق",
+      "nameEn": "Garden Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.06",
+      "slug": "fountains-waterfalls",
+      "nameAr": "نوافير وشلالات",
+      "nameEn": "Fountains and Waterfalls",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.03.07",
+      "slug": "sports-courts-play-areas",
+      "nameAr": "ملاعب ومساحات ألعاب",
+      "nameEn": "Sports Courts and Play Areas",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "04.04",
+    "slug": "shade-structures-outdoor-spaces",
+    "nameAr": "المظلات والمساحات الخارجية",
+    "nameEn": "Shade Structures and Outdoor Spaces",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "04.04.01",
+      "slug": "car-parking-shades",
+      "nameAr": "مظلات سيارات",
+      "nameEn": "Car Parking Shades",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.04.02",
+      "slug": "pergolas",
+      "nameAr": "برجولات",
+      "nameEn": "Pergolas",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.04.03",
+      "slug": "outdoor-seating-areas",
+      "nameAr": "جلسات خارجية",
+      "nameEn": "Outdoor Seating Areas",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "04.04.04",
+      "slug": "walls-fencing",
+      "nameAr": "أسوار وسياج",
+      "nameEn": "Walls and Fencing",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "05",
+  "slug": "maintenance-cleaning-facilities-management",
+  "nameAr": "الصيانة والنظافة وإدارة المرافق",
+  "nameEn": "Maintenance, Cleaning and Facilities Management",
+  "icon": "Wrench",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "05.01",
+    "slug": "general-maintenance",
+    "nameAr": "الصيانة العامة",
+    "nameEn": "General Maintenance",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.01.01",
+      "slug": "home-maintenance",
+      "nameAr": "صيانة منازل",
+      "nameEn": "Home Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.01.02",
+      "slug": "commercial-building-maintenance",
+      "nameAr": "صيانة مباني تجارية",
+      "nameEn": "Commercial Building Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.01.03",
+      "slug": "scheduled-maintenance-contracts",
+      "nameAr": "عقود صيانة دورية",
+      "nameEn": "Scheduled Maintenance Contracts",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.01.04",
+      "slug": "24-7-emergency-maintenance",
+      "nameAr": "صيانة طارئة 24/7",
+      "nameEn": "24/7 Emergency Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.01.05",
+      "slug": "hotel-facility-maintenance",
+      "nameAr": "صيانة فنادق ومنشآت",
+      "nameEn": "Hotel and Facility Maintenance",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "05.02",
+    "slug": "cleaning-services",
+    "nameAr": "النظافة",
+    "nameEn": "Cleaning Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.02.01",
+      "slug": "home-cleaning",
+      "nameAr": "تنظيف منازل",
+      "nameEn": "Home Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.02",
+      "slug": "office-commercial-cleaning",
+      "nameAr": "مكاتب وشركات",
+      "nameEn": "Office and Commercial Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.03",
+      "slug": "post-construction-cleaning",
+      "nameAr": "ما بعد البناء",
+      "nameEn": "Post-Construction Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.04",
+      "slug": "deep-cleaning",
+      "nameAr": "تنظيف عميق",
+      "nameEn": "Deep Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.05",
+      "slug": "carpet-upholstery-cleaning",
+      "nameAr": "تنظيف سجاد وكنب",
+      "nameEn": "Carpet and Upholstery Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.06",
+      "slug": "kitchen-restaurant-cleaning",
+      "nameAr": "تنظيف مطابخ ومطاعم",
+      "nameEn": "Kitchen and Restaurant Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.02.07",
+      "slug": "school-hospital-cleaning",
+      "nameAr": "تنظيف مدارس ومستشفيات",
+      "nameEn": "School and Hospital Cleaning",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "05.03",
+    "slug": "facade-water-tank-cleaning",
+    "nameAr": "تنظيف الواجهات والخزانات",
+    "nameEn": "Facade and Water Tank Cleaning",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.03.01",
+      "slug": "glass-facade-cleaning",
+      "nameAr": "تنظيف واجهات زجاجية",
+      "nameEn": "Glass Facade Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.03.02",
+      "slug": "water-tank-cleaning",
+      "nameAr": "غسيل خزانات",
+      "nameEn": "Water Tank Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.03.03",
+      "slug": "rooftop-parking-area-cleaning",
+      "nameAr": "تنظيف أسطح ومواقف",
+      "nameEn": "Rooftop and Parking Area Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.03.04",
+      "slug": "swimming-pool-cleaning",
+      "nameAr": "تنظيف مسابح",
+      "nameEn": "Swimming Pool Cleaning",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "05.04",
+    "slug": "pest-control",
+    "nameAr": "مكافحة الحشرات",
+    "nameEn": "Pest Control",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.04.01",
+      "slug": "residential-commercial-pest-spraying",
+      "nameAr": "رش منزلي وتجاري",
+      "nameEn": "Residential and Commercial Pest Spraying",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.04.02",
+      "slug": "termite-control",
+      "nameAr": "مكافحة النمل الأبيض",
+      "nameEn": "Termite Control",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.04.03",
+      "slug": "rodent-control",
+      "nameAr": "القوارض",
+      "nameEn": "Rodent Control",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.04.04",
+      "slug": "bird-control",
+      "nameAr": "الطيور",
+      "nameEn": "Bird Control",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.04.05",
+      "slug": "sanitization-disinfection",
+      "nameAr": "تعقيم وتطهير",
+      "nameEn": "Sanitization and Disinfection",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "05.05",
+    "slug": "facilities-management",
+    "nameAr": "إدارة المرافق",
+    "nameEn": "Facilities Management",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.05.01",
+      "slug": "building-management",
+      "nameAr": "إدارة مباني",
+      "nameEn": "Building Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.05.02",
+      "slug": "integrated-security-cleaning-services",
+      "nameAr": "حراسة ونظافة ضمن عقد واحد",
+      "nameEn": "Integrated Security and Cleaning Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.05.03",
+      "slug": "owners-association-management",
+      "nameAr": "إدارة اتحاد ملاك",
+      "nameEn": "Owners Association Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.05.04",
+      "slug": "building-supervisors",
+      "nameAr": "مشرفو مبنى",
+      "nameEn": "Building Supervisors",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "05.06",
+    "slug": "waste-management-recycling",
+    "nameAr": "النفايات والتدوير",
+    "nameEn": "Waste Management and Recycling",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "05.06.01",
+      "slug": "waste-collection",
+      "nameAr": "جمع نفايات",
+      "nameEn": "Waste Collection",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.06.02",
+      "slug": "construction-waste-removal",
+      "nameAr": "نقل مخلفات بناء",
+      "nameEn": "Construction Waste Removal",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.06.03",
+      "slug": "recycling-services",
+      "nameAr": "تدوير",
+      "nameEn": "Recycling Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.06.04",
+      "slug": "industrial-medical-waste-management",
+      "nameAr": "نفايات صناعية وطبية",
+      "nameEn": "Industrial and Medical Waste Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "05.06.05",
+      "slug": "safe-waste-disposal",
+      "nameAr": "تخلص آمن",
+      "nameEn": "Safe Waste Disposal",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "06",
+  "slug": "engineering-design-technical-consultancy",
+  "nameAr": "الهندسة والتصميم والاستشارات الفنية",
+  "nameEn": "Engineering, Design and Technical Consultancy",
+  "icon": "DraftingCompass",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "06.01",
+    "slug": "architectural-design",
+    "nameAr": "التصميم المعماري",
+    "nameEn": "Architectural Design",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "06.01.01",
+      "slug": "villa-building-design",
+      "nameAr": "تصميم فلل ومباني",
+      "nameEn": "Villa and Building Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.01.02",
+      "slug": "commercial-industrial-design",
+      "nameAr": "تصاميم تجارية وصناعية",
+      "nameEn": "Commercial and Industrial Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.01.03",
+      "slug": "building-plans-permits",
+      "nameAr": "مخططات وتراخيص",
+      "nameEn": "Building Plans and Permits",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.01.04",
+      "slug": "3d-modeling-scale-models",
+      "nameAr": "نمذجة 3D ومجسمات",
+      "nameEn": "3D Modeling and Scale Models",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.01.05",
+      "slug": "rendering-virtual-reality",
+      "nameAr": "رندر وواقع افتراضي",
+      "nameEn": "Rendering and Virtual Reality",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "06.02",
+    "slug": "structural-mep-design",
+    "nameAr": "التصميم الإنشائي والـ MEP",
+    "nameEn": "Structural and MEP Design",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "06.02.01",
+      "slug": "structural-design",
+      "nameAr": "تصميم إنشائي",
+      "nameEn": "Structural Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.02.02",
+      "slug": "mep-design",
+      "nameAr": "تصميم كهروميكانيكي",
+      "nameEn": "MEP Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.02.03",
+      "slug": "quantity-surveying-boq",
+      "nameAr": "حسابات وكميات (BOQ)",
+      "nameEn": "Quantity Surveying and BOQ",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "06.03",
+    "slug": "interior-design",
+    "nameAr": "التصميم الداخلي",
+    "nameEn": "Interior Design",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "06.03.01",
+      "slug": "residential",
+      "nameAr": "سكني",
+      "nameEn": "Residential",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.03.02",
+      "slug": "commercial-office-spaces",
+      "nameAr": "تجاري ومكاتب",
+      "nameEn": "Commercial and Office Spaces",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.03.03",
+      "slug": "hotels-restaurants",
+      "nameAr": "فنادق ومطاعم",
+      "nameEn": "Hotels and Restaurants",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.03.04",
+      "slug": "exhibitions-showrooms",
+      "nameAr": "معارض وصالات عرض",
+      "nameEn": "Exhibitions and Showrooms",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "06.04",
+    "slug": "supervision-surveying",
+    "nameAr": "الإشراف والمساحة",
+    "nameEn": "Supervision and Surveying",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "06.04.01",
+      "slug": "engineering-supervision",
+      "nameAr": "إشراف هندسي",
+      "nameEn": "Engineering Supervision",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.04.02",
+      "slug": "project-management-pmo",
+      "nameAr": "إدارة مشاريع (PMO)",
+      "nameEn": "Project Management (PMO)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.04.03",
+      "slug": "land-surveying-coordinate-mapping",
+      "nameAr": "مساحة ورفع إحداثيات",
+      "nameEn": "Land Surveying and Coordinate Mapping",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.04.04",
+      "slug": "soil-testing",
+      "nameAr": "فحص تربة",
+      "nameEn": "Soil Testing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.04.05",
+      "slug": "materials-testing-quality-control",
+      "nameAr": "فحص مواد وجودة",
+      "nameEn": "Materials Testing and Quality Control",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.04.06",
+      "slug": "drawing-review",
+      "nameAr": "مراجعة مخططات",
+      "nameEn": "Drawing Review",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "06.05",
+    "slug": "engineering-consultancy",
+    "nameAr": "الاستشارات الهندسية",
+    "nameEn": "Engineering Consultancy",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "06.05.01",
+      "slug": "technical-feasibility-studies",
+      "nameAr": "دراسات جدوى فنية",
+      "nameEn": "Technical Feasibility Studies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.05.02",
+      "slug": "safety-environmental-consultancy",
+      "nameAr": "استشارات سلامة وبيئة",
+      "nameEn": "Safety and Environmental Consultancy",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.05.03",
+      "slug": "building-assessment",
+      "nameAr": "تقييم مباني",
+      "nameEn": "Building Assessment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "06.05.04",
+      "slug": "experts-arbitrators",
+      "nameAr": "خبراء ومحكمون",
+      "nameEn": "Experts and Arbitrators",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "07",
+  "slug": "technology-software-development",
+  "nameAr": "التقنية والبرمجة",
+  "nameEn": "Technology and Software Development",
+  "icon": "Code",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "07.01",
+    "slug": "website-development",
+    "nameAr": "تطوير المواقع",
+    "nameEn": "Website Development",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.01.01",
+      "slug": "business-websites",
+      "nameAr": "مواقع تعريفية",
+      "nameEn": "Business Websites",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.01.02",
+      "slug": "ecommerce-stores",
+      "nameAr": "متاجر إلكترونية",
+      "nameEn": "E-commerce Stores",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.01.03",
+      "slug": "portals-platforms",
+      "nameAr": "بوابات ومنصات",
+      "nameEn": "Portals and Platforms",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.01.04",
+      "slug": "website-updates-maintenance",
+      "nameAr": "تعديل وصيانة مواقع",
+      "nameEn": "Website Updates and Maintenance",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.02",
+    "slug": "mobile-app-development",
+    "nameAr": "تطبيقات الجوال",
+    "nameEn": "Mobile App Development",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.02.01",
+      "slug": "ios-android-apps",
+      "nameAr": "iOS وAndroid",
+      "nameEn": "iOS and Android Apps",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.02.02",
+      "slug": "cross-platform-apps-flutter-react-native",
+      "nameAr": "تطبيقات هجينة (Flutter/React Native)",
+      "nameEn": "Cross-Platform Apps (Flutter/React Native)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.02.03",
+      "slug": "ux-ui-design",
+      "nameAr": "تصميم تجربة المستخدم UX/UI",
+      "nameEn": "UX/UI Design",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.03",
+    "slug": "systems-software",
+    "nameAr": "الأنظمة والبرمجيات",
+    "nameEn": "Systems and Software",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.03.01",
+      "slug": "erp-systems",
+      "nameAr": "ERP",
+      "nameEn": "ERP Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.02",
+      "slug": "crm-systems",
+      "nameAr": "CRM",
+      "nameEn": "CRM Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.03",
+      "slug": "accounting-inventory-systems",
+      "nameAr": "أنظمة محاسبة ومخازن",
+      "nameEn": "Accounting and Inventory Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.04",
+      "slug": "hr-systems",
+      "nameAr": "أنظمة موارد بشرية",
+      "nameEn": "HR Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.05",
+      "slug": "pos-systems",
+      "nameAr": "أنظمة نقاط بيع POS",
+      "nameEn": "POS Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.06",
+      "slug": "booking-attendance-systems",
+      "nameAr": "أنظمة حجز وحضور",
+      "nameEn": "Booking and Attendance Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.03.07",
+      "slug": "custom-software-development",
+      "nameAr": "برمجة حسب الطلب",
+      "nameEn": "Custom Software Development",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.04",
+    "slug": "ai-and-automation",
+    "nameAr": "الذكاء الاصطناعي والأتمتة",
+    "nameEn": "AI and Automation",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.04.01",
+      "slug": "chatbots",
+      "nameAr": "شات بوت",
+      "nameEn": "Chatbots",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.04.02",
+      "slug": "process-automation",
+      "nameAr": "أتمتة العمليات",
+      "nameEn": "Process Automation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.04.03",
+      "slug": "data-analytics-and-bi",
+      "nameAr": "تحليل بيانات وBI",
+      "nameEn": "Data Analytics and BI",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.04.04",
+      "slug": "custom-ai-solutions",
+      "nameAr": "حلول AI مخصصة",
+      "nameEn": "Custom AI Solutions",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.04.05",
+      "slug": "system-integration-and-api",
+      "nameAr": "ربط أنظمة وAPI",
+      "nameEn": "System Integration and API",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.05",
+    "slug": "cloud-and-hosting",
+    "nameAr": "السحابة والاستضافة",
+    "nameEn": "Cloud and Hosting",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.05.01",
+      "slug": "web-hosting-and-domains",
+      "nameAr": "استضافة ونطاقات",
+      "nameEn": "Web Hosting and Domains",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.05.02",
+      "slug": "cloud-services-aws-azure-google",
+      "nameAr": "خدمات سحابية (AWS/Azure/Google)",
+      "nameEn": "Cloud Services (AWS/Azure/Google)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.05.03",
+      "slug": "backup-and-disaster-recovery",
+      "nameAr": "نسخ احتياطي واسترجاع كوارث",
+      "nameEn": "Backup and Disaster Recovery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.05.04",
+      "slug": "devops",
+      "nameAr": "DevOps",
+      "nameEn": "DevOps",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.06",
+    "slug": "networking-and-it-support",
+    "nameAr": "الشبكات والدعم الفني",
+    "nameEn": "Networking and IT Support",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.06.01",
+      "slug": "network-cabling-and-wi-fi",
+      "nameAr": "تمديد شبكات وWi-Fi",
+      "nameEn": "Network Cabling and Wi-Fi",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.06.02",
+      "slug": "servers-and-data-rooms",
+      "nameAr": "سيرفرات وغرف بيانات",
+      "nameEn": "Servers and Data Rooms",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.06.03",
+      "slug": "it-support-and-hardware-maintenance",
+      "nameAr": "دعم فني وصيانة أجهزة",
+      "nameEn": "IT Support and Hardware Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.06.04",
+      "slug": "managed-it-services",
+      "nameAr": "عقود IT مُدارة",
+      "nameEn": "Managed IT Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.06.05",
+      "slug": "ip-pbx-and-telephony",
+      "nameAr": "مقاسم وهواتف IP",
+      "nameEn": "IP PBX and Telephony",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.07",
+    "slug": "cybersecurity",
+    "nameAr": "الأمن السيبراني",
+    "nameEn": "Cybersecurity",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.07.01",
+      "slug": "penetration-testing",
+      "nameAr": "اختبار اختراق",
+      "nameEn": "Penetration Testing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.07.02",
+      "slug": "network-security",
+      "nameAr": "حماية شبكات",
+      "nameEn": "Network Security",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.07.03",
+      "slug": "information-security-consulting",
+      "nameAr": "استشارات أمن معلومات",
+      "nameEn": "Information Security Consulting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.07.04",
+      "slug": "compliance-and-auditing",
+      "nameAr": "الامتثال والتدقيق",
+      "nameEn": "Compliance and Auditing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.08",
+    "slug": "surveillance-and-security-systems",
+    "nameAr": "أنظمة المراقبة والأمان",
+    "nameEn": "Surveillance and Security Systems",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.08.01",
+      "slug": "cctv-cameras",
+      "nameAr": "كاميرات مراقبة",
+      "nameEn": "CCTV Cameras",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.08.02",
+      "slug": "attendance-and-time-tracking-systems",
+      "nameAr": "أجهزة حضور وانصراف",
+      "nameEn": "Attendance and Time Tracking Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.08.03",
+      "slug": "smart-locks-and-access-control",
+      "nameAr": "أقفال ذكية وتحكم بالدخول",
+      "nameEn": "Smart Locks and Access Control",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.08.04",
+      "slug": "burglar-alarm-systems",
+      "nameAr": "إنذار سرقة",
+      "nameEn": "Burglar Alarm Systems",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "07.09",
+    "slug": "smart-home-and-building-solutions",
+    "nameAr": "البيت والمبنى الذكي",
+    "nameEn": "Smart Home and Building Solutions",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "07.09.01",
+      "slug": "home-automation",
+      "nameAr": "أتمتة منزلية",
+      "nameEn": "Home Automation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.09.02",
+      "slug": "internet-of-things-iot",
+      "nameAr": "إنترنت الأشياء IoT",
+      "nameEn": "Internet of Things (IoT)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.09.03",
+      "slug": "audio-visual-systems",
+      "nameAr": "أنظمة صوتية ومرئية",
+      "nameEn": "Audio-Visual Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "07.09.04",
+      "slug": "interactive-displays-and-boards",
+      "nameAr": "شاشات ولوحات تفاعلية",
+      "nameEn": "Interactive Displays and Boards",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "08",
+  "slug": "marketing-and-advertising",
+  "nameAr": "التسويق والإعلان",
+  "nameEn": "Marketing and Advertising",
+  "icon": "Megaphone",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "08.01",
+    "slug": "digital-marketing",
+    "nameAr": "التسويق الرقمي",
+    "nameEn": "Digital Marketing",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "08.01.01",
+      "slug": "marketing-strategy",
+      "nameAr": "استراتيجيات تسويق",
+      "nameEn": "Marketing Strategy",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.01.02",
+      "slug": "paid-advertising-google-meta-tiktok-snapchat",
+      "nameAr": "إعلانات ممولة (Google/Meta/TikTok/Snapchat)",
+      "nameEn": "Paid Advertising (Google/Meta/TikTok/Snapchat)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.01.03",
+      "slug": "seo-and-store-optimization",
+      "nameAr": "SEO وتحسين المتاجر",
+      "nameEn": "SEO and Store Optimization",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.01.04",
+      "slug": "email-and-whatsapp-marketing",
+      "nameAr": "تسويق بالبريد وواتساب",
+      "nameEn": "Email and WhatsApp Marketing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "08.02",
+    "slug": "social-media",
+    "nameAr": "السوشيال ميديا",
+    "nameEn": "Social Media",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "08.02.01",
+      "slug": "social-media-account-management",
+      "nameAr": "إدارة حسابات",
+      "nameEn": "Social Media Account Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.02.02",
+      "slug": "content-creation",
+      "nameAr": "صناعة محتوى",
+      "nameEn": "Content Creation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.02.03",
+      "slug": "influencer-marketing",
+      "nameAr": "مؤثرون وإنفلونسرز",
+      "nameEn": "Influencer Marketing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.02.04",
+      "slug": "tiktok-reels",
+      "nameAr": "تيك توك وريلز",
+      "nameEn": "TikTok & Reels",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "08.03",
+    "slug": "public-relations-media",
+    "nameAr": "العلاقات العامة والإعلام",
+    "nameEn": "Public Relations & Media",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "08.03.01",
+      "slug": "public-relations",
+      "nameAr": "علاقات عامة",
+      "nameEn": "Public Relations",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.03.02",
+      "slug": "press-releases",
+      "nameAr": "بيانات صحفية",
+      "nameEn": "Press Releases",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.03.03",
+      "slug": "reputation-management",
+      "nameAr": "إدارة سمعة",
+      "nameEn": "Reputation Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.03.04",
+      "slug": "sponsorships-partnerships",
+      "nameAr": "رعايات وشراكات",
+      "nameEn": "Sponsorships & Partnerships",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "08.04",
+    "slug": "traditional-outdoor-advertising",
+    "nameAr": "الإعلان التقليدي والخارجي",
+    "nameEn": "Traditional & Outdoor Advertising",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "08.04.01",
+      "slug": "billboard-advertising",
+      "nameAr": "لوحات إعلانية",
+      "nameEn": "Billboard Advertising",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.04.02",
+      "slug": "vehicle-transit-advertising",
+      "nameAr": "إعلانات مركبات ومواصلات",
+      "nameEn": "Vehicle & Transit Advertising",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.04.03",
+      "slug": "mall-advertising",
+      "nameAr": "إعلانات مولات",
+      "nameEn": "Mall Advertising",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.04.04",
+      "slug": "radio-tv-advertising",
+      "nameAr": "إعلانات راديو وتلفزيون",
+      "nameEn": "Radio & TV Advertising",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "08.05",
+    "slug": "printing-promotional-materials",
+    "nameAr": "الطباعة والدعاية",
+    "nameEn": "Printing & Promotional Materials",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "08.05.01",
+      "slug": "business-cards-brochures",
+      "nameAr": "كروت وبروشورات",
+      "nameEn": "Business Cards & Brochures",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.05.02",
+      "slug": "signs-banners",
+      "nameAr": "لافتات ويافطات",
+      "nameEn": "Signs & Banners",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.05.03",
+      "slug": "stickers-large-format-printing",
+      "nameAr": "ستيكرات وطباعة عريضة",
+      "nameEn": "Stickers & Large-Format Printing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.05.04",
+      "slug": "packaging-boxes",
+      "nameAr": "تغليف وعلب",
+      "nameEn": "Packaging & Boxes",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.05.05",
+      "slug": "promotional-gifts-embroidery",
+      "nameAr": "هدايا دعائية وتطريز",
+      "nameEn": "Promotional Gifts & Embroidery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "08.05.06",
+      "slug": "uniforms",
+      "nameAr": "أزياء موحدة",
+      "nameEn": "Uniforms",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "09",
+  "slug": "creative-design-production",
+  "nameAr": "التصميم الإبداعي والإنتاج",
+  "nameEn": "Creative Design & Production",
+  "icon": "Camera",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "09.01",
+    "slug": "branding-design",
+    "nameAr": "الهوية والتصميم",
+    "nameEn": "Branding & Design",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "09.01.01",
+      "slug": "logo-visual-identity-design",
+      "nameAr": "شعارات وهوية بصرية",
+      "nameEn": "Logo & Visual Identity Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.01.02",
+      "slug": "graphic-design",
+      "nameAr": "تصميم جرافيك",
+      "nameEn": "Graphic Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.01.03",
+      "slug": "packaging-design",
+      "nameAr": "تصميم تغليف",
+      "nameEn": "Packaging Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.01.04",
+      "slug": "presentation-design",
+      "nameAr": "تصميم عروض تقديمية",
+      "nameEn": "Presentation Design",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.01.05",
+      "slug": "menu-catalog-design",
+      "nameAr": "تصميم منيو وكتالوجات",
+      "nameEn": "Menu & Catalog Design",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "09.02",
+    "slug": "photography",
+    "nameAr": "التصوير",
+    "nameEn": "Photography",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "09.02.01",
+      "slug": "product-photography",
+      "nameAr": "تصوير منتجات",
+      "nameEn": "Product Photography",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.02.02",
+      "slug": "real-estate-hotel-photography",
+      "nameAr": "تصوير عقاري وفنادق",
+      "nameEn": "Real Estate & Hotel Photography",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.02.03",
+      "slug": "event-photography",
+      "nameAr": "تصوير فعاليات",
+      "nameEn": "Event Photography",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.02.04",
+      "slug": "drone-aerial-photography",
+      "nameAr": "تصوير جوي بالدرون",
+      "nameEn": "Drone Aerial Photography",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.02.05",
+      "slug": "personal-portrait-photography",
+      "nameAr": "تصوير شخصي وبورتريه",
+      "nameEn": "Personal & Portrait Photography",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "09.03",
+    "slug": "video-production",
+    "nameAr": "الفيديو والإنتاج",
+    "nameEn": "Video & Production",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "09.03.01",
+      "slug": "video-advertising",
+      "nameAr": "إعلانات مرئية",
+      "nameEn": "Video Advertising",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.03.02",
+      "slug": "video-editing",
+      "nameAr": "مونتاج",
+      "nameEn": "Video Editing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.03.03",
+      "slug": "motion-graphics",
+      "nameAr": "موشن جرافيك",
+      "nameEn": "Motion Graphics",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.03.04",
+      "slug": "explainer-videos",
+      "nameAr": "فيديوهات تعريفية",
+      "nameEn": "Explainer Videos",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.03.05",
+      "slug": "podcast-studio-services",
+      "nameAr": "بودكاست واستوديوهات",
+      "nameEn": "Podcast & Studio Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.03.06",
+      "slug": "live-streaming",
+      "nameAr": "بث مباشر",
+      "nameEn": "Live Streaming",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "09.04",
+    "slug": "writing-translation",
+    "nameAr": "الكتابة والترجمة",
+    "nameEn": "Writing & Translation",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "09.04.01",
+      "slug": "content-writing-marketing",
+      "nameAr": "كتابة محتوى وتسويق",
+      "nameEn": "Content Writing & Marketing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.04.02",
+      "slug": "general-translation",
+      "nameAr": "ترجمة عامة",
+      "nameEn": "General Translation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.04.03",
+      "slug": "certified-translation",
+      "nameAr": "ترجمة معتمدة",
+      "nameEn": "Certified Translation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.04.04",
+      "slug": "proofreading-editing",
+      "nameAr": "تدقيق لغوي",
+      "nameEn": "Proofreading & Editing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "09.04.05",
+      "slug": "voice-over-services",
+      "nameAr": "تعليق صوتي",
+      "nameEn": "Voice-Over Services",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "10",
+  "slug": "business-consulting-hr",
+  "nameAr": "الأعمال والاستشارات والموارد البشرية",
+  "nameEn": "Business, Consulting & HR",
+  "icon": "Briefcase",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "10.01",
+    "slug": "business-setup",
+    "nameAr": "تأسيس الأعمال",
+    "nameEn": "Business Setup",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "10.01.01",
+      "slug": "trade-licenses",
+      "nameAr": "رخص تجارية",
+      "nameEn": "Trade Licenses",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.01.02",
+      "slug": "company-formation-free-zones",
+      "nameAr": "تأسيس شركات ومناطق حرة",
+      "nameEn": "Company Formation & Free Zones",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.01.03",
+      "slug": "trademarks-intellectual-property",
+      "nameAr": "علامات تجارية وملكية فكرية",
+      "nameEn": "Trademarks & Intellectual Property",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.01.04",
+      "slug": "pro-government-liaison-services",
+      "nameAr": "خدمات PRO وتخليص معاملات",
+      "nameEn": "PRO & Government Liaison Services",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "10.02",
+    "slug": "management-consulting",
+    "nameAr": "الاستشارات الإدارية",
+    "nameEn": "Management Consulting",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "10.02.01",
+      "slug": "business-strategy-plans",
+      "nameAr": "استراتيجية وخطط أعمال",
+      "nameEn": "Business Strategy & Plans",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.02.02",
+      "slug": "feasibility-studies",
+      "nameAr": "دراسات جدوى",
+      "nameEn": "Feasibility Studies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.02.03",
+      "slug": "performance-improvement-restructuring",
+      "nameAr": "تطوير أداء وهيكلة",
+      "nameEn": "Performance Improvement & Restructuring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.02.04",
+      "slug": "governance-compliance",
+      "nameAr": "حوكمة وامتثال",
+      "nameEn": "Governance & Compliance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.02.05",
+      "slug": "iso-quality-consulting",
+      "nameAr": "استشارات ISO وجودة",
+      "nameEn": "ISO & Quality Consulting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "10.03",
+    "slug": "human-resources",
+    "nameAr": "الموارد البشرية",
+    "nameEn": "Human Resources",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": true,
+    "services": [
+     {
+      "level": 3,
+      "path": "10.03.01",
+      "slug": "recruitment-talent-acquisition",
+      "nameAr": "توظيف واستقطاب",
+      "nameEn": "Recruitment & Talent Acquisition",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.03.02",
+      "slug": "overseas-recruitment",
+      "nameAr": "استقدام عمالة",
+      "nameEn": "Overseas Recruitment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.03.03",
+      "slug": "payroll-wps",
+      "nameAr": "رواتب وWPS",
+      "nameEn": "Payroll & WPS",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.03.04",
+      "slug": "training-development",
+      "nameAr": "تدريب وتطوير",
+      "nameEn": "Training & Development",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.03.05",
+      "slug": "staff-outsourcing",
+      "nameAr": "تأجير موظفين (Outsourcing)",
+      "nameEn": "Staff Outsourcing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "10.04",
+    "slug": "corporate-services",
+    "nameAr": "خدمات الشركات",
+    "nameEn": "Corporate Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "10.04.01",
+      "slug": "secretarial-customer-response-services",
+      "nameAr": "سكرتارية وتجاوب مع العملاء",
+      "nameEn": "Secretarial & Customer Response Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.04.02",
+      "slug": "call-centers",
+      "nameAr": "مراكز اتصال",
+      "nameEn": "Call Centers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.04.03",
+      "slug": "virtual-offices-business-addresses",
+      "nameAr": "مكاتب افتراضية وعناوين",
+      "nameEn": "Virtual Offices & Business Addresses",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "10.04.04",
+      "slug": "procurement-management",
+      "nameAr": "إدارة المشتريات",
+      "nameEn": "Procurement Management",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "11",
+  "slug": "finance-accounting-legal",
+  "nameAr": "المالية والمحاسبة والقانون",
+  "nameEn": "Finance, Accounting & Legal",
+  "icon": "Scale",
+  "requiresLicense": false,
+  "isRegulated": true,
+  "subs": [
+   {
+    "level": 2,
+    "path": "11.01",
+    "slug": "accounting",
+    "nameAr": "المحاسبة",
+    "nameEn": "Accounting",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "11.01.01",
+      "slug": "bookkeeping",
+      "nameAr": "مسك دفاتر",
+      "nameEn": "Bookkeeping",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.01.02",
+      "slug": "financial-statement-preparation",
+      "nameAr": "إعداد قوائم مالية",
+      "nameEn": "Financial Statement Preparation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.01.03",
+      "slug": "internal-external-auditing",
+      "nameAr": "تدقيق داخلي وخارجي",
+      "nameEn": "Internal & External Auditing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.01.04",
+      "slug": "payroll-services",
+      "nameAr": "رواتب",
+      "nameEn": "Payroll Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.01.05",
+      "slug": "accounting-systems",
+      "nameAr": "أنظمة محاسبية",
+      "nameEn": "Accounting Systems",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "11.02",
+    "slug": "tax-services",
+    "nameAr": "الضرائب",
+    "nameEn": "Tax Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "11.02.01",
+      "slug": "vat-services",
+      "nameAr": "ضريبة القيمة المضافة VAT",
+      "nameEn": "VAT Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.02.02",
+      "slug": "corporate-tax",
+      "nameAr": "ضريبة الشركات",
+      "nameEn": "Corporate Tax",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.02.03",
+      "slug": "tax-registration-return-filing",
+      "nameAr": "تسجيل وتقديم إقرارات",
+      "nameEn": "Tax Registration & Return Filing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.02.04",
+      "slug": "tax-consulting",
+      "nameAr": "استشارات ضريبية",
+      "nameEn": "Tax Consulting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "11.03",
+    "slug": "finance-insurance",
+    "nameAr": "التمويل والتأمين",
+    "nameEn": "Finance and Insurance",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": true,
+    "services": [
+     {
+      "level": 3,
+      "path": "11.03.01",
+      "slug": "business-project-financing",
+      "nameAr": "تمويل شركات ومشاريع",
+      "nameEn": "Business and Project Financing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.03.02",
+      "slug": "personal-financing",
+      "nameAr": "تمويل أفراد",
+      "nameEn": "Personal Financing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.03.03",
+      "slug": "insurance-brokerage-auto-health-property",
+      "nameAr": "وساطة تأمين (سيارات/صحي/ممتلكات)",
+      "nameEn": "Insurance Brokerage (Auto, Health and Property)",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.03.04",
+      "slug": "investment-financial-consulting",
+      "nameAr": "استثمار واستشارات مالية",
+      "nameEn": "Investment and Financial Consulting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "11.04",
+    "slug": "legal-services",
+    "nameAr": "الخدمات القانونية",
+    "nameEn": "Legal Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": true,
+    "services": [
+     {
+      "level": 3,
+      "path": "11.04.01",
+      "slug": "contract-drafting-review",
+      "nameAr": "صياغة ومراجعة عقود",
+      "nameEn": "Contract Drafting and Review",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.04.02",
+      "slug": "litigation-legal-representation",
+      "nameAr": "قضايا ومرافعات",
+      "nameEn": "Litigation and Legal Representation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.04.03",
+      "slug": "arbitration-settlements",
+      "nameAr": "تحكيم وتسويات",
+      "nameEn": "Arbitration and Settlements",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.04.04",
+      "slug": "legal-consulting",
+      "nameAr": "استشارات قانونية",
+      "nameEn": "Legal Consulting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.04.05",
+      "slug": "document-notarization-attestation",
+      "nameAr": "توثيق وتصديق",
+      "nameEn": "Document Notarization and Attestation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "11.04.06",
+      "slug": "debt-collection",
+      "nameAr": "تحصيل ديون",
+      "nameEn": "Debt Collection",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "12",
+  "slug": "transport-shipping-logistics",
+  "nameAr": "النقل والشحن واللوجستيات",
+  "nameEn": "Transport, Shipping and Logistics",
+  "icon": "Truck",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "12.01",
+    "slug": "furniture-moving",
+    "nameAr": "نقل الأثاث",
+    "nameEn": "Furniture Moving",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.01.01",
+      "slug": "home-office-moving",
+      "nameAr": "نقل منازل ومكاتب",
+      "nameEn": "Home and Office Moving",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.01.02",
+      "slug": "disassembly-assembly-packing",
+      "nameAr": "فك وتركيب وتغليف",
+      "nameEn": "Disassembly, Assembly and Packing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.01.03",
+      "slug": "temporary-storage",
+      "nameAr": "تخزين مؤقت",
+      "nameEn": "Temporary Storage",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "12.02",
+    "slug": "shipping",
+    "nameAr": "الشحن",
+    "nameEn": "Shipping",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.02.01",
+      "slug": "domestic-gcc-road-freight",
+      "nameAr": "شحن بري محلي وخليجي",
+      "nameEn": "Domestic and GCC Road Freight",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.02.02",
+      "slug": "air-freight",
+      "nameAr": "شحن جوي",
+      "nameEn": "Air Freight",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.02.03",
+      "slug": "sea-freight-container-shipping",
+      "nameAr": "شحن بحري وحاويات",
+      "nameEn": "Sea Freight and Container Shipping",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.02.04",
+      "slug": "heavy-cargo-shipping",
+      "nameAr": "شحن بضائع ثقيلة",
+      "nameEn": "Heavy Cargo Shipping",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.02.05",
+      "slug": "refrigerated-shipping",
+      "nameAr": "شحن مبرد",
+      "nameEn": "Refrigerated Shipping",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "12.03",
+    "slug": "customs-clearance",
+    "nameAr": "التخليص الجمركي",
+    "nameEn": "Customs Clearance",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.03.01",
+      "slug": "import-export-clearance",
+      "nameAr": "تخليص استيراد وتصدير",
+      "nameEn": "Import and Export Clearance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.03.02",
+      "slug": "customs-fees-permits",
+      "nameAr": "رسوم وإذن",
+      "nameEn": "Customs Fees and Permits",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.03.03",
+      "slug": "customs-consulting",
+      "nameAr": "استشارات جمركية",
+      "nameEn": "Customs Consulting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "12.04",
+    "slug": "storage-warehousing",
+    "nameAr": "التخزين والمستودعات",
+    "nameEn": "Storage and Warehousing",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.04.01",
+      "slug": "warehouse-rental",
+      "nameAr": "تأجير مستودعات",
+      "nameEn": "Warehouse Rental",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.04.02",
+      "slug": "cold-storage",
+      "nameAr": "تخزين مبرد",
+      "nameEn": "Cold Storage",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.04.03",
+      "slug": "file-storage-archiving",
+      "nameAr": "تخزين ملفات وأرشفة",
+      "nameEn": "File Storage and Archiving",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.04.04",
+      "slug": "inventory-management-order-fulfillment",
+      "nameAr": "إدارة مخزون وتجهيز طلبات (Fulfillment)",
+      "nameEn": "Inventory Management and Order Fulfillment",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "12.05",
+    "slug": "delivery-services",
+    "nameAr": "التوصيل",
+    "nameEn": "Delivery Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.05.01",
+      "slug": "parcel-document-delivery",
+      "nameAr": "توصيل طرود ووثائق",
+      "nameEn": "Parcel and Document Delivery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.05.02",
+      "slug": "last-mile-delivery-retailers",
+      "nameAr": "توصيل آخر ميل لمتاجر",
+      "nameEn": "Last-Mile Delivery for Retailers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.05.03",
+      "slug": "heavy-goods-delivery",
+      "nameAr": "توصيل ثقيل",
+      "nameEn": "Heavy Goods Delivery",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "12.06",
+    "slug": "transport-rental",
+    "nameAr": "تأجير النقل",
+    "nameEn": "Transport Rental",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "12.06.01",
+      "slug": "trucks-dump-trucks",
+      "nameAr": "شاحنات وقلابات",
+      "nameEn": "Trucks and Dump Trucks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.06.02",
+      "slug": "flatbed-tow-trucks",
+      "nameAr": "سطحات",
+      "nameEn": "Flatbed Tow Trucks",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.06.03",
+      "slug": "buses-coaches",
+      "nameAr": "باصات وحافلات",
+      "nameEn": "Buses and Coaches",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.06.04",
+      "slug": "chauffeur-driven-cars",
+      "nameAr": "سيارات مع سائق",
+      "nameEn": "Chauffeur-Driven Cars",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "12.06.05",
+      "slug": "forklift-rental",
+      "nameAr": "تأجير رافعات شوكية",
+      "nameEn": "Forklift Rental",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "13",
+  "slug": "cars-equipment-vehicles",
+  "nameAr": "السيارات والمعدات والمركبات",
+  "nameEn": "Cars, Equipment and Vehicles",
+  "icon": "Car",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "13.01",
+    "slug": "car-maintenance",
+    "nameAr": "صيانة السيارات",
+    "nameEn": "Car Maintenance",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "13.01.01",
+      "slug": "automotive-mechanical-services",
+      "nameAr": "ميكانيكا",
+      "nameEn": "Automotive Mechanical Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.01.02",
+      "slug": "auto-electrical-services",
+      "nameAr": "كهرباء سيارات",
+      "nameEn": "Auto Electrical Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.01.03",
+      "slug": "auto-body-repair-painting",
+      "nameAr": "سمكرة ودهان",
+      "nameEn": "Auto Body Repair and Painting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.01.04",
+      "slug": "window-tinting-paint-protection",
+      "nameAr": "تظليل وحماية",
+      "nameEn": "Window Tinting and Paint Protection",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.01.05",
+      "slug": "oil-changes-tire-services",
+      "nameAr": "غيار زيت وإطارات",
+      "nameEn": "Oil Changes and Tire Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.01.06",
+      "slug": "mobile-vehicle-maintenance",
+      "nameAr": "صيانة متنقلة",
+      "nameEn": "Mobile Vehicle Maintenance",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "13.02",
+    "slug": "spare-parts-accessories",
+    "nameAr": "قطع الغيار والإكسسوارات",
+    "nameEn": "Spare Parts and Accessories",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "13.02.01",
+      "slug": "new-used-parts",
+      "nameAr": "قطع جديدة ومستعملة",
+      "nameEn": "New and Used Parts",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.02.02",
+      "slug": "car-batteries",
+      "nameAr": "بطاريات",
+      "nameEn": "Car Batteries",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.02.03",
+      "slug": "vehicle-upgrades-modifications",
+      "nameAr": "إضافات وتعديلات",
+      "nameEn": "Vehicle Upgrades and Modifications",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "13.03",
+    "slug": "automotive-support-services",
+    "nameAr": "الخدمات المساندة",
+    "nameEn": "Automotive Support Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "13.03.01",
+      "slug": "towing-roadside-assistance",
+      "nameAr": "سحب وإنقاذ",
+      "nameEn": "Towing and Roadside Assistance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.03.02",
+      "slug": "vehicle-inspection-registration",
+      "nameAr": "فحص وتسجيل",
+      "nameEn": "Vehicle Inspection and Registration",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.03.03",
+      "slug": "car-cleaning-detailing",
+      "nameAr": "تنظيف وتلميع",
+      "nameEn": "Car Cleaning and Detailing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.03.04",
+      "slug": "mobile-car-wash",
+      "nameAr": "غسيل متنقل",
+      "nameEn": "Mobile Car Wash",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.03.05",
+      "slug": "parking-valet-services",
+      "nameAr": "مواقف وركن",
+      "nameEn": "Parking and Valet Services",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "13.04",
+    "slug": "car-rental",
+    "nameAr": "تأجير السيارات",
+    "nameEn": "Car Rental",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "13.04.01",
+      "slug": "daily-monthly-car-rental",
+      "nameAr": "يومي وشهري",
+      "nameEn": "Daily and Monthly Car Rental",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.04.02",
+      "slug": "limousine-chauffeur-services",
+      "nameAr": "ليموزين وسائق",
+      "nameEn": "Limousine and Chauffeur Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.04.03",
+      "slug": "luxury-wedding-cars",
+      "nameAr": "سيارات فاخرة وأعراس",
+      "nameEn": "Luxury and Wedding Cars",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.04.04",
+      "slug": "corporate-fleet-rental",
+      "nameAr": "تأجير أساطيل للشركات",
+      "nameEn": "Corporate Fleet Rental",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "13.05",
+    "slug": "heavy-equipment-vehicles",
+    "nameAr": "المعدات والمركبات الثقيلة",
+    "nameEn": "Heavy Equipment and Vehicles",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "13.05.01",
+      "slug": "heavy-equipment-maintenance",
+      "nameAr": "صيانة معدات ثقيلة",
+      "nameEn": "Heavy Equipment Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.05.02",
+      "slug": "equipment-sales-rental",
+      "nameAr": "بيع وتأجير معدات",
+      "nameEn": "Equipment Sales and Rental",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "13.05.03",
+      "slug": "motorcycles-boats",
+      "nameAr": "دراجات نارية وقوارب",
+      "nameEn": "Motorcycles and Boats",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "14",
+  "slug": "events-hospitality-tourism",
+  "nameAr": "الفعاليات والضيافة والسياحة",
+  "nameEn": "Events, Hospitality and Tourism",
+  "icon": "PartyPopper",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "14.01",
+    "slug": "event-planning",
+    "nameAr": "تنظيم الفعاليات",
+    "nameEn": "Event Planning",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "14.01.01",
+      "slug": "conferences-seminars",
+      "nameAr": "مؤتمرات وندوات",
+      "nameEn": "Conferences and Seminars",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.01.02",
+      "slug": "exhibitions-stands",
+      "nameAr": "معارض وأجنحة",
+      "nameEn": "Exhibitions and Exhibition Stands",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.01.03",
+      "slug": "corporate-events",
+      "nameAr": "حفلات شركات",
+      "nameEn": "Corporate Events",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.01.04",
+      "slug": "weddings-celebrations",
+      "nameAr": "أفراح ومناسبات",
+      "nameEn": "Weddings and Celebrations",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.01.05",
+      "slug": "festivals-public-events",
+      "nameAr": "مهرجانات وحفلات عامة",
+      "nameEn": "Festivals and Public Events",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "14.02",
+    "slug": "event-equipment-supplies",
+    "nameAr": "التجهيزات",
+    "nameEn": "Event Equipment and Supplies",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "14.02.01",
+      "slug": "tents-event-venues",
+      "nameAr": "خيام وقاعات",
+      "nameEn": "Tents and Event Venues",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.02.02",
+      "slug": "stages-event-structures",
+      "nameAr": "مسارح وإنشاءات",
+      "nameEn": "Stages and Event Structures",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.02.03",
+      "slug": "audio-lighting-screens",
+      "nameAr": "صوتيات وإضاءة وشاشات",
+      "nameEn": "Audio, Lighting & Screens",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.02.04",
+      "slug": "chairs-tables",
+      "nameAr": "كراسي وطاولات",
+      "nameEn": "Chairs & Tables",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.02.05",
+      "slug": "decor-flowers",
+      "nameAr": "ديكور وزهور",
+      "nameEn": "Decor & Flowers",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "14.03",
+    "slug": "hospitality-catering",
+    "nameAr": "الضيافة والكاترينج",
+    "nameEn": "Hospitality & Catering",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "14.03.01",
+      "slug": "banquets-buffets",
+      "nameAr": "ولائم وبوفيهات",
+      "nameEn": "Banquets & Buffets",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.03.02",
+      "slug": "coffee-desserts",
+      "nameAr": "قهوة وحلويات",
+      "nameEn": "Coffee & Desserts",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.03.03",
+      "slug": "hospitality-services",
+      "nameAr": "خدمة ضيافة",
+      "nameEn": "Hospitality Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.03.04",
+      "slug": "traditional-food-grills",
+      "nameAr": "أكلات شعبية ومشاوي",
+      "nameEn": "Traditional Food & Grills",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.03.05",
+      "slug": "cloud-kitchens",
+      "nameAr": "مطابخ سحابية",
+      "nameEn": "Cloud Kitchens",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "14.04",
+    "slug": "tourism-travel",
+    "nameAr": "السياحة والسفر",
+    "nameEn": "Tourism & Travel",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "14.04.01",
+      "slug": "flight-hotel-bookings",
+      "nameAr": "حجوزات طيران وفنادق",
+      "nameEn": "Flight & Hotel Bookings",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.04.02",
+      "slug": "tour-packages",
+      "nameAr": "برامج سياحية",
+      "nameEn": "Tour Packages",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.04.03",
+      "slug": "visa-services",
+      "nameAr": "تأشيرات",
+      "nameEn": "Visa Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.04.04",
+      "slug": "corporate-trips-conferences",
+      "nameAr": "رحلات شركات ومؤتمرات",
+      "nameEn": "Corporate Trips & Conferences",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "14.05",
+    "slug": "entertainment",
+    "nameAr": "الترفيه",
+    "nameEn": "Entertainment",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "14.05.01",
+      "slug": "bands-performers",
+      "nameAr": "فرق وفنانون",
+      "nameEn": "Bands & Performers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.05.02",
+      "slug": "childrens-games-inflatables",
+      "nameAr": "ألعاب أطفال ونفخيات",
+      "nameEn": "Children's Games & Inflatables",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.05.03",
+      "slug": "photographers-event-coordinators",
+      "nameAr": "مصورون ومنسقو حفلات",
+      "nameEn": "Photographers & Event Coordinators",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "14.05.04",
+      "slug": "gifts-packaging",
+      "nameAr": "هدايا وتغليف",
+      "nameEn": "Gifts & Packaging",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "15",
+  "slug": "b2b-supply-procurement",
+  "nameAr": "التوريد والمشتريات (B2B)",
+  "nameEn": "B2B Supply & Procurement",
+  "icon": "Package",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "15.01",
+    "slug": "building-materials",
+    "nameAr": "مواد البناء",
+    "nameEn": "Building Materials",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.01.01",
+      "slug": "cement-steel",
+      "nameAr": "أسمنت وحديد",
+      "nameEn": "Cement & Steel",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.02",
+      "slug": "sand-gravel",
+      "nameAr": "رمل وحصى",
+      "nameEn": "Sand & Gravel",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.03",
+      "slug": "tiles-marble",
+      "nameAr": "بلاط ورخام",
+      "nameEn": "Tiles & Marble",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.04",
+      "slug": "doors-windows",
+      "nameAr": "أبواب ونوافذ",
+      "nameEn": "Doors & Windows",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.05",
+      "slug": "plumbing-fixtures",
+      "nameAr": "أدوات صحية",
+      "nameEn": "Plumbing Fixtures",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.06",
+      "slug": "electrical-supplies-cables",
+      "nameAr": "كهربائيات وكابلات",
+      "nameEn": "Electrical Supplies & Cables",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.01.07",
+      "slug": "paints",
+      "nameAr": "دهانات",
+      "nameEn": "Paints",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.02",
+    "slug": "furniture-fixtures",
+    "nameAr": "الأثاث والتجهيزات",
+    "nameEn": "Furniture & Fixtures",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.02.01",
+      "slug": "office-furniture",
+      "nameAr": "أثاث مكتبي",
+      "nameEn": "Office Furniture",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.02.02",
+      "slug": "hotel-restaurant-furniture",
+      "nameAr": "أثاث فنادق ومطاعم",
+      "nameEn": "Hotel & Restaurant Furniture",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.02.03",
+      "slug": "home-furniture",
+      "nameAr": "أثاث منزلي",
+      "nameEn": "Home Furniture",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.02.04",
+      "slug": "school-clinic-furniture",
+      "nameAr": "أثاث مدارس وعيادات",
+      "nameEn": "School & Clinic Furniture",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.02.05",
+      "slug": "shelving-warehouse-storage",
+      "nameAr": "رفوف ومستودعات",
+      "nameEn": "Shelving & Warehouse Storage",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.03",
+    "slug": "equipment-appliances",
+    "nameAr": "المعدات والأجهزة",
+    "nameEn": "Equipment & Appliances",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.03.01",
+      "slug": "electrical-appliances",
+      "nameAr": "أجهزة كهربائية",
+      "nameEn": "Electrical Appliances",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.03.02",
+      "slug": "commercial-kitchen-equipment",
+      "nameAr": "معدات مطابخ تجارية",
+      "nameEn": "Commercial Kitchen Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.03.03",
+      "slug": "industrial-equipment",
+      "nameAr": "معدات صناعية",
+      "nameEn": "Industrial Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.03.04",
+      "slug": "tools-equipment",
+      "nameAr": "أدوات وعدد",
+      "nameEn": "Tools & Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.03.05",
+      "slug": "office-equipment-printers",
+      "nameAr": "أجهزة مكتبية وطابعات",
+      "nameEn": "Office Equipment & Printers",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.04",
+    "slug": "stationery-packaging",
+    "nameAr": "القرطاسية والتغليف",
+    "nameEn": "Stationery & Packaging",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.04.01",
+      "slug": "stationery",
+      "nameAr": "قرطاسية",
+      "nameEn": "Stationery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.04.02",
+      "slug": "paper-ink",
+      "nameAr": "ورق وأحبار",
+      "nameEn": "Paper & Ink",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.04.03",
+      "slug": "packaging-materials",
+      "nameAr": "مواد تغليف",
+      "nameEn": "Packaging Materials",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.04.04",
+      "slug": "bags-boxes",
+      "nameAr": "شنط وعلب",
+      "nameEn": "Bags & Boxes",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.05",
+    "slug": "uniforms-safety",
+    "nameAr": "الزي والسلامة",
+    "nameEn": "Uniforms & Safety",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.05.01",
+      "slug": "uniforms-formal-wear",
+      "nameAr": "زي موحد ورسمي",
+      "nameEn": "Uniforms & Formal Wear",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.05.02",
+      "slug": "safety-footwear-equipment",
+      "nameAr": "أحذية ومعدات سلامة",
+      "nameEn": "Safety Footwear & Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.05.03",
+      "slug": "workwear",
+      "nameAr": "ملابس عمل",
+      "nameEn": "Workwear",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.06",
+    "slug": "food-supplies",
+    "nameAr": "المواد الغذائية",
+    "nameEn": "Food Supplies",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.06.01",
+      "slug": "wholesale-supply",
+      "nameAr": "توريد بالجملة",
+      "nameEn": "Wholesale Supply",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.06.02",
+      "slug": "fruit-vegetables",
+      "nameAr": "خضار وفواكه",
+      "nameEn": "Fruit & Vegetables",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.06.03",
+      "slug": "meat-poultry",
+      "nameAr": "لحوم ودواجن",
+      "nameEn": "Meat & Poultry",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.06.04",
+      "slug": "water-beverages",
+      "nameAr": "مياه ومشروبات",
+      "nameEn": "Water & Beverages",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.06.05",
+      "slug": "restaurant-supplies",
+      "nameAr": "مستلزمات مطاعم",
+      "nameEn": "Restaurant Supplies",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.07",
+    "slug": "medical-laboratory-supplies",
+    "nameAr": "المستلزمات الطبية والمخبرية",
+    "nameEn": "Medical & Laboratory Supplies",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.07.01",
+      "slug": "medical-equipment",
+      "nameAr": "أجهزة طبية",
+      "nameEn": "Medical Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.07.02",
+      "slug": "medical-consumables",
+      "nameAr": "مستهلكات طبية",
+      "nameEn": "Medical Consumables",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.07.03",
+      "slug": "dental-laboratory-supplies",
+      "nameAr": "مستلزمات أسنان ومعامل",
+      "nameEn": "Dental & Laboratory Supplies",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.08",
+    "slug": "cleaning-products-supplies",
+    "nameAr": "المنظفات والمستلزمات",
+    "nameEn": "Cleaning Products & Supplies",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.08.01",
+      "slug": "cleaning-materials",
+      "nameAr": "مواد تنظيف",
+      "nameEn": "Cleaning Materials",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.08.02",
+      "slug": "paper-products-tissues",
+      "nameAr": "ورقيات ومناديل",
+      "nameEn": "Paper Products & Tissues",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "15.08.03",
+      "slug": "hotel-supplies",
+      "nameAr": "مستلزمات فنادق",
+      "nameEn": "Hotel Supplies",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "15.09",
+    "slug": "bulk-rfq-excel-line-item-breakdown",
+    "nameAr": "خيار طلب عرض سعر (RFQ) بالكميات مع ملف Excel وتقسيم البنود",
+    "nameEn": "Bulk RFQ with Excel File & Line-Item Breakdown",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.09.01",
+      "slug": "bulk-rfq-excel-line-item-breakdown-2",
+      "nameAr": "خيار طلب عرض سعر (RFQ) بالكميات مع ملف Excel وتقسيم البنود",
+      "nameEn": "Bulk RFQ with Excel File & Line-Item Breakdown",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "16",
+  "slug": "industry-manufacturing",
+  "nameAr": "الصناعة والتصنيع",
+  "nameEn": "Industry & Manufacturing",
+  "icon": "Factory",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "16.01",
+    "slug": "custom-manufacturing",
+    "nameAr": "التصنيع حسب الطلب",
+    "nameEn": "Custom Manufacturing",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "16.01.01",
+      "slug": "metal-fabrication",
+      "nameAr": "تصنيع معادن",
+      "nameEn": "Metal Fabrication",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.01.02",
+      "slug": "plastic-manufacturing-injection-molding",
+      "nameAr": "تصنيع بلاستيك وحقن",
+      "nameEn": "Plastic Manufacturing & Injection Molding",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.01.03",
+      "slug": "industrial-woodworking",
+      "nameAr": "نجارة صناعية",
+      "nameEn": "Industrial Woodworking",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.01.04",
+      "slug": "furniture-manufacturing",
+      "nameAr": "تصنيع أثاث",
+      "nameEn": "Furniture Manufacturing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.01.05",
+      "slug": "molds-3d-printing",
+      "nameAr": "قوالب وطباعة 3D",
+      "nameEn": "Molds & 3D Printing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "16.02",
+    "slug": "welding-forming",
+    "nameAr": "اللحام والتشكيل",
+    "nameEn": "Welding & Forming",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "16.02.01",
+      "slug": "metal-welding-forming",
+      "nameAr": "لحام وتشكيل معادن",
+      "nameEn": "Metal Welding & Forming",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.02.02",
+      "slug": "cnc-laser-cutting",
+      "nameAr": "قص CNC وليزر",
+      "nameEn": "CNC & Laser Cutting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.02.03",
+      "slug": "industrial-coating-galvanizing",
+      "nameAr": "دهان صناعي وجلفنة",
+      "nameEn": "Industrial Coating & Galvanizing",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "16.03",
+    "slug": "packaging-filling",
+    "nameAr": "التغليف والتعبئة",
+    "nameEn": "Packaging & Filling",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "16.03.01",
+      "slug": "product-filling",
+      "nameAr": "تعبئة منتجات",
+      "nameEn": "Product Filling",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.03.02",
+      "slug": "industrial-packaging",
+      "nameAr": "تغليف صناعي",
+      "nameEn": "Industrial Packaging",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.03.03",
+      "slug": "boxes-cartons",
+      "nameAr": "علب وكراتين",
+      "nameEn": "Boxes & Cartons",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.03.04",
+      "slug": "labels-barcodes",
+      "nameAr": "ملصقات وباركود",
+      "nameEn": "Labels & Barcodes",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "16.04",
+    "slug": "factory-maintenance",
+    "nameAr": "صيانة المصانع",
+    "nameEn": "Factory Maintenance",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "16.04.01",
+      "slug": "machinery-production-line-maintenance",
+      "nameAr": "صيانة آلات وخطوط إنتاج",
+      "nameEn": "Machinery and Production Line Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.04.02",
+      "slug": "industrial-spare-parts",
+      "nameAr": "قطع غيار صناعية",
+      "nameEn": "Industrial Spare Parts",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.04.03",
+      "slug": "industrial-automation",
+      "nameAr": "أتمتة صناعية",
+      "nameEn": "Industrial Automation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.04.04",
+      "slug": "calibration-inspection",
+      "nameAr": "معايرة وفحص",
+      "nameEn": "Calibration and Inspection",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "16.05",
+    "slug": "industrial-printing",
+    "nameAr": "الطباعة الصناعية",
+    "nameEn": "Industrial Printing",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "16.05.01",
+      "slug": "large-format-printing",
+      "nameAr": "طباعة عريضة",
+      "nameEn": "Large-Format Printing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.05.02",
+      "slug": "textile-printing-embroidery",
+      "nameAr": "طباعة أقمشة وتطريز",
+      "nameEn": "Textile Printing and Embroidery",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "16.05.03",
+      "slug": "3d-printing",
+      "nameAr": "طباعة ثلاثية الأبعاد",
+      "nameEn": "3D Printing",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "17",
+  "slug": "health-education-care",
+  "nameAr": "الصحة والتعليم والعناية",
+  "nameEn": "Health, Education and Care",
+  "icon": "HeartPulse",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "17.01",
+    "slug": "healthcare-services",
+    "nameAr": "الخدمات الصحية",
+    "nameEn": "Healthcare Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": true,
+    "services": [
+     {
+      "level": 3,
+      "path": "17.01.01",
+      "slug": "home-healthcare",
+      "nameAr": "رعاية طبية منزلية",
+      "nameEn": "Home Healthcare",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.01.02",
+      "slug": "nursing-services",
+      "nameAr": "تمريض",
+      "nameEn": "Nursing Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.01.03",
+      "slug": "at-home-tests",
+      "nameAr": "فحوصات منزلية",
+      "nameEn": "At-Home Tests",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.01.04",
+      "slug": "physical-therapy",
+      "nameAr": "علاج طبيعي",
+      "nameEn": "Physical Therapy",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.01.05",
+      "slug": "mobile-clinics",
+      "nameAr": "عيادات متنقلة",
+      "nameEn": "Mobile Clinics",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.01.06",
+      "slug": "corporate-medical-checkups",
+      "nameAr": "فحص طبي للشركات",
+      "nameEn": "Corporate Medical Checkups",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "17.02",
+    "slug": "education-training",
+    "nameAr": "التعليم والتدريب",
+    "nameEn": "Education and Training",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "17.02.01",
+      "slug": "private-tutoring",
+      "nameAr": "دروس خصوصية",
+      "nameEn": "Private Tutoring",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.02.02",
+      "slug": "institutes-courses",
+      "nameAr": "معاهد ودورات",
+      "nameEn": "Institutes and Courses",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.02.03",
+      "slug": "language-training",
+      "nameAr": "تدريب لغات",
+      "nameEn": "Language Training",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.02.04",
+      "slug": "vocational-technical-training",
+      "nameAr": "تدريب مهني وتقني",
+      "nameEn": "Vocational and Technical Training",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.02.05",
+      "slug": "corporate-training-workshops",
+      "nameAr": "تدريب شركات وورش عمل",
+      "nameEn": "Corporate Training and Workshops",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "17.03",
+    "slug": "beauty-personal-care",
+    "nameAr": "التجميل والعناية",
+    "nameEn": "Beauty and Personal Care",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "17.03.01",
+      "slug": "salons",
+      "nameAr": "صالونات",
+      "nameEn": "Salons",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.03.02",
+      "slug": "mobile-beauty-services",
+      "nameAr": "عناية متنقلة",
+      "nameEn": "Mobile Beauty Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.03.03",
+      "slug": "spa-massage",
+      "nameAr": "سبا ومساج",
+      "nameEn": "Spa and Massage",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.03.04",
+      "slug": "mens-grooming",
+      "nameAr": "حلاقة وتجميل رجالي",
+      "nameEn": "Men's Grooming",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "17.04",
+    "slug": "social-care",
+    "nameAr": "الرعاية الاجتماعية",
+    "nameEn": "Social Care",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "17.04.01",
+      "slug": "childcare",
+      "nameAr": "رعاية أطفال",
+      "nameEn": "Childcare",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.04.02",
+      "slug": "elderly-care",
+      "nameAr": "رعاية كبار السن",
+      "nameEn": "Elderly Care",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "17.04.03",
+      "slug": "companionship-personal-assistance",
+      "nameAr": "مرافقة وخدمات خاصة",
+      "nameEn": "Companionship and Personal Assistance",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "18",
+  "slug": "home-personal-services",
+  "nameAr": "الخدمات المنزلية والشخصية",
+  "nameEn": "Home and Personal Services",
+  "icon": "House",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "18.01",
+    "slug": "domestic-workers",
+    "nameAr": "العمالة المنزلية",
+    "nameEn": "Domestic Workers",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "18.01.01",
+      "slug": "housekeepers-nannies",
+      "nameAr": "خدم ومربيات",
+      "nameEn": "Housekeepers and Nannies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.01.02",
+      "slug": "private-chefs",
+      "nameAr": "طباخون",
+      "nameEn": "Private Chefs",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.01.03",
+      "slug": "private-drivers",
+      "nameAr": "سائقون خاصون",
+      "nameEn": "Private Drivers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.01.04",
+      "slug": "hourly-workers",
+      "nameAr": "عمالة بالساعة",
+      "nameEn": "Hourly Workers",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "18.02",
+    "slug": "home-appliance-repair",
+    "nameAr": "صيانة الأجهزة المنزلية",
+    "nameEn": "Home Appliance Repair",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "18.02.01",
+      "slug": "washing-machine-refrigerator-repair",
+      "nameAr": "غسالات وثلاجات",
+      "nameEn": "Washing Machine and Refrigerator Repair",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.02.02",
+      "slug": "ovens-dishwashers",
+      "nameAr": "أفران وغسالات صحون",
+      "nameEn": "Ovens and Dishwashers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.02.03",
+      "slug": "tvs-audio-equipment",
+      "nameAr": "تلفزيونات وأجهزة صوت",
+      "nameEn": "TVs and Audio Equipment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.02.04",
+      "slug": "small-appliances",
+      "nameAr": "أجهزة صغيرة",
+      "nameEn": "Small Appliances",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "18.03",
+    "slug": "installation-setup",
+    "nameAr": "التركيب والتجهيز",
+    "nameEn": "Installation and Setup",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "18.03.01",
+      "slug": "furniture-kitchen-installation",
+      "nameAr": "تركيب أثاث ومطابخ",
+      "nameEn": "Furniture and Kitchen Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.03.02",
+      "slug": "tv-curtain-installation",
+      "nameAr": "تركيب تلفزيونات وستائر",
+      "nameEn": "TV and Curtain Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.03.03",
+      "slug": "appliance-installation",
+      "nameAr": "تركيب أجهزة",
+      "nameEn": "Appliance Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.03.04",
+      "slug": "picture-shelf-hanging",
+      "nameAr": "تعليق لوحات ورفوف",
+      "nameEn": "Picture and Shelf Hanging",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "18.04",
+    "slug": "home-care",
+    "nameAr": "العناية بالمنزل",
+    "nameEn": "Home Care",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "18.04.01",
+      "slug": "laundry-ironing",
+      "nameAr": "غسيل ومكوى",
+      "nameEn": "Laundry and Ironing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.04.02",
+      "slug": "mobile-cleaning",
+      "nameAr": "تنظيف متنقل",
+      "nameEn": "Mobile Cleaning",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.04.03",
+      "slug": "home-gardens",
+      "nameAr": "حدائق منزلية",
+      "nameEn": "Home Gardens",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.04.04",
+      "slug": "pet-care",
+      "nameAr": "رعاية حيوانات أليفة",
+      "nameEn": "Pet Care",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.04.05",
+      "slug": "home-sitting-while-traveling",
+      "nameAr": "رعاية منازل أثناء السفر",
+      "nameEn": "Home Sitting While You Travel",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "18.05",
+    "slug": "private-event-services",
+    "nameAr": "خدمات المناسبات الخاصة للأفراد",
+    "nameEn": "Private Event Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "18.05.01",
+      "slug": "party-decorations",
+      "nameAr": "ديكور حفلات",
+      "nameEn": "Party Decorations",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.05.02",
+      "slug": "home-catering",
+      "nameAr": "كاترينج منزلي",
+      "nameEn": "Home Catering",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.05.03",
+      "slug": "event-photography-2",
+      "nameAr": "تصوير مناسبات",
+      "nameEn": "Event Photography",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "18.05.04",
+      "slug": "gift-arrangements",
+      "nameAr": "تنسيق هدايا",
+      "nameEn": "Gift Arrangements",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "19",
+  "slug": "security-safety",
+  "nameAr": "الأمن والسلامة",
+  "nameEn": "Security and Safety",
+  "icon": "ShieldCheck",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "19.01",
+    "slug": "guarding-services",
+    "nameAr": "الحراسة",
+    "nameEn": "Guarding Services",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": true,
+    "services": [
+     {
+      "level": 3,
+      "path": "19.01.01",
+      "slug": "facility-event-security",
+      "nameAr": "حراسة منشآت وفعاليات",
+      "nameEn": "Facility and Event Security",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.01.02",
+      "slug": "personal-security",
+      "nameAr": "حراسة شخصية",
+      "nameEn": "Personal Security",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.01.03",
+      "slug": "security-patrols",
+      "nameAr": "دوريات",
+      "nameEn": "Security Patrols",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.01.04",
+      "slug": "residential-building-security",
+      "nameAr": "حراسة مبانٍ سكنية",
+      "nameEn": "Residential Building Security",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "19.02",
+    "slug": "security-systems",
+    "nameAr": "الأنظمة الأمنية",
+    "nameEn": "Security Systems",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "19.02.01",
+      "slug": "cameras-alarm-systems",
+      "nameAr": "كاميرات وإنذار",
+      "nameEn": "Cameras and Alarm Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.02.02",
+      "slug": "locks-safes",
+      "nameAr": "أقفال وخزائن",
+      "nameEn": "Locks and Safes",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.02.03",
+      "slug": "gates-barriers",
+      "nameAr": "بوابات وبارجات",
+      "nameEn": "Gates and Barriers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.02.04",
+      "slug": "24-7-monitoring",
+      "nameAr": "مراقبة 24/7",
+      "nameEn": "24/7 Monitoring",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "19.03",
+    "slug": "occupational-safety",
+    "nameAr": "السلامة المهنية",
+    "nameEn": "Occupational Safety",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "19.03.01",
+      "slug": "hse-consulting",
+      "nameAr": "استشارات سلامة (HSE)",
+      "nameEn": "HSE Consulting",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.03.02",
+      "slug": "training-first-aid",
+      "nameAr": "تدريب وإسعافات أولية",
+      "nameEn": "Training and First Aid",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.03.03",
+      "slug": "equipment-inspection",
+      "nameAr": "فحص معدات",
+      "nameEn": "Equipment Inspection",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.03.04",
+      "slug": "risk-assessment",
+      "nameAr": "تقييم مخاطر",
+      "nameEn": "Risk Assessment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "19.03.05",
+      "slug": "emergency-plans",
+      "nameAr": "خطط طوارئ",
+      "nameEn": "Emergency Plans",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "20",
+  "slug": "real-estate",
+  "nameAr": "العقارات",
+  "nameEn": "Real Estate",
+  "icon": "Building2",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "20.01",
+    "slug": "brokerage-marketing",
+    "nameAr": "الوساطة والتسويق",
+    "nameEn": "Brokerage and Marketing",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": true,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "20.01.01",
+      "slug": "buying-selling",
+      "nameAr": "بيع وشراء",
+      "nameEn": "Buying and Selling",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.01.02",
+      "slug": "rental-services",
+      "nameAr": "تأجير",
+      "nameEn": "Rental Services",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.01.03",
+      "slug": "real-estate-project-marketing",
+      "nameAr": "تسويق مشاريع عقارية",
+      "nameEn": "Real Estate Project Marketing",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.01.04",
+      "slug": "photography-virtual-tours",
+      "nameAr": "تصوير وجولات افتراضية",
+      "nameEn": "Photography and Virtual Tours",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "20.02",
+    "slug": "property-management",
+    "nameAr": "إدارة الأملاك",
+    "nameEn": "Property Management",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "20.02.01",
+      "slug": "rent-collection",
+      "nameAr": "تحصيل إيجارات",
+      "nameEn": "Rent Collection",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.02.02",
+      "slug": "building-management-2",
+      "nameAr": "إدارة مباني",
+      "nameEn": "Building Management",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.02.03",
+      "slug": "contracted-maintenance",
+      "nameAr": "صيانة ضمن عقد",
+      "nameEn": "Contracted Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.02.04",
+      "slug": "owners-association-management-2",
+      "nameAr": "إدارة اتحاد ملاك",
+      "nameEn": "Owners Association Management",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "20.03",
+    "slug": "valuation-consulting",
+    "nameAr": "التقييم والاستشارات",
+    "nameEn": "Valuation and Consulting",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "20.03.01",
+      "slug": "property-valuation",
+      "nameAr": "تقييم عقاري",
+      "nameEn": "Property Valuation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.03.02",
+      "slug": "market-studies",
+      "nameAr": "دراسات سوق",
+      "nameEn": "Market Studies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.03.03",
+      "slug": "real-estate-investment-consulting",
+      "nameAr": "استشارات استثمار عقاري",
+      "nameEn": "Real Estate Investment Consulting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "20.04",
+    "slug": "workspaces",
+    "nameAr": "المساحات العملية",
+    "nameEn": "Workspaces",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "20.04.01",
+      "slug": "offices-coworking-spaces",
+      "nameAr": "مكاتب ومساحات عمل مشتركة",
+      "nameEn": "Offices and Coworking Spaces",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.04.02",
+      "slug": "warehouses-retail-units",
+      "nameAr": "مستودعات ومحلات",
+      "nameEn": "Warehouses and Retail Units",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "20.04.03",
+      "slug": "labor-accommodation",
+      "nameAr": "سكن عمال",
+      "nameEn": "Labor Accommodation",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "21",
+  "slug": "environment-energy",
+  "nameAr": "البيئة والطاقة",
+  "nameEn": "Environment and Energy",
+  "icon": "Sun",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "21.01",
+    "slug": "solar-energy",
+    "nameAr": "الطاقة الشمسية",
+    "nameEn": "Solar Energy",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "21.01.01",
+      "slug": "solar-panel-design-installation",
+      "nameAr": "تصميم وتركيب ألواح",
+      "nameEn": "Solar Panel Design and Installation",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.01.02",
+      "slug": "maintenance",
+      "nameAr": "صيانة",
+      "nameEn": "Maintenance",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.01.03",
+      "slug": "energy-storage-systems",
+      "nameAr": "أنظمة تخزين",
+      "nameEn": "Energy Storage Systems",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.01.04",
+      "slug": "solar-water-heaters",
+      "nameAr": "سخانات شمسية",
+      "nameEn": "Solar Water Heaters",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "21.02",
+    "slug": "environment-sustainability",
+    "nameAr": "البيئة والاستدامة",
+    "nameEn": "Environment and Sustainability",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "21.02.01",
+      "slug": "environmental-impact-studies",
+      "nameAr": "دراسات أثر بيئي",
+      "nameEn": "Environmental Impact Studies",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.02.02",
+      "slug": "water-waste-treatment",
+      "nameAr": "معالجة مياه ومخلفات",
+      "nameEn": "Water and Waste Treatment",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.02.03",
+      "slug": "sustainability-certifications",
+      "nameAr": "شهادات استدامة",
+      "nameEn": "Sustainability Certifications",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.02.04",
+      "slug": "landscaping-tree-planting",
+      "nameAr": "تشجير",
+      "nameEn": "Landscaping and Tree Planting",
+      "descriptionAr": null
+     }
+    ]
+   },
+   {
+    "level": 2,
+    "path": "21.03",
+    "slug": "energy-utilities",
+    "nameAr": "الطاقة والمرافق",
+    "nameEn": "Energy and Utilities",
+    "descriptionAr": null,
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "21.03.01",
+      "slug": "energy-efficiency",
+      "nameAr": "ترشيد طاقة",
+      "nameEn": "Energy Efficiency",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.03.02",
+      "slug": "energy-audits",
+      "nameAr": "تدقيق طاقة",
+      "nameEn": "Energy Audits",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.03.03",
+      "slug": "generators-transformers",
+      "nameAr": "مولدات ومحولات",
+      "nameEn": "Generators and Transformers",
+      "descriptionAr": null
+     },
+     {
+      "level": 3,
+      "path": "21.03.04",
+      "slug": "electric-vehicle-charging",
+      "nameAr": "شحن سيارات كهربائية",
+      "nameEn": "Electric Vehicle Charging",
+      "descriptionAr": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "level": 1,
+  "path": "22",
+  "slug": "other-services",
+  "nameAr": "خدمات أخرى",
+  "nameEn": "Other Services",
+  "icon": "MoreHorizontal",
+  "requiresLicense": false,
+  "isRegulated": false,
+  "subs": [
+   {
+    "level": 2,
+    "path": "22.01",
+    "slug": "unlisted-service",
+    "nameAr": "خدمة غير مدرجة",
+    "nameEn": "Unlisted Service",
+    "descriptionAr": "المشتري يكتب طلبه بحرية ويختار أقرب قسم، والأدمن يراجع ويضيف تصنيفاً جديداً عند تكرار الطلب.",
+    "descriptionEn": null,
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "22.01.01",
+      "slug": "unlisted-service-2",
+      "nameAr": "خدمة غير مدرجة",
+      "nameEn": "Unlisted Service",
+      "descriptionAr": "المشتري يكتب طلبه بحرية ويختار أقرب قسم، والأدمن يراجع ويضيف تصنيفاً جديداً عند تكرار الطلب."
+     }
+    ]
+   }
+  ]
+ }
+]

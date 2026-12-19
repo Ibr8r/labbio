@@ -1,0 +1,123 @@
+import { useEffect, useState } from "react";
+import { Link } from "wouter";
+import { toast } from "sonner";
+import { CheckCheck, ClipboardList, Pencil, Plus, Workflow, XCircle } from "lucide-react";
+import { useI18n } from "@/i18n";
+import { trpc } from "@/lib/trpc";
+import { errMsg, fmtDateTime } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DataTable, type Column } from "@/components/app/DataTable";
+import { EmptyState, ErrorState, KV, Money, Note, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
+import { CompanyHeader, entityTypeLabel, orgCan, useOrg, type ApprovalRow, type MemberRow, type PolicyRow } from "./_shared";
+import ApprovalPolicyDialog, { PolicyStepsSummary } from "./ApprovalPolicyDialog";
+
+function eligibility(a: ApprovalRow, role: string, userId: number | undefined, policies: PolicyRow[], L: (ar: string, en: string) => string): string | null {
+  if (!orgCan(role, "approve")) return L("قرار الموافقة يتطلب دور معتمد أو مدير أو مالك حسب صلاحيات الخادم.", "Decisions require the approver capability. The server grants it to owners, managers and approvers.");
+  if (!userId) return L("يلزم حساب موثّق لاتخاذ القرار.", "A signed-in account is required.");
+  const policy = policies.find((p) => p.id === a.policyId);
+  if (policy?.preventSelfApproval && a.requestedByUserId === userId) return L("لا يمكنك الموافقة على طلبك. منع الموافقة الذاتية مفعّل في السياسة.", "You cannot approve your own request. The policy prevents self-approval.");
+  const current = policy?.steps.slice().sort((x, y) => x.step - y.step)[a.currentStep - 1];
+  const allowed = current ? (current.userId ? current.userId === userId : current.orgRole === role || role === "owner" || (current.orgRole === "approver" && role === "manager")) : role === "owner" || role === "manager";
+  return allowed ? null : L("المرحلة الحالية مكلّفة بعضو آخر. يظهر هذا الطلب للمنظمة، لكن القرار يتم عند خطوتك المكلّف بها.", "This step belongs to another assignee. The request is visible to the organization, but only its assigned approver can decide.");
+}
+
+function PendingApproval({ approval, members, policies, canDecide, reason }: { approval: ApprovalRow; members: MemberRow[]; policies: PolicyRow[]; canDecide: boolean; reason: string | null }) {
+  const { L, t, locale } = useI18n();
+  const { orgId, me } = useOrg();
+  const utils = trpc.useUtils();
+  const supported = approval.entityType === "service_request";
+  const request = trpc.request.get.useQuery({ id: approval.entityId }, { enabled: supported, retry: false });
+  const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
+  const [comment, setComment] = useState("");
+  const decide = trpc.request.decideApproval.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
+  const policy = policies.find((p) => p.id === approval.policyId);
+  const requester = members.find((m) => m.userId === approval.requestedByUserId);
+  const requesterName = requester?.name || (approval.requestedByUserId === me.data?.user.id ? me.data.user.name : null) || L("عضو المنظمة", "Organization member");
+  const title = request.data?.title || (request.isLoading ? L("جارٍ تحميل الطلب…", "Loading request…") : L("تعذر تحميل عنوان الطلب", "Request title unavailable"));
+  const currency = request.data?.currency || "AED";
+  async function submit() {
+    if (!decision || !canDecide || decide.isPending) return;
+    try {
+      await decide.mutateAsync({ approvalRequestId: approval.id, decision, comment: comment.trim() || undefined });
+      toast.success(decision === "approved" ? L("تم اعتماد الطلب أو الانتقال إلى الخطوة التالية", "Request approved or advanced to the next step") : L("تم رفض الطلب وإعادته إلى المسودة", "Request rejected and returned to draft"));
+      setDecision(null); setComment("");
+      void utils.org.myApprovals.invalidate({ orgId });
+      void utils.org.get.invalidate({ orgId });
+      void utils.org.approvalPolicies.invalidate({ orgId });
+      void utils.request.mine.invalidate();
+      void utils.request.get.invalidate({ id: approval.entityId });
+    } catch { /* mutation onError reports the server error */ }
+  }
+  return <article className="rounded-xl border border-border bg-card p-4 sm:p-5">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="amber"><Workflow className="size-3.5" aria-hidden />{L("بانتظار القرار", "Awaiting decision")}</Tag>{policy ? <span className="text-xs text-muted-foreground">{policy.name}</span> : null}</div>
+        {supported ? <Link href={`/app/requests/${approval.entityId}`} className="mt-3 block font-semibold text-foreground hover:text-teal">{title}</Link> : <p className="mt-3 font-semibold">{entityTypeLabel(approval.entityType, L)}</p>}
+        {request.data ? <p className="mt-1 text-xs text-muted-foreground"><span className="num">{request.data.requestNo}</span></p> : null}
+      </div>
+      <div className="shrink-0 text-start sm:text-end"><p className="text-xs text-muted-foreground">{L("الميزانية المرفقة بالموافقة", "Budget attached to approval")}</p><p className="mt-1 text-lg font-bold">{approval.amount == null ? L("غير محددة", "Not specified") : <Money value={approval.amount} currency={currency} />}</p></div>
+    </div>
+    <KV className="mt-4 border-t border-border pt-4" items={[
+      { k: L("صاحب الطلب", "Requested by"), v: requesterName },
+      { k: L("خطوة الموافقة", "Approval step"), v: <><span className="num">{approval.currentStep}</span>{policy ? <span className="ms-2"><PolicyStepsSummary steps={policy.steps} L={L} /></span> : null}</> },
+      { k: L("تاريخ الطلب", "Created"), v: fmtDateTime(approval.createdAt, locale) },
+      { k: L("الملاحظة", "Note"), v: approval.note || "—" },
+    ]} />
+    {reason || request.error || !supported ? <Note tone="warn" className="mt-4">{reason}{request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} className="mt-3" /> : null}{!supported ? L("تنفيذ قرارات أوامر الشراء وأوامر التغيير والترسية غير متاح حالياً؛ الصفحة تعرض بيانات الموافقة الخام.", "Decision execution for purchase orders, change orders and awards is not currently available. The raw approval record is shown.") : null}</Note> : null}
+    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("approved"); }}><CheckCheck className="size-4" aria-hidden />{t("a.approve")}</Button><Button size="sm" variant="destructive" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("rejected"); }}><XCircle className="size-4" aria-hidden />{t("a.reject")}</Button>{supported ? <Button size="sm" variant="outline" asChild><Link href={`/app/requests/${approval.entityId}`}><ClipboardList className="size-4" aria-hidden />{L("فتح الطلب في مساحة المشتري", "Open in buyer workspace")}</Link></Button> : null}</div>
+    <Dialog open={Boolean(decision)} onOpenChange={(v) => { if (!v && !decide.isPending) { setDecision(null); setComment(""); } }}><DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>{decision === "rejected" ? t("a.reject") : t("a.approve")}</DialogTitle><DialogDescription>{decision === "rejected" ? L("سيعود الطلب إلى المسودة ولن يُنشر. ينتقل إلى منشئه أو المنظمة للمراجعة.", "The request returns to draft and is not published. The requester or organization can revise it.") : L("عند الموافقة على الخطوة الأخيرة، سيُنشر الطلب. وإلا ينتقل إلى خطوة الموافقة التالية.", "Approving the last step publishes the request. Otherwise it advances to the next approval step.")}</DialogDescription></DialogHeader><div className="space-y-3"><KV items={[{ k: L("الطلب", "Request"), v: title }, { k: L("صاحب الطلب", "Requested by"), v: requesterName }]} /><div className="space-y-2"><label htmlFor="approval-comment" className="text-sm font-medium">{L("ملاحظة القرار (اختيارية)", "Decision comment (optional)")}</label><Textarea id="approval-comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={500} rows={3} disabled={decide.isPending} /></div></div><DialogFooter className="gap-2"><Button variant="outline" disabled={decide.isPending} onClick={() => { setDecision(null); setComment(""); }}>{t("a.cancel")}</Button><Button variant={decision === "rejected" ? "destructive" : "default"} disabled={!canDecide || decide.isPending || !decision} onClick={() => void submit()}>{decide.isPending ? <Spinner /> : decision === "rejected" ? <XCircle className="size-4" /> : <CheckCheck className="size-4" />}{decision === "rejected" ? t("a.reject") : t("a.approve")}</Button></DialogFooter></DialogContent></Dialog>
+  </article>;
+}
+
+export default function Approvals() {
+  const { L, t } = useI18n();
+  const { orgId, role, me } = useOrg();
+  const utils = trpc.useUtils();
+  const approvals = trpc.org.myApprovals.useQuery({ orgId }, { enabled: Boolean(orgId) });
+  const policiesQuery = trpc.org.approvalPolicies.useQuery({ orgId }, { enabled: Boolean(orgId) });
+  const membersQuery = trpc.org.members.useQuery({ orgId }, { enabled: Boolean(orgId) });
+  const [editor, setEditor] = useState<PolicyRow | null | undefined>(undefined);
+  const canEdit = orgCan(role, "policy");
+  const members = membersQuery.data ?? [];
+  const policies: PolicyRow[] = (policiesQuery.data ?? []).map((p) => ({ ...p, steps: Array.isArray(p.steps) ? p.steps as PolicyRow["steps"] : [] }));
+  useEffect(() => { setEditor(undefined); }, [orgId]);
+  const actionable = (approvals.data ?? []).filter((a) => !eligibility(a, role, me.data?.user.id, policies, L));
+  const unavailable = (approvals.data ?? []).filter((a) => eligibility(a, role, me.data?.user.id, policies, L));
+  const invalidatePolicies = () => {
+    void utils.org.approvalPolicies.invalidate({ orgId });
+    void utils.org.myApprovals.invalidate({ orgId });
+    void utils.org.get.invalidate({ orgId });
+    setEditor(undefined);
+  };
+  const activeSwitch = trpc.org.saveApprovalPolicy.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
+  async function setPolicyActive(p: PolicyRow, active: boolean) {
+    if (!canEdit || activeSwitch.isPending) return;
+    try {
+      await activeSwitch.mutateAsync({ orgId, id: p.id, name: p.name, entityType: p.entityType, minAmount: p.minAmount ?? undefined, maxAmount: p.maxAmount ?? undefined, steps: p.steps, preventSelfApproval: p.preventSelfApproval, isActive: active });
+      toast.success(active ? L("تم تفعيل السياسة", "Policy activated") : L("تم تعطيل السياسة", "Policy deactivated")); invalidatePolicies();
+    } catch { /* mutation onError reports the server error */ }
+  }
+  const columns: Column<PolicyRow>[] = [
+    { key: "name", header: L("السياسة", "Policy"), cell: (p) => <span className="font-medium">{p.name}</span>, searchValue: (p) => p.name, sortValue: (p) => p.name },
+    { key: "entity", header: L("نوع السجل", "Record type"), cell: (p) => <Tag>{entityTypeLabel(p.entityType, L)}</Tag>, searchValue: (p) => entityTypeLabel(p.entityType, L) },
+    { key: "range", header: L("نطاق المبلغ — AED", "Amount range — AED"), cell: (p) => <span className="inline-flex flex-wrap items-center gap-1 text-xs">{p.minAmount ? <><span>{L("من", "From")}</span><Money value={p.minAmount} currency="AED" /></> : null}{p.maxAmount ? <><span>{L("إلى", "To")}</span><Money value={p.maxAmount} currency="AED" /></> : null}{!p.minAmount && !p.maxAmount ? L("جميع المبالغ", "All amounts") : null}</span>, searchValue: (p) => `${p.minAmount ?? ""} ${p.maxAmount ?? ""}` },
+    { key: "steps", header: L("خطوات الموافقة", "Approval steps"), cell: (p) => <PolicyStepsSummary steps={p.steps} L={L} />, searchValue: (p) => p.steps.map((s) => s.orgRole).join(" ") },
+    { key: "active", header: t("a.status"), cell: (p) => <SimpleSelect ariaLabel={`${L("تفعيل السياسة", "Policy status")} ${p.name}`} value={p.isActive ? "active" : "inactive"} onChange={(v) => void setPolicyActive(p, v === "active")} options={[{ value: "active", label: L("مفعّلة", "Active") }, { value: "inactive", label: L("معطّلة", "Inactive") }]} disabled={!canEdit || activeSwitch.isPending} className="w-36" />, searchValue: (p) => p.isActive ? L("مفعّلة", "Active") : L("معطّلة", "Inactive") },
+    { key: "actions", header: t("a.actions"), cell: (p) => <Button size="icon" variant="ghost" className="size-8" aria-label={`${t("a.edit")} ${p.name}`} disabled={!canEdit || activeSwitch.isPending} title={!canEdit ? L("تحتاج صلاحية إدارة سياسات الموافقة", "Approval-policy management permission required") : undefined} onClick={() => setEditor(p)}><Pencil className="size-4" /></Button> },
+  ];
+  return <>
+    <CompanyHeader title={t("nav.approvals")} subtitle={L("راجع الطلبات المعلّقة وحدّد متى ومن يجب أن يوافق.", "Review pending requests and decide when and who must approve.")} actions={<Button disabled={!canEdit} title={!canEdit ? L("إدارة السياسات متاحة للمالك أو المدير فقط", "Only owners or managers can manage policies") : undefined} onClick={() => setEditor(null)}><Plus className="size-4" aria-hidden />{L("سياسة جديدة", "New policy")}</Button>} />
+    <Section title={L("بانتظار قرارك", "Waiting for your decision")} description={L("تُعرض هنا الطلبات المعلّقة للمنظمة التي تملك صلاحية القرار في مرحلتها الحالية.", "Pending organization approvals where your role or assignment allows a decision at the current step.")}>
+      {approvals.isLoading || membersQuery.isLoading || policiesQuery.isLoading ? <div className="flex justify-center p-8"><Spinner className="size-6" /></div> : approvals.error ? <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} /> : membersQuery.error ? <ErrorState error={membersQuery.error} onRetry={() => void membersQuery.refetch()} /> : policiesQuery.error ? <ErrorState error={policiesQuery.error} onRetry={() => void policiesQuery.refetch()} /> : actionable.length ? <div className="space-y-3">{actionable.map((a) => <PendingApproval key={a.id} approval={a} members={members} policies={policies} canDecide reason={null} />)}</div> : <EmptyState icon={<CheckCheck className="size-6" />} title={L("لا توجد موافقات بانتظار قرارك", "No approvals awaiting your decision")} hint={L("عندما تُنشأ موافقة جديدة على طلب في خطوتك، ستظهر هنا.", "New approvals assigned to your current step will appear here.")} />}
+      {unavailable.length ? <Note tone="info" className="mt-4"><span className="num">{unavailable.length}</span> {L("طلب معلّق معلن للمنظمة، لكنك لست مخوّلاً بقراره في خطوته الحالية. لا تُظهر بطاقاته أزرار قرار مفعّلة.", "pending organization approval records are not yours to decide at the current step. Their decision buttons remain disabled.")}</Note> : null}
+      <Note className="mt-4">{L("واجهة org.myApprovals تعيد جميع الموافقات المعلّقة للمنظمة، لا الموافقات المكلّف بها حسابياً. طبّقنا فلترة الخطوة والدور ومنع الموافقة الذاتية في الواجهة، والخادم يتحقق منها عند اتخاذ القرار.", "org.myApprovals returns every pending approval for the organization, not a user-specific assignment filter. The UI filters by step, role and self-approval; the server rechecks all of these on a decision.")}</Note>
+    </Section>
+    <Section className="mt-6" title={L("سياسات الموافقة", "Approval policies")} description={L("مثال: الطلبات فوق مبلغ X تحتاج إلى موافقة الدور Y.", "For example: requests above amount X need approval by role Y.")}>
+      {policiesQuery.error ? <ErrorState error={policiesQuery.error} onRetry={() => void policiesQuery.refetch()} /> : <DataTable data={policies} columns={columns} rowKey={(p) => p.id} isLoading={policiesQuery.isLoading} exportName="company-approval-policies" filters={[{ key: "active", label: t("a.status"), options: [{ value: "active", label: L("مفعّلة", "Active") }, { value: "inactive", label: L("معطّلة", "Inactive") }], predicate: (p, v) => p.isActive === (v === "active") }, { key: "entity", label: L("نوع السجل", "Record type"), options: ["service_request", "purchase_order", "change_order", "award"].map((v) => ({ value: v, label: entityTypeLabel(v, L) })), predicate: (p, v) => p.entityType === v }]} emptyTitle={L("لم تُضف سياسات بعد", "No approval policies yet")} empty={L("يُنشر الطلب مباشرة دون موافقة حتى تُضاف سياسة مفعّلة تنطبق عليه.", "Until an active matching policy exists, a company request publishes without approval.")} />}
+      {!canEdit ? <Note tone="info" className="mt-4">{L("يمكنك مراجعة السياسات؛ إنشاءها وتعديلها وتفعيلها متاح للمالك والمدير فقط.", "You can review policies. Only owners and managers can create, edit or activate them.")}</Note> : <Note className="mt-4">{L("لا تتوفر واجهة حذف للسياسات. استخدم تفعيلها أو تعطيلها؛ تبقى السجلات للتدقيق. المعالجة الآلية الحالية تقرأ سياسات طلبات الخدمات فقط.", "No policy-deletion endpoint is available. Activate or deactivate policies; their records remain audited. Runtime approval matching currently reads service-request policies only.")}</Note>}
+    </Section>
+    <Note className="mt-5">{t("flags.free")} {t("m.noTaxInvoice")} {t("m.noFunds")}</Note>
+    {editor !== undefined ? <ApprovalPolicyDialog key={editor?.id ?? "new"} orgId={orgId} policy={editor} members={members} onOpenChange={(v) => { if (!v) setEditor(undefined); }} onSaved={invalidatePolicies} /> : null}
+  </>;
+}

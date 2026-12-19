@@ -1,0 +1,31 @@
+import type { Express } from "express";
+import { eq } from "drizzle-orm";
+import * as s from "../../drizzle/schema";
+import { sdk } from "../_core/sdk";
+import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import { getSessionCookieOptions } from "../_core/cookies";
+import { db } from "../services/core";
+
+/**
+ * Development-only demo sign-in (seed users created by `pnpm seed:demo`).
+ * Disabled in production builds (NODE_ENV=production or APP_ENV=production).
+ */
+export function registerDevRoutes(app: Express) {
+  const isProd = () => process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
+  const enabled = () => !isProd() && process.env.LABBIO_ENABLE_DEMO_LOGIN === "true";
+  app.get("/api/dev/demo-users", async (_req, res) => {
+    if (!enabled()) return res.status(404).json({ error: "Not found" });
+    const rows = await db().select({ email: s.users.email, name: s.users.name }).from(s.users).where(eq(s.users.loginMethod, "demo")).limit(30);
+    res.json({ users: rows });
+  });
+  app.post("/api/dev/login", async (req, res) => {
+    if (!enabled()) return res.status(404).json({ error: "Not found" });
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    if (!email) return res.status(400).json({ error: "email required" });
+    const u = (await db().select().from(s.users).where(eq(s.users.openId, `demo:${email}`)).limit(1))[0];
+    if (!u || u.loginMethod !== "demo") return res.status(404).json({ error: "Demo user not found" });
+    const token = await sdk.createSessionToken(u.openId, { name: u.name ?? "", expiresInMs: ONE_YEAR_MS });
+    res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+    res.json({ ok: true, user: { id: u.id, name: u.name, email: u.email } });
+  });
+}
