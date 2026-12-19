@@ -183,6 +183,18 @@ const DemoLoginPage = pub(DemoLogin);
 const InvitePage = pub(InviteAccept);
 const NotFoundPage = pub(NotFound);
 
+const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
+const AccountArea = area(function AccountRoutes() {
+  return (
+    <Switch>
+      <Route path="/account/notifications" component={NotificationSettings} />
+      <Route>
+        <Redirect to="/account/notifications" />
+      </Route>
+    </Switch>
+  );
+});
+
 const BuyerArea = area(function BuyerRoutes() {
   return (
     <Switch>
@@ -353,6 +365,7 @@ export default function App() {
       <Route path="/login/" component={LoginPage} />
       <Route path="/dev/demo" component={DemoLoginPage} />
       <Route path="/invite/:token" component={InvitePage} />
+      <Route path="/account/*?" component={AccountArea} />
       <Route path="/app" component={BuyerArea} />
       <Route path="/app/*?" component={BuyerArea} />
       <Route path="/provider" component={ProviderArea} />

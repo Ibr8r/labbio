@@ -262,6 +262,11 @@ function NotificationsMenu() {
             </ul>
           )}
         </div>
+        <div className="border-t border-border px-4 py-2 text-end">
+          <Button variant="ghost" size="sm" onClick={() => { setOpen(false); nav("/account/notifications"); }}>
+            <Settings className="size-4" aria-hidden /> <span className="text-xs">{L("إعدادات البريد", "Email settings")}</span>
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -281,7 +286,7 @@ function notificationPath(link: string, ws: Workspace) {
 /* ------------------------------------------------------------------- menus */
 
 function UserMenu({ name, email }: { name: string | null; email: string | null }) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const { logout, pending } = useAuthLogout();
   return (
     <DropdownMenu>
@@ -305,6 +310,9 @@ function UserMenu({ name, email }: { name: string | null; email: string | null }
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/provider/profile">{t("nav.profile")}</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account/notifications">{L("إشعارات البريد", "Email notifications")}</Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={pending} onClick={() => void logout()}>

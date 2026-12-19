@@ -1,15 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import * as XLSX from "xlsx";
+import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, countOf, db, enqueue, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
 import { rankProviders, type MatchProvider } from "../domain/matching";
 import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
-import { filterContactInfo } from "../domain/privacy";
+import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 
 const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
 const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
@@ -283,7 +283,20 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
     if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
       throw badRequest(`Cannot edit a request in status "${existing.status}"`);
     }
-    if (existing.status !== "draft" && status === "published") assertTransition(REQUEST_SM, existing.status as never, "published", actorType(actor));
+    // published → published is an in-place edit, not a transition (asserting it made every edit of a live request fail with a 500)
+    if (existing.status !== "draft" && existing.status !== status && status === "published") {
+      try {
+        assertTransition(REQUEST_SM, existing.status as never, "published", actorType(actor));
+      } catch (e) {
+        if (e instanceof TransitionError) throw badRequest(e.message);
+        throw e;
+      }
+    }
+    const wasPublished = existing.status !== "draft" && existing.status !== "pending_approval";
+    // Providers priced against the announced competition mode; switching it (e.g. sealed → rfq) would also bypass sealed masking.
+    if (wasPublished && input.competitionMode !== existing.competitionMode) throw badRequest("The competition mode cannot be changed after publishing. Create a new request instead.");
+    // Once sealed bids are open the buyer has seen every price: re-opening the same request would be an unfair second round.
+    if (wasPublished && existing.competitionMode === "sealed" && sealedBidsOpen(existing) && status !== "closed") throw badRequest("Sealed bids are already open; this request cannot be re-opened. Create a new request instead.");
     await tx.update(s.serviceRequests).set({
       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
       currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
@@ -370,7 +383,6 @@ export const requestRouter = router({
         await tx.insert(s.approvalRequests).values({ id: arId, orgId: input.buyerOrgId!, entityType: "service_request", entityId: rid, policyId: needsApproval.id, status: "pending", requestedByUserId: a.user.id, currentStep: 1, amount: input.budget ?? null, note: "Request awaiting internal approval" });
         const approvers = steps[0]?.userId ? [steps[0].userId] : await approverUserIds(tx, input.buyerOrgId!, steps[0]?.orgRole ?? "approver");
         await notify(tx, approvers, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyAr: input.title, bodyEn: input.title, link: `/app/requests/${rid}`, priority: "high", dedupeKey: `approval:${arId}` });
-        await enqueue(tx, "notify.email", "approval_request", arId, { template: "approval_needed" }, `email:approval:${arId}`);
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.submitApproval", entityType: "service_request", entityId: rid, after: { policy: needsApproval.id } });
       } else {
         await finalizePublish(tx, a, rid, existing.visibility === "public" ? "public" : existing.visibility);
@@ -405,7 +417,7 @@ export const requestRouter = router({
       if (materialChanged) {
         const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
         await tx.update(s.quotations).set({ needsReconfirmation: true }).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
-        await notify(tx, qs.map((q) => q.u), { type: "request.changed", titleAr: "تعديل جوهري على الطلب", titleEn: "Material change to a request", bodyAr: `طلب ${existing.requestNo} تغيّر — يلزم إعادة تأكيد عرضك.`, bodyEn: `Request ${existing.requestNo} changed — please re-confirm your offer.`, link: `/app/requests/${input.id}`, priority: "high", dedupeKey: `reqchg:${input.id}:${newVersion}` });
+        await notify(tx, qs.map((q) => q.u), { type: "request.changed", titleAr: "تعديل جوهري على الطلب", titleEn: "Material change to a request", bodyAr: `طلب ${existing.requestNo} تغيّر — يلزم إعادة تأكيد عرضك.`, bodyEn: `Request ${existing.requestNo} changed — please re-confirm your offer.`, link: `/provider/opportunities/${input.id}`, priority: "high", dedupeKey: `reqchg:${input.id}:${newVersion}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.materialChange", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
       } else {
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.update", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
@@ -473,7 +485,8 @@ export const requestRouter = router({
       d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
       d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
       d.select({ providerUserId: s.requestInvitations.providerUserId, status: s.requestInvitations.status }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, r.id)),
-      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(eq(s.attachments.requestId, r.id)),
+      // only the buyer's own request files: offer, dispute and other files that share the requestId belong to other views
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"))),
       d.select({ version: s.requestVersions.version, changeSummary: s.requestVersions.changeSummary, isMaterial: s.requestVersions.isMaterial, createdAt: s.requestVersions.createdAt, changedByUserId: s.requestVersions.changedByUserId }).from(s.requestVersions).where(eq(s.requestVersions.requestId, r.id)).orderBy(desc(s.requestVersions.version)),
       d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
     ]);
@@ -591,15 +604,12 @@ export const requestRouter = router({
     rateLimit(`boq:${ctx.actor.user.id}`, 30, 600_000);
     const buf = Buffer.from(input.base64, "base64");
     if (buf.length > 4 * 1024 * 1024) throw badRequest("File too large (max 4 MB)");
-    const name = input.filename.toLowerCase();
-    if (!/\.(xlsx|xls|csv)$/.test(name)) throw badRequest("Only .xlsx, .xls or .csv files are accepted");
     let rows: Array<Record<string, unknown>> = [];
+    let truncated = false;
     try {
-      const wb = XLSX.read(buf, { type: "buffer", cellDates: true });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      rows = XLSX.utils.sheet_to_json(ws, { defval: "" }) as Array<Record<string, unknown>>;
-    } catch {
-      throw badRequest("Could not parse the file");
+      ({ rows, truncated } = await readBoqFile(buf, input.filename));
+    } catch (e) {
+      throw badRequest(e instanceof BoqParseError ? e.message : "Could not parse the file");
     }
     if (!rows.length) return { items: [], errors: [{ row: 0, message: "No rows found" }] };
     const errors: Array<{ row: number; message: string }> = [];
@@ -608,7 +618,7 @@ export const requestRouter = router({
       for (const k of keys) for (const rk of Object.keys(r)) if (rk.trim().toLowerCase() === k) return r[rk];
       return undefined;
     };
-    rows.slice(0, 500).forEach((r, i) => {
+    rows.forEach((r, i) => {
       const row = i + 2;
       const desc = String(pick(r, ["description", "item", "الوصف", "البند", "البيان"]) ?? "").trim();
       const qtyRaw = pick(r, ["quantity", "qty", "الكمية"]);
@@ -619,7 +629,7 @@ export const requestRouter = router({
       else if (!Number.isFinite(qty) || qty <= 0) errors.push({ row, message: "Quantity must be a positive number" });
       else items.push({ description: desc.slice(0, 1000), specs: specs || undefined, quantity: String(qty), unit: unit || undefined, isMandatory: true, alternativesAllowed: false });
     });
-    if (rows.length > 500) errors.push({ row: 0, message: "Only the first 500 rows were read" });
+    if (truncated) errors.push({ row: 0, message: `Only the first ${BOQ_MAX_ROWS} rows were read` });
     return { items, errors, headers: Object.keys(rows[0] ?? {}).slice(0, 40) };
   }),
 
@@ -702,6 +712,5 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
   await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
   const matches = await matchProviders(tx, r);
   await notify(tx, matches.map((m) => m.userId), { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), link: `/provider/opportunities/${r.id}`, dedupeKey: `match:${r.id}` });
-  for (const m of matches.slice(0, 200)) await enqueue(tx, "notify.email", "request", r.id, { template: "request_matched", userId: m.userId }, `email:match:${r.id}:${m.userId}`);
   await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
 }

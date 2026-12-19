@@ -1,0 +1,2296 @@
+diff --git a/.env.example b/.env.example
+index c55dd83..c91a586 100644
+--- a/.env.example
++++ b/.env.example
+@@ -41,10 +41,19 @@ DISABLE_WORKERS=
+ ALLOW_TEST_SEED=
+ ALLOW_DEMO_SEED=
+ 
+-# Optional SMTP values: email transport is NOT implemented in this build.
+-# Presence does not enable email delivery or bypass the feature flag.
++# Email notifications over SMTP (works with Amazon SES, SendGrid, Mailgun, Microsoft 365, ...).
++# Email is sent only when SMTP_URL, SMTP_FROM and APP_BASE_URL are set AND a platform admin enables the
++# notifications.email_provider flag. Use a verified sending domain (SPF, DKIM, DMARC) to avoid spam folders.
++# Example: smtps://USERNAME:CHANGE_ME@email-smtp.me-central-1.amazonaws.com:465
+ SMTP_URL=
++# Example: "labbio <no-reply@your-domain.ae>"
+ SMTP_FROM=
++# Optional Reply-To address (e.g. support@your-domain.ae).
++EMAIL_REPLY_TO=
++# Public origin used for links in emails, e.g. https://labbio.app (no trailing slash).
++APP_BASE_URL=
++# Optional dedicated secret for signing unsubscribe links (defaults to MANUS_JWT_SECRET).
++EMAIL_LINK_SECRET=
+ 
+ # Optional external worker callback secret. If empty, POST /api/scheduled/cron is disabled.
+ # Send it as the X-labbio-cron-secret header; do not commit the real value.
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..8170ec2
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,72 @@
++name: CI
++
++on:
++  push:
++    branches: [main]
++  pull_request:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: ci-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  check:
++    name: Typecheck, unit tests, build
++    runs-on: ubuntu-latest
++    timeout-minutes: 20
++    steps:
++      - uses: actions/checkout@v4
++      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: pnpm
++      - run: pnpm install --frozen-lockfile
++      - run: pnpm check
++      - run: pnpm test
++      - run: pnpm build
++
++  integration:
++    name: Acceptance scenarios (MySQL)
++    runs-on: ubuntu-latest
++    timeout-minutes: 25
++    services:
++      mysql:
++        image: mysql:8.0
++        env:
++          MYSQL_ROOT_PASSWORD: ci-root
++          MYSQL_DATABASE: labbio_it
++          MYSQL_USER: labbio
++          MYSQL_PASSWORD: ci-pass
++        ports:
++          - 3306:3306
++        options: >-
++          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root"
++          --health-interval=5s
++          --health-timeout=5s
++          --health-retries=20
++    env:
++      # Throwaway CI database and local storage stub only: no real credentials are used here.
++      DATABASE_URL: mysql://labbio:ci-pass@127.0.0.1:3306/labbio_it
++      MANUS_API_URL: http://127.0.0.1:4599
++      MANUS_API_KEY: local-test
++      MANUS_JWT_SECRET: ci-only-session-secret-0123456789abcdef
++      MANUS_PROJECT_ID: ci
++    steps:
++      - uses: actions/checkout@v4
++      - uses: pnpm/action-setup@v4
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: pnpm
++      - run: pnpm install --frozen-lockfile
++      - name: Start storage stub
++        run: |
++          node scripts/test-storage-stub.mjs > storage-stub.log 2>&1 &
++          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4599/health && exit 0; sleep 0.5; done
++          cat storage-stub.log; exit 1
++      - run: pnpm db:migrate
++      - run: pnpm test:integration
+diff --git a/README.md b/README.md
+index 885d954..506dacb 100644
+--- a/README.md
++++ b/README.md
+@@ -8,7 +8,7 @@ This documentation reflects code reviewed on **2026-12-15**. A server procedure
+ 
+ - **No funds held or processed.** Parties settle externally; labbio records a reported payment and the counterparty's confirmation. `online_provider` is only a payment-method value, not an integrated PSP. Escrow cannot be enabled through the admin API.
+ - **No labbio tax invoice.** The provider is responsible for its commercial/tax invoice. PDFs are generated application documents, not proof of tax registration or legal compliance.
+-- **No configured email/SMS/WhatsApp/push delivery.** In-app notifications and outbox rows work; the worker marks email jobs failed. `SMTP_URL`/`SMTP_FROM` do not implement email transport in this build.
++- **Email over SMTP; no SMS/WhatsApp/push.** Every in-app notification can also be emailed (see "Email notifications" below). SMS, WhatsApp and push are not implemented.
+ - **Manus OAuth only.** UAE PASS, Apple, Google and alternative identity providers are not implemented. Development demo login is not production authentication.
+ - **AI OFF by default.** The built-in model adapter is used when flags are enabled, not an external LLM key. The assistant cannot award or accept work or modify records.
+ - **Free at launch.** Billing flags are off; no subscription checkout/commission flow is implemented. A `subscriptions` table does not establish billing functionality.
+@@ -45,8 +45,11 @@ Copy `.env.example` to `.env.local` or inject production values through the plat
+ | `DISABLE_WORKERS` | Optional | Empty; `1` disables worker | Avoid duplicate workers in scaled/test deployments. |
+ | `ALLOW_TEST_SEED` | Dangerous optional override | Empty; `1` bypasses test-seed guard | Isolated test DB only, never shared managed DB. |
+ | `ALLOW_DEMO_SEED` | Dangerous optional override | Empty; `1` bypasses demo production guard | Not recommended; demo includes privileged accounts. |
+-| `SMTP_URL` | Optional, transport absent | Empty; placeholder `smtp://user:CHANGE_ME@localhost:2525` | Secret if authenticated; does not enable email. |
+-| `SMTP_FROM` | Optional, transport absent | Empty; `labbio <no-reply@example.test>` | Does not enable email. |
++| `SMTP_URL` | For email | SMTP connection URL, e.g. `smtps://USER:CHANGE_ME@email-smtp.me-central-1.amazonaws.com:465` | Secret. Any SMTP provider works (SES, SendGrid, Mailgun, Microsoft 365). |
++| `SMTP_FROM` | For email | `labbio <no-reply@your-domain.ae>` | Must be a verified sender/domain at the provider (SPF, DKIM, DMARC). |
++| `EMAIL_REPLY_TO` | Optional | Empty or `support@your-domain.ae` | Reply-To header. |
++| `APP_BASE_URL` | For email | `https://labbio.app` | Public origin for links in emails. |
++| `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
+ 
+ These are all `process.env` names found in reviewed app/config source. Test-harness environment variables are injected by the harness, not application configuration. No PSP, alternate auth, SMS/push or provider-directory variables exist.
+ 
+@@ -72,6 +75,17 @@ pnpm build
+ PORT=3000 pnpm start
+ ```
+ 
++### Acceptance tests and CI
++
++`.github/workflows/ci.yml` runs on every push to `main` and every pull request: typecheck, unit tests and build, then the acceptance scenarios against a throwaway MySQL 8.0 service with an in-memory storage stub. To run the acceptance suite locally, use an **empty, isolated** database (the suite writes data and seeds test accounts):
++
++```bash
++node scripts/test-storage-stub.mjs &      # in-memory stand-in for the platform storage API
++export DATABASE_URL=mysql://USER:PASS@127.0.0.1:3306/labbio_it MANUS_API_URL=http://127.0.0.1:4599 MANUS_API_KEY=local-test
++pnpm db:migrate
++pnpm test:integration
++```
++
+ `pnpm build` runs Vite then esbuild, producing `dist/public` and `dist/index.js`. `pnpm start` sets production mode and runs `node dist/index.js`. Do not rerun migrations/seeds against the shared dev DB just to verify deployment.
+ 
+ | Script | Actual command / use |
+@@ -141,6 +155,16 @@ curl -c /tmp/labbio-cookies.txt \
+ 11. **Payment reported/confirmed** (`billing.reportPayment/confirmPayment`): settlement happens outside labbio; counterparty confirms. Confirmed payments only affect invoice balance. Reporting party cannot confirm its own payment.
+ 12. **Review/dispute** (`review.*`, `dispute.*`): completed-project gate and unique author/project review; separate private evidence/messages and staff dispute resolution.
+ 
++## Email notifications
++
++Each in-app notification can also be sent by email (`server/services/email`). The email is built from the notification itself, so it carries the same pre-award privacy (provider aliases, no buyer contacts).
++
++- **Turning it on:** set `SMTP_URL`, `SMTP_FROM` and `APP_BASE_URL`, restart, then a platform admin enables the `notifications.email_provider` flag in Admin → Flags (the server refuses while settings are missing). Turning the flag off stops sending immediately; queued emails are skipped.
++- **Delivery:** `notify()` adds an `email.notification` outbox row in the same transaction; the worker sends it over SMTP, retrying transient errors up to 5 times with backoff and failing 5xx rejections at once. Skipped emails are marked done with a note in `lastError` (opted out, demo account, missing address, reserved test domain).
++- **Language:** the recipient's saved locale (Arabic RTL by default, English LTR).
++- **User control:** `/account/notifications` turns categories on or off (opportunities, offers, auctions, messages, deals). Account and security emails cannot be turned off. Every optional email has a signed one-click unsubscribe link (RFC 8058 `List-Unsubscribe`).
++- **Noise limits:** message emails never include the message text and are limited to one per conversation every 15 minutes; auction bid, rank and extension emails to one per auction every 30 minutes. Admin broadcasts stay in-app only.
++
+ ## Privacy and security
+ 
+ Server response shaping removes buyer identity/contact/private address/hidden budget. Per-request provider aliases replace public identity; quote text rejects exact provider names/contact leaks. Message filtering removes email, URL, social handles, long phone-like values and Arabic contact requests before reveal. A project conversation is considered post-award. **Heuristic filters are not a guarantee against every disclosure or re-identification.**
+diff --git a/client/src/App.tsx b/client/src/App.tsx
+index 8f08496..b3c32f8 100644
+--- a/client/src/App.tsx
++++ b/client/src/App.tsx
+@@ -183,6 +183,18 @@ const DemoLoginPage = pub(DemoLogin);
+ const InvitePage = pub(InviteAccept);
+ const NotFoundPage = pub(NotFound);
+ 
++const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
++const AccountArea = area(function AccountRoutes() {
++  return (
++    <Switch>
++      <Route path="/account/notifications" component={NotificationSettings} />
++      <Route>
++        <Redirect to="/account/notifications" />
++      </Route>
++    </Switch>
++  );
++});
++
+ const BuyerArea = area(function BuyerRoutes() {
+   return (
+     <Switch>
+@@ -353,6 +365,7 @@ export default function App() {
+       <Route path="/login/" component={LoginPage} />
+       <Route path="/dev/demo" component={DemoLoginPage} />
+       <Route path="/invite/:token" component={InvitePage} />
++      <Route path="/account/*?" component={AccountArea} />
+       <Route path="/app" component={BuyerArea} />
+       <Route path="/app/*?" component={BuyerArea} />
+       <Route path="/provider" component={ProviderArea} />
+diff --git a/client/src/components/app/AppShell.tsx b/client/src/components/app/AppShell.tsx
+index 81a6425..1e13779 100644
+--- a/client/src/components/app/AppShell.tsx
++++ b/client/src/components/app/AppShell.tsx
+@@ -262,6 +262,11 @@ function NotificationsMenu() {
+             </ul>
+           )}
+         </div>
++        <div className="border-t border-border px-4 py-2 text-end">
++          <Button variant="ghost" size="sm" onClick={() => { setOpen(false); nav("/account/notifications"); }}>
++            <Settings className="size-4" aria-hidden /> <span className="text-xs">{L("إعدادات البريد", "Email settings")}</span>
++          </Button>
++        </div>
+       </PopoverContent>
+     </Popover>
+   );
+@@ -281,7 +286,7 @@ function notificationPath(link: string, ws: Workspace) {
+ /* ------------------------------------------------------------------- menus */
+ 
+ function UserMenu({ name, email }: { name: string | null; email: string | null }) {
+-  const { t } = useI18n();
++  const { t, L } = useI18n();
+   const { logout, pending } = useAuthLogout();
+   return (
+     <DropdownMenu>
+@@ -306,6 +311,9 @@ function UserMenu({ name, email }: { name: string | null; email: string | null }
+         <DropdownMenuItem asChild>
+           <Link href="/provider/profile">{t("nav.profile")}</Link>
+         </DropdownMenuItem>
++        <DropdownMenuItem asChild>
++          <Link href="/account/notifications">{L("إشعارات البريد", "Email notifications")}</Link>
++        </DropdownMenuItem>
+         <DropdownMenuSeparator />
+         <DropdownMenuItem disabled={pending} onClick={() => void logout()}>
+           <LogOut className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.logout")}
+diff --git a/client/src/components/ui/switch.tsx b/client/src/components/ui/switch.tsx
+index f0767f7..88432f6 100644
+--- a/client/src/components/ui/switch.tsx
++++ b/client/src/components/ui/switch.tsx
+@@ -19,7 +19,7 @@ function Switch({
+       <SwitchPrimitive.Thumb
+         data-slot="switch-thumb"
+         className={cn(
+-          "bg-background dark:data-[state=unchecked]:bg-foreground dark:data-[state=checked]:bg-primary-foreground pointer-events-none block size-4 rounded-full ring-0 transition-transform data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0"
++          "bg-background dark:data-[state=unchecked]:bg-foreground dark:data-[state=checked]:bg-primary-foreground pointer-events-none block size-4 rounded-full ring-0 transition-transform data-[state=checked]:translate-x-[calc(100%-2px)] rtl:data-[state=checked]:-translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0"
+         )}
+       />
+     </SwitchPrimitive.Root>
+diff --git a/client/src/pages/buyer/WizardSteps.tsx b/client/src/pages/buyer/WizardSteps.tsx
+index bb83d7e..a97c126 100644
+--- a/client/src/pages/buyer/WizardSteps.tsx
++++ b/client/src/pages/buyer/WizardSteps.tsx
+@@ -751,9 +751,9 @@ export function DetailsStep({ form, setForm, errors, busy }: StepProps) {
+   }
+   async function importFile(file: File | undefined) {
+     if (!file) return;
+-    if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
++    if (!/\.(csv|xlsx)$/i.test(file.name)) {
+       toast.error(
+-        L("الملفات المدعومة: CSV أو Excel", "Supported files: CSV or Excel")
++        L("الملفات المدعومة: CSV أو Excel ‏(.xlsx). احفظ ملفات .xls القديمة بصيغة .xlsx أولاً.", "Supported files: CSV or Excel (.xlsx). Save older .xls files as .xlsx first.")
+       );
+       return;
+     }
+@@ -1155,7 +1155,7 @@ export function DetailsStep({ form, setForm, errors, busy }: StepProps) {
+             <input
+               ref={fileInput}
+               type="file"
+-              accept=".csv,.xlsx,.xls"
++              accept=".csv,.xlsx"
+               className="sr-only"
+               aria-label={L("ملف استيراد بنود الكميات", "BOQ import file")}
+               onChange={e => void importFile(e.target.files?.[0])}
+diff --git a/client/src/pages/shared/NotificationSettings.tsx b/client/src/pages/shared/NotificationSettings.tsx
+new file mode 100644
+index 0000000..ebd0c31
+--- /dev/null
++++ b/client/src/pages/shared/NotificationSettings.tsx
+@@ -0,0 +1,70 @@
++import { toast } from "sonner";
++import { ErrorState, Note, PageHeader, PageSkeleton, Section } from "@/components/app/ui";
++import { Switch } from "@/components/ui/switch";
++import { useI18n } from "@/i18n";
++import { errMsg } from "@/lib/format";
++import { trpc } from "@/lib/trpc";
++
++type Category = "opportunities" | "offers" | "auctions" | "messages" | "deals" | "account";
++
++const LABELS: Record<Category, { ar: string; en: string; dAr: string; dEn: string }> = {
++  opportunities: { ar: "فرص جديدة", en: "New opportunities", dAr: "طلبات جديدة تطابق خدماتك ومناطقك (لمقدمي الخدمات).", dEn: "New requests that match your services and areas (providers)." },
++  offers: { ar: "العروض والطلبات", en: "Offers and requests", dAr: "عروض جديدة أو معدلة، إغلاق الطلبات، الموافقات الداخلية وتغييرات الطلب.", dEn: "New or revised offers, request closing, internal approvals and request changes." },
++  auctions: { ar: "المزادات العكسية", en: "Reverse auctions", dAr: "بدء المزاد وانتهاؤه وتمديده وتغير ترتيبك. تُجمع الرسائل المتكررة في رسالة واحدة كل 30 دقيقة.", dEn: "Auction start, end, extensions and rank changes. Frequent updates are grouped into one email per 30 minutes." },
++  messages: { ar: "الرسائل", en: "Messages", dAr: "تنبيه برسالة جديدة دون نصها؛ يبقى النص داخل المنصة. رسالة واحدة كل 15 دقيقة لكل محادثة.", dEn: "An alert for a new message without its text; the text stays in the platform. At most one email per conversation every 15 minutes." },
++  deals: { ar: "الصفقات والمشاريع", en: "Deals and projects", dAr: "الترسية والعقود والمشاريع والتسليم والفواتير والمدفوعات والتقييمات والنزاعات.", dEn: "Awards, contracts, projects, deliveries, invoices, payments, reviews and disputes." },
++  account: { ar: "الحساب والأمان", en: "Account and security", dAr: "التحقق وحالة الحساب وتذاكر الدعم. لا يمكن إيقافها.", dEn: "Verification, account status and support tickets. These cannot be turned off." },
++};
++
++export default function NotificationSettings() {
++  const { L } = useI18n();
++  const utils = trpc.useUtils();
++  const q = trpc.notification.emailPrefs.useQuery();
++  const save = trpc.notification.setEmailPref.useMutation({
++    onSuccess: () => {
++      void utils.notification.emailPrefs.invalidate();
++      toast.success(L("حُفظ التفضيل", "Preference saved"));
++    },
++    onError: (e) => toast.error(errMsg(e)),
++  });
++
++  if (q.isLoading) return <PageSkeleton />;
++  if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
++  const data = q.data;
++
++  return (
++    <div className="space-y-5">
++      <PageHeader title={L("إشعارات البريد الإلكتروني", "Email notifications")} subtitle={L("اختر ما يصلك بالبريد. تبقى كل الإشعارات داخل المنصة كما هي.", "Choose what reaches your inbox. Every in-app notification stays as it is.")} />
++      {!data.emailActive && (
++        <Note tone="warn">{L("إرسال البريد غير مفعّل على المنصة حالياً. تُحفظ تفضيلاتك وتُطبّق عند تفعيله.", "Email delivery is not active on the platform yet. Your preferences are saved and apply once it is enabled.")}</Note>
++      )}
++      <Section
++        title={L("أنواع الرسائل", "Email types")}
++        description={data.email ? <span>{L("تُرسل إلى", "Sent to")} <span dir="ltr" className="font-medium">{data.email}</span></span> : L("لا يوجد بريد إلكتروني مسجل في حسابك.", "Your account has no email address.")}
++      >
++        <ul className="divide-y divide-border">
++          {data.categories.map((c) => {
++            const label = LABELS[c.category as Category];
++            const id = `email-pref-${c.category}`;
++            return (
++              <li key={c.category} className="flex items-start justify-between gap-4 py-4 first:pt-0 last:pb-0">
++                <div className="min-w-0">
++                  <label htmlFor={id} className="font-medium">{L(label.ar, label.en)}</label>
++                  <p className="mt-0.5 text-sm text-muted-foreground">{L(label.dAr, label.dEn)}</p>
++                </div>
++                <Switch
++                  id={id}
++                  checked={c.enabled}
++                  disabled={c.mandatory || save.isPending}
++                  onCheckedChange={(enabled) => save.mutate({ category: c.category, enabled })}
++                  aria-describedby={c.mandatory ? `${id}-locked` : undefined}
++                />
++                {c.mandatory && <span id={`${id}-locked`} className="sr-only">{L("لا يمكن إيقافها", "Cannot be turned off")}</span>}
++              </li>
++            );
++          })}
++        </ul>
++      </Section>
++    </div>
++  );
++}
+diff --git a/package.json b/package.json
+index 90a8ea5..0b81ae2 100644
+--- a/package.json
++++ b/package.json
+@@ -10,6 +10,7 @@
+     "check": "tsc --noEmit",
+     "format": "prettier --write .",
+     "test": "vitest run",
++    "test:integration": "MANUS_WEBDEV_TEST_ACTIVE=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/integration.acceptance.test.ts",
+     "db:push": "drizzle-kit generate && drizzle-kit migrate",
+     "db:migrate": "drizzle-kit migrate",
+     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
+@@ -66,6 +67,7 @@
+     "dotenv": "^17.2.2",
+     "drizzle-orm": "^0.45.4",
+     "embla-carousel-react": "^8.6.0",
++    "exceljs": "4.4.0",
+     "express": "^4.22.3",
+     "fontkit": "^3.1.1",
+     "framer-motion": "^12.23.22",
+@@ -76,6 +78,7 @@
+     "mysql2": "^3.24.6",
+     "nanoid": "^5.1.16",
+     "next-themes": "^0.4.6",
++    "nodemailer": "^10.6.8",
+     "pdfkit": "^0.21.0",
+     "qrcode": "^1.5.4",
+     "react": "^19.2.1",
+@@ -92,7 +95,6 @@
+     "ulid": "^3.0.2",
+     "vaul": "^1.1.2",
+     "wouter": "^3.3.5",
+-    "xlsx": "^0.18.5",
+     "zod": "^4.6.7"
+   },
+   "devDependencies": {
+@@ -103,6 +105,7 @@
+     "@types/google.maps": "^3.58.1",
+     "@types/multer": "^2.3.0",
+     "@types/node": "^24.7.0",
++    "@types/nodemailer": "^8.0.2",
+     "@types/pdfkit": "^0.17.7",
+     "@types/qrcode": "^1.5.6",
+     "@types/react": "^19.2.1",
+diff --git a/scripts/test-storage-stub.mjs b/scripts/test-storage-stub.mjs
+new file mode 100644
+index 0000000..5f2dca0
+--- /dev/null
++++ b/scripts/test-storage-stub.mjs
+@@ -0,0 +1,37 @@
++// In-memory stand-in for the Manus storage API (presign PUT/GET), used only to run the
++// integration suite in CI or locally without platform credentials. Never use it in production.
++//   node scripts/test-storage-stub.mjs            # listens on 127.0.0.1:4599 (STORAGE_STUB_PORT to change)
++//   MANUS_API_URL=http://127.0.0.1:4599 MANUS_API_KEY=local-test pnpm test:integration
++import http from "node:http";
++
++const port = Number(process.env.STORAGE_STUB_PORT || 4599);
++const base = `http://127.0.0.1:${port}`;
++const objects = new Map();
++
++http
++  .createServer((req, res) => {
++    const url = new URL(req.url ?? "/", base);
++    if (url.pathname === "/health") return res.end("ok");
++    if (url.pathname.startsWith("/v1/storage/presign/")) {
++      const path = url.searchParams.get("path") ?? "";
++      res.setHeader("content-type", "application/json");
++      return res.end(JSON.stringify({ url: `${base}/obj?path=${encodeURIComponent(path)}` }));
++    }
++    if (url.pathname === "/obj" && req.method === "PUT") {
++      const chunks = [];
++      req.on("data", (c) => chunks.push(c));
++      req.on("end", () => {
++        objects.set(url.searchParams.get("path"), Buffer.concat(chunks));
++        res.end("ok");
++      });
++      return;
++    }
++    if (url.pathname === "/obj") {
++      const body = objects.get(url.searchParams.get("path"));
++      res.statusCode = body ? 200 : 404;
++      return res.end(body ?? "");
++    }
++    res.statusCode = 404;
++    res.end();
++  })
++  .listen(port, "127.0.0.1", () => console.log(`[storage-stub] listening on ${base}`));
+diff --git a/server/_core/env.ts b/server/_core/env.ts
+index 85a78c9..5721ebe 100644
+--- a/server/_core/env.ts
++++ b/server/_core/env.ts
+@@ -11,4 +11,14 @@ export const ENV = {
+   get cronSecret() { return process.env.LABBIO_CRON_SECRET ?? ""; },
+   get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
+   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
++  // Email notifications (SMTP works with SES, SendGrid, Mailgun, Microsoft 365, ...).
++  get smtpUrl() { return process.env.SMTP_URL ?? ""; },
++  get smtpFrom() { return process.env.SMTP_FROM ?? ""; },
++  get emailReplyTo() { return process.env.EMAIL_REPLY_TO ?? ""; },
++  /** Public origin used to build links in emails, e.g. https://labbio.app (no trailing path). */
++  get appBaseUrl() { return (process.env.APP_BASE_URL ?? "").replace(/\/+$/, ""); },
++  /** Signs unsubscribe links. Falls back to the session secret so links work without extra setup. */
++  get emailLinkSecret() { return process.env.EMAIL_LINK_SECRET || process.env.MANUS_JWT_SECRET || ""; },
++  /** Test harness only: allow sending to reserved test domains (.test, .example, .invalid, .localhost). */
++  get emailAllowReservedDomains() { return process.env.EMAIL_ALLOW_RESERVED_DOMAINS === "1"; },
+ };
+diff --git a/server/domain/domain.test.ts b/server/domain/domain.test.ts
+index ee09e57..52054da 100644
+--- a/server/domain/domain.test.ts
++++ b/server/domain/domain.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
+ import { computeQuote, formatMoney, round2, sumMoney } from "./money";
+ import { aliasFor, tokenHash, safeEqual } from "./ids";
+ import { checkBid, effectiveStatus, rankBids, type AuctionState } from "./auction";
+-import { filterContactInfo, scrubPii, containsIdentityLeak } from "./privacy";
++import { filterContactInfo, scrubPii, containsIdentityLeak, normalizeDigits, sealedBidsOpen } from "./privacy";
+ import { assertTransition, canTransition, QUOTE_SM, REQUEST_SM, PROJECT_SM, TransitionError } from "./statemachine";
+ import { evaluateProvider, rankProviders } from "./matching";
+ import { orgCan, staffCan } from "./permissions";
+@@ -157,6 +157,39 @@ describe("privacy / contact filter", () => {
+   });
+ });
+ 
++describe("contact filter: Arabic-Indic and Persian digits", () => {
++  it("masks phone numbers written with Arabic-Indic or Persian digits", () => {
++    expect(filterContactInfo("اتصل على ٠٥٠١٢٣٤٥٦٧").clean).toBe("اتصل على [number removed]");
++    expect(filterContactInfo("رقمي ۰۵۰ ۱۲۳ ۴۵۶۷").reasons).toContain("phone");
++    expect(filterContactInfo("+٩٧١ ٥٠ ١٢٣ ٤٥٦٧").blocked).toBe(true);
++  });
++  it("flags Arabic contact requests followed by Arabic-Indic digits", () => {
++    expect(filterContactInfo("واتس ٠٥٠١٢٣").reasons).toContain("contact_request");
++  });
++  it("keeps quantities and prices in Arabic digits", () => {
++    expect(filterContactInfo("الكمية ١٢ وحدة بسعر ٣٥٠٠ درهم").blocked).toBe(false);
++  });
++  it("normalizes digits for identity checks", () => {
++    expect(normalizeDigits("٠١٢٣٤٥٦٧٨٩ ۰۱۲۳۴۵۶۷۸۹")).toBe("0123456789 0123456789");
++    expect(containsIdentityLeak("رقمنا ٠٥٠١٢٣٤٥٦٧", { phone: "+971 50 123 4567" })).toBe(true);
++  });
++});
++
++describe("sealed bids open only at the official deadline", () => {
++  const now = new Date("2026-12-19T10:00:00Z");
++  it("stays sealed before the deadline whatever the request status", () => {
++    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: new Date("2026-12-19T10:00:01Z") }, now)).toBe(false);
++  });
++  it("opens at and after the deadline", () => {
++    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: now }, now)).toBe(true);
++    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: "2026-12-18T00:00:00Z" }, now)).toBe(true);
++  });
++  it("does not apply to RFQ or auctions", () => {
++    expect(sealedBidsOpen({ competitionMode: "rfq", quotesDeadline: new Date("2030-01-01") }, now)).toBe(true);
++    expect(sealedBidsOpen({ competitionMode: "auction", quotesDeadline: new Date("2030-01-01") }, now)).toBe(true);
++  });
++});
++
+ describe("state machines", () => {
+   it("allows valid request transitions and blocks invalid", () => {
+     expect(canTransition(REQUEST_SM, "draft", "published", "buyer")).toBe(true);
+diff --git a/server/domain/privacy.ts b/server/domain/privacy.ts
+index 61c86d2..3aed43f 100644
+--- a/server/domain/privacy.ts
++++ b/server/domain/privacy.ts
+@@ -7,16 +7,33 @@
+ 
+ export type RevealState = { identityRevealed: boolean };
+ 
++/**
++ * Sealed bids open only at the official close: the request's offers deadline on the server clock.
++ * The request status is deliberately NOT used — a buyer must not be able to reveal sealed prices
++ * by closing early, cancelling, or changing the competition mode.
++ */
++export function sealedBidsOpen(r: { competitionMode: string; quotesDeadline: Date | string }, serverNow: Date = new Date()): boolean {
++  if (r.competitionMode !== "sealed") return true;
++  return new Date(r.quotesDeadline).getTime() <= serverNow.getTime();
++}
++
+ export function aliasLabel(alias: string, locale: "ar" | "en" = "en"): string {
+   return locale === "ar" ? `مقدم خدمة ${alias}` : `Provider ${alias}`;
+ }
+ 
+-const PHONE_RE = /(?:\+?\d[\d\s\-().]{6,}\d)/g;
++/** ASCII, Arabic-Indic (٠-٩) and Eastern Arabic-Indic / Persian (۰-۹) digits: JS `\d` matches ASCII only. */
++const DIGIT = "0-9\u0660-\u0669\u06F0-\u06F9";
++/** Map Arabic-Indic and Persian digits to ASCII so numbers written either way compare equal. */
++export function normalizeDigits(text: string): string {
++  return String(text ?? "").replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (c) => String((c.charCodeAt(0) & 0xf) % 10));
++}
++const PHONE_RE = new RegExp(`(?:\\+?[${DIGIT}][${DIGIT}\\s\\-().]{6,}[${DIGIT}])`, "g");
++const NON_DIGIT_RE = new RegExp(`[^${DIGIT}]`, "g");
+ const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g;
+ const URL_RE = /(?:https?:\/\/|www\.)[^\s]+/gi;
+ const SOCIAL_RE = /(?:whats\s?app|telegram|instagram|snapchat|tiktok|wa\.me|t\.me|@[a-z0-9_.]{3,})/gi;
+ /** Arabic words for phone/contact terms used to flag requests like "اتصل 050..." */
+-const AR_CONTACT_RE = /(?:اتصل|اتصال|جوال|واتس|تلجرام|انستغرام|تيك توك|سناب)[^\n]{0,20}\d{3,}/g;
++const AR_CONTACT_RE = new RegExp(`(?:اتصل|اتصال|جوال|واتس|تلجرام|انستغرام|تيك توك|سناب)[^\\n]{0,20}[${DIGIT}]{3,}`, "g");
+ 
+ export type ContactFilterResult = { clean: string; blocked: boolean; reasons: string[] };
+ 
+@@ -35,7 +52,7 @@ export function filterContactInfo(text: string): ContactFilterResult {
+   sub(SOCIAL_RE, "social", "[contact removed]");
+   // phone-like: require >= 8 digits total in the match to avoid masking quantities/years
+   clean = clean.replace(PHONE_RE, (m) => {
+-    const digits = m.replace(/\D/g, "");
++    const digits = m.replace(NON_DIGIT_RE, "");
+     if (digits.length >= 8) {
+       reasons.add("phone");
+       return "[number removed]";
+@@ -66,8 +83,8 @@ export function containsIdentityLeak(text: string, identity: { displayName?: str
+   }
+   if (identity.email && t.includes(identity.email.toLowerCase())) return true;
+   if (identity.phone) {
+-    const d = identity.phone.replace(/\D/g, "");
+-    const textDigits = t.replace(/\D/g, "");
++    const d = normalizeDigits(identity.phone).replace(/\D/g, "");
++    const textDigits = normalizeDigits(t).replace(/\D/g, "");
+     if (d.length >= 8 && (textDigits.includes(d) || textDigits.includes(d.slice(-9)))) return true;
+   }
+   return false;
+diff --git a/server/http/app.ts b/server/http/app.ts
+index a74e40e..6fc0c99 100644
+--- a/server/http/app.ts
++++ b/server/http/app.ts
+@@ -5,11 +5,14 @@ import { and, eq } from "drizzle-orm";
+ import * as s from "../../drizzle/schema";
+ import { ENV } from "../_core/env";
+ import { sdk } from "../_core/sdk";
+-import { loadActor, audit, db, isDup, newId, orgMembership, getSettings, type Actor } from "../services/core";
++import { loadActor, audit, db, isDup, isStaffFor, newId, orgMembership, getSettings, type Actor } from "../services/core";
+ import { storageGetSignedUrl, storagePutPrivate } from "../storage";
+ import { staffCan } from "../domain/permissions";
+-import { containsIdentityLeak, filterContactInfo } from "../domain/privacy";
++import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+ import { matchProviders } from "../services/requests";
++import { isMandatory } from "../services/email/categories";
++import { verifyUnsubscribe } from "../services/email/links";
++import { setEmailCategory } from "../services/email/prefs";
+ import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
+ 
+ /* ------------------------------------------------------------------ uploads */
+@@ -103,7 +106,7 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
+   if (att.ownerUserId === a.user.id) return "owner";
+   if (att.context === "verification") return a.staff && (a.platformAdmin || staffCan(a.roles.map((r) => r.role), "verification.review")) ? "ok" : "denied";
+   if (att.context === "dispute") {
+-    if (a.staff) return "ok";
++    if (isStaffFor(a, "disputes.manage")) return "ok";
+     if (!att.disputeId) return "denied";
+     const d = await db().select().from(s.disputes).where(eq(s.disputes.id, att.disputeId)).limit(1);
+     return d[0] && (d[0].openedByUserId === a.user.id || d[0].againstUserId === a.user.id) ? "ok" : "denied";
+@@ -111,7 +114,8 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
+   if (att.context === "message" && att.messageId) {
+     const m = await db().select().from(s.messages).where(eq(s.messages.id, att.messageId)).limit(1);
+     if (!m[0]) return "denied";
+-    return (await isConversationMember(a, m[0].conversationId)) || a.staff ? "ok" : "denied";
++    // staff read private messages only to moderate them (capability-gated and audited on download)
++    return (await isConversationMember(a, m[0].conversationId)) || isStaffFor(a, "moderation.manage") ? "ok" : "denied";
+   }
+   if (att.context === "request" && att.requestId) {
+     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, att.requestId)).limit(1);
+@@ -136,7 +140,7 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
+     if (q[0].status === "draft") return "denied";
+     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q[0].requestId)).limit(1);
+     if (!r[0] || !(await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId))) return "denied";
+-    return r[0].competitionMode === "sealed" && r[0].status === "published" ? "denied" : "ok";
++    return sealedBidsOpen(r[0]) ? "ok" : "denied";
+   }
+   if (att.context === "delivery" && att.requestId) {
+     const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
+@@ -161,39 +165,61 @@ export function registerAppRoutes(app: Express) {
+         const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+         if (!files.length) return res.status(400).json({ error: "No files" });
+         const context = String((req.body?.context ?? "message")) as Att["context"];
+-        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"];
++        // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
++        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
+         if (!allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
+-        const ids = { requestId: String(req.body?.requestId ?? "") || null, quotationId: String(req.body?.quotationId ?? "") || null, messageId: String(req.body?.messageId ?? "") || null, conversationId: String(req.body?.conversationId ?? "") || null, disputeId: String(req.body?.disputeId ?? "") || null };
+-        // ownership checks per context
++        const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
++        // Link ids are never copied from the request body as-is: each one is the id of a row the actor was just authorized for,
++        // and every id that does not belong to the context stays null (otherwise any user could attach a file to someone else's request).
++        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null };
+         if (context === "request") {
+-          if (!ids.requestId) return res.status(400).json({ error: "requestId required" });
+-          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ids.requestId)).limit(1))[0];
++          const requestId = bodyId("requestId");
++          if (!requestId) return res.status(400).json({ error: "requestId required" });
++          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0];
+           if (!r || !(await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId))) return deny(res, 404);
++          ids.requestId = r.id;
+         }
+         if (context === "quotation") {
+-          if (!ids.quotationId) return res.status(400).json({ error: "quotationId required" });
+-          const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, ids.quotationId)).limit(1))[0];
++          const quotationId = bodyId("quotationId");
++          if (!quotationId) return res.status(400).json({ error: "quotationId required" });
++          const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, quotationId)).limit(1))[0];
+           if (!q || q.providerUserId !== actor.user.id) return deny(res, 404);
+           if (q.status !== "draft") return res.status(400).json({ error: "Attachments can only be added while the offer is a draft" });
++          ids.quotationId = q.id;
++          ids.requestId = q.requestId;
+         }
+         if (context === "message") {
+           // Message attachments are uploaded as drafts into a conversation the actor belongs to; they are linked
+           // to a message only by messaging.send (which also applies the pre-award file-name contact filter).
+-          if (!ids.conversationId || !(await isConversationMember(actor, ids.conversationId))) return deny(res, 404);
++          const conversationId = bodyId("conversationId");
++          if (!conversationId || !(await isConversationMember(actor, conversationId))) return deny(res, 404);
++          ids.conversationId = conversationId;
+         }
+         if (context === "dispute") {
+-          if (!ids.disputeId) return res.status(400).json({ error: "disputeId required" });
+-          const d = (await db().select().from(s.disputes).where(eq(s.disputes.id, ids.disputeId)).limit(1))[0];
++          const disputeId = bodyId("disputeId");
++          if (!disputeId) return res.status(400).json({ error: "disputeId required" });
++          const d = (await db().select().from(s.disputes).where(eq(s.disputes.id, disputeId)).limit(1))[0];
+           if (!d || (d.openedByUserId !== actor.user.id && d.againstUserId !== actor.user.id)) return deny(res, 404);
++          ids.disputeId = d.id;
++          ids.requestId = d.requestId ?? null;
+         }
+         if (context === "verification" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
+         if (context === "portfolio" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
+ 
+-        const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
++        const DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;
++        const docType = String(req.body?.docType ?? "other") as (typeof DOC_TYPES)[number];
++        if (context === "verification" && !DOC_TYPES.includes(docType)) return res.status(400).json({ error: "Invalid document type" });
++
++        // Validate every file before storing any, so a rejected file in a batch leaves no orphaned objects in storage.
++        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string }> = [];
+         for (const f of files) {
+           const sniff = sniffFile(f.buffer, f.originalname);
+           if ("error" in sniff) return res.status(400).json({ error: `${safeName(f.originalname)}: ${sniff.error}` });
+-          const { kind } = sniff;
++          checked.push({ f, kind: sniff.kind, warning: sniff.warning });
++        }
++
++        const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
++        for (const { f, kind, warning } of checked) {
+           const keyBase = `att/${new Date().getUTCFullYear()}/${newId()}`;
+           const stored = await storagePutPrivate(`${keyBase}.${kind.ext}`, f.buffer, kind.mime);
+           const id = newId();
+@@ -212,12 +238,12 @@ export function registerAppRoutes(app: Express) {
+             }
+           }
+           if (context === "verification") {
+-            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: (String(req.body?.docType ?? "other") as "trade_license" | "identity" | "insurance" | "certification" | "other"), storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
++            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+             if (actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
+             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
+           } else {
+             try {
+-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: context === "message" ? null : ids.messageId, conversationId: context === "message" ? ids.conversationId : null, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
++              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
+             } catch (e) {
+               if (isDup(e)) continue;
+               throw e;
+@@ -225,7 +251,7 @@ export function registerAppRoutes(app: Express) {
+             if (context === "dispute" && ids.disputeId) await db().insert(s.disputeEvidence).values({ id: newId(), disputeId: ids.disputeId, uploadedByUserId: actor.user.id, storageKey: stored.key, displayName: display, mime: kind.mime, note: String(req.body?.note ?? "").slice(0, 400) || null });
+             await audit(db(), { actorUserId: actor.user.id, actorRole: "buyer", action: "attachment.upload", entityType: "attachment", entityId: id, requestId: ids.requestId, after: { mime: kind.mime, size: f.buffer.length, context } });
+           }
+-          out.push({ id, name: display, mime: kind.mime, size: f.buffer.length, warning: [sniff.warning, extraWarning].filter(Boolean).join(" ") || undefined });
++          out.push({ id, name: display, mime: kind.mime, size: f.buffer.length, warning: [warning, extraWarning].filter(Boolean).join(" ") || undefined });
+         }
+         return res.json({ files: out });
+       } catch (e) {
+@@ -266,6 +292,7 @@ export function registerAppRoutes(app: Express) {
+   });
+ 
+   registerPdfRoutes(app);
++  registerEmailRoutes(app);
+   registerScheduledRoutes(app);
+   registerSeoRoutes(app);
+ }
+@@ -296,7 +323,8 @@ function registerPdfRoutes(app: Express) {
+       const isProvider = q.providerUserId === actor.user.id;
+       const isBuyer = !isProvider && (await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId));
+       if (!isProvider && !isBuyer) return deny(res, 404);
+-      const sealed = r.competitionMode === "sealed" && r.status === "published" && !isProvider;
++      if (!isProvider && q.status === "draft") return notFoundRes(res);
++      const sealed = !sealedBidsOpen(r) && !isProvider;
+       const items = sealed ? [] : await d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id));
+       const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)).limit(1))[0];
+       const revealed = isBuyer && r.status !== "published" && q.status === "accepted";
+@@ -430,6 +458,44 @@ function registerPdfRoutes(app: Express) {
+   });
+ }
+ 
++/* ------------------------------------------------------- email unsubscribe */
++
++function unsubscribePage(title: string, body: string, form?: string) {
++  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
++  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title></head>
++<body style="font-family:Tahoma,'Segoe UI',Arial,sans-serif;background:#F5F7FA;color:#0F172A;margin:0;padding:40px 16px;"><main style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:24px;line-height:1.8;">
++<h1 style="font-size:18px;color:#13294B;margin-top:0;">${esc(title)}</h1><p>${body}</p>${form ?? ""}</main></body></html>`;
++}
++
++/**
++ * One-click unsubscribe (RFC 8058). GET only shows a confirmation button, so link scanners that open URLs in emails
++ * cannot unsubscribe anyone; POST (the button, or the mail client's one-click request) turns the category off.
++ */
++function registerEmailRoutes(app: Express) {
++  const path = "/api/email/unsubscribe";
++  app.get(path, (req, res) => {
++    res.setHeader("Cache-Control", "no-store");
++    const ok = verifyUnsubscribe(ENV.emailLinkSecret, req.query.u, req.query.c, req.query.t);
++    if (!ok) return res.status(400).type("html").send(unsubscribePage("رابط غير صالح · Invalid link", "هذا الرابط غير صالح أو ناقص.<br>This link is invalid or incomplete."));
++    const action = `${path}?${new URLSearchParams({ u: String(ok.userId), c: ok.category, t: String(req.query.t) }).toString()}`;
++    const form = `<form method="post" action="${action.replace(/&/g, "&amp;")}"><button type="submit" style="background:#0D9488;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer;">إيقاف · Unsubscribe</button></form>`;
++    res.type("html").send(unsubscribePage("إيقاف رسائل البريد · Stop emails", "اضغط الزر لإيقاف هذا النوع من رسائل البريد. تبقى الإشعارات داخل المنصة كما هي.<br>Press the button to stop this type of email. In-app notifications are not affected.", form));
++  });
++  app.post(path, async (req, res) => {
++    res.setHeader("Cache-Control", "no-store");
++    const ok = verifyUnsubscribe(ENV.emailLinkSecret, req.query.u, req.query.c, req.query.t);
++    if (!ok || isMandatory(ok.category)) return res.status(400).type("html").send(unsubscribePage("رابط غير صالح · Invalid link", "هذا الرابط غير صالح أو ناقص.<br>This link is invalid or incomplete."));
++    try {
++      await setEmailCategory(ok.userId, ok.category, false);
++      await audit(db(), { actorUserId: ok.userId, actorRole: "user", action: "email.unsubscribe", entityType: "user_settings", entityId: String(ok.userId), after: { category: ok.category } });
++      return res.type("html").send(unsubscribePage("تم الإيقاف · Unsubscribed", "لن تصلك رسائل بريد من هذا النوع. يمكنك إعادة تفعيلها من إعدادات الإشعارات في المنصة.<br>You will no longer receive this type of email. You can turn it back on in the platform's notification settings."));
++    } catch (e) {
++      console.error("[email:unsubscribe]", (e as Error).message);
++      return res.status(500).type("html").send(unsubscribePage("خطأ · Error", "تعذر حفظ التغيير. حاول مرة أخرى.<br>Could not save the change. Please try again."));
++    }
++  });
++}
++
+ /* ------------------------------------------------------- scheduled callbacks */
+ 
+ function registerScheduledRoutes(app: Express) {
+@@ -452,7 +518,7 @@ function registerScheduledRoutes(app: Express) {
+ async function registerSeoRoutes(app: Express) {
+   const base = () => "https://labbio.app";
+   app.get("/robots.txt", (_req, res) => {
+-    res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
++    res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /account\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
+   });
+   app.get("/sitemap.xml", async (_req, res) => {
+     try {
+diff --git a/server/integration.acceptance.test.ts b/server/integration.acceptance.test.ts
+index 371087a..2e68fcd 100644
+--- a/server/integration.acceptance.test.ts
++++ b/server/integration.acceptance.test.ts
+@@ -22,7 +22,9 @@ import { FLAGS } from "./domain/constants";
+ import { registerAppRoutes, sniffFile } from "./http/app";
+ import { registerDevRoutes } from "./http/dev";
+ import { invalidateMatchCache } from "./services/requests";
+-import { sweepDeadlines } from "./services/workers";
++import { processOutbox, sweepDeadlines } from "./services/workers";
++import { setEmailSenderForTests } from "./services/email/send";
++import { invalidateFlags } from "./services/core";
+ import { sdk } from "./_core/sdk";
+ import { COOKIE_NAME } from "@shared/const";
+ 
+@@ -713,7 +715,33 @@ suite("scenario 4: sealed bidding — hidden from buyer until the official close
+     expect((await http(null, `/api/pdf/quotation/${qIds[0]}`)).status).toBeGreaterThanOrEqual(401);
+   });
+ 
+-  it("closing the sealed request reveals the offers, then the buyer awards the chosen one", async () => {
++  it("the buyer cannot reveal sealed offers early: no early close, no cancel-to-peek, no switch to RFQ", async () => {
++    // closing before the official deadline is refused
++    await expect(buyerC.quote.close({ requestId: reqId })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/deadline/i) });
++    // changing the competition mode after publishing is refused (sealed → rfq would unmask prices)
++    await expect(buyerC.request.updatePublished({ ...sealedInput({ competitionMode: "rfq" }), id: reqId, changeSummary: "switch to rfq" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/competition mode/i) });
++    const still = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean };
++    expect(still.sealed).toBe(true);
++    // cancelling a separate sealed request before its deadline keeps its offers sealed
++    const other = (await publish(buyerC, sealedInput({ title: "Sealed request cancelled before the deadline" }))).id;
++    const otherQ = await quoteFor(sealedP[0].c, other, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "155", requestItemId: (await reqItems(other))[0].id }]);
++    // an ordinary edit of a live (published) request works and keeps it sealed
++    const edit = (await buyerC.request.updatePublished({ ...sealedInput({ title: "Sealed request cancelled before the deadline (edited)" }), id: other, changeSummary: "clarified the title" } as never)) as { ok: boolean; version: number; status: string };
++    expect(edit.ok).toBe(true);
++    expect(edit.version).toBe(2);
++    expect(edit.status).toBe("published");
++    expect(((await buyerC.quote.compare({ requestId: other })) as { sealed: boolean }).sealed).toBe(true);
++    await buyerC.request.cancel({ id: other, reason: "testing that cancel does not unseal" });
++    const cmp = (await buyerC.quote.compare({ requestId: other })) as { sealed: boolean };
++    expect(cmp.sealed).toBe(true);
++    const det = (await buyerC.quote.detail({ quotationId: otherQ })) as { sealed: boolean; grandTotal: unknown };
++    expect(det.sealed).toBe(true);
++    expect(det.grandTotal).toBeNull();
++  });
++
++  it("closing the sealed request at the official deadline reveals the offers, then the buyer awards the chosen one", async () => {
++    // simulate reaching the official close on the server clock
++    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, reqId));
+     await buyerC.quote.close({ requestId: reqId });
+     const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean; offers: Array<{ total: number; label: string }> };
+     expect(cmp.sealed).toBe(false);
+@@ -728,6 +756,15 @@ suite("scenario 4: sealed bidding — hidden from buyer until the official close
+     expect(rev.revealedIdentity?.displayName).toBe(sealedP[1].displayName);
+   });
+ 
++  it("an opened sealed request cannot be re-opened for a second round", async () => {
++    const rid = (await publish(buyerC, sealedInput({ title: "Sealed request that must not be re-opened" }))).id;
++    await quoteFor(sealedP[0].c, rid, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "140", requestItemId: (await reqItems(rid))[0].id }]);
++    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, rid));
++    await buyerC.quote.close({ requestId: rid });
++    expect(((await buyerC.quote.compare({ requestId: rid })) as { sealed: boolean }).sealed).toBe(false);
++    await expect(buyerC.request.updatePublished({ ...sealedInput({ title: "Sealed request that must not be re-opened", quotesDeadline: inDays(5) }), id: rid, changeSummary: "second round" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already open/i) });
++  });
++
+   it("provider cannot read another provider's sealed offer or bid before the award", async () => {
+     await expect(sealedP[0].c.quote.detail({ quotationId: qIds[1] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+   });
+@@ -771,6 +808,63 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
+     expect((await http(buyer, "/api/files", { method: "POST", body: badCtx })).status).toBe(400);
+   });
+ 
++  it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
++    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
++    const victim = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Victim request for injection test", description: "A buyer request whose attachment list must only contain the buyer's own files." }))) as { id: string };
++    // "delivery" uploads are no longer accepted (no project-scoped link exists)
++    const del = new FormData();
++    del.append("context", "delivery");
++    del.append("requestId", victim.id);
++    del.append("files", new Blob([PNG], { type: "image/png" }), "pay-here-invoice.png");
++    expect((await http(otherBuyer, "/api/files", { method: "POST", body: del })).status).toBe(400);
++    // a provider's offer file records the offer's own request, whatever requestId the form claims
++    const ownReq = (await publish(otherC, reqInput(catIds["air-conditioning-installation"], { title: "Another buyer request for injection test", description: "The provider drafts an offer here and then tries to point the file at the victim request." }))) as { id: string };
++    const draft = (await ac[0].c.quote.saveDraft({ requestId: ownReq.id, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Install one split AC unit", quantity: "1", unitPrice: "900" }] } as never)) as { id: string };
++    const fd = new FormData();
++    fd.append("context", "quotation");
++    fd.append("quotationId", draft.id);
++    fd.append("requestId", victim.id);
++    fd.append("files", new Blob([PNG], { type: "image/png" }), "offer-photo.png");
++    const up = await http(ac[0].u, "/api/files", { method: "POST", body: fd });
++    expect(up.status).toBe(200);
++    const attId = ((await up.json()) as { files: Array<{ id: string }> }).files[0].id;
++    const row = (await db().select().from(s.attachments).where(eq(s.attachments.id, attId)))[0];
++    expect(row.requestId).toBe(ownReq.id);
++    // the buyer's request view lists only request-context files (offer files belong to the offer views)
++    const own = (await otherC.request.get({ id: ownReq.id })) as { attachments: Array<{ id: string }> };
++    expect(own.attachments.map((a) => a.id)).not.toContain(attId);
++    const v = (await buyerC.request.get({ id: victim.id })) as { attachments: Array<{ id: string }> };
++    expect(v.attachments.map((a) => a.id)).not.toContain(attId);
++  });
++
++  it("a provider's unsubmitted draft is invisible to the buyer (API and PDF)", async () => {
++    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Draft visibility test request", description: "The provider keeps an offer as a draft; the buyer must not be able to open it by id." }))) as { id: string };
++    const draft = (await ac[1].c.quote.saveDraft({ requestId: r.id, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Install one split AC unit", quantity: "1", unitPrice: "777" }] } as never)) as { id: string };
++    await expect(buyerC.quote.detail({ quotationId: draft.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
++    expect((await http(buyer, `/api/pdf/quotation/${draft.id}?locale=en`)).status).toBe(404);
++    // the provider still sees its own draft
++    expect(((await ac[1].c.quote.detail({ quotationId: draft.id })) as { id: string }).id).toBe(draft.id);
++    expect((await http(ac[1].u, `/api/pdf/quotation/${draft.id}?locale=en`)).status).toBe(200);
++  });
++
++  it("uploads validate the whole batch and the verification document type before storing anything", async () => {
++    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
++    const before = (await db().select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(eq(s.verificationDocuments.ownerUserId, ac[2].u.id))).length;
++    const badType = new FormData();
++    badType.append("context", "verification");
++    badType.append("docType", "passport_scan_admin_override");
++    badType.append("files", new Blob([PNG], { type: "image/png" }), "license.png");
++    expect((await http(ac[2].u, "/api/files", { method: "POST", body: badType })).status).toBe(400);
++    const mixed = new FormData();
++    mixed.append("context", "verification");
++    mixed.append("docType", "trade_license");
++    mixed.append("files", new Blob([PNG], { type: "image/png" }), "good.png");
++    mixed.append("files", new Blob([Buffer.from("<html><script>alert(1)</script></html>")], { type: "application/pdf" }), "evil.pdf");
++    expect((await http(ac[2].u, "/api/files", { method: "POST", body: mixed })).status).toBe(400);
++    const after = (await db().select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(eq(s.verificationDocuments.ownerUserId, ac[2].u.id))).length;
++    expect(after).toBe(before);
++  });
++
+   it("the dev sign-in endpoints are disabled in production and the health route works", async () => {
+     expect((await http(null, "/api/health")).status).toBe(200);
+     const old = process.env.APP_ENV;
+@@ -886,6 +980,11 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
+     // an outsider provider cannot download it; the other participant is not denied by authorization
+     expect((await http(ac[1].u, `/api/files/${attId}`)).status).toBe(403);
+     expect([200, 302, 500]).toContain((await http(ac[0].u, `/api/files/${attId}`, { redirect: "manual" })).status);
++    // staff read private message files only with the moderation capability: a support-role agent is refused, a platform admin is allowed
++    const agent = await mkUser("Support Agent");
++    await db().insert(s.userRoles).values({ id: `it-sup-${Date.now()}`.slice(0, 26), userId: agent.id, role: "support", status: "active" });
++    expect((await http(agent, `/api/files/${attId}`)).status).toBe(403);
++    expect([200, 302]).toContain((await http(admin, `/api/files/${attId}`, { redirect: "manual" })).status);
+     // pre-award, file names must not smuggle contact details
+     const bad = await http(buyer, "/api/files", { method: "POST", body: mk("call 050 123 4567.png") });
+     expect(bad.status).toBe(200);
+@@ -1190,6 +1289,136 @@ suite("scenario 8: admin console is staff-only", () => {
+   });
+ });
+ 
++/* ========================================================================================== */
++suite("scenario 11: email notifications", () => {
++  type Mail = { to: string; subject: string; text: string; html: string; headers: Record<string, string> };
++  const sent: Mail[] = [];
++  const BASE = "https://labbio.example";
++  const drain = async () => {
++    for (let i = 0; i < 20; i++) {
++      const r = await processOutbox(50);
++      if (!r.processed && !r.failed) break;
++    }
++  };
++  const mailsTo = (u: User) => sent.filter((m) => m.to === u.email);
++  const emailRows = async (userId: number) => (await db().select().from(s.outboxEvents).where(eq(s.outboxEvents.type, "email.notification"))).filter((r) => (r.payload as { userId?: number }).userId === userId);
++
++  // a dedicated buyer: the shared one is close to its publish rate limit after the earlier scenarios
++  const eb = {} as { u: User; c: Caller };
++  beforeAll(async () => {
++    if (!ISOLATED) return;
++    eb.u = await mkUser("Email Buyer Noor", "user", `email-buyer-${Date.now()}@labbio.test`);
++    eb.c = caller(eb.u);
++    setEmailSenderForTests({ sendMail: async (m: Mail) => { sent.push(m); } });
++    process.env.SMTP_FROM = "labbio <no-reply@labbio.example>";
++    process.env.EMAIL_ALLOW_RESERVED_DOMAINS = "1";
++    delete process.env.APP_BASE_URL;
++  });
++  afterAll(async () => {
++    if (!ISOLATED) return;
++    await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.emailProvider));
++    invalidateFlags();
++    setEmailSenderForTests(null);
++    delete process.env.APP_BASE_URL;
++  });
++
++  it("the email flag cannot be enabled until sending is configured, and nothing is queued while it is off", async () => {
++    await expect(adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: true, reason: "turn on email" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/APP_BASE_URL/) });
++    const before = (await emailRows(ac[0].u.id)).length;
++    await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Request published while email is off", description: "Providers get in-app notifications only; no email rows may be queued while the flag is off." }));
++    expect((await emailRows(ac[0].u.id)).length).toBe(before);
++    process.env.APP_BASE_URL = BASE;
++    await adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: true, reason: "turn on email" });
++  });
++
++  it("matched providers get an anonymous email in their language with a working link and one-click unsubscribe", async () => {
++    await ac[1].c.me.saveSettings({ locale: "en" });
++    sent.length = 0;
++    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Install 4 split AC units in Al Barsha villa", description: "Four new split units with copper piping; the buyer's private address must never reach an email." }))) as { id: string };
++    await drain();
++    const ar = mailsTo(ac[0].u).find((m) => m.text.includes(r.id));
++    const en = mailsTo(ac[1].u).find((m) => m.text.includes(r.id));
++    expect(ar).toBeTruthy();
++    expect(en).toBeTruthy();
++    expect(ar!.subject).toContain("فرصة مطابقة جديدة");
++    expect(ar!.html).toContain('dir="rtl"');
++    expect(en!.subject).toContain("New matched opportunity");
++    expect(en!.html).toContain('dir="ltr"');
++    expect(en!.text).toContain(`${BASE}/provider/opportunities/${r.id}`);
++    expect(en!.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
++    expect(en!.headers["List-Unsubscribe"]).toContain(`${BASE}/api/email/unsubscribe?`);
++    for (const m of [ar!, en!]) {
++      const all = `${m.subject}\n${m.text}\n${m.html}`.toLowerCase();
++      expect(all).not.toContain(String(eb.u.email).toLowerCase());
++      expect(all).not.toContain(String(eb.u.name).toLowerCase());
++    }
++  });
++
++  it("an opted-out category is skipped (with a reason) and account emails cannot be turned off", async () => {
++    await ac[2].c.notification.setEmailPref({ category: "opportunities", enabled: false });
++    await expect(ac[2].c.notification.setEmailPref({ category: "account", enabled: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
++    const prefs = (await ac[2].c.notification.emailPrefs()) as { emailActive: boolean; categories: Array<{ category: string; enabled: boolean }> };
++    expect(prefs.emailActive).toBe(true);
++    expect(prefs.categories.find((c) => c.category === "opportunities")?.enabled).toBe(false);
++    sent.length = 0;
++    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Second request after an opt-out", description: "Provider Charlie opted out of opportunity emails and must not receive this one." }))) as { id: string };
++    await drain();
++    expect(mailsTo(ac[2].u).some((m) => m.text.includes(r.id))).toBe(false);
++    expect(mailsTo(ac[0].u).some((m) => m.text.includes(r.id))).toBe(true);
++    const rows = await emailRows(ac[2].u.id);
++    expect(rows.at(-1)?.status).toBe("done");
++    expect(rows.at(-1)?.lastError).toMatch(/opted out/);
++    await ac[2].c.notification.setEmailPref({ category: "opportunities", enabled: true });
++  });
++
++  it("message emails never carry the text and are collapsed to one per conversation window", async () => {
++    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Request for message email test", description: "A provider writes several messages in a row; the buyer gets one email without the text." }))) as { id: string };
++    const conv = (await ac[0].c.messaging.open({ requestId: r.id })) as { id: string };
++    await drain();
++    sent.length = 0;
++    for (const body of ["First question about access", "Second question about parking", "Third question about timing"]) await ac[0].c.messaging.send({ conversationId: conv.id, body });
++    await drain();
++    const toBuyer = mailsTo(eb.u).filter((m) => m.headers["X-Labbio-Notification"] === "message.new");
++    expect(toBuyer).toHaveLength(1);
++    expect(toBuyer[0].text).toContain(`${BASE}/app/messages/${conv.id}`);
++    expect(toBuyer[0].text).not.toMatch(/question about/i);
++    expect(toBuyer[0].html).not.toMatch(/question about/i);
++    // in-app still gets all three
++    const inApp = (await eb.c.notification.list({ page: 1, pageSize: 50 })) as { items: Array<{ type: string; link: string | null }> };
++    expect(inApp.items.filter((x) => x.type === "message.new" && x.link === `/app/messages/${conv.id}`).length).toBe(3);
++  });
++
++  it("one-click unsubscribe: GET only confirms, POST turns the category off, bad tokens are refused", async () => {
++    const m = mailsTo(eb.u).at(-1)!;
++    const url = new URL(m.headers["List-Unsubscribe"].slice(1, -1));
++    const local = `${url.pathname}${url.search}`;
++    const get = await http(null, local);
++    expect(get.status).toBe(200);
++    expect(await get.text()).toContain("<form");
++    expect(((await eb.c.notification.emailPrefs()) as { categories: Array<{ category: string; enabled: boolean }> }).categories.find((c) => c.category === "messages")?.enabled).toBe(true);
++    const post = await http(null, local, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
++    expect(post.status).toBe(200);
++    expect(((await eb.c.notification.emailPrefs()) as { categories: Array<{ category: string; enabled: boolean }> }).categories.find((c) => c.category === "messages")?.enabled).toBe(false);
++    const forged = new URL(url);
++    forged.searchParams.set("u", String(otherBuyer.id));
++    expect((await http(null, `${forged.pathname}${forged.search}`, { method: "POST" })).status).toBe(400);
++    const account = new URL(url);
++    account.searchParams.set("c", "account");
++    expect((await http(null, `${account.pathname}${account.search}`, { method: "POST" })).status).toBe(400);
++    await eb.c.notification.setEmailPref({ category: "messages", enabled: true });
++  });
++
++  it("turning the flag off stops queued emails", async () => {
++    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Queued before the flag is turned off", description: "Email rows queued now must be skipped once the admin disables email." }))) as { id: string };
++    await adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: false, reason: "pause email" });
++    sent.length = 0;
++    await drain();
++    expect(sent.some((m) => m.text.includes(r.id))).toBe(false);
++    const rows = await emailRows(ac[0].u.id);
++    expect(rows.at(-1)?.lastError).toMatch(/flag is off/);
++  });
++});
++
+ /* ------------------------------------------------------------------------------------------ */
+ function extractPdfText(buf: Buffer): string {
+   const fs = require("node:fs") as typeof import("node:fs");
+diff --git a/server/services/admin.ts b/server/services/admin.ts
+index 7534c5e..ee5f7e0 100644
+--- a/server/services/admin.ts
++++ b/server/services/admin.ts
+@@ -4,6 +4,7 @@ import * as s from "../../drizzle/schema";
+ import { router } from "../_core/trpc";
+ import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx } from "./core";
+ import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
++import { emailSendingConfigured, missingEmailSettings } from "./email/send";
+ import { invalidateCatalog } from "./catalog";
+ import { evaluateMatches, invalidateMatchCache, loadMatchData } from "./requests";
+ import { sweepDeadlines } from "./workers";
+@@ -308,6 +309,7 @@ export const adminRouter = router({
+     const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
+     if (!f) throw notFound("Flag");
+     if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
++    if (input.enabled && f.key === FLAGS.emailProvider && !emailSendingConfigured()) throw badRequest(`Email cannot be enabled until the server is configured: missing ${missingEmailSettings().join(", ")}`);
+     await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));
+     invalidateFlags();
+     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "flag.set", entityType: "feature_flag", entityId: f.key, reason: input.reason, before: { enabled: f.enabled }, after: { enabled: input.enabled } });
+diff --git a/server/services/auction.ts b/server/services/auction.ts
+index 02e2ef5..671437b 100644
+--- a/server/services/auction.ts
++++ b/server/services/auction.ts
+@@ -2,7 +2,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
+ import { z } from "zod";
+ import * as s from "../../drizzle/schema";
+ import { router } from "../_core/trpc";
+-import { actorProcedure, audit, badRequest, db, enqueue, forbidden, isDup, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
++import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, notifySides, rateLimit, type DbOrTx } from "./core";
+ import { checkBid, effectiveStatus, rankBids, type AuctionState } from "../domain/auction";
+ import { nextDocNo } from "../domain/docnum";
+ import { assertCanQuote, assertBuyerAccess } from "./quotes";
+@@ -115,7 +115,7 @@ export const auctionRouter = router({
+         extension = res.extension;
+         await tx.update(s.auctions).set({ endAt: extension.newEndAt, extensionsUsed: auLocked.extensionsUsed + 1 }).where(eq(s.auctions.id, auLocked.id));
+         await tx.insert(s.auctionExtensions).values({ id: newId(), auctionId: auLocked.id, previousEndAt: auLocked.endAt, newEndAt: extension.newEndAt, triggeredByBidId: bidId });
+-        await notify(tx, [r.buyerUserId, ...ranked.map((x) => x.providerUserId)], { type: "auction.extended", titleEn: "Auction extended", titleAr: "تم تمديد المزاد", bodyEn: `Auction ${r.requestNo} was extended by the anti-sniping rule to ${extension.newEndAt.toISOString()}.`, bodyAr: `مُدّد المزاد ${r.requestNo} وفق قاعدة التمديد حتى ${extension.newEndAt.toISOString()}.`, link: `/provider/opportunities/${r.id}`, dedupeKey: `auext:${auLocked.id}:${auLocked.extensionsUsed + 1}` });
++        await notifySides(tx, { buyers: [r.buyerUserId], providers: ranked.map((x) => x.providerUserId) }, { type: "auction.extended", titleEn: "Auction extended", titleAr: "تم تمديد المزاد", bodyEn: `Auction ${r.requestNo} was extended by the anti-sniping rule to ${extension.newEndAt.toISOString()}.`, bodyAr: `مُدّد المزاد ${r.requestNo} وفق قاعدة التمديد حتى ${extension.newEndAt.toISOString()}.`, dedupeKey: `auext:${auLocked.id}:${auLocked.extensionsUsed + 1}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
+         await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.extension", entityType: "auction", entityId: auLocked.id, after: { newEndAt: extension.newEndAt } });
+       }
+       // notify providers whose rank got worse (without revealing amounts of others)
+@@ -128,7 +128,6 @@ export const auctionRouter = router({
+         }
+       }
+       await notify(tx, [r.buyerUserId], { type: "auction.bid", titleEn: "New bid", titleAr: "مزايدة جديدة", bodyEn: `A new bid of ${input.amount} ${r.currency} was placed on ${r.requestNo}.`, bodyAr: `مزايدة جديدة بمبلغ ${input.amount} ${r.currency} على ${r.requestNo}.`, link: `/app/requests/${r.id}`, dedupeKey: `aubid:${auLocked.id}:${seq}` });
+-      await enqueue(tx, "notify.email", "bid", bidId, { template: "auction_bid" }, `email:bid:${bidId}`);
+       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.bid", entityType: "bid", entityId: bidId, after: { amount: input.amount, rank: newRank } });
+       return { duplicate: false as const, bidId, seq, rank: newRank, endAt: extension?.newEndAt ?? auLocked.endAt, extended: Boolean(extension), serverNow: now };
+     });
+diff --git a/server/services/boqParse.test.ts b/server/services/boqParse.test.ts
+new file mode 100644
+index 0000000..4ee8cb6
+--- /dev/null
++++ b/server/services/boqParse.test.ts
+@@ -0,0 +1,72 @@
++import ExcelJS from "exceljs";
++import { describe, expect, it } from "vitest";
++import { BOQ_MAX_ROWS, BoqParseError, assertZipWithinLimits, readBoqFile } from "./boqParse";
++
++async function xlsx(rows: unknown[][]): Promise<Buffer> {
++  const wb = new ExcelJS.Workbook();
++  const ws = wb.addWorksheet("BOQ");
++  for (const r of rows) ws.addRow(r);
++  return Buffer.from(await wb.xlsx.writeBuffer());
++}
++
++describe("BOQ file reading (untrusted uploads)", () => {
++  it("reads the first sheet of an .xlsx with Arabic headers, rich text and formulas", async () => {
++    const wb = new ExcelJS.Workbook();
++    const ws = wb.addWorksheet("BOQ");
++    ws.addRow(["البند", "الكمية", "الوحدة"]);
++    ws.addRow(["سقالة معيارية", 400, "م²"]);
++    ws.getCell("A3").value = { richText: [{ text: "Safety " }, { text: "nets" }] };
++    ws.getCell("B3").value = { formula: "2*10", result: 20 };
++    ws.getCell("C3").value = "roll";
++    const buf = Buffer.from(await wb.xlsx.writeBuffer());
++    const { rows, truncated } = await readBoqFile(buf, "boq.XLSX");
++    expect(truncated).toBe(false);
++    expect(rows).toEqual([
++      { البند: "سقالة معيارية", الكمية: 400, الوحدة: "م²" },
++      { البند: "Safety nets", الكمية: 20, الوحدة: "roll" },
++    ]);
++  });
++
++  it("reads CSV with a BOM and ignores blank lines", async () => {
++    const buf = Buffer.from("\uFEFFdescription,quantity,unit\nPaint walls,120,m2\n\nClean site,1,lot\n", "utf8");
++    const { rows } = await readBoqFile(buf, "boq.csv");
++    expect(rows).toEqual([
++      { description: "Paint walls", quantity: "120", unit: "m2" },
++      { description: "Clean site", quantity: "1", unit: "lot" },
++    ]);
++  });
++
++  it("treats a __proto__ header as a plain key (no prototype pollution)", async () => {
++    const { rows } = await readBoqFile(Buffer.from("__proto__,description\nx,Item\n"), "evil.csv");
++    expect(Object.prototype.hasOwnProperty.call(rows[0], "__proto__")).toBe(true);
++    expect(Object.getPrototypeOf(rows[0])).toBe(Object.prototype);
++    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
++  });
++
++  it("caps rows and reports truncation", async () => {
++    const body = Array.from({ length: BOQ_MAX_ROWS + 25 }, (_, i) => [`Item ${i}`, 1]);
++    const out = await readBoqFile(await xlsx([["description", "quantity"], ...body]), "big.xlsx");
++    expect(out.rows).toHaveLength(BOQ_MAX_ROWS);
++    expect(out.truncated).toBe(true);
++    const csv = await readBoqFile(Buffer.from(["description,quantity", ...body.map((r) => r.join(","))].join("\n")), "big.csv");
++    expect(csv.rows).toHaveLength(BOQ_MAX_ROWS);
++    expect(csv.truncated).toBe(true);
++  });
++
++  it("rejects legacy .xls, other extensions and non-zip .xlsx", async () => {
++    await expect(readBoqFile(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), "old.xls")).rejects.toThrow(/\.xlsx or \.csv/);
++    await expect(readBoqFile(Buffer.from("a,b"), "boq.txt")).rejects.toBeInstanceOf(BoqParseError);
++    await expect(readBoqFile(Buffer.from("not a zip at all"), "boq.xlsx")).rejects.toThrow(/valid \.xlsx/);
++  });
++
++  it("rejects zip archives that declare a huge uncompressed size (zip bomb guard)", async () => {
++    const buf = await xlsx([["description", "quantity"], ["Item", 1]]);
++    expect(() => assertZipWithinLimits(buf)).not.toThrow();
++    // inflate the declared uncompressed size of the first central-directory entry
++    const bomb = Buffer.from(buf);
++    const cen = bomb.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
++    bomb.writeUInt32LE(200 * 1024 * 1024, cen + 24);
++    expect(() => assertZipWithinLimits(bomb)).toThrow(/too large/);
++    await expect(readBoqFile(bomb, "bomb.xlsx")).rejects.toThrow(/too large/);
++  });
++});
+diff --git a/server/services/boqParse.ts b/server/services/boqParse.ts
+new file mode 100644
+index 0000000..a4b4d73
+--- /dev/null
++++ b/server/services/boqParse.ts
+@@ -0,0 +1,112 @@
++/**
++ * Safe reading of user-uploaded BOQ spreadsheets (untrusted input, parsed on the server).
++ *
++ * - .xlsx → exceljs, after a zip-bomb guard on the archive's declared uncompressed sizes.
++ * - .csv  → csv-parse (arrays only; rows are built with Object.fromEntries so a "__proto__" header is a plain key).
++ * - .xls (legacy binary Excel) is not accepted: the user is asked to save as .xlsx or .csv.
++ *
++ * Replaces the npm `xlsx@0.18.5` package, which has unpatched prototype-pollution and ReDoS advisories.
++ */
++import ExcelJS from "exceljs";
++import { parse as parseCsv } from "csv-parse/sync";
++
++export const BOQ_MAX_ROWS = 500;
++const MAX_COLUMNS = 40;
++const MAX_ZIP_ENTRIES = 2000;
++const MAX_UNCOMPRESSED = 60 * 1024 * 1024;
++
++export class BoqParseError extends Error {}
++
++export type BoqRow = Record<string, unknown>;
++export type BoqRead = { rows: BoqRow[]; truncated: boolean };
++
++/**
++ * Sum the uncompressed sizes declared in the zip central directory and reject archives that would
++ * expand past MAX_UNCOMPRESSED, have too many entries, use ZIP64, or have no readable directory.
++ */
++export function assertZipWithinLimits(buf: Buffer): void {
++  const EOCD = 0x06054b50;
++  const CEN = 0x02014b50;
++  let eocd = -1;
++  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
++    if (buf.readUInt32LE(i) === EOCD) {
++      eocd = i;
++      break;
++    }
++  }
++  if (eocd < 0) throw new BoqParseError("The file is not a valid .xlsx workbook");
++  const entries = buf.readUInt16LE(eocd + 10);
++  const cdOffset = buf.readUInt32LE(eocd + 16);
++  if (entries === 0xffff || cdOffset === 0xffffffff) throw new BoqParseError("The workbook is too large");
++  if (entries > MAX_ZIP_ENTRIES) throw new BoqParseError("The workbook contains too many parts");
++  let p = cdOffset;
++  let total = 0;
++  for (let n = 0; n < entries; n++) {
++    if (p + 46 > buf.length || buf.readUInt32LE(p) !== CEN) throw new BoqParseError("The file is not a valid .xlsx workbook");
++    const size = buf.readUInt32LE(p + 24);
++    if (size === 0xffffffff) throw new BoqParseError("The workbook is too large");
++    total += size;
++    if (total > MAX_UNCOMPRESSED) throw new BoqParseError("The workbook is too large once uncompressed");
++    p += 46 + buf.readUInt16LE(p + 28) + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
++  }
++}
++
++/** Plain value of an exceljs cell: rich text, formula results, hyperlinks and dates become strings/numbers. */
++function cellValue(v: ExcelJS.CellValue): unknown {
++  if (v === null || v === undefined) return "";
++  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
++  if (v instanceof Date) return v.toISOString().slice(0, 10);
++  if (typeof v === "object") {
++    if ("richText" in v && Array.isArray(v.richText)) return v.richText.map((t) => t.text).join("");
++    if ("result" in v) return cellValue((v as { result?: ExcelJS.CellValue }).result ?? "");
++    if ("text" in v) return String((v as { text: unknown }).text ?? "");
++    if ("error" in v) return "";
++  }
++  return "";
++}
++
++function toRows(table: unknown[][]): BoqRead {
++  const [headerRow, ...body] = table;
++  if (!headerRow) return { rows: [], truncated: false };
++  const raw = headerRow.slice(0, MAX_COLUMNS).map((h) => String(h ?? "").trim());
++  let width = raw.length;
++  while (width > 0 && !raw[width - 1]) width--;
++  const headers = raw.slice(0, width).map((h, i) => h || `column_${i + 1}`);
++  const nonEmpty = body.filter((r) => r.some((c) => String(c ?? "").trim() !== ""));
++  const rows = nonEmpty.slice(0, BOQ_MAX_ROWS).map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? ""])));
++  return { rows, truncated: nonEmpty.length > BOQ_MAX_ROWS };
++}
++
++export async function readBoqFile(buf: Buffer, filename: string): Promise<BoqRead> {
++  const name = filename.toLowerCase();
++  if (name.endsWith(".xls")) throw new BoqParseError("Legacy .xls files are not supported. Save the sheet as .xlsx or .csv and try again");
++  if (name.endsWith(".csv")) {
++    let table: string[][];
++    try {
++      table = parseCsv(buf, { bom: true, relax_column_count: true, skip_empty_lines: true, to_line: BOQ_MAX_ROWS + 2 }) as string[][];
++    } catch {
++      throw new BoqParseError("Could not parse the CSV file");
++    }
++    return toRows(table);
++  }
++  if (!name.endsWith(".xlsx")) throw new BoqParseError("Only .xlsx or .csv files are accepted");
++  if (buf.length < 4 || buf.readUInt32LE(0) !== 0x04034b50) throw new BoqParseError("The file is not a valid .xlsx workbook");
++  assertZipWithinLimits(buf);
++  const wb = new ExcelJS.Workbook();
++  try {
++    await wb.xlsx.load(buf as unknown as ArrayBuffer);
++  } catch {
++    throw new BoqParseError("Could not parse the workbook");
++  }
++  const ws = wb.worksheets[0];
++  if (!ws) return { rows: [], truncated: false };
++  const table: unknown[][] = [];
++  ws.eachRow({ includeEmpty: false }, (row) => {
++    if (table.length > BOQ_MAX_ROWS + 1) return;
++    const cells: unknown[] = [];
++    for (let c = 1; c <= MAX_COLUMNS; c++) cells.push(cellValue(row.getCell(c).value));
++    table.push(cells);
++  });
++  // eachRow stops collecting at the cap above; one extra body row marks truncation
++  return toRows(table);
++}
+diff --git a/server/services/core.ts b/server/services/core.ts
+index 059beda..1d6097e 100644
+--- a/server/services/core.ts
++++ b/server/services/core.ts
+@@ -5,7 +5,9 @@ import { getDbSync } from "../db";
+ import * as s from "../../drizzle/schema";
+ import type { User } from "../../drizzle/schema";
+ import { protectedProcedure, publicProcedure } from "../_core/trpc";
+-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, type AppRole, type OrgRole } from "../domain/constants";
++import { createHash } from "node:crypto";
++import { DEFAULT_PAGE_SIZE, FLAGS, MAX_PAGE_SIZE, type AppRole, type OrgRole } from "../domain/constants";
++import { categoryOf, emailDedupeKey } from "./email/categories";
+ import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
+ import { newId } from "../domain/ids";
+ 
+@@ -186,7 +188,11 @@ export type NotifyInput = {
+   dedupeKey?: string;
+ };
+ 
+-/** Insert a notification; `dedupeKey` makes repeats (same user+key) idempotent. Honors user notification prefs for non-security. */
++/**
++ * Insert a notification; `dedupeKey` makes repeats (same user+key) idempotent.
++ * When the email flag is on, each new notification also queues an "email.notification" outbox event in the same
++ * transaction; recipient preferences, language and address are checked by the worker at send time.
++ */
+ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefined>, n: NotifyInput) {
+   const ids = [...new Set(userIds.filter((x): x is number => typeof x === "number" && x > 0))];
+   if (!ids.length) return;
+@@ -202,13 +208,31 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
+     priority: n.priority ?? ("normal" as const),
+     dedupeKey: n.dedupeKey ? `${n.dedupeKey}:${userId}` : null,
+   }));
++  const created: typeof rows = [];
+   for (const r of rows) {
+     try {
+       await tx.insert(s.notifications).values(r);
++      created.push(r);
+     } catch (e) {
+       if (!isDup(e)) throw e;
+     }
+   }
++  if (!created.length || !(await flagEnabled(FLAGS.emailProvider))) return;
++  for (const r of created) {
++    if (!categoryOf(r.type, r.priority)) continue;
++    const dedupeKey = emailDedupeKey({ userId: r.userId, type: r.type, link: r.link, notificationId: r.id }, (v) => createHash("sha1").update(v).digest("hex"));
++    await enqueue(tx, "email.notification", "notification", r.id, { notificationId: r.id, userId: r.userId }, dedupeKey);
++  }
++}
++
++/**
++ * Same notification to both sides of a request, each with the link that exists in their own workspace
++ * (buyer pages live under /app, provider pages under /provider).
++ */
++export async function notifySides(tx: DbOrTx, sides: { buyers: Array<number | null | undefined>; providers: Array<number | null | undefined> }, n: Omit<NotifyInput, "link">, links: { buyer: string; provider: string }) {
++  const providers = new Set(sides.providers.filter((x): x is number => typeof x === "number"));
++  await notify(tx, sides.buyers.filter((x) => typeof x === "number" && !providers.has(x)), { ...n, link: links.buyer });
++  await notify(tx, [...providers], { ...n, link: links.provider });
+ }
+ 
+ export function isDup(e: unknown): boolean {
+diff --git a/server/services/deals.ts b/server/services/deals.ts
+index 26e3427..d67bebb 100644
+--- a/server/services/deals.ts
++++ b/server/services/deals.ts
+@@ -10,12 +10,12 @@ import {
+   actorLabel,
+   badRequest,
+   db,
+-  enqueue,
+   forbidden,
+   isDup,
+   newId,
+   notFound,
+   notify,
++  notifySides,
+   orgMembership,
+   pageInput,
+   paged,
+@@ -31,7 +31,7 @@ import type { OrgRole } from "../domain/constants";
+ import { nextDocNo } from "../domain/docnum";
+ import { D, round2, round4, computeQuote } from "../domain/money";
+ import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
+-import { filterContactInfo } from "../domain/privacy";
++import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+ import { assertBuyerAccess, standardTaxRate } from "./quotes";
+ import type { OrgCapability } from "../domain/permissions";
+ 
+@@ -140,7 +140,7 @@ export const awardRouter = router({
+         if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
+         if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
+         if (r.competitionMode === "sealed") {
+-          if (r.status !== "closed" && r.quotesDeadline.getTime() > Date.now()) throw badRequest("Sealed bids can only be opened and compared after the official close");
++          if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
+         }
+         if (r.competitionMode === "auction") {
+           const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
+@@ -276,7 +276,6 @@ export const awardRouter = router({
+         // notify losing providers (alias only)
+         const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
+         for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}. Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}. شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
+-        await enqueue(tx, "notify.email", "award", awardId, { template: "award", requestNo: r.requestNo }, `email:award:${awardId}`);
+         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo } });
+         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
+         return { awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
+@@ -323,7 +322,7 @@ export const awardRouter = router({
+       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
+       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
+       await tx.update(s.serviceRequests).set({ status: "closed" }).where(eq(s.serviceRequests.id, x.requestId));
+-      await notify(tx, partyIds(x.providerUserId, x.buyerUserId), { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.`, link: `/app/requests/${x.requestId}` });
++      await notifySides(tx, { buyers: [x.buyerUserId], providers: [x.providerUserId] }, { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.` }, { buyer: `/app/requests/${x.requestId}`, provider: `/provider/quotes` });
+       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason });
+       return { ok: true };
+     });
+@@ -410,8 +409,7 @@ export const contractRouter = router({
+       if (updated.status === "active") {
+         await tx.update(s.projects).set({ status: "scheduled" }).where(eq(s.projects.contractId, c.id));
+         const p = await first(tx.select().from(s.projects).where(eq(s.projects.contractId, c.id)));
+-        await notify(tx, partyIds(c.buyerUserId, c.providerUserId), { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.`, link: side === "buyer" ? `/app/contracts/${c.id}` : `/provider/contracts/${c.id}` });
+-        await enqueue(tx, "notify.email", "contract", c.id, { template: "contract_active" }, `email:contract:${c.id}`);
++        await notifySides(tx, { buyers: [c.buyerUserId], providers: [c.providerUserId] }, { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.` }, { buyer: `/app/contracts/${c.id}`, provider: `/provider/contracts/${c.id}` });
+         if (p) await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "project.scheduled", entityType: "project", entityId: p.id });
+       }
+       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "contract.sign", entityType: "contract", entityId: c.id, after: { side, typedName: input.typedName.slice(0, 60), status: updated.status } });
+@@ -655,7 +653,7 @@ export const projectRouter = router({
+         await tx.update(s.projects).set({ priceSnapshot: { ...ps, changeTotal: round2(D((ps.changeTotal as string) ?? "0").plus(co.priceDelta)) } as object }).where(eq(s.projects.id, p.id));
+         await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "change.approved", entityType: "change_order", entityId: co.id, after: { projectId: p.id, contractId: c.id, priceDelta: co.priceDelta } });
+       }
+-      await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/app/projects/${p.id}` : `/provider/projects/${p.id}` });
++      await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/provider/projects/${p.id}` : `/app/projects/${p.id}` });
+       return { status: after.status };
+     });
+   }),
+@@ -694,7 +692,6 @@ export const billingRouter = router({
+       await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(remaining), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
+       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for ${p.projectNo}`.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(remaining) });
+       await notify(tx, [p.buyerUserId], { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(remaining)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
+-      await enqueue(tx, "notify.email", "invoice", id, { template: "invoice_issued" }, `email:invoice:${id}`);
+       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(remaining), tax: round2(taxAmt), projectId: p.id } });
+       return { id, invoiceNo, total: round2(remaining) };
+     });
+@@ -1014,7 +1011,6 @@ export const supportRouter = router({
+       await sendMessage(tx, a, { ticketId: id, subject: input.subject }, input.message, "text");
+       const staff = await tx.select({ u: s.userRoles.userId }).from(s.userRoles).where(and(inArray(s.userRoles.role, ["support", "supervisor", "super_admin"]), eq(s.userRoles.status, "active")));
+       await notify(tx, staff.map((x) => x.u), { type: "ticket.created", titleEn: `New support ticket ${ticketNo}`, titleAr: `تذكرة دعم جديدة ${ticketNo}`, bodyEn: input.subject, bodyAr: input.subject, link: `/admin/tickets/${id}` });
+-      await enqueue(tx, "notify.email", "ticket", id, { template: "ticket_created", priority: input.priority }, `email:ticket:${id}`);
+       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "ticket.create", entityType: "support_ticket", entityId: id, requestId: input.requestId ?? null });
+       return { id, ticketNo };
+     });
+diff --git a/server/services/email/categories.ts b/server/services/email/categories.ts
+new file mode 100644
+index 0000000..aa73d42
+--- /dev/null
++++ b/server/services/email/categories.ts
+@@ -0,0 +1,80 @@
++/**
++ * Which in-app notifications are also emailed, grouped into categories the user can switch off.
++ * Pure module (no DB) so the mapping is unit-tested.
++ */
++
++export const EMAIL_CATEGORIES = ["opportunities", "offers", "auctions", "messages", "deals", "account"] as const;
++export type EmailCategory = (typeof EMAIL_CATEGORIES)[number];
++
++/** Stored in user_settings.notifPrefs as `{ "email.<category>": boolean }`; a missing key means ON. */
++export const prefKey = (c: EmailCategory) => `email.${c}`;
++
++/** Never emailed: in-app only (mass broadcasts must not turn into bulk email without a separate decision). */
++const IN_APP_ONLY = new Set(["admin.broadcast"]);
++
++/** Account and security notices are always sent: the user cannot opt out of them. */
++const MANDATORY = new Set<EmailCategory>(["account"]);
++
++const BY_PREFIX: Array<[string, EmailCategory]> = [
++  ["request.matched", "opportunities"],
++  ["request.moderated", "account"],
++  ["request.", "offers"],
++  ["quote.", "offers"],
++  ["approval.", "offers"],
++  ["auction.", "auctions"],
++  ["message.", "messages"],
++  ["award.", "deals"],
++  ["contract.", "deals"],
++  ["project.", "deals"],
++  ["milestone.", "deals"],
++  ["delivery.", "deals"],
++  ["change.", "deals"],
++  ["invoice.", "deals"],
++  ["payment.", "deals"],
++  ["refund.", "deals"],
++  ["review.", "deals"],
++  ["dispute.", "deals"],
++  ["ticket.", "account"],
++  ["verification.", "account"],
++  ["account.", "account"],
++  ["organization.", "account"],
++  ["moderation.", "account"],
++];
++
++/** Category for a notification type, or null when the type is never emailed. Unknown types go to "account" when security-priority, otherwise "deals". */
++export function categoryOf(type: string, priority?: string | null): EmailCategory | null {
++  if (IN_APP_ONLY.has(type)) return null;
++  for (const [prefix, cat] of BY_PREFIX) if (type === prefix || (prefix.endsWith(".") && type.startsWith(prefix))) return cat;
++  return priority === "security" ? "account" : "deals";
++}
++
++export function emailAllowed(type: string, priority: string | null | undefined, prefs: unknown): boolean {
++  const cat = categoryOf(type, priority);
++  if (!cat) return false;
++  if (priority === "security" || MANDATORY.has(cat)) return true;
++  const p = (prefs && typeof prefs === "object" ? prefs : {}) as Record<string, unknown>;
++  return p[prefKey(cat)] !== false;
++}
++
++export function isMandatory(c: EmailCategory) {
++  return MANDATORY.has(c);
++}
++
++/**
++ * Bursty notifications are collapsed: at most one email per user, type and thread in each window.
++ * The in-app notification is still created every time.
++ */
++const THROTTLE_WINDOW_MS: Record<string, number> = {
++  "message.new": 15 * 60_000,
++  "auction.rank_changed": 30 * 60_000,
++  "auction.bid": 30 * 60_000,
++  "auction.extended": 30 * 60_000,
++};
++
++/** Outbox dedupe key (≤ 120 chars). Throttled types share one key per window; others are one email per notification. */
++export function emailDedupeKey(input: { userId: number; type: string; link?: string | null; notificationId: string; now?: Date }, hash: (s: string) => string): string {
++  const win = THROTTLE_WINDOW_MS[input.type];
++  if (!win) return `email:n:${input.notificationId}`;
++  const bucket = Math.floor((input.now ?? new Date()).getTime() / win);
++  return `email:t:${input.userId}:${input.type}:${hash(input.link ?? "").slice(0, 16)}:${bucket}`.slice(0, 120);
++}
+diff --git a/server/services/email/email.test.ts b/server/services/email/email.test.ts
+new file mode 100644
+index 0000000..3186be8
+--- /dev/null
++++ b/server/services/email/email.test.ts
+@@ -0,0 +1,124 @@
++import { describe, expect, it } from "vitest";
++import { categoryOf, emailAllowed, emailDedupeKey, prefKey } from "./categories";
++import { unsubscribeToken, unsubscribeUrl, verifyUnsubscribe } from "./links";
++import { readEmailPrefs } from "./prefs";
++import { appUrl, escapeHtml, renderNotificationEmail, type NotificationForEmail } from "./template";
++
++const hash = (s: string) => `h${s.length}`;
++const n = (over: Partial<NotificationForEmail> = {}): NotificationForEmail => ({
++  type: "quote.new",
++  titleAr: "عرض جديد",
++  titleEn: "New offer",
++  bodyAr: "وصل عرض من مقدم خدمة A على LAB-REQ-1.",
++  bodyEn: "Provider A sent an offer on LAB-REQ-1.",
++  link: "/app/requests/01ABC",
++  ...over,
++});
++
++describe("email categories and preferences", () => {
++  it("maps notification types to categories", () => {
++    expect(categoryOf("request.matched")).toBe("opportunities");
++    expect(categoryOf("request.deadline")).toBe("offers");
++    expect(categoryOf("quote.revised")).toBe("offers");
++    expect(categoryOf("auction.rank_changed")).toBe("auctions");
++    expect(categoryOf("message.new")).toBe("messages");
++    expect(categoryOf("invoice.issued")).toBe("deals");
++    expect(categoryOf("verification.reviewed")).toBe("account");
++    expect(categoryOf("request.moderated")).toBe("account");
++    expect(categoryOf("admin.broadcast")).toBeNull();
++    expect(categoryOf("something.new")).toBe("deals");
++    expect(categoryOf("something.new", "security")).toBe("account");
++  });
++
++  it("respects opt-outs except for account and security emails", () => {
++    const prefs = { [prefKey("offers")]: false, [prefKey("account")]: false };
++    expect(emailAllowed("quote.new", "normal", prefs)).toBe(false);
++    expect(emailAllowed("auction.bid", "normal", prefs)).toBe(true);
++    expect(emailAllowed("verification.reviewed", "normal", prefs)).toBe(true);
++    expect(emailAllowed("quote.new", "security", prefs)).toBe(true);
++    expect(emailAllowed("admin.broadcast", "normal", {})).toBe(false);
++    expect(emailAllowed("quote.new", "normal", null)).toBe(true);
++  });
++
++  it("reads stored preferences with defaults ON and account locked", () => {
++    const rows = readEmailPrefs({ [prefKey("messages")]: false, [prefKey("account")]: false, unrelated: true });
++    expect(rows.find((r) => r.category === "messages")).toMatchObject({ enabled: false, mandatory: false });
++    expect(rows.find((r) => r.category === "deals")).toMatchObject({ enabled: true });
++    expect(rows.find((r) => r.category === "account")).toMatchObject({ enabled: true, mandatory: true });
++  });
++
++  it("collapses bursty types into one key per window and thread", () => {
++    const at = (min: number) => new Date(Date.UTC(2026, 11, 19, 10, min));
++    const k = (type: string, link: string, id: string, min: number) => emailDedupeKey({ userId: 7, type, link, notificationId: id, now: at(min) }, hash);
++    expect(k("message.new", "/app/messages/C1", "n1", 1)).toBe(k("message.new", "/app/messages/C1", "n2", 14));
++    expect(k("message.new", "/app/messages/C1", "n1", 1)).not.toBe(k("message.new", "/app/messages/C1", "n3", 16));
++    expect(k("message.new", "/app/messages/C1", "n1", 1)).not.toBe(k("message.new", "/app/messages/C22", "n4", 1));
++    expect(k("quote.new", "/x", "n5", 1)).toBe("email:n:n5");
++    expect(k("quote.new", "/x", "n5", 1)).not.toBe(k("quote.new", "/x", "n6", 1));
++    expect(k("message.new", "/".repeat(500), "n7", 1).length).toBeLessThanOrEqual(120);
++  });
++});
++
++describe("email template", () => {
++  const base = { brand: "labbio", baseUrl: "https://labbio.app", category: "offers" as const, unsubscribeUrl: "https://labbio.app/api/email/unsubscribe?u=1&c=offers&t=x", settingsPath: "/account/notifications" };
++
++  it("renders Arabic right-to-left by default content and English left-to-right", () => {
++    const ar = renderNotificationEmail({ ...base, locale: "ar", notification: n() });
++    expect(ar.subject).toBe("عرض جديد · labbio");
++    expect(ar.html).toContain('dir="rtl"');
++    expect(ar.html).toContain('lang="ar"');
++    expect(ar.html).toContain("فتح في المنصة");
++    expect(ar.text).toContain("https://labbio.app/app/requests/01ABC");
++    const en = renderNotificationEmail({ ...base, locale: "en", notification: n() });
++    expect(en.subject).toBe("New offer · labbio");
++    expect(en.html).toContain('dir="ltr"');
++    expect(en.html).toContain("Provider A sent an offer");
++    expect(en.html).toContain("Stop this type of email");
++  });
++
++  it("escapes data and never copies message text into email", () => {
++    const evil = renderNotificationEmail({ ...base, locale: "en", notification: n({ titleEn: '<img src=x onerror="alert(1)">', bodyEn: "<script>alert(2)</script>" }) });
++    expect(evil.html).not.toContain("<script>");
++    expect(evil.html).not.toContain("<img src=x");
++    expect(evil.html).toContain("&lt;script&gt;");
++    const msg = renderNotificationEmail({ ...base, locale: "ar", notification: n({ type: "message.new", bodyAr: "سر داخل المحادثة", bodyEn: "secret inside the chat" }) });
++    expect(msg.html).not.toContain("سر داخل المحادثة");
++    expect(msg.text).not.toContain("secret inside the chat");
++    expect(msg.text).toContain("رسالة جديدة");
++  });
++
++  it("only builds links from the base URL and a relative path", () => {
++    expect(appUrl("https://labbio.app/", "/provider/quotes?quote=1")).toBe("https://labbio.app/provider/quotes?quote=1");
++    expect(appUrl("https://labbio.app", "https://evil.example/phish")).toBe("https://labbio.app/");
++    expect(appUrl("https://labbio.app", "//evil.example")).toBe("https://labbio.app/");
++    expect(appUrl("https://labbio.app", "/a\\b")).toBe("https://labbio.app/");
++    expect(appUrl("https://labbio.app", null)).toBe("https://labbio.app/");
++    expect(escapeHtml(`"'&<>`)).toBe("&quot;&#39;&amp;&lt;&gt;");
++  });
++
++  it("omits the unsubscribe link for mandatory emails", () => {
++    const m = renderNotificationEmail({ ...base, locale: "en", category: "account", unsubscribeUrl: null, notification: n({ type: "verification.reviewed" }) });
++    expect(m.html).not.toContain("Stop this type of email");
++    expect(m.html).toContain("Manage email notifications");
++  });
++});
++
++describe("unsubscribe links", () => {
++  const secret = "unit-test-secret";
++  it("verifies its own tokens and rejects tampering", () => {
++    const t = unsubscribeToken(secret, 42, "messages");
++    expect(verifyUnsubscribe(secret, "42", "messages", t)).toEqual({ userId: 42, category: "messages" });
++    expect(verifyUnsubscribe(secret, "43", "messages", t)).toBeNull();
++    expect(verifyUnsubscribe(secret, "42", "deals", t)).toBeNull();
++    expect(verifyUnsubscribe("other-secret", "42", "messages", t)).toBeNull();
++    expect(verifyUnsubscribe(secret, "42", "messages", `${t.slice(0, -1)}x`)).toBeNull();
++    expect(verifyUnsubscribe(secret, "42", "nonsense", t)).toBeNull();
++    expect(verifyUnsubscribe("", "42", "messages", t)).toBeNull();
++    expect(verifyUnsubscribe(secret, "-1", "messages", t)).toBeNull();
++  });
++  it("builds an absolute URL", () => {
++    const u = new URL(unsubscribeUrl("https://labbio.app", secret, 42, "offers"));
++    expect(u.origin + u.pathname).toBe("https://labbio.app/api/email/unsubscribe");
++    expect(verifyUnsubscribe(secret, u.searchParams.get("u"), u.searchParams.get("c"), u.searchParams.get("t"))).not.toBeNull();
++  });
++});
+diff --git a/server/services/email/links.ts b/server/services/email/links.ts
+new file mode 100644
+index 0000000..73e8b04
+--- /dev/null
++++ b/server/services/email/links.ts
+@@ -0,0 +1,31 @@
++/**
++ * Signed one-click unsubscribe links (RFC 8058). A token binds user id + category; it does not expire
++ * (unsubscribe links in old emails must keep working) and only ever turns a category OFF.
++ */
++import crypto from "node:crypto";
++import { EMAIL_CATEGORIES, type EmailCategory } from "./categories";
++
++function mac(secret: string, userId: number, category: string) {
++  return crypto.createHmac("sha256", secret).update(`unsubscribe:v1:${userId}:${category}`).digest("base64url").slice(0, 32);
++}
++
++export function unsubscribeToken(secret: string, userId: number, category: EmailCategory): string {
++  if (!secret) throw new Error("email link secret is not configured");
++  return mac(secret, userId, category);
++}
++
++export function verifyUnsubscribe(secret: string, userIdRaw: unknown, categoryRaw: unknown, tokenRaw: unknown): { userId: number; category: EmailCategory } | null {
++  if (!secret) return null;
++  const userId = Number(userIdRaw);
++  const category = String(categoryRaw ?? "") as EmailCategory;
++  const token = String(tokenRaw ?? "");
++  if (!Number.isInteger(userId) || userId <= 0 || !EMAIL_CATEGORIES.includes(category) || token.length !== 32) return null;
++  const expected = Buffer.from(mac(secret, userId, category));
++  const given = Buffer.from(token);
++  return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? { userId, category } : null;
++}
++
++export function unsubscribeUrl(baseUrl: string, secret: string, userId: number, category: EmailCategory): string {
++  const q = new URLSearchParams({ u: String(userId), c: category, t: unsubscribeToken(secret, userId, category) });
++  return `${baseUrl}/api/email/unsubscribe?${q.toString()}`;
++}
+diff --git a/server/services/email/prefs.ts b/server/services/email/prefs.ts
+new file mode 100644
+index 0000000..fe6ab48
+--- /dev/null
++++ b/server/services/email/prefs.ts
+@@ -0,0 +1,22 @@
++import { eq } from "drizzle-orm";
++import * as s from "../../../drizzle/schema";
++import { db } from "../core";
++import { EMAIL_CATEGORIES, isMandatory, prefKey, type EmailCategory } from "./categories";
++
++export type EmailPrefRow = { category: EmailCategory; enabled: boolean; mandatory: boolean };
++
++export function readEmailPrefs(notifPrefs: unknown): EmailPrefRow[] {
++  const p = (notifPrefs && typeof notifPrefs === "object" ? notifPrefs : {}) as Record<string, unknown>;
++  return EMAIL_CATEGORIES.map((category) => ({ category, mandatory: isMandatory(category), enabled: isMandatory(category) || p[prefKey(category)] !== false }));
++}
++
++/** Turn one email category on or off, keeping every other stored preference. Mandatory categories cannot be turned off. */
++export async function setEmailCategory(userId: number, category: EmailCategory, enabled: boolean): Promise<void> {
++  if (isMandatory(category) && !enabled) throw new Error("This category cannot be turned off");
++  const d = db();
++  const row = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, userId)).limit(1))[0];
++  const current = (row?.notifPrefs && typeof row.notifPrefs === "object" ? row.notifPrefs : {}) as Record<string, unknown>;
++  const notifPrefs = { ...current, [prefKey(category)]: enabled };
++  if (row) await d.update(s.userSettings).set({ notifPrefs }).where(eq(s.userSettings.userId, userId));
++  else await d.insert(s.userSettings).values({ userId, notifPrefs });
++}
+diff --git a/server/services/email/send.ts b/server/services/email/send.ts
+new file mode 100644
+index 0000000..d07f361
+--- /dev/null
++++ b/server/services/email/send.ts
+@@ -0,0 +1,93 @@
++/**
++ * Delivery of one "email.notification" outbox event: load the in-app notification, re-check the
++ * flag, the recipient and their preferences at send time, render it in the recipient's language and send via SMTP.
++ */
++import crypto from "node:crypto";
++import { eq } from "drizzle-orm";
++import nodemailer, { type Transporter } from "nodemailer";
++import * as s from "../../../drizzle/schema";
++import { ENV } from "../../_core/env";
++import { FLAGS } from "../../domain/constants";
++import { db, flagEnabled, getSettings } from "../core";
++import { categoryOf, emailAllowed } from "./categories";
++import { unsubscribeUrl } from "./links";
++import { renderNotificationEmail } from "./template";
++
++export const EMAIL_EVENT = "email.notification";
++export const EMAIL_SETTINGS_PATH = "/account/notifications";
++
++type MailMessage = { from: string; to: string; replyTo?: string; subject: string; text: string; html: string; headers: Record<string, string> };
++type Sender = { sendMail(m: MailMessage): Promise<unknown> };
++
++let testSender: Sender | null = null;
++/** Integration tests only: capture messages instead of opening an SMTP connection. */
++export function setEmailSenderForTests(sender: Sender | null) {
++  testSender = sender;
++}
++
++let cached: { url: string; transport: Transporter } | null = null;
++function sender(): Sender {
++  if (testSender) return testSender;
++  if (!cached || cached.url !== ENV.smtpUrl) cached = { url: ENV.smtpUrl, transport: nodemailer.createTransport(ENV.smtpUrl) };
++  return cached.transport as unknown as Sender;
++}
++
++/** Everything needed to send is present (SMTP_URL, SMTP_FROM, APP_BASE_URL and a link-signing secret). */
++export function emailSendingConfigured(): boolean {
++  return Boolean((ENV.smtpUrl || testSender) && ENV.smtpFrom && /^https?:\/\//.test(ENV.appBaseUrl) && ENV.emailLinkSecret);
++}
++
++export function missingEmailSettings(): string[] {
++  const missing: string[] = [];
++  if (!ENV.smtpUrl && !testSender) missing.push("SMTP_URL");
++  if (!ENV.smtpFrom) missing.push("SMTP_FROM");
++  if (!/^https?:\/\//.test(ENV.appBaseUrl)) missing.push("APP_BASE_URL");
++  if (!ENV.emailLinkSecret) missing.push("EMAIL_LINK_SECRET or MANUS_JWT_SECRET");
++  return missing;
++}
++
++const RESERVED_TLD = /\.(test|example|invalid|localhost)$/i;
++const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
++
++export const hashLink = (v: string) => crypto.createHash("sha1").update(v).digest("hex");
++
++export type SendOutcome = { ok: true; note?: string } | { ok: false; reason: string; permanent: boolean };
++
++export async function deliverNotificationEmail(payload: Record<string, unknown>): Promise<SendOutcome> {
++  if (!(await flagEnabled(FLAGS.emailProvider))) return { ok: true, note: "skipped: email flag is off" };
++  if (!emailSendingConfigured()) return { ok: false, reason: `email_not_configured: missing ${missingEmailSettings().join(", ")}`, permanent: false };
++
++  const d = db();
++  const n = (await d.select().from(s.notifications).where(eq(s.notifications.id, String(payload.notificationId ?? ""))).limit(1))[0];
++  if (!n) return { ok: true, note: "skipped: notification no longer exists" };
++  const user = (await d.select().from(s.users).where(eq(s.users.id, n.userId)).limit(1))[0];
++  if (!user || user.status !== "active") return { ok: true, note: "skipped: recipient is not active" };
++  if (user.loginMethod === "demo") return { ok: true, note: "skipped: demo account" };
++  const to = String(user.email ?? "").trim();
++  if (!EMAIL_SHAPE.test(to)) return { ok: true, note: "skipped: recipient has no valid email" };
++  if (RESERVED_TLD.test(to.split("@")[1] ?? "") && !ENV.emailAllowReservedDomains) return { ok: true, note: "skipped: reserved test domain" };
++
++  const settings = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, user.id)).limit(1))[0];
++  const category = categoryOf(n.type, n.priority);
++  if (!category || !emailAllowed(n.type, n.priority, settings?.notifPrefs)) return { ok: true, note: "skipped: recipient opted out" };
++
++  const locale = settings?.locale === "en" ? "en" : "ar";
++  const brand = String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
++  const unsub = category === "account" || n.priority === "security" ? null : unsubscribeUrl(ENV.appBaseUrl, ENV.emailLinkSecret, user.id, category);
++  const mail = renderNotificationEmail({ locale, brand, baseUrl: ENV.appBaseUrl, notification: n, category, unsubscribeUrl: unsub, settingsPath: EMAIL_SETTINGS_PATH });
++
++  const headers: Record<string, string> = { "X-Labbio-Notification": n.type, "Auto-Submitted": "auto-generated" };
++  if (unsub) {
++    headers["List-Unsubscribe"] = `<${unsub}>`;
++    headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
++  }
++  try {
++    await sender().sendMail({ from: ENV.smtpFrom, to, ...(ENV.emailReplyTo ? { replyTo: ENV.emailReplyTo } : {}), subject: mail.subject, text: mail.text, html: mail.html, headers });
++    return { ok: true };
++  } catch (e) {
++    const err = e as { responseCode?: number; code?: string; message?: string };
++    // 5xx from the SMTP server = the message will never be accepted (bad address, policy): do not retry
++    const permanent = typeof err.responseCode === "number" && err.responseCode >= 500 && err.responseCode < 600;
++    return { ok: false, reason: `smtp_error${err.responseCode ? `_${err.responseCode}` : ""}: ${String(err.message ?? err.code ?? "send failed").slice(0, 300)}`, permanent };
++  }
++}
+diff --git a/server/services/email/template.ts b/server/services/email/template.ts
+new file mode 100644
+index 0000000..b76d5e8
+--- /dev/null
++++ b/server/services/email/template.ts
+@@ -0,0 +1,120 @@
++/**
++ * Bilingual notification email (Arabic RTL / English LTR): subject, HTML and plain text.
++ * Pure module. Everything that comes from the database is HTML-escaped; links are only ever
++ * built from APP_BASE_URL + a relative in-app path, never taken as absolute URLs from data.
++ */
++import type { EmailCategory } from "./categories";
++
++export type EmailLocale = "ar" | "en";
++
++export type NotificationForEmail = {
++  type: string;
++  titleAr: string;
++  titleEn: string;
++  bodyAr: string | null;
++  bodyEn: string | null;
++  link: string | null;
++};
++
++export type RenderInput = {
++  locale: EmailLocale;
++  brand: string;
++  baseUrl: string;
++  notification: NotificationForEmail;
++  category: EmailCategory;
++  unsubscribeUrl: string | null;
++  settingsPath: string;
++};
++
++export type RenderedEmail = { subject: string; html: string; text: string };
++
++/** Notification bodies that are not copied into email (the text stays inside the platform). */
++const BODY_STAYS_IN_APP = new Set(["message.new"]);
++
++export function escapeHtml(s: string): string {
++  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
++}
++
++/** Absolute URL for an in-app path. Anything that is not a plain relative path falls back to the app root. */
++export function appUrl(baseUrl: string, path: string | null | undefined): string {
++  const base = baseUrl.replace(/\/+$/, "");
++  const p = String(path ?? "");
++  if (!p.startsWith("/") || p.startsWith("//") || /[\s\\]/.test(p)) return `${base}/`;
++  return `${base}${p}`;
++}
++
++const oneLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
++
++const T = {
++  ar: {
++    open: "فتح في المنصة",
++    why: (brand: string) => `وصلتك هذه الرسالة لأن لديك حساباً في ${brand}.`,
++    manage: "إدارة إشعارات البريد",
++    unsubscribe: "إيقاف هذا النوع من الرسائل",
++    newMessage: "وصلتك رسالة جديدة. افتح المحادثة في المنصة لقراءتها والرد عليها.",
++    noReply: "لا ترد على هذا البريد؛ استخدم المنصة للتواصل.",
++  },
++  en: {
++    open: "Open in the platform",
++    why: (brand: string) => `You received this email because you have a ${brand} account.`,
++    manage: "Manage email notifications",
++    unsubscribe: "Stop this type of email",
++    newMessage: "You have a new message. Open the conversation in the platform to read and reply.",
++    noReply: "Do not reply to this email; use the platform to communicate.",
++  },
++};
++
++export function renderNotificationEmail(input: RenderInput): RenderedEmail {
++  const { locale, brand, baseUrl, notification: n } = input;
++  const t = T[locale];
++  const rtl = locale === "ar";
++  const title = oneLine((rtl ? n.titleAr : n.titleEn) || n.titleEn || n.titleAr);
++  const body = BODY_STAYS_IN_APP.has(n.type) ? t.newMessage : ((rtl ? n.bodyAr : n.bodyEn) ?? (rtl ? n.bodyEn : n.bodyAr) ?? "").trim();
++  const url = appUrl(baseUrl, n.link);
++  const settingsUrl = appUrl(baseUrl, input.settingsPath);
++  const subject = `${title} · ${brand}`.slice(0, 200);
++
++  const text = [
++    title,
++    "",
++    body,
++    "",
++    `${t.open}: ${url}`,
++    "",
++    "—",
++    t.noReply,
++    t.why(brand),
++    `${t.manage}: ${settingsUrl}`,
++    ...(input.unsubscribeUrl ? [`${t.unsubscribe}: ${input.unsubscribeUrl}`] : []),
++  ]
++    .join("\n")
++    .replace(/\n{3,}/g, "\n\n");
++
++  const dir = rtl ? "rtl" : "ltr";
++  const align = rtl ? "right" : "left";
++  const font = rtl ? "Tahoma, 'Segoe UI', Arial, sans-serif" : "'Segoe UI', Arial, Helvetica, sans-serif";
++  const html = `<!DOCTYPE html>
++<html lang="${locale}" dir="${dir}">
++<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(subject)}</title></head>
++<body style="margin:0;padding:0;background:#F5F7FA;">
++<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F7FA;padding:24px 12px;">
++<tr><td align="center">
++<table role="presentation" width="100%" cellpadding="0" cellspacing="0" dir="${dir}" style="max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;font-family:${font};color:#0F172A;text-align:${align};">
++<tr><td style="padding:20px 24px;border-bottom:1px solid #E2E8F0;font-size:20px;font-weight:800;color:#13294B;">${escapeHtml(brand)}</td></tr>
++<tr><td style="padding:24px;">
++<h1 style="margin:0 0 12px;font-size:18px;line-height:1.5;color:#13294B;">${escapeHtml(title)}</h1>
++${body ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.8;white-space:pre-line;">${escapeHtml(body)}</p>` : ""}
++<a href="${escapeHtml(url)}" style="display:inline-block;background:#0D9488;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;">${escapeHtml(t.open)}</a>
++</td></tr>
++<tr><td style="padding:16px 24px;border-top:1px solid #E2E8F0;font-size:12px;line-height:1.7;color:#64748B;">
++${escapeHtml(t.noReply)}<br>${escapeHtml(t.why(brand))}<br>
++<a href="${escapeHtml(settingsUrl)}" style="color:#0D9488;">${escapeHtml(t.manage)}</a>${input.unsubscribeUrl ? ` · <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#64748B;">${escapeHtml(t.unsubscribe)}</a>` : ""}
++</td></tr>
++</table>
++</td></tr>
++</table>
++</body>
++</html>`;
++
++  return { subject, html, text };
++}
+diff --git a/server/services/messaging.ts b/server/services/messaging.ts
+index f31c37c..5bb9b75 100644
+--- a/server/services/messaging.ts
++++ b/server/services/messaging.ts
+@@ -2,7 +2,11 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+ import { z } from "zod";
+ import * as s from "../../drizzle/schema";
+ import { router } from "../_core/trpc";
+-import { actorProcedure, audit, actorLabel, badRequest, db, enqueue, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type DbOrTx } from "./core";
++import { EMAIL_CATEGORIES, isMandatory } from "./email/categories";
++import { readEmailPrefs, setEmailCategory } from "./email/prefs";
++import { emailSendingConfigured } from "./email/send";
++import { FLAGS } from "../domain/constants";
++import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type DbOrTx } from "./core";
+ import { filterContactInfo, aliasLabel } from "../domain/privacy";
+ 
+ type ConvTarget = { requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
+@@ -134,9 +138,21 @@ export async function sendMessage(tx: DbOrTx, actor: Actor, target: ConvTarget,
+   const id = newId();
+   await tx.insert(s.messages).values({ id, conversationId: convId, senderUserId: actor.user.id, body: clean.slice(0, 4000), messageType, contactBlocked: blocked, blockReason: blocked ? `Removed pre-award: ${reasons.join(",")}`.slice(0, 200) : null });
+   await tx.update(s.conversations).set({ lastMessageAt: new Date(), lastMessagePreview: clean.slice(0, 200) }).where(eq(s.conversations.id, convId));
+-  const link = conv.type === "support" ? `/support/${conv.subject?.replace("ticket:", "") ?? ""}` : conv.type === "dispute" ? `/app/disputes/${conv.subject?.replace("dispute:", "") ?? ""}` : conv.projectId ? `/projects/${conv.projectId}` : `/requests/${conv.requestId}`;
+-  await notify(tx, recipients, { type: "message.new", titleEn: "New message", titleAr: "رسالة جديدة", bodyEn: clean.slice(0, 160), bodyAr: clean.slice(0, 160), link, dedupeKey: `msg:${id}` });
+-  await enqueue(tx, "notify.email", "conversation", convId, { template: "message_new", messageId: id }, `email:msg:${id}`);
++  // each recipient gets a link that exists in their own workspace
++  const ticketId = conv.subject?.replace("ticket:", "") ?? "";
++  const disputeId = conv.subject?.replace("dispute:", "") ?? "";
++  const linkFor = (role: "buyer" | "provider" | "support") => {
++    if (conv.type === "support") return role === "support" ? `/admin/tickets/${ticketId}` : role === "provider" ? `/provider/support/${ticketId}` : `/app/support/${ticketId}`;
++    if (conv.type === "dispute") return role === "support" ? `/admin/disputes/${disputeId}` : role === "provider" ? `/provider/disputes/${disputeId}` : `/app/disputes/${disputeId}`;
++    return role === "provider" ? `/provider/messages/${convId}` : `/app/messages/${convId}`;
++  };
++  const byLink = new Map<string, number[]>();
++  for (const m of members) {
++    if (!recipients.includes(m.userId)) continue;
++    const l = linkFor(m.role);
++    byLink.set(l, [...(byLink.get(l) ?? []), m.userId]);
++  }
++  for (const [link, ids] of byLink) await notify(tx, ids, { type: "message.new", titleEn: "New message", titleAr: "رسالة جديدة", bodyEn: clean.slice(0, 160), bodyAr: clean.slice(0, 160), link, dedupeKey: `msg:${id}` });
+   if (blocked) await audit(tx, { actorUserId: actor.user.id, actorRole: actorLabel(actor), action: "message.contact_blocked", entityType: "conversation", entityId: convId, reason: reasons.join(","), after: { reasons } });
+   return { id, conversationId: convId, blocked };
+ }
+@@ -285,6 +301,19 @@ export const notificationRouter = router({
+     return { ok: true };
+   }),
+ 
++  /** Email notification preferences by category, plus whether the platform currently sends email at all. */
++  emailPrefs: actorProcedure.query(async ({ ctx }) => {
++    const row = (await db().select().from(s.userSettings).where(eq(s.userSettings.userId, ctx.actor.user.id)).limit(1))[0];
++    const flagOn = await flagEnabled(FLAGS.emailProvider);
++    return { emailActive: flagOn && emailSendingConfigured(), email: ctx.actor.user.email ?? null, categories: readEmailPrefs(row?.notifPrefs) };
++  }),
++
++  setEmailPref: actorProcedure.input(z.object({ category: z.enum(EMAIL_CATEGORIES), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
++    if (isMandatory(input.category) && !input.enabled) throw badRequest("Account and security emails cannot be turned off");
++    await setEmailCategory(ctx.actor.user.id, input.category, input.enabled);
++    return { ok: true };
++  }),
++
+   unreadCount: actorProcedure.query(async ({ ctx }) => {
+     const d = db();
+     const n = await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE userId = ${ctx.actor.user.id} AND readAt IS NULL`);
+diff --git a/server/services/quotes.ts b/server/services/quotes.ts
+index 83155bf..95a0924 100644
+--- a/server/services/quotes.ts
++++ b/server/services/quotes.ts
+@@ -3,13 +3,13 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+ import { z } from "zod";
+ import * as s from "../../drizzle/schema";
+ import { router } from "../_core/trpc";
+-import { actorProcedure, audit, actorLabel, badRequest, db, enqueue, forbidden, newId, notFound, notify, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
++import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, notifySides, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+ import { nextDocNo } from "../domain/docnum";
+ import { computeQuote, D, type QuoteLineInput } from "../domain/money";
+ import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
+ import { matchProviders, providerView } from "./requests";
+ import { aliasFor } from "../domain/ids";
+-import { aliasLabel, containsIdentityLeak, filterContactInfo } from "../domain/privacy";
++import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+ 
+ const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
+ const lineInput = z.object({
+@@ -162,7 +162,6 @@ export const quoteRouter = router({
+       if (r.competitionMode !== "auction") {
+         await notify(tx, [r.buyerUserId], { type: isRevision ? "quote.revised" : "quote.new", titleAr: isRevision ? "تعديل على عرض" : "عرض جديد", titleEn: isRevision ? "Revised offer" : "New offer", bodyEn: `A new offer arrived for ${r.requestNo}.`, bodyAr: `وصل عرض جديد على الطلب ${r.requestNo}.`, link: `/app/requests/${r.id}`, dedupeKey: `quote:${q.id}:${version}` });
+       }
+-      await enqueue(tx, "notify.email", "quotation", q.id, { template: isRevision ? "quote_revised" : "quote_new" }, `email:quote:${q.id}:${version}`);
+       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: isRevision ? "quote.revise" : "quote.submit", entityType: "quotation", entityId: q.id, after: { version, total: q.grandTotal } });
+       return { id: q.id, status: newStatus, version };
+     });
+@@ -205,7 +204,7 @@ export const quoteRouter = router({
+     if (!r) throw notFound("Request");
+     assertBuyerAccess(a, r, "quote.view");
+     const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','accepted','rejected','withdrawn','expired')`)).orderBy(asc(s.quotations.alias));
+-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
++    const sealedOpen = sealedBidsOpen(r);
+     const activeBids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))).orderBy(asc(s.bids.amount)) : [];
+     const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
+     const pMap = new Map(profiles.map((p) => [p.id, p]));
+@@ -234,7 +233,9 @@ export const quoteRouter = router({
+     if (!r) throw notFound("Request");
+     const isProvider = q.providerUserId === a.user.id;
+     if (!isProvider) assertBuyerAccess(a, r, "quote.view");
+-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
++    // an unsubmitted draft belongs to the provider alone
++    if (!isProvider && q.status === "draft") throw notFound("Quotation");
++    const sealedOpen = sealedBidsOpen(r);
+     const hide = !sealedOpen && !isProvider;
+     const [items, p, versions, bids, atts] = await Promise.all([
+       d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder)),
+@@ -277,7 +278,7 @@ export const quoteRouter = router({
+     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
+     if (!r) throw notFound("Request");
+     assertBuyerAccess(a, r, "quote.view");
+-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
++    const sealedOpen = sealedBidsOpen(r);
+     const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).orderBy(asc(s.quotations.alias));
+     const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
+     const pMap = new Map(profiles.map((p) => [p.id, p]));
+@@ -335,7 +336,7 @@ export const quoteRouter = router({
+     assertBuyerAccess(a, r, "quote.decide");
+     if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest("Offer cannot be revised in its current status");
+     await d.update(s.quotations).set({ needsReconfirmation: true }).where(eq(s.quotations.id, q.id));
+-    await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes/${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
++    await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes?quote=${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
+     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "quote.requestRevision", entityType: "quotation", entityId: q.id, reason: input.message.slice(0, 400) });
+     return { ok: true };
+   }),
+@@ -350,11 +351,12 @@ export const quoteRouter = router({
+       assertBuyerAccess(a, r, "quote.decide");
+       if (r.status !== "published") throw badRequest(`Request is ${r.status}`);
+       if (r.competitionMode === "auction" && r.quotesDeadline.getTime() > Date.now()) throw badRequest("An auction can only be closed at or after its end time");
++      if (r.competitionMode === "sealed" && !sealedBidsOpen(r)) throw badRequest("Sealed bidding can only be closed at or after the official offers deadline");
+       assertTransition(QUOTE_SM, "submitted", "rejected", "system"); // no-op sanity for state machine import usage
+       const bids = r.competitionMode === "auction" ? await tx.select({ u: s.bids.providerUserId }).from(s.bids).where(eq(s.bids.requestId, r.id)) : [];
+       await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r.id));
+       await tx.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), sql`${s.auctions.status} IN ('scheduled','running')`));
+-      await notify(tx, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.`, link: `/app/requests/${r.id}` });
++      await notifySides(tx, { buyers: [r.buyerUserId], providers: bids.map((b) => b.u) }, { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
+       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.close", entityType: "service_request", entityId: r.id });
+       return { ok: true };
+     });
+diff --git a/server/services/requests.ts b/server/services/requests.ts
+index fd1ed9d..56b8b27 100644
+--- a/server/services/requests.ts
++++ b/server/services/requests.ts
+@@ -1,15 +1,15 @@
+ import { TRPCError } from "@trpc/server";
+ import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+ import { z } from "zod";
+-import * as XLSX from "xlsx";
++import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
+ import * as s from "../../drizzle/schema";
+ import { router } from "../_core/trpc";
+-import { actorProcedure, audit, actorLabel, badRequest, countOf, db, enqueue, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
++import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+ import { nextDocNo } from "../domain/docnum";
+ import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
+ import { rankProviders, type MatchProvider } from "../domain/matching";
+ import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
+-import { filterContactInfo } from "../domain/privacy";
++import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+ 
+ const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
+ const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
+@@ -283,7 +283,20 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
+     if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
+       throw badRequest(`Cannot edit a request in status "${existing.status}"`);
+     }
+-    if (existing.status !== "draft" && status === "published") assertTransition(REQUEST_SM, existing.status as never, "published", actorType(actor));
++    // published → published is an in-place edit, not a transition (asserting it made every edit of a live request fail with a 500)
++    if (existing.status !== "draft" && existing.status !== status && status === "published") {
++      try {
++        assertTransition(REQUEST_SM, existing.status as never, "published", actorType(actor));
++      } catch (e) {
++        if (e instanceof TransitionError) throw badRequest(e.message);
++        throw e;
++      }
++    }
++    const wasPublished = existing.status !== "draft" && existing.status !== "pending_approval";
++    // Providers priced against the announced competition mode; switching it (e.g. sealed → rfq) would also bypass sealed masking.
++    if (wasPublished && input.competitionMode !== existing.competitionMode) throw badRequest("The competition mode cannot be changed after publishing. Create a new request instead.");
++    // Once sealed bids are open the buyer has seen every price: re-opening the same request would be an unfair second round.
++    if (wasPublished && existing.competitionMode === "sealed" && sealedBidsOpen(existing) && status !== "closed") throw badRequest("Sealed bids are already open; this request cannot be re-opened. Create a new request instead.");
+     await tx.update(s.serviceRequests).set({
+       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
+       currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
+@@ -370,7 +383,6 @@ export const requestRouter = router({
+         await tx.insert(s.approvalRequests).values({ id: arId, orgId: input.buyerOrgId!, entityType: "service_request", entityId: rid, policyId: needsApproval.id, status: "pending", requestedByUserId: a.user.id, currentStep: 1, amount: input.budget ?? null, note: "Request awaiting internal approval" });
+         const approvers = steps[0]?.userId ? [steps[0].userId] : await approverUserIds(tx, input.buyerOrgId!, steps[0]?.orgRole ?? "approver");
+         await notify(tx, approvers, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyAr: input.title, bodyEn: input.title, link: `/app/requests/${rid}`, priority: "high", dedupeKey: `approval:${arId}` });
+-        await enqueue(tx, "notify.email", "approval_request", arId, { template: "approval_needed" }, `email:approval:${arId}`);
+         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.submitApproval", entityType: "service_request", entityId: rid, after: { policy: needsApproval.id } });
+       } else {
+         await finalizePublish(tx, a, rid, existing.visibility === "public" ? "public" : existing.visibility);
+@@ -405,7 +417,7 @@ export const requestRouter = router({
+       if (materialChanged) {
+         const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
+         await tx.update(s.quotations).set({ needsReconfirmation: true }).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
+-        await notify(tx, qs.map((q) => q.u), { type: "request.changed", titleAr: "تعديل جوهري على الطلب", titleEn: "Material change to a request", bodyAr: `طلب ${existing.requestNo} تغيّر — يلزم إعادة تأكيد عرضك.`, bodyEn: `Request ${existing.requestNo} changed — please re-confirm your offer.`, link: `/app/requests/${input.id}`, priority: "high", dedupeKey: `reqchg:${input.id}:${newVersion}` });
++        await notify(tx, qs.map((q) => q.u), { type: "request.changed", titleAr: "تعديل جوهري على الطلب", titleEn: "Material change to a request", bodyAr: `طلب ${existing.requestNo} تغيّر — يلزم إعادة تأكيد عرضك.`, bodyEn: `Request ${existing.requestNo} changed — please re-confirm your offer.`, link: `/provider/opportunities/${input.id}`, priority: "high", dedupeKey: `reqchg:${input.id}:${newVersion}` });
+         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.materialChange", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
+       } else {
+         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.update", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
+@@ -473,7 +485,8 @@ export const requestRouter = router({
+       d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
+       d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
+       d.select({ providerUserId: s.requestInvitations.providerUserId, status: s.requestInvitations.status }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, r.id)),
+-      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(eq(s.attachments.requestId, r.id)),
++      // only the buyer's own request files: offer, dispute and other files that share the requestId belong to other views
++      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"))),
+       d.select({ version: s.requestVersions.version, changeSummary: s.requestVersions.changeSummary, isMaterial: s.requestVersions.isMaterial, createdAt: s.requestVersions.createdAt, changedByUserId: s.requestVersions.changedByUserId }).from(s.requestVersions).where(eq(s.requestVersions.requestId, r.id)).orderBy(desc(s.requestVersions.version)),
+       d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
+     ]);
+@@ -591,15 +604,12 @@ export const requestRouter = router({
+     rateLimit(`boq:${ctx.actor.user.id}`, 30, 600_000);
+     const buf = Buffer.from(input.base64, "base64");
+     if (buf.length > 4 * 1024 * 1024) throw badRequest("File too large (max 4 MB)");
+-    const name = input.filename.toLowerCase();
+-    if (!/\.(xlsx|xls|csv)$/.test(name)) throw badRequest("Only .xlsx, .xls or .csv files are accepted");
+     let rows: Array<Record<string, unknown>> = [];
++    let truncated = false;
+     try {
+-      const wb = XLSX.read(buf, { type: "buffer", cellDates: true });
+-      const ws = wb.Sheets[wb.SheetNames[0]];
+-      rows = XLSX.utils.sheet_to_json(ws, { defval: "" }) as Array<Record<string, unknown>>;
+-    } catch {
+-      throw badRequest("Could not parse the file");
++      ({ rows, truncated } = await readBoqFile(buf, input.filename));
++    } catch (e) {
++      throw badRequest(e instanceof BoqParseError ? e.message : "Could not parse the file");
+     }
+     if (!rows.length) return { items: [], errors: [{ row: 0, message: "No rows found" }] };
+     const errors: Array<{ row: number; message: string }> = [];
+@@ -608,7 +618,7 @@ export const requestRouter = router({
+       for (const k of keys) for (const rk of Object.keys(r)) if (rk.trim().toLowerCase() === k) return r[rk];
+       return undefined;
+     };
+-    rows.slice(0, 500).forEach((r, i) => {
++    rows.forEach((r, i) => {
+       const row = i + 2;
+       const desc = String(pick(r, ["description", "item", "الوصف", "البند", "البيان"]) ?? "").trim();
+       const qtyRaw = pick(r, ["quantity", "qty", "الكمية"]);
+@@ -619,7 +629,7 @@ export const requestRouter = router({
+       else if (!Number.isFinite(qty) || qty <= 0) errors.push({ row, message: "Quantity must be a positive number" });
+       else items.push({ description: desc.slice(0, 1000), specs: specs || undefined, quantity: String(qty), unit: unit || undefined, isMandatory: true, alternativesAllowed: false });
+     });
+-    if (rows.length > 500) errors.push({ row: 0, message: "Only the first 500 rows were read" });
++    if (truncated) errors.push({ row: 0, message: `Only the first ${BOQ_MAX_ROWS} rows were read` });
+     return { items, errors, headers: Object.keys(rows[0] ?? {}).slice(0, 40) };
+   }),
+ 
+@@ -702,6 +712,5 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
+   await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
+   const matches = await matchProviders(tx, r);
+   await notify(tx, matches.map((m) => m.userId), { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), link: `/provider/opportunities/${r.id}`, dedupeKey: `match:${r.id}` });
+-  for (const m of matches.slice(0, 200)) await enqueue(tx, "notify.email", "request", r.id, { template: "request_matched", userId: m.userId }, `email:match:${r.id}:${m.userId}`);
+   await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
+ }
+diff --git a/server/services/workers.ts b/server/services/workers.ts
+index 135877f..4c8a8ec 100644
+--- a/server/services/workers.ts
++++ b/server/services/workers.ts
+@@ -1,29 +1,23 @@
+ import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+ import * as s from "../../drizzle/schema";
+-import { db, notify, audit, newId } from "./core";
++import { db, notify, notifySides, audit, newId } from "./core";
++import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
+ 
+ /**
+  * In-process worker: outbox dispatcher + deadline sweeper.
+  * Single-instance limitation: the sweeper is idempotent (all updates are guarded by status predicates), but the
+  * interval runner is not coordinated across replicas. Move to a queue/scheduler when running more than one instance
+- * (see architecture.md). External delivery (email/SMS/push) is an external requirement: without a transport the
+- * outbox events are marked failed with a clear reason instead of being silently dropped.
++ * (see architecture.md). Email is delivered over SMTP (services/email); SMS/WhatsApp/push are not implemented.
+  */
+ 
+-export function emailTransportConfigured(): boolean {
+-  return Boolean(process.env.SMTP_URL && process.env.SMTP_FROM);
+-}
+-
+ type OutboxRow = typeof s.outboxEvents.$inferSelect;
++type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean };
+ 
+-async function handleEvent(ev: OutboxRow) {
+-  if (ev.type === "notify.email") {
+-    if (!emailTransportConfigured()) {
+-      return { ok: false as const, reason: "email_transport_not_configured: no SMTP_URL/SMTP_FROM. In-app notifications were delivered; email delivery requires an external provider." };
+-    }
+-    return { ok: false as const, reason: "email_transport_not_implemented: SMTP transport is not wired in this build; in-app notifications were delivered." };
+-  }
+-  return { ok: false as const, reason: `unknown_event_type:${ev.type}` };
++async function handleEvent(ev: OutboxRow): Promise<HandleResult> {
++  if (ev.type === EMAIL_EVENT) return deliverNotificationEmail((ev.payload ?? {}) as Record<string, unknown>);
++  // Pre-SMTP builds queued template-only events without a recipient; email now follows each in-app notification.
++  if (ev.type === "notify.email") return { ok: true, note: "superseded: email is sent from the in-app notification (email.notification)" };
++  return { ok: false, reason: `unknown_event_type:${ev.type}`, permanent: true };
+ }
+ 
+ export async function processOutbox(limit = 20): Promise<{ processed: number; failed: number }> {
+@@ -43,10 +37,10 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
+     try {
+       const out = await handleEvent(ev);
+       if (out.ok) {
+-        await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null }).where(eq(s.outboxEvents.id, ev.id));
++        await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null, lastError: out.note?.slice(0, 500) ?? null }).where(eq(s.outboxEvents.id, ev.id));
+         processed++;
+       } else {
+-        const retryable = ev.attempts + 1 < 5 && !out.reason.startsWith("unknown_event_type");
++        const retryable = ev.attempts + 1 < 5 && !out.permanent;
+         await d
+           .update(s.outboxEvents)
+           .set({ status: retryable ? "pending" : "failed", lockedUntil: null, lastError: out.reason.slice(0, 500), availableAt: new Date(Date.now() + Math.min(600_000, 30_000 * Math.pow(2, ev.attempts))) })
+@@ -77,7 +71,7 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
+     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
+     if (r) {
+       const qs = await d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
+-      await notify(d, [r.buyerUserId, ...qs.map((q) => q.u)], { type: "auction.started", titleAr: "بدأ المزاد العكسي", titleEn: "Reverse auction started", bodyAr: `بدأ المزاد على ${r.requestNo}.`, bodyEn: `The auction on ${r.requestNo} has started.`, link: `/app/requests/${r.id}`, dedupeKey: `au-start:${au.id}` });
++      await notifySides(d, { buyers: [r.buyerUserId], providers: qs.map((q) => q.u) }, { type: "auction.started", titleAr: "بدأ المزاد العكسي", titleEn: "Reverse auction started", bodyAr: `بدأ المزاد على ${r.requestNo}.`, bodyEn: `The auction on ${r.requestNo} has started.`, dedupeKey: `au-start:${au.id}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
+     }
+   }
+ 
+@@ -90,7 +84,7 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
+     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
+     if (!r) continue;
+     const bids = await d.select({ u: s.bids.providerUserId }).from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active")));
+-    await notify(d, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "auction.ended", titleAr: "انتهى المزاد", titleEn: "Auction ended", bodyAr: `انتهى المزاد على ${r.requestNo}. سيختار المشتري دون ترسية تلقائية.`, bodyEn: `The auction on ${r.requestNo} has ended. The buyer will choose; there is no automatic award.`, link: `/app/requests/${r.id}`, dedupeKey: `au-end:${au.id}` });
++    await notifySides(d, { buyers: [r.buyerUserId], providers: bids.map((b) => b.u) }, { type: "auction.ended", titleAr: "انتهى المزاد", titleEn: "Auction ended", bodyAr: `انتهى المزاد على ${r.requestNo}. سيختار المشتري دون ترسية تلقائية.`, bodyEn: `The auction on ${r.requestNo} has ended. The buyer will choose; there is no automatic award.`, dedupeKey: `au-end:${au.id}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
+   }
+ 
+   // 3. published requests past the offers deadline → closed (results ready for the buyer)

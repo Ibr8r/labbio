@@ -11,4 +11,14 @@ export const ENV = {
   get cronSecret() { return process.env.LABBIO_CRON_SECRET ?? ""; },
   get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
+  // Email notifications (SMTP works with SES, SendGrid, Mailgun, Microsoft 365, ...).
+  get smtpUrl() { return process.env.SMTP_URL ?? ""; },
+  get smtpFrom() { return process.env.SMTP_FROM ?? ""; },
+  get emailReplyTo() { return process.env.EMAIL_REPLY_TO ?? ""; },
+  /** Public origin used to build links in emails, e.g. https://labbio.app (no trailing path). */
+  get appBaseUrl() { return (process.env.APP_BASE_URL ?? "").replace(/\/+$/, ""); },
+  /** Signs unsubscribe links. Falls back to the session secret so links work without extra setup. */
+  get emailLinkSecret() { return process.env.EMAIL_LINK_SECRET || process.env.MANUS_JWT_SECRET || ""; },
+  /** Test harness only: allow sending to reserved test domains (.test, .example, .invalid, .localhost). */
+  get emailAllowReservedDomains() { return process.env.EMAIL_ALLOW_RESERVED_DOMAINS === "1"; },
 };

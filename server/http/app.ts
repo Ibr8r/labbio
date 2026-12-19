@@ -5,11 +5,14 @@ import { and, eq } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { ENV } from "../_core/env";
 import { sdk } from "../_core/sdk";
-import { loadActor, audit, db, isDup, newId, orgMembership, getSettings, type Actor } from "../services/core";
+import { loadActor, audit, db, isDup, isStaffFor, newId, orgMembership, getSettings, type Actor } from "../services/core";
 import { storageGetSignedUrl, storagePutPrivate } from "../storage";
 import { staffCan } from "../domain/permissions";
-import { containsIdentityLeak, filterContactInfo } from "../domain/privacy";
+import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { matchProviders } from "../services/requests";
+import { isMandatory } from "../services/email/categories";
+import { verifyUnsubscribe } from "../services/email/links";
+import { setEmailCategory } from "../services/email/prefs";
 import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
 
 /* ------------------------------------------------------------------ uploads */
@@ -103,7 +106,7 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
   if (att.ownerUserId === a.user.id) return "owner";
   if (att.context === "verification") return a.staff && (a.platformAdmin || staffCan(a.roles.map((r) => r.role), "verification.review")) ? "ok" : "denied";
   if (att.context === "dispute") {
-    if (a.staff) return "ok";
+    if (isStaffFor(a, "disputes.manage")) return "ok";
     if (!att.disputeId) return "denied";
     const d = await db().select().from(s.disputes).where(eq(s.disputes.id, att.disputeId)).limit(1);
     return d[0] && (d[0].openedByUserId === a.user.id || d[0].againstUserId === a.user.id) ? "ok" : "denied";
@@ -111,7 +114,8 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
   if (att.context === "message" && att.messageId) {
     const m = await db().select().from(s.messages).where(eq(s.messages.id, att.messageId)).limit(1);
     if (!m[0]) return "denied";
-    return (await isConversationMember(a, m[0].conversationId)) || a.staff ? "ok" : "denied";
+    // staff read private messages only to moderate them (capability-gated and audited on download)
+    return (await isConversationMember(a, m[0].conversationId)) || isStaffFor(a, "moderation.manage") ? "ok" : "denied";
   }
   if (att.context === "request" && att.requestId) {
     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, att.requestId)).limit(1);
@@ -136,7 +140,7 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
     if (q[0].status === "draft") return "denied";
     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q[0].requestId)).limit(1);
     if (!r[0] || !(await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId))) return "denied";
-    return r[0].competitionMode === "sealed" && r[0].status === "published" ? "denied" : "ok";
+    return sealedBidsOpen(r[0]) ? "ok" : "denied";
   }
   if (att.context === "delivery" && att.requestId) {
     const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
@@ -161,39 +165,61 @@ export function registerAppRoutes(app: Express) {
         const files = (req.files as Express.Multer.File[] | undefined) ?? [];
         if (!files.length) return res.status(400).json({ error: "No files" });
         const context = String((req.body?.context ?? "message")) as Att["context"];
-        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"];
+        // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
+        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
         if (!allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
-        const ids = { requestId: String(req.body?.requestId ?? "") || null, quotationId: String(req.body?.quotationId ?? "") || null, messageId: String(req.body?.messageId ?? "") || null, conversationId: String(req.body?.conversationId ?? "") || null, disputeId: String(req.body?.disputeId ?? "") || null };
-        // ownership checks per context
+        const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
+        // Link ids are never copied from the request body as-is: each one is the id of a row the actor was just authorized for,
+        // and every id that does not belong to the context stays null (otherwise any user could attach a file to someone else's request).
+        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null };
         if (context === "request") {
-          if (!ids.requestId) return res.status(400).json({ error: "requestId required" });
-          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ids.requestId)).limit(1))[0];
+          const requestId = bodyId("requestId");
+          if (!requestId) return res.status(400).json({ error: "requestId required" });
+          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0];
           if (!r || !(await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId))) return deny(res, 404);
+          ids.requestId = r.id;
         }
         if (context === "quotation") {
-          if (!ids.quotationId) return res.status(400).json({ error: "quotationId required" });
-          const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, ids.quotationId)).limit(1))[0];
+          const quotationId = bodyId("quotationId");
+          if (!quotationId) return res.status(400).json({ error: "quotationId required" });
+          const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, quotationId)).limit(1))[0];
           if (!q || q.providerUserId !== actor.user.id) return deny(res, 404);
           if (q.status !== "draft") return res.status(400).json({ error: "Attachments can only be added while the offer is a draft" });
+          ids.quotationId = q.id;
+          ids.requestId = q.requestId;
         }
         if (context === "message") {
           // Message attachments are uploaded as drafts into a conversation the actor belongs to; they are linked
           // to a message only by messaging.send (which also applies the pre-award file-name contact filter).
-          if (!ids.conversationId || !(await isConversationMember(actor, ids.conversationId))) return deny(res, 404);
+          const conversationId = bodyId("conversationId");
+          if (!conversationId || !(await isConversationMember(actor, conversationId))) return deny(res, 404);
+          ids.conversationId = conversationId;
         }
         if (context === "dispute") {
-          if (!ids.disputeId) return res.status(400).json({ error: "disputeId required" });
-          const d = (await db().select().from(s.disputes).where(eq(s.disputes.id, ids.disputeId)).limit(1))[0];
+          const disputeId = bodyId("disputeId");
+          if (!disputeId) return res.status(400).json({ error: "disputeId required" });
+          const d = (await db().select().from(s.disputes).where(eq(s.disputes.id, disputeId)).limit(1))[0];
           if (!d || (d.openedByUserId !== actor.user.id && d.againstUserId !== actor.user.id)) return deny(res, 404);
+          ids.disputeId = d.id;
+          ids.requestId = d.requestId ?? null;
         }
         if (context === "verification" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
         if (context === "portfolio" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
 
-        const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
+        const DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;
+        const docType = String(req.body?.docType ?? "other") as (typeof DOC_TYPES)[number];
+        if (context === "verification" && !DOC_TYPES.includes(docType)) return res.status(400).json({ error: "Invalid document type" });
+
+        // Validate every file before storing any, so a rejected file in a batch leaves no orphaned objects in storage.
+        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string }> = [];
         for (const f of files) {
           const sniff = sniffFile(f.buffer, f.originalname);
           if ("error" in sniff) return res.status(400).json({ error: `${safeName(f.originalname)}: ${sniff.error}` });
-          const { kind } = sniff;
+          checked.push({ f, kind: sniff.kind, warning: sniff.warning });
+        }
+
+        const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
+        for (const { f, kind, warning } of checked) {
           const keyBase = `att/${new Date().getUTCFullYear()}/${newId()}`;
           const stored = await storagePutPrivate(`${keyBase}.${kind.ext}`, f.buffer, kind.mime);
           const id = newId();
@@ -212,12 +238,12 @@ export function registerAppRoutes(app: Express) {
             }
           }
           if (context === "verification") {
-            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: (String(req.body?.docType ?? "other") as "trade_license" | "identity" | "insurance" | "certification" | "other"), storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
             if (actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {
-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: context === "message" ? null : ids.messageId, conversationId: context === "message" ? ids.conversationId : null, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
             } catch (e) {
               if (isDup(e)) continue;
               throw e;
@@ -225,7 +251,7 @@ export function registerAppRoutes(app: Express) {
             if (context === "dispute" && ids.disputeId) await db().insert(s.disputeEvidence).values({ id: newId(), disputeId: ids.disputeId, uploadedByUserId: actor.user.id, storageKey: stored.key, displayName: display, mime: kind.mime, note: String(req.body?.note ?? "").slice(0, 400) || null });
             await audit(db(), { actorUserId: actor.user.id, actorRole: "buyer", action: "attachment.upload", entityType: "attachment", entityId: id, requestId: ids.requestId, after: { mime: kind.mime, size: f.buffer.length, context } });
           }
-          out.push({ id, name: display, mime: kind.mime, size: f.buffer.length, warning: [sniff.warning, extraWarning].filter(Boolean).join(" ") || undefined });
+          out.push({ id, name: display, mime: kind.mime, size: f.buffer.length, warning: [warning, extraWarning].filter(Boolean).join(" ") || undefined });
         }
         return res.json({ files: out });
       } catch (e) {
@@ -266,6 +292,7 @@ export function registerAppRoutes(app: Express) {
   });
 
   registerPdfRoutes(app);
+  registerEmailRoutes(app);
   registerScheduledRoutes(app);
   registerSeoRoutes(app);
 }
@@ -296,7 +323,8 @@ function registerPdfRoutes(app: Express) {
       const isProvider = q.providerUserId === actor.user.id;
       const isBuyer = !isProvider && (await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId));
       if (!isProvider && !isBuyer) return deny(res, 404);
-      const sealed = r.competitionMode === "sealed" && r.status === "published" && !isProvider;
+      if (!isProvider && q.status === "draft") return notFoundRes(res);
+      const sealed = !sealedBidsOpen(r) && !isProvider;
       const items = sealed ? [] : await d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id));
       const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)).limit(1))[0];
       const revealed = isBuyer && r.status !== "published" && q.status === "accepted";
@@ -430,6 +458,44 @@ function registerPdfRoutes(app: Express) {
   });
 }
 
+/* ------------------------------------------------------- email unsubscribe */
+
+function unsubscribePage(title: string, body: string, form?: string) {
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title></head>
+<body style="font-family:Tahoma,'Segoe UI',Arial,sans-serif;background:#F5F7FA;color:#0F172A;margin:0;padding:40px 16px;"><main style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:24px;line-height:1.8;">
+<h1 style="font-size:18px;color:#13294B;margin-top:0;">${esc(title)}</h1><p>${body}</p>${form ?? ""}</main></body></html>`;
+}
+
+/**
+ * One-click unsubscribe (RFC 8058). GET only shows a confirmation button, so link scanners that open URLs in emails
+ * cannot unsubscribe anyone; POST (the button, or the mail client's one-click request) turns the category off.
+ */
+function registerEmailRoutes(app: Express) {
+  const path = "/api/email/unsubscribe";
+  app.get(path, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const ok = verifyUnsubscribe(ENV.emailLinkSecret, req.query.u, req.query.c, req.query.t);
+    if (!ok) return res.status(400).type("html").send(unsubscribePage("رابط غير صالح · Invalid link", "هذا الرابط غير صالح أو ناقص.<br>This link is invalid or incomplete."));
+    const action = `${path}?${new URLSearchParams({ u: String(ok.userId), c: ok.category, t: String(req.query.t) }).toString()}`;
+    const form = `<form method="post" action="${action.replace(/&/g, "&amp;")}"><button type="submit" style="background:#0D9488;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer;">إيقاف · Unsubscribe</button></form>`;
+    res.type("html").send(unsubscribePage("إيقاف رسائل البريد · Stop emails", "اضغط الزر لإيقاف هذا النوع من رسائل البريد. تبقى الإشعارات داخل المنصة كما هي.<br>Press the button to stop this type of email. In-app notifications are not affected.", form));
+  });
+  app.post(path, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const ok = verifyUnsubscribe(ENV.emailLinkSecret, req.query.u, req.query.c, req.query.t);
+    if (!ok || isMandatory(ok.category)) return res.status(400).type("html").send(unsubscribePage("رابط غير صالح · Invalid link", "هذا الرابط غير صالح أو ناقص.<br>This link is invalid or incomplete."));
+    try {
+      await setEmailCategory(ok.userId, ok.category, false);
+      await audit(db(), { actorUserId: ok.userId, actorRole: "user", action: "email.unsubscribe", entityType: "user_settings", entityId: String(ok.userId), after: { category: ok.category } });
+      return res.type("html").send(unsubscribePage("تم الإيقاف · Unsubscribed", "لن تصلك رسائل بريد من هذا النوع. يمكنك إعادة تفعيلها من إعدادات الإشعارات في المنصة.<br>You will no longer receive this type of email. You can turn it back on in the platform's notification settings."));
+    } catch (e) {
+      console.error("[email:unsubscribe]", (e as Error).message);
+      return res.status(500).type("html").send(unsubscribePage("خطأ · Error", "تعذر حفظ التغيير. حاول مرة أخرى.<br>Could not save the change. Please try again."));
+    }
+  });
+}
+
 /* ------------------------------------------------------- scheduled callbacks */
 
 function registerScheduledRoutes(app: Express) {
@@ -452,7 +518,7 @@ function registerScheduledRoutes(app: Express) {
 async function registerSeoRoutes(app: Express) {
   const base = () => "https://labbio.app";
   app.get("/robots.txt", (_req, res) => {
-    res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
+    res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /account\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
   });
   app.get("/sitemap.xml", async (_req, res) => {
     try {

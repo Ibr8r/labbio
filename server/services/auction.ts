@@ -2,7 +2,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, badRequest, db, enqueue, forbidden, isDup, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
+import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, notifySides, rateLimit, type DbOrTx } from "./core";
 import { checkBid, effectiveStatus, rankBids, type AuctionState } from "../domain/auction";
 import { nextDocNo } from "../domain/docnum";
 import { assertCanQuote, assertBuyerAccess } from "./quotes";
@@ -115,7 +115,7 @@ export const auctionRouter = router({
         extension = res.extension;
         await tx.update(s.auctions).set({ endAt: extension.newEndAt, extensionsUsed: auLocked.extensionsUsed + 1 }).where(eq(s.auctions.id, auLocked.id));
         await tx.insert(s.auctionExtensions).values({ id: newId(), auctionId: auLocked.id, previousEndAt: auLocked.endAt, newEndAt: extension.newEndAt, triggeredByBidId: bidId });
-        await notify(tx, [r.buyerUserId, ...ranked.map((x) => x.providerUserId)], { type: "auction.extended", titleEn: "Auction extended", titleAr: "تم تمديد المزاد", bodyEn: `Auction ${r.requestNo} was extended by the anti-sniping rule to ${extension.newEndAt.toISOString()}.`, bodyAr: `مُدّد المزاد ${r.requestNo} وفق قاعدة التمديد حتى ${extension.newEndAt.toISOString()}.`, link: `/provider/opportunities/${r.id}`, dedupeKey: `auext:${auLocked.id}:${auLocked.extensionsUsed + 1}` });
+        await notifySides(tx, { buyers: [r.buyerUserId], providers: ranked.map((x) => x.providerUserId) }, { type: "auction.extended", titleEn: "Auction extended", titleAr: "تم تمديد المزاد", bodyEn: `Auction ${r.requestNo} was extended by the anti-sniping rule to ${extension.newEndAt.toISOString()}.`, bodyAr: `مُدّد المزاد ${r.requestNo} وفق قاعدة التمديد حتى ${extension.newEndAt.toISOString()}.`, dedupeKey: `auext:${auLocked.id}:${auLocked.extensionsUsed + 1}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.extension", entityType: "auction", entityId: auLocked.id, after: { newEndAt: extension.newEndAt } });
       }
       // notify providers whose rank got worse (without revealing amounts of others)
@@ -128,7 +128,6 @@ export const auctionRouter = router({
         }
       }
       await notify(tx, [r.buyerUserId], { type: "auction.bid", titleEn: "New bid", titleAr: "مزايدة جديدة", bodyEn: `A new bid of ${input.amount} ${r.currency} was placed on ${r.requestNo}.`, bodyAr: `مزايدة جديدة بمبلغ ${input.amount} ${r.currency} على ${r.requestNo}.`, link: `/app/requests/${r.id}`, dedupeKey: `aubid:${auLocked.id}:${seq}` });
-      await enqueue(tx, "notify.email", "bid", bidId, { template: "auction_bid" }, `email:bid:${bidId}`);
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.bid", entityType: "bid", entityId: bidId, after: { amount: input.amount, rank: newRank } });
       return { duplicate: false as const, bidId, seq, rank: newRank, endAt: extension?.newEndAt ?? auLocked.endAt, extended: Boolean(extension), serverNow: now };
     });

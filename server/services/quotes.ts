@@ -3,13 +3,13 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, db, enqueue, forbidden, newId, notFound, notify, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, notifySides, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { computeQuote, D, type QuoteLineInput } from "../domain/money";
 import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
 import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
-import { aliasLabel, containsIdentityLeak, filterContactInfo } from "../domain/privacy";
+import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 
 const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
 const lineInput = z.object({
@@ -162,7 +162,6 @@ export const quoteRouter = router({
       if (r.competitionMode !== "auction") {
         await notify(tx, [r.buyerUserId], { type: isRevision ? "quote.revised" : "quote.new", titleAr: isRevision ? "تعديل على عرض" : "عرض جديد", titleEn: isRevision ? "Revised offer" : "New offer", bodyEn: `A new offer arrived for ${r.requestNo}.`, bodyAr: `وصل عرض جديد على الطلب ${r.requestNo}.`, link: `/app/requests/${r.id}`, dedupeKey: `quote:${q.id}:${version}` });
       }
-      await enqueue(tx, "notify.email", "quotation", q.id, { template: isRevision ? "quote_revised" : "quote_new" }, `email:quote:${q.id}:${version}`);
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: isRevision ? "quote.revise" : "quote.submit", entityType: "quotation", entityId: q.id, after: { version, total: q.grandTotal } });
       return { id: q.id, status: newStatus, version };
     });
@@ -205,7 +204,7 @@ export const quoteRouter = router({
     if (!r) throw notFound("Request");
     assertBuyerAccess(a, r, "quote.view");
     const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','accepted','rejected','withdrawn','expired')`)).orderBy(asc(s.quotations.alias));
-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    const sealedOpen = sealedBidsOpen(r);
     const activeBids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))).orderBy(asc(s.bids.amount)) : [];
     const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
     const pMap = new Map(profiles.map((p) => [p.id, p]));
@@ -234,7 +233,9 @@ export const quoteRouter = router({
     if (!r) throw notFound("Request");
     const isProvider = q.providerUserId === a.user.id;
     if (!isProvider) assertBuyerAccess(a, r, "quote.view");
-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    // an unsubmitted draft belongs to the provider alone
+    if (!isProvider && q.status === "draft") throw notFound("Quotation");
+    const sealedOpen = sealedBidsOpen(r);
     const hide = !sealedOpen && !isProvider;
     const [items, p, versions, bids, atts] = await Promise.all([
       d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder)),
@@ -277,7 +278,7 @@ export const quoteRouter = router({
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
     if (!r) throw notFound("Request");
     assertBuyerAccess(a, r, "quote.view");
-    const sealedOpen = r.competitionMode !== "sealed" || r.status !== "published";
+    const sealedOpen = sealedBidsOpen(r);
     const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).orderBy(asc(s.quotations.alias));
     const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
     const pMap = new Map(profiles.map((p) => [p.id, p]));
@@ -335,7 +336,7 @@ export const quoteRouter = router({
     assertBuyerAccess(a, r, "quote.decide");
     if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest("Offer cannot be revised in its current status");
     await d.update(s.quotations).set({ needsReconfirmation: true }).where(eq(s.quotations.id, q.id));
-    await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes/${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
+    await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes?quote=${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "quote.requestRevision", entityType: "quotation", entityId: q.id, reason: input.message.slice(0, 400) });
     return { ok: true };
   }),
@@ -350,11 +351,12 @@ export const quoteRouter = router({
       assertBuyerAccess(a, r, "quote.decide");
       if (r.status !== "published") throw badRequest(`Request is ${r.status}`);
       if (r.competitionMode === "auction" && r.quotesDeadline.getTime() > Date.now()) throw badRequest("An auction can only be closed at or after its end time");
+      if (r.competitionMode === "sealed" && !sealedBidsOpen(r)) throw badRequest("Sealed bidding can only be closed at or after the official offers deadline");
       assertTransition(QUOTE_SM, "submitted", "rejected", "system"); // no-op sanity for state machine import usage
       const bids = r.competitionMode === "auction" ? await tx.select({ u: s.bids.providerUserId }).from(s.bids).where(eq(s.bids.requestId, r.id)) : [];
       await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r.id));
       await tx.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), sql`${s.auctions.status} IN ('scheduled','running')`));
-      await notify(tx, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.`, link: `/app/requests/${r.id}` });
+      await notifySides(tx, { buyers: [r.buyerUserId], providers: bids.map((b) => b.u) }, { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.close", entityType: "service_request", entityId: r.id });
       return { ok: true };
     });

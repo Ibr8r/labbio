@@ -7,16 +7,33 @@
 
 export type RevealState = { identityRevealed: boolean };
 
+/**
+ * Sealed bids open only at the official close: the request's offers deadline on the server clock.
+ * The request status is deliberately NOT used — a buyer must not be able to reveal sealed prices
+ * by closing early, cancelling, or changing the competition mode.
+ */
+export function sealedBidsOpen(r: { competitionMode: string; quotesDeadline: Date | string }, serverNow: Date = new Date()): boolean {
+  if (r.competitionMode !== "sealed") return true;
+  return new Date(r.quotesDeadline).getTime() <= serverNow.getTime();
+}
+
 export function aliasLabel(alias: string, locale: "ar" | "en" = "en"): string {
   return locale === "ar" ? `مقدم خدمة ${alias}` : `Provider ${alias}`;
 }
 
-const PHONE_RE = /(?:\+?\d[\d\s\-().]{6,}\d)/g;
+/** ASCII, Arabic-Indic (٠-٩) and Eastern Arabic-Indic / Persian (۰-۹) digits: JS `\d` matches ASCII only. */
+const DIGIT = "0-9\u0660-\u0669\u06F0-\u06F9";
+/** Map Arabic-Indic and Persian digits to ASCII so numbers written either way compare equal. */
+export function normalizeDigits(text: string): string {
+  return String(text ?? "").replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (c) => String((c.charCodeAt(0) & 0xf) % 10));
+}
+const PHONE_RE = new RegExp(`(?:\\+?[${DIGIT}][${DIGIT}\\s\\-().]{6,}[${DIGIT}])`, "g");
+const NON_DIGIT_RE = new RegExp(`[^${DIGIT}]`, "g");
 const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g;
 const URL_RE = /(?:https?:\/\/|www\.)[^\s]+/gi;
 const SOCIAL_RE = /(?:whats\s?app|telegram|instagram|snapchat|tiktok|wa\.me|t\.me|@[a-z0-9_.]{3,})/gi;
 /** Arabic words for phone/contact terms used to flag requests like "اتصل 050..." */
-const AR_CONTACT_RE = /(?:اتصل|اتصال|جوال|واتس|تلجرام|انستغرام|تيك توك|سناب)[^\n]{0,20}\d{3,}/g;
+const AR_CONTACT_RE = new RegExp(`(?:اتصل|اتصال|جوال|واتس|تلجرام|انستغرام|تيك توك|سناب)[^\\n]{0,20}[${DIGIT}]{3,}`, "g");
 
 export type ContactFilterResult = { clean: string; blocked: boolean; reasons: string[] };
 
@@ -35,7 +52,7 @@ export function filterContactInfo(text: string): ContactFilterResult {
   sub(SOCIAL_RE, "social", "[contact removed]");
   // phone-like: require >= 8 digits total in the match to avoid masking quantities/years
   clean = clean.replace(PHONE_RE, (m) => {
-    const digits = m.replace(/\D/g, "");
+    const digits = m.replace(NON_DIGIT_RE, "");
     if (digits.length >= 8) {
       reasons.add("phone");
       return "[number removed]";
@@ -66,8 +83,8 @@ export function containsIdentityLeak(text: string, identity: { displayName?: str
   }
   if (identity.email && t.includes(identity.email.toLowerCase())) return true;
   if (identity.phone) {
-    const d = identity.phone.replace(/\D/g, "");
-    const textDigits = t.replace(/\D/g, "");
+    const d = normalizeDigits(identity.phone).replace(/\D/g, "");
+    const textDigits = normalizeDigits(t).replace(/\D/g, "");
     if (d.length >= 8 && (textDigits.includes(d) || textDigits.includes(d.slice(-9)))) return true;
   }
   return false;

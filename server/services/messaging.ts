@@ -2,7 +2,11 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, db, enqueue, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type DbOrTx } from "./core";
+import { EMAIL_CATEGORIES, isMandatory } from "./email/categories";
+import { readEmailPrefs, setEmailCategory } from "./email/prefs";
+import { emailSendingConfigured } from "./email/send";
+import { FLAGS } from "../domain/constants";
+import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type DbOrTx } from "./core";
 import { filterContactInfo, aliasLabel } from "../domain/privacy";
 
 type ConvTarget = { requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
@@ -134,9 +138,21 @@ export async function sendMessage(tx: DbOrTx, actor: Actor, target: ConvTarget, 
   const id = newId();
   await tx.insert(s.messages).values({ id, conversationId: convId, senderUserId: actor.user.id, body: clean.slice(0, 4000), messageType, contactBlocked: blocked, blockReason: blocked ? `Removed pre-award: ${reasons.join(",")}`.slice(0, 200) : null });
   await tx.update(s.conversations).set({ lastMessageAt: new Date(), lastMessagePreview: clean.slice(0, 200) }).where(eq(s.conversations.id, convId));
-  const link = conv.type === "support" ? `/support/${conv.subject?.replace("ticket:", "") ?? ""}` : conv.type === "dispute" ? `/app/disputes/${conv.subject?.replace("dispute:", "") ?? ""}` : conv.projectId ? `/projects/${conv.projectId}` : `/requests/${conv.requestId}`;
-  await notify(tx, recipients, { type: "message.new", titleEn: "New message", titleAr: "رسالة جديدة", bodyEn: clean.slice(0, 160), bodyAr: clean.slice(0, 160), link, dedupeKey: `msg:${id}` });
-  await enqueue(tx, "notify.email", "conversation", convId, { template: "message_new", messageId: id }, `email:msg:${id}`);
+  // each recipient gets a link that exists in their own workspace
+  const ticketId = conv.subject?.replace("ticket:", "") ?? "";
+  const disputeId = conv.subject?.replace("dispute:", "") ?? "";
+  const linkFor = (role: "buyer" | "provider" | "support") => {
+    if (conv.type === "support") return role === "support" ? `/admin/tickets/${ticketId}` : role === "provider" ? `/provider/support/${ticketId}` : `/app/support/${ticketId}`;
+    if (conv.type === "dispute") return role === "support" ? `/admin/disputes/${disputeId}` : role === "provider" ? `/provider/disputes/${disputeId}` : `/app/disputes/${disputeId}`;
+    return role === "provider" ? `/provider/messages/${convId}` : `/app/messages/${convId}`;
+  };
+  const byLink = new Map<string, number[]>();
+  for (const m of members) {
+    if (!recipients.includes(m.userId)) continue;
+    const l = linkFor(m.role);
+    byLink.set(l, [...(byLink.get(l) ?? []), m.userId]);
+  }
+  for (const [link, ids] of byLink) await notify(tx, ids, { type: "message.new", titleEn: "New message", titleAr: "رسالة جديدة", bodyEn: clean.slice(0, 160), bodyAr: clean.slice(0, 160), link, dedupeKey: `msg:${id}` });
   if (blocked) await audit(tx, { actorUserId: actor.user.id, actorRole: actorLabel(actor), action: "message.contact_blocked", entityType: "conversation", entityId: convId, reason: reasons.join(","), after: { reasons } });
   return { id, conversationId: convId, blocked };
 }
@@ -282,6 +298,19 @@ export const notificationRouter = router({
 
   markAllRead: actorProcedure.mutation(async ({ ctx }) => {
     await db().update(s.notifications).set({ readAt: new Date() }).where(and(eq(s.notifications.userId, ctx.actor.user.id), sql`${s.notifications.readAt} IS NULL`));
+    return { ok: true };
+  }),
+
+  /** Email notification preferences by category, plus whether the platform currently sends email at all. */
+  emailPrefs: actorProcedure.query(async ({ ctx }) => {
+    const row = (await db().select().from(s.userSettings).where(eq(s.userSettings.userId, ctx.actor.user.id)).limit(1))[0];
+    const flagOn = await flagEnabled(FLAGS.emailProvider);
+    return { emailActive: flagOn && emailSendingConfigured(), email: ctx.actor.user.email ?? null, categories: readEmailPrefs(row?.notifPrefs) };
+  }),
+
+  setEmailPref: actorProcedure.input(z.object({ category: z.enum(EMAIL_CATEGORIES), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
+    if (isMandatory(input.category) && !input.enabled) throw badRequest("Account and security emails cannot be turned off");
+    await setEmailCategory(ctx.actor.user.id, input.category, input.enabled);
     return { ok: true };
   }),
 

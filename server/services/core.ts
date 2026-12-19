@@ -5,7 +5,9 @@ import { getDbSync } from "../db";
 import * as s from "../../drizzle/schema";
 import type { User } from "../../drizzle/schema";
 import { protectedProcedure, publicProcedure } from "../_core/trpc";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, type AppRole, type OrgRole } from "../domain/constants";
+import { createHash } from "node:crypto";
+import { DEFAULT_PAGE_SIZE, FLAGS, MAX_PAGE_SIZE, type AppRole, type OrgRole } from "../domain/constants";
+import { categoryOf, emailDedupeKey } from "./email/categories";
 import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
 import { newId } from "../domain/ids";
 
@@ -186,7 +188,11 @@ export type NotifyInput = {
   dedupeKey?: string;
 };
 
-/** Insert a notification; `dedupeKey` makes repeats (same user+key) idempotent. Honors user notification prefs for non-security. */
+/**
+ * Insert a notification; `dedupeKey` makes repeats (same user+key) idempotent.
+ * When the email flag is on, each new notification also queues an "email.notification" outbox event in the same
+ * transaction; recipient preferences, language and address are checked by the worker at send time.
+ */
 export async function notify(tx: DbOrTx, userIds: Array<number | null | undefined>, n: NotifyInput) {
   const ids = [...new Set(userIds.filter((x): x is number => typeof x === "number" && x > 0))];
   if (!ids.length) return;
@@ -202,13 +208,31 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
     priority: n.priority ?? ("normal" as const),
     dedupeKey: n.dedupeKey ? `${n.dedupeKey}:${userId}` : null,
   }));
+  const created: typeof rows = [];
   for (const r of rows) {
     try {
       await tx.insert(s.notifications).values(r);
+      created.push(r);
     } catch (e) {
       if (!isDup(e)) throw e;
     }
   }
+  if (!created.length || !(await flagEnabled(FLAGS.emailProvider))) return;
+  for (const r of created) {
+    if (!categoryOf(r.type, r.priority)) continue;
+    const dedupeKey = emailDedupeKey({ userId: r.userId, type: r.type, link: r.link, notificationId: r.id }, (v) => createHash("sha1").update(v).digest("hex"));
+    await enqueue(tx, "email.notification", "notification", r.id, { notificationId: r.id, userId: r.userId }, dedupeKey);
+  }
+}
+
+/**
+ * Same notification to both sides of a request, each with the link that exists in their own workspace
+ * (buyer pages live under /app, provider pages under /provider).
+ */
+export async function notifySides(tx: DbOrTx, sides: { buyers: Array<number | null | undefined>; providers: Array<number | null | undefined> }, n: Omit<NotifyInput, "link">, links: { buyer: string; provider: string }) {
+  const providers = new Set(sides.providers.filter((x): x is number => typeof x === "number"));
+  await notify(tx, sides.buyers.filter((x) => typeof x === "number" && !providers.has(x)), { ...n, link: links.buyer });
+  await notify(tx, [...providers], { ...n, link: links.provider });
 }
 
 export function isDup(e: unknown): boolean {

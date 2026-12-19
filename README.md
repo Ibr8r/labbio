@@ -8,7 +8,7 @@ This documentation reflects code reviewed on **2026-12-15**. A server procedure 
 
 - **No funds held or processed.** Parties settle externally; labbio records a reported payment and the counterparty's confirmation. `online_provider` is only a payment-method value, not an integrated PSP. Escrow cannot be enabled through the admin API.
 - **No labbio tax invoice.** The provider is responsible for its commercial/tax invoice. PDFs are generated application documents, not proof of tax registration or legal compliance.
-- **No configured email/SMS/WhatsApp/push delivery.** In-app notifications and outbox rows work; the worker marks email jobs failed. `SMTP_URL`/`SMTP_FROM` do not implement email transport in this build.
+- **Email over SMTP; no SMS/WhatsApp/push.** Every in-app notification can also be emailed (see "Email notifications" below). SMS, WhatsApp and push are not implemented.
 - **Manus OAuth only.** UAE PASS, Apple, Google and alternative identity providers are not implemented. Development demo login is not production authentication.
 - **AI OFF by default.** The built-in model adapter is used when flags are enabled, not an external LLM key. The assistant cannot award or accept work or modify records.
 - **Free at launch.** Billing flags are off; no subscription checkout/commission flow is implemented. A `subscriptions` table does not establish billing functionality.
@@ -45,8 +45,11 @@ Copy `.env.example` to `.env.local` or inject production values through the plat
 | `DISABLE_WORKERS` | Optional | Empty; `1` disables worker | Avoid duplicate workers in scaled/test deployments. |
 | `ALLOW_TEST_SEED` | Dangerous optional override | Empty; `1` bypasses test-seed guard | Isolated test DB only, never shared managed DB. |
 | `ALLOW_DEMO_SEED` | Dangerous optional override | Empty; `1` bypasses demo production guard | Not recommended; demo includes privileged accounts. |
-| `SMTP_URL` | Optional, transport absent | Empty; placeholder `smtp://user:CHANGE_ME@localhost:2525` | Secret if authenticated; does not enable email. |
-| `SMTP_FROM` | Optional, transport absent | Empty; `labbio <no-reply@example.test>` | Does not enable email. |
+| `SMTP_URL` | For email | SMTP connection URL, e.g. `smtps://USER:CHANGE_ME@email-smtp.me-central-1.amazonaws.com:465` | Secret. Any SMTP provider works (SES, SendGrid, Mailgun, Microsoft 365). |
+| `SMTP_FROM` | For email | `labbio <no-reply@your-domain.ae>` | Must be a verified sender/domain at the provider (SPF, DKIM, DMARC). |
+| `EMAIL_REPLY_TO` | Optional | Empty or `support@your-domain.ae` | Reply-To header. |
+| `APP_BASE_URL` | For email | `https://labbio.app` | Public origin for links in emails. |
+| `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
 
 These are all `process.env` names found in reviewed app/config source. Test-harness environment variables are injected by the harness, not application configuration. No PSP, alternate auth, SMS/push or provider-directory variables exist.
 
@@ -70,6 +73,17 @@ pnpm check
 pnpm test
 pnpm build
 PORT=3000 pnpm start
+```
+
+### Acceptance tests and CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request: typecheck, unit tests and build, then the acceptance scenarios against a throwaway MySQL 8.0 service with an in-memory storage stub. To run the acceptance suite locally, use an **empty, isolated** database (the suite writes data and seeds test accounts):
+
+```bash
+node scripts/test-storage-stub.mjs &      # in-memory stand-in for the platform storage API
+export DATABASE_URL=mysql://USER:PASS@127.0.0.1:3306/labbio_it MANUS_API_URL=http://127.0.0.1:4599 MANUS_API_KEY=local-test
+pnpm db:migrate
+pnpm test:integration
 ```
 
 `pnpm build` runs Vite then esbuild, producing `dist/public` and `dist/index.js`. `pnpm start` sets production mode and runs `node dist/index.js`. Do not rerun migrations/seeds against the shared dev DB just to verify deployment.
@@ -140,6 +154,16 @@ curl -c /tmp/labbio-cookies.txt \
 10. **Invoice/payment claim** (`billing.createInvoice`) caps active invoiced value at contract plus approved changes and stores a tax snapshot. Provider invoices; labbio does not issue tax invoices.
 11. **Payment reported/confirmed** (`billing.reportPayment/confirmPayment`): settlement happens outside labbio; counterparty confirms. Confirmed payments only affect invoice balance. Reporting party cannot confirm its own payment.
 12. **Review/dispute** (`review.*`, `dispute.*`): completed-project gate and unique author/project review; separate private evidence/messages and staff dispute resolution.
+
+## Email notifications
+
+Each in-app notification can also be sent by email (`server/services/email`). The email is built from the notification itself, so it carries the same pre-award privacy (provider aliases, no buyer contacts).
+
+- **Turning it on:** set `SMTP_URL`, `SMTP_FROM` and `APP_BASE_URL`, restart, then a platform admin enables the `notifications.email_provider` flag in Admin → Flags (the server refuses while settings are missing). Turning the flag off stops sending immediately; queued emails are skipped.
+- **Delivery:** `notify()` adds an `email.notification` outbox row in the same transaction; the worker sends it over SMTP, retrying transient errors up to 5 times with backoff and failing 5xx rejections at once. Skipped emails are marked done with a note in `lastError` (opted out, demo account, missing address, reserved test domain).
+- **Language:** the recipient's saved locale (Arabic RTL by default, English LTR).
+- **User control:** `/account/notifications` turns categories on or off (opportunities, offers, auctions, messages, deals). Account and security emails cannot be turned off. Every optional email has a signed one-click unsubscribe link (RFC 8058 `List-Unsubscribe`).
+- **Noise limits:** message emails never include the message text and are limited to one per conversation every 15 minutes; auction bid, rank and extension emails to one per auction every 30 minutes. Admin broadcasts stay in-app only.
 
 ## Privacy and security
 

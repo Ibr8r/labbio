@@ -22,7 +22,9 @@ import { FLAGS } from "./domain/constants";
 import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
-import { sweepDeadlines } from "./services/workers";
+import { processOutbox, sweepDeadlines } from "./services/workers";
+import { setEmailSenderForTests } from "./services/email/send";
+import { invalidateFlags } from "./services/core";
 import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
 
@@ -713,7 +715,33 @@ suite("scenario 4: sealed bidding — hidden from buyer until the official close
     expect((await http(null, `/api/pdf/quotation/${qIds[0]}`)).status).toBeGreaterThanOrEqual(401);
   });
 
-  it("closing the sealed request reveals the offers, then the buyer awards the chosen one", async () => {
+  it("the buyer cannot reveal sealed offers early: no early close, no cancel-to-peek, no switch to RFQ", async () => {
+    // closing before the official deadline is refused
+    await expect(buyerC.quote.close({ requestId: reqId })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/deadline/i) });
+    // changing the competition mode after publishing is refused (sealed → rfq would unmask prices)
+    await expect(buyerC.request.updatePublished({ ...sealedInput({ competitionMode: "rfq" }), id: reqId, changeSummary: "switch to rfq" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/competition mode/i) });
+    const still = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean };
+    expect(still.sealed).toBe(true);
+    // cancelling a separate sealed request before its deadline keeps its offers sealed
+    const other = (await publish(buyerC, sealedInput({ title: "Sealed request cancelled before the deadline" }))).id;
+    const otherQ = await quoteFor(sealedP[0].c, other, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "155", requestItemId: (await reqItems(other))[0].id }]);
+    // an ordinary edit of a live (published) request works and keeps it sealed
+    const edit = (await buyerC.request.updatePublished({ ...sealedInput({ title: "Sealed request cancelled before the deadline (edited)" }), id: other, changeSummary: "clarified the title" } as never)) as { ok: boolean; version: number; status: string };
+    expect(edit.ok).toBe(true);
+    expect(edit.version).toBe(2);
+    expect(edit.status).toBe("published");
+    expect(((await buyerC.quote.compare({ requestId: other })) as { sealed: boolean }).sealed).toBe(true);
+    await buyerC.request.cancel({ id: other, reason: "testing that cancel does not unseal" });
+    const cmp = (await buyerC.quote.compare({ requestId: other })) as { sealed: boolean };
+    expect(cmp.sealed).toBe(true);
+    const det = (await buyerC.quote.detail({ quotationId: otherQ })) as { sealed: boolean; grandTotal: unknown };
+    expect(det.sealed).toBe(true);
+    expect(det.grandTotal).toBeNull();
+  });
+
+  it("closing the sealed request at the official deadline reveals the offers, then the buyer awards the chosen one", async () => {
+    // simulate reaching the official close on the server clock
+    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, reqId));
     await buyerC.quote.close({ requestId: reqId });
     const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { sealed: boolean; offers: Array<{ total: number; label: string }> };
     expect(cmp.sealed).toBe(false);
@@ -726,6 +754,15 @@ suite("scenario 4: sealed bidding — hidden from buyer until the official close
     expect(r.amount).toBe("1008.00");
     const rev = (await buyerC.quote.detail({ quotationId: qIds[1] })) as { revealedIdentity: { displayName: string } | null };
     expect(rev.revealedIdentity?.displayName).toBe(sealedP[1].displayName);
+  });
+
+  it("an opened sealed request cannot be re-opened for a second round", async () => {
+    const rid = (await publish(buyerC, sealedInput({ title: "Sealed request that must not be re-opened" }))).id;
+    await quoteFor(sealedP[0].c, rid, [{ description: "Deep clean and disinfect one split AC unit", quantity: "8", unitPrice: "140", requestItemId: (await reqItems(rid))[0].id }]);
+    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, rid));
+    await buyerC.quote.close({ requestId: rid });
+    expect(((await buyerC.quote.compare({ requestId: rid })) as { sealed: boolean }).sealed).toBe(false);
+    await expect(buyerC.request.updatePublished({ ...sealedInput({ title: "Sealed request that must not be re-opened", quotesDeadline: inDays(5) }), id: rid, changeSummary: "second round" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already open/i) });
   });
 
   it("provider cannot read another provider's sealed offer or bid before the award", async () => {
@@ -769,6 +806,63 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
     badCtx.append("context", "nonsense");
     badCtx.append("files", new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: "image/png" }), "a.png");
     expect((await http(buyer, "/api/files", { method: "POST", body: badCtx })).status).toBe(400);
+  });
+
+  it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const victim = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Victim request for injection test", description: "A buyer request whose attachment list must only contain the buyer's own files." }))) as { id: string };
+    // "delivery" uploads are no longer accepted (no project-scoped link exists)
+    const del = new FormData();
+    del.append("context", "delivery");
+    del.append("requestId", victim.id);
+    del.append("files", new Blob([PNG], { type: "image/png" }), "pay-here-invoice.png");
+    expect((await http(otherBuyer, "/api/files", { method: "POST", body: del })).status).toBe(400);
+    // a provider's offer file records the offer's own request, whatever requestId the form claims
+    const ownReq = (await publish(otherC, reqInput(catIds["air-conditioning-installation"], { title: "Another buyer request for injection test", description: "The provider drafts an offer here and then tries to point the file at the victim request." }))) as { id: string };
+    const draft = (await ac[0].c.quote.saveDraft({ requestId: ownReq.id, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Install one split AC unit", quantity: "1", unitPrice: "900" }] } as never)) as { id: string };
+    const fd = new FormData();
+    fd.append("context", "quotation");
+    fd.append("quotationId", draft.id);
+    fd.append("requestId", victim.id);
+    fd.append("files", new Blob([PNG], { type: "image/png" }), "offer-photo.png");
+    const up = await http(ac[0].u, "/api/files", { method: "POST", body: fd });
+    expect(up.status).toBe(200);
+    const attId = ((await up.json()) as { files: Array<{ id: string }> }).files[0].id;
+    const row = (await db().select().from(s.attachments).where(eq(s.attachments.id, attId)))[0];
+    expect(row.requestId).toBe(ownReq.id);
+    // the buyer's request view lists only request-context files (offer files belong to the offer views)
+    const own = (await otherC.request.get({ id: ownReq.id })) as { attachments: Array<{ id: string }> };
+    expect(own.attachments.map((a) => a.id)).not.toContain(attId);
+    const v = (await buyerC.request.get({ id: victim.id })) as { attachments: Array<{ id: string }> };
+    expect(v.attachments.map((a) => a.id)).not.toContain(attId);
+  });
+
+  it("a provider's unsubmitted draft is invisible to the buyer (API and PDF)", async () => {
+    const r = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Draft visibility test request", description: "The provider keeps an offer as a draft; the buyer must not be able to open it by id." }))) as { id: string };
+    const draft = (await ac[1].c.quote.saveDraft({ requestId: r.id, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Install one split AC unit", quantity: "1", unitPrice: "777" }] } as never)) as { id: string };
+    await expect(buyerC.quote.detail({ quotationId: draft.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await http(buyer, `/api/pdf/quotation/${draft.id}?locale=en`)).status).toBe(404);
+    // the provider still sees its own draft
+    expect(((await ac[1].c.quote.detail({ quotationId: draft.id })) as { id: string }).id).toBe(draft.id);
+    expect((await http(ac[1].u, `/api/pdf/quotation/${draft.id}?locale=en`)).status).toBe(200);
+  });
+
+  it("uploads validate the whole batch and the verification document type before storing anything", async () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const before = (await db().select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(eq(s.verificationDocuments.ownerUserId, ac[2].u.id))).length;
+    const badType = new FormData();
+    badType.append("context", "verification");
+    badType.append("docType", "passport_scan_admin_override");
+    badType.append("files", new Blob([PNG], { type: "image/png" }), "license.png");
+    expect((await http(ac[2].u, "/api/files", { method: "POST", body: badType })).status).toBe(400);
+    const mixed = new FormData();
+    mixed.append("context", "verification");
+    mixed.append("docType", "trade_license");
+    mixed.append("files", new Blob([PNG], { type: "image/png" }), "good.png");
+    mixed.append("files", new Blob([Buffer.from("<html><script>alert(1)</script></html>")], { type: "application/pdf" }), "evil.pdf");
+    expect((await http(ac[2].u, "/api/files", { method: "POST", body: mixed })).status).toBe(400);
+    const after = (await db().select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(eq(s.verificationDocuments.ownerUserId, ac[2].u.id))).length;
+    expect(after).toBe(before);
   });
 
   it("the dev sign-in endpoints are disabled in production and the health route works", async () => {
@@ -886,6 +980,11 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
     // an outsider provider cannot download it; the other participant is not denied by authorization
     expect((await http(ac[1].u, `/api/files/${attId}`)).status).toBe(403);
     expect([200, 302, 500]).toContain((await http(ac[0].u, `/api/files/${attId}`, { redirect: "manual" })).status);
+    // staff read private message files only with the moderation capability: a support-role agent is refused, a platform admin is allowed
+    const agent = await mkUser("Support Agent");
+    await db().insert(s.userRoles).values({ id: `it-sup-${Date.now()}`.slice(0, 26), userId: agent.id, role: "support", status: "active" });
+    expect((await http(agent, `/api/files/${attId}`)).status).toBe(403);
+    expect([200, 302]).toContain((await http(admin, `/api/files/${attId}`, { redirect: "manual" })).status);
     // pre-award, file names must not smuggle contact details
     const bad = await http(buyer, "/api/files", { method: "POST", body: mk("call 050 123 4567.png") });
     expect(bad.status).toBe(200);
@@ -1187,6 +1286,136 @@ suite("scenario 8: admin console is staff-only", () => {
     });
     const pubOff = (await anon.catalog.publicInfo()) as { announcement: unknown };
     expect(pubOff.announcement).toBeNull();
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 11: email notifications", () => {
+  type Mail = { to: string; subject: string; text: string; html: string; headers: Record<string, string> };
+  const sent: Mail[] = [];
+  const BASE = "https://labbio.example";
+  const drain = async () => {
+    for (let i = 0; i < 20; i++) {
+      const r = await processOutbox(50);
+      if (!r.processed && !r.failed) break;
+    }
+  };
+  const mailsTo = (u: User) => sent.filter((m) => m.to === u.email);
+  const emailRows = async (userId: number) => (await db().select().from(s.outboxEvents).where(eq(s.outboxEvents.type, "email.notification"))).filter((r) => (r.payload as { userId?: number }).userId === userId);
+
+  // a dedicated buyer: the shared one is close to its publish rate limit after the earlier scenarios
+  const eb = {} as { u: User; c: Caller };
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    eb.u = await mkUser("Email Buyer Noor", "user", `email-buyer-${Date.now()}@labbio.test`);
+    eb.c = caller(eb.u);
+    setEmailSenderForTests({ sendMail: async (m: Mail) => { sent.push(m); } });
+    process.env.SMTP_FROM = "labbio <no-reply@labbio.example>";
+    process.env.EMAIL_ALLOW_RESERVED_DOMAINS = "1";
+    delete process.env.APP_BASE_URL;
+  });
+  afterAll(async () => {
+    if (!ISOLATED) return;
+    await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.emailProvider));
+    invalidateFlags();
+    setEmailSenderForTests(null);
+    delete process.env.APP_BASE_URL;
+  });
+
+  it("the email flag cannot be enabled until sending is configured, and nothing is queued while it is off", async () => {
+    await expect(adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: true, reason: "turn on email" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/APP_BASE_URL/) });
+    const before = (await emailRows(ac[0].u.id)).length;
+    await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Request published while email is off", description: "Providers get in-app notifications only; no email rows may be queued while the flag is off." }));
+    expect((await emailRows(ac[0].u.id)).length).toBe(before);
+    process.env.APP_BASE_URL = BASE;
+    await adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: true, reason: "turn on email" });
+  });
+
+  it("matched providers get an anonymous email in their language with a working link and one-click unsubscribe", async () => {
+    await ac[1].c.me.saveSettings({ locale: "en" });
+    sent.length = 0;
+    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Install 4 split AC units in Al Barsha villa", description: "Four new split units with copper piping; the buyer's private address must never reach an email." }))) as { id: string };
+    await drain();
+    const ar = mailsTo(ac[0].u).find((m) => m.text.includes(r.id));
+    const en = mailsTo(ac[1].u).find((m) => m.text.includes(r.id));
+    expect(ar).toBeTruthy();
+    expect(en).toBeTruthy();
+    expect(ar!.subject).toContain("فرصة مطابقة جديدة");
+    expect(ar!.html).toContain('dir="rtl"');
+    expect(en!.subject).toContain("New matched opportunity");
+    expect(en!.html).toContain('dir="ltr"');
+    expect(en!.text).toContain(`${BASE}/provider/opportunities/${r.id}`);
+    expect(en!.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(en!.headers["List-Unsubscribe"]).toContain(`${BASE}/api/email/unsubscribe?`);
+    for (const m of [ar!, en!]) {
+      const all = `${m.subject}\n${m.text}\n${m.html}`.toLowerCase();
+      expect(all).not.toContain(String(eb.u.email).toLowerCase());
+      expect(all).not.toContain(String(eb.u.name).toLowerCase());
+    }
+  });
+
+  it("an opted-out category is skipped (with a reason) and account emails cannot be turned off", async () => {
+    await ac[2].c.notification.setEmailPref({ category: "opportunities", enabled: false });
+    await expect(ac[2].c.notification.setEmailPref({ category: "account", enabled: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const prefs = (await ac[2].c.notification.emailPrefs()) as { emailActive: boolean; categories: Array<{ category: string; enabled: boolean }> };
+    expect(prefs.emailActive).toBe(true);
+    expect(prefs.categories.find((c) => c.category === "opportunities")?.enabled).toBe(false);
+    sent.length = 0;
+    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Second request after an opt-out", description: "Provider Charlie opted out of opportunity emails and must not receive this one." }))) as { id: string };
+    await drain();
+    expect(mailsTo(ac[2].u).some((m) => m.text.includes(r.id))).toBe(false);
+    expect(mailsTo(ac[0].u).some((m) => m.text.includes(r.id))).toBe(true);
+    const rows = await emailRows(ac[2].u.id);
+    expect(rows.at(-1)?.status).toBe("done");
+    expect(rows.at(-1)?.lastError).toMatch(/opted out/);
+    await ac[2].c.notification.setEmailPref({ category: "opportunities", enabled: true });
+  });
+
+  it("message emails never carry the text and are collapsed to one per conversation window", async () => {
+    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Request for message email test", description: "A provider writes several messages in a row; the buyer gets one email without the text." }))) as { id: string };
+    const conv = (await ac[0].c.messaging.open({ requestId: r.id })) as { id: string };
+    await drain();
+    sent.length = 0;
+    for (const body of ["First question about access", "Second question about parking", "Third question about timing"]) await ac[0].c.messaging.send({ conversationId: conv.id, body });
+    await drain();
+    const toBuyer = mailsTo(eb.u).filter((m) => m.headers["X-Labbio-Notification"] === "message.new");
+    expect(toBuyer).toHaveLength(1);
+    expect(toBuyer[0].text).toContain(`${BASE}/app/messages/${conv.id}`);
+    expect(toBuyer[0].text).not.toMatch(/question about/i);
+    expect(toBuyer[0].html).not.toMatch(/question about/i);
+    // in-app still gets all three
+    const inApp = (await eb.c.notification.list({ page: 1, pageSize: 50 })) as { items: Array<{ type: string; link: string | null }> };
+    expect(inApp.items.filter((x) => x.type === "message.new" && x.link === `/app/messages/${conv.id}`).length).toBe(3);
+  });
+
+  it("one-click unsubscribe: GET only confirms, POST turns the category off, bad tokens are refused", async () => {
+    const m = mailsTo(eb.u).at(-1)!;
+    const url = new URL(m.headers["List-Unsubscribe"].slice(1, -1));
+    const local = `${url.pathname}${url.search}`;
+    const get = await http(null, local);
+    expect(get.status).toBe(200);
+    expect(await get.text()).toContain("<form");
+    expect(((await eb.c.notification.emailPrefs()) as { categories: Array<{ category: string; enabled: boolean }> }).categories.find((c) => c.category === "messages")?.enabled).toBe(true);
+    const post = await http(null, local, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
+    expect(post.status).toBe(200);
+    expect(((await eb.c.notification.emailPrefs()) as { categories: Array<{ category: string; enabled: boolean }> }).categories.find((c) => c.category === "messages")?.enabled).toBe(false);
+    const forged = new URL(url);
+    forged.searchParams.set("u", String(otherBuyer.id));
+    expect((await http(null, `${forged.pathname}${forged.search}`, { method: "POST" })).status).toBe(400);
+    const account = new URL(url);
+    account.searchParams.set("c", "account");
+    expect((await http(null, `${account.pathname}${account.search}`, { method: "POST" })).status).toBe(400);
+    await eb.c.notification.setEmailPref({ category: "messages", enabled: true });
+  });
+
+  it("turning the flag off stops queued emails", async () => {
+    const r = (await publish(eb.c, reqInput(catIds["air-conditioning-installation"], { title: "Queued before the flag is turned off", description: "Email rows queued now must be skipped once the admin disables email." }))) as { id: string };
+    await adminC.admin.setFlag({ key: FLAGS.emailProvider, enabled: false, reason: "pause email" });
+    sent.length = 0;
+    await drain();
+    expect(sent.some((m) => m.text.includes(r.id))).toBe(false);
+    const rows = await emailRows(ac[0].u.id);
+    expect(rows.at(-1)?.lastError).toMatch(/flag is off/);
   });
 });
 

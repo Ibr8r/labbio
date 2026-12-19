@@ -10,12 +10,12 @@ import {
   actorLabel,
   badRequest,
   db,
-  enqueue,
   forbidden,
   isDup,
   newId,
   notFound,
   notify,
+  notifySides,
   orgMembership,
   pageInput,
   paged,
@@ -31,7 +31,7 @@ import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { D, round2, round4, computeQuote } from "../domain/money";
 import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
-import { filterContactInfo } from "../domain/privacy";
+import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import type { OrgCapability } from "../domain/permissions";
 
@@ -140,7 +140,7 @@ export const awardRouter = router({
         if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
         if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
         if (r.competitionMode === "sealed") {
-          if (r.status !== "closed" && r.quotesDeadline.getTime() > Date.now()) throw badRequest("Sealed bids can only be opened and compared after the official close");
+          if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
         }
         if (r.competitionMode === "auction") {
           const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
@@ -276,7 +276,6 @@ export const awardRouter = router({
         // notify losing providers (alias only)
         const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
         for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}. Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}. شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
-        await enqueue(tx, "notify.email", "award", awardId, { template: "award", requestNo: r.requestNo }, `email:award:${awardId}`);
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo } });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
         return { awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
@@ -323,7 +322,7 @@ export const awardRouter = router({
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
       await tx.update(s.serviceRequests).set({ status: "closed" }).where(eq(s.serviceRequests.id, x.requestId));
-      await notify(tx, partyIds(x.providerUserId, x.buyerUserId), { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.`, link: `/app/requests/${x.requestId}` });
+      await notifySides(tx, { buyers: [x.buyerUserId], providers: [x.providerUserId] }, { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.` }, { buyer: `/app/requests/${x.requestId}`, provider: `/provider/quotes` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason });
       return { ok: true };
     });
@@ -410,8 +409,7 @@ export const contractRouter = router({
       if (updated.status === "active") {
         await tx.update(s.projects).set({ status: "scheduled" }).where(eq(s.projects.contractId, c.id));
         const p = await first(tx.select().from(s.projects).where(eq(s.projects.contractId, c.id)));
-        await notify(tx, partyIds(c.buyerUserId, c.providerUserId), { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.`, link: side === "buyer" ? `/app/contracts/${c.id}` : `/provider/contracts/${c.id}` });
-        await enqueue(tx, "notify.email", "contract", c.id, { template: "contract_active" }, `email:contract:${c.id}`);
+        await notifySides(tx, { buyers: [c.buyerUserId], providers: [c.providerUserId] }, { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.` }, { buyer: `/app/contracts/${c.id}`, provider: `/provider/contracts/${c.id}` });
         if (p) await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "project.scheduled", entityType: "project", entityId: p.id });
       }
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "contract.sign", entityType: "contract", entityId: c.id, after: { side, typedName: input.typedName.slice(0, 60), status: updated.status } });
@@ -655,7 +653,7 @@ export const projectRouter = router({
         await tx.update(s.projects).set({ priceSnapshot: { ...ps, changeTotal: round2(D((ps.changeTotal as string) ?? "0").plus(co.priceDelta)) } as object }).where(eq(s.projects.id, p.id));
         await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "change.approved", entityType: "change_order", entityId: co.id, after: { projectId: p.id, contractId: c.id, priceDelta: co.priceDelta } });
       }
-      await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/app/projects/${p.id}` : `/provider/projects/${p.id}` });
+      await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/provider/projects/${p.id}` : `/app/projects/${p.id}` });
       return { status: after.status };
     });
   }),
@@ -694,7 +692,6 @@ export const billingRouter = router({
       await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(remaining), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for ${p.projectNo}`.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(remaining) });
       await notify(tx, [p.buyerUserId], { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(remaining)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
-      await enqueue(tx, "notify.email", "invoice", id, { template: "invoice_issued" }, `email:invoice:${id}`);
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(remaining), tax: round2(taxAmt), projectId: p.id } });
       return { id, invoiceNo, total: round2(remaining) };
     });
@@ -1014,7 +1011,6 @@ export const supportRouter = router({
       await sendMessage(tx, a, { ticketId: id, subject: input.subject }, input.message, "text");
       const staff = await tx.select({ u: s.userRoles.userId }).from(s.userRoles).where(and(inArray(s.userRoles.role, ["support", "supervisor", "super_admin"]), eq(s.userRoles.status, "active")));
       await notify(tx, staff.map((x) => x.u), { type: "ticket.created", titleEn: `New support ticket ${ticketNo}`, titleAr: `تذكرة دعم جديدة ${ticketNo}`, bodyEn: input.subject, bodyAr: input.subject, link: `/admin/tickets/${id}` });
-      await enqueue(tx, "notify.email", "ticket", id, { template: "ticket_created", priority: input.priority }, `email:ticket:${id}`);
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "ticket.create", entityType: "support_ticket", entityId: id, requestId: input.requestId ?? null });
       return { id, ticketNo };
     });

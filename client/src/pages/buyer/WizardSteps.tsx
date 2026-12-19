@@ -751,9 +751,9 @@ export function DetailsStep({ form, setForm, errors, busy }: StepProps) {
   }
   async function importFile(file: File | undefined) {
     if (!file) return;
-    if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+    if (!/\.(csv|xlsx)$/i.test(file.name)) {
       toast.error(
-        L("الملفات المدعومة: CSV أو Excel", "Supported files: CSV or Excel")
+        L("الملفات المدعومة: CSV أو Excel ‏(.xlsx). احفظ ملفات .xls القديمة بصيغة .xlsx أولاً.", "Supported files: CSV or Excel (.xlsx). Save older .xls files as .xlsx first.")
       );
       return;
     }
@@ -1155,7 +1155,7 @@ export function DetailsStep({ form, setForm, errors, busy }: StepProps) {
             <input
               ref={fileInput}
               type="file"
-              accept=".csv,.xlsx,.xls"
+              accept=".csv,.xlsx"
               className="sr-only"
               aria-label={L("ملف استيراد بنود الكميات", "BOQ import file")}
               onChange={e => void importFile(e.target.files?.[0])}

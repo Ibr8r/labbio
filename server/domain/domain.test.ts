@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeQuote, formatMoney, round2, sumMoney } from "./money";
 import { aliasFor, tokenHash, safeEqual } from "./ids";
 import { checkBid, effectiveStatus, rankBids, type AuctionState } from "./auction";
-import { filterContactInfo, scrubPii, containsIdentityLeak } from "./privacy";
+import { filterContactInfo, scrubPii, containsIdentityLeak, normalizeDigits, sealedBidsOpen } from "./privacy";
 import { assertTransition, canTransition, QUOTE_SM, REQUEST_SM, PROJECT_SM, TransitionError } from "./statemachine";
 import { evaluateProvider, rankProviders } from "./matching";
 import { orgCan, staffCan } from "./permissions";
@@ -154,6 +154,39 @@ describe("privacy / contact filter", () => {
     expect(containsIdentityLeak("ops@alnoor.ae", id)).toBe(true);
     expect(containsIdentityLeak("50 111 2222", id)).toBe(true);
     expect(containsIdentityLeak("Provider A offers installation", id)).toBe(false);
+  });
+});
+
+describe("contact filter: Arabic-Indic and Persian digits", () => {
+  it("masks phone numbers written with Arabic-Indic or Persian digits", () => {
+    expect(filterContactInfo("اتصل على ٠٥٠١٢٣٤٥٦٧").clean).toBe("اتصل على [number removed]");
+    expect(filterContactInfo("رقمي ۰۵۰ ۱۲۳ ۴۵۶۷").reasons).toContain("phone");
+    expect(filterContactInfo("+٩٧١ ٥٠ ١٢٣ ٤٥٦٧").blocked).toBe(true);
+  });
+  it("flags Arabic contact requests followed by Arabic-Indic digits", () => {
+    expect(filterContactInfo("واتس ٠٥٠١٢٣").reasons).toContain("contact_request");
+  });
+  it("keeps quantities and prices in Arabic digits", () => {
+    expect(filterContactInfo("الكمية ١٢ وحدة بسعر ٣٥٠٠ درهم").blocked).toBe(false);
+  });
+  it("normalizes digits for identity checks", () => {
+    expect(normalizeDigits("٠١٢٣٤٥٦٧٨٩ ۰۱۲۳۴۵۶۷۸۹")).toBe("0123456789 0123456789");
+    expect(containsIdentityLeak("رقمنا ٠٥٠١٢٣٤٥٦٧", { phone: "+971 50 123 4567" })).toBe(true);
+  });
+});
+
+describe("sealed bids open only at the official deadline", () => {
+  const now = new Date("2026-12-19T10:00:00Z");
+  it("stays sealed before the deadline whatever the request status", () => {
+    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: new Date("2026-12-19T10:00:01Z") }, now)).toBe(false);
+  });
+  it("opens at and after the deadline", () => {
+    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: now }, now)).toBe(true);
+    expect(sealedBidsOpen({ competitionMode: "sealed", quotesDeadline: "2026-12-18T00:00:00Z" }, now)).toBe(true);
+  });
+  it("does not apply to RFQ or auctions", () => {
+    expect(sealedBidsOpen({ competitionMode: "rfq", quotesDeadline: new Date("2030-01-01") }, now)).toBe(true);
+    expect(sealedBidsOpen({ competitionMode: "auction", quotesDeadline: new Date("2030-01-01") }, now)).toBe(true);
   });
 });
 

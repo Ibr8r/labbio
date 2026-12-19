@@ -1,29 +1,23 @@
 import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
-import { db, notify, audit, newId } from "./core";
+import { db, notify, notifySides, audit, newId } from "./core";
+import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 
 /**
  * In-process worker: outbox dispatcher + deadline sweeper.
  * Single-instance limitation: the sweeper is idempotent (all updates are guarded by status predicates), but the
  * interval runner is not coordinated across replicas. Move to a queue/scheduler when running more than one instance
- * (see architecture.md). External delivery (email/SMS/push) is an external requirement: without a transport the
- * outbox events are marked failed with a clear reason instead of being silently dropped.
+ * (see architecture.md). Email is delivered over SMTP (services/email); SMS/WhatsApp/push are not implemented.
  */
 
-export function emailTransportConfigured(): boolean {
-  return Boolean(process.env.SMTP_URL && process.env.SMTP_FROM);
-}
-
 type OutboxRow = typeof s.outboxEvents.$inferSelect;
+type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean };
 
-async function handleEvent(ev: OutboxRow) {
-  if (ev.type === "notify.email") {
-    if (!emailTransportConfigured()) {
-      return { ok: false as const, reason: "email_transport_not_configured: no SMTP_URL/SMTP_FROM. In-app notifications were delivered; email delivery requires an external provider." };
-    }
-    return { ok: false as const, reason: "email_transport_not_implemented: SMTP transport is not wired in this build; in-app notifications were delivered." };
-  }
-  return { ok: false as const, reason: `unknown_event_type:${ev.type}` };
+async function handleEvent(ev: OutboxRow): Promise<HandleResult> {
+  if (ev.type === EMAIL_EVENT) return deliverNotificationEmail((ev.payload ?? {}) as Record<string, unknown>);
+  // Pre-SMTP builds queued template-only events without a recipient; email now follows each in-app notification.
+  if (ev.type === "notify.email") return { ok: true, note: "superseded: email is sent from the in-app notification (email.notification)" };
+  return { ok: false, reason: `unknown_event_type:${ev.type}`, permanent: true };
 }
 
 export async function processOutbox(limit = 20): Promise<{ processed: number; failed: number }> {
@@ -43,10 +37,10 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
     try {
       const out = await handleEvent(ev);
       if (out.ok) {
-        await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null }).where(eq(s.outboxEvents.id, ev.id));
+        await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null, lastError: out.note?.slice(0, 500) ?? null }).where(eq(s.outboxEvents.id, ev.id));
         processed++;
       } else {
-        const retryable = ev.attempts + 1 < 5 && !out.reason.startsWith("unknown_event_type");
+        const retryable = ev.attempts + 1 < 5 && !out.permanent;
         await d
           .update(s.outboxEvents)
           .set({ status: retryable ? "pending" : "failed", lockedUntil: null, lastError: out.reason.slice(0, 500), availableAt: new Date(Date.now() + Math.min(600_000, 30_000 * Math.pow(2, ev.attempts))) })
@@ -77,7 +71,7 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
     if (r) {
       const qs = await d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
-      await notify(d, [r.buyerUserId, ...qs.map((q) => q.u)], { type: "auction.started", titleAr: "بدأ المزاد العكسي", titleEn: "Reverse auction started", bodyAr: `بدأ المزاد على ${r.requestNo}.`, bodyEn: `The auction on ${r.requestNo} has started.`, link: `/app/requests/${r.id}`, dedupeKey: `au-start:${au.id}` });
+      await notifySides(d, { buyers: [r.buyerUserId], providers: qs.map((q) => q.u) }, { type: "auction.started", titleAr: "بدأ المزاد العكسي", titleEn: "Reverse auction started", bodyAr: `بدأ المزاد على ${r.requestNo}.`, bodyEn: `The auction on ${r.requestNo} has started.`, dedupeKey: `au-start:${au.id}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
     }
   }
 
@@ -90,7 +84,7 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)).limit(1))[0];
     if (!r) continue;
     const bids = await d.select({ u: s.bids.providerUserId }).from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active")));
-    await notify(d, [r.buyerUserId, ...bids.map((b) => b.u)], { type: "auction.ended", titleAr: "انتهى المزاد", titleEn: "Auction ended", bodyAr: `انتهى المزاد على ${r.requestNo}. سيختار المشتري دون ترسية تلقائية.`, bodyEn: `The auction on ${r.requestNo} has ended. The buyer will choose; there is no automatic award.`, link: `/app/requests/${r.id}`, dedupeKey: `au-end:${au.id}` });
+    await notifySides(d, { buyers: [r.buyerUserId], providers: bids.map((b) => b.u) }, { type: "auction.ended", titleAr: "انتهى المزاد", titleEn: "Auction ended", bodyAr: `انتهى المزاد على ${r.requestNo}. سيختار المشتري دون ترسية تلقائية.`, bodyEn: `The auction on ${r.requestNo} has ended. The buyer will choose; there is no automatic award.`, dedupeKey: `au-end:${au.id}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
   }
 
   // 3. published requests past the offers deadline → closed (results ready for the buyer)

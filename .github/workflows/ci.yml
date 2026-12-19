@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+
+  integration:
+    name: Acceptance scenarios (MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: labbio_it
+          MYSQL_USER: labbio
+          MYSQL_PASSWORD: ci-pass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      # Throwaway CI database and local storage stub only: no real credentials are used here.
+      DATABASE_URL: mysql://labbio:ci-pass@127.0.0.1:3306/labbio_it
+      MANUS_API_URL: http://127.0.0.1:4599
+      MANUS_API_KEY: local-test
+      MANUS_JWT_SECRET: ci-only-session-secret-0123456789abcdef
+      MANUS_PROJECT_ID: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start storage stub
+        run: |
+          node scripts/test-storage-stub.mjs > storage-stub.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4599/health && exit 0; sleep 0.5; done
+          cat storage-stub.log; exit 1
+      - run: pnpm db:migrate
+      - run: pnpm test:integration

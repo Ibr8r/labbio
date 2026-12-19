@@ -4,6 +4,7 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
+import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { invalidateCatalog } from "./catalog";
 import { evaluateMatches, invalidateMatchCache, loadMatchData } from "./requests";
 import { sweepDeadlines } from "./workers";
@@ -308,6 +309,7 @@ export const adminRouter = router({
     const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
     if (!f) throw notFound("Flag");
     if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
+    if (input.enabled && f.key === FLAGS.emailProvider && !emailSendingConfigured()) throw badRequest(`Email cannot be enabled until the server is configured: missing ${missingEmailSettings().join(", ")}`);
     await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));
     invalidateFlags();
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "flag.set", entityType: "feature_flag", entityId: f.key, reason: input.reason, before: { enabled: f.enabled }, after: { enabled: input.enabled } });
