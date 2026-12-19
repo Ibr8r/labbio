@@ -63,6 +63,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install pdftotext (PDF privacy checks)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Start storage stub
         run: |
           node scripts/test-storage-stub.mjs > storage-stub.log 2>&1 &

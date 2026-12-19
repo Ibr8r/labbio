@@ -77,7 +77,7 @@ PORT=3000 pnpm start
 
 ### Acceptance tests and CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request: typecheck, unit tests and build, then the acceptance scenarios against a throwaway MySQL 8.0 service with an in-memory storage stub. To run the acceptance suite locally, use an **empty, isolated** database (the suite writes data and seeds test accounts):
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request: typecheck, unit tests and build, then the acceptance scenarios against a throwaway MySQL 8.0 service with an in-memory storage stub. To run the acceptance suite locally, use an **empty, isolated** database (the suite writes data and seeds test accounts). The PDF checks also need `pdftotext` (package `poppler-utils`):
 
 ```bash
 node scripts/test-storage-stub.mjs &      # in-memory stand-in for the platform storage API
