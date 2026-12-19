@@ -283,11 +283,26 @@ export function scrubAudit(v: unknown, depth = 0): unknown {
   return v;
 }
 
+/** audit_logs.actorRole is varchar(40): users with several roles (e.g. buyer + company + supplier) must still fit. */
+export function fitRoles(label: string | null | undefined): string | null {
+  if (!label) return null;
+  if (label.length <= 40) return label;
+  const parts = label.split(",");
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const rest = `+${parts.length - i}`;
+    const next = out ? `${out},${parts[i]}` : parts[i];
+    if (next.length + (i < parts.length - 1 ? rest.length + 1 : 0) > 40) return `${out || parts[i].slice(0, 36)},${rest}`.slice(0, 40);
+    out = next;
+  }
+  return out.slice(0, 40);
+}
+
 export async function audit(tx: DbOrTx, a: AuditInput) {
   await tx.insert(s.auditLogs).values({
     id: newId(),
     actorUserId: a.actorUserId ?? null,
-    actorRole: a.actorRole ?? null,
+    actorRole: fitRoles(a.actorRole),
     action: a.action,
     entityType: a.entityType,
     entityId: a.entityId ?? null,

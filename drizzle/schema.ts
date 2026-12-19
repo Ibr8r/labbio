@@ -750,6 +750,42 @@ export const quotationVersions = mysqlTable(
   (t) => ({ uniq: uniqueIndex("qv_unique").on(t.quotationId, t.version) }),
 );
 
+/**
+ * Best-and-final-offer round: after offers close, the buyer invites a few offers to give one final price.
+ * Invited providers stay anonymous and see nothing about the others; the final price can only go down.
+ */
+export const finalOfferRounds = mysqlTable(
+  "final_offer_rounds",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    roundNo: int("roundNo").notNull(),
+    /** Invited quotation ids (2–5). */
+    quotationIds: json("quotationIds").notNull(),
+    deadline: timestamp("deadline").notNull(),
+    message: varchar("message", { length: 1000 }),
+    status: mysqlEnum("status", ["open", "closed", "cancelled"]).default("open").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    closedAt: timestamp("closedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("for_req_round").on(t.requestId, t.roundNo), st: index("for_status_deadline").on(t.status, t.deadline) }),
+);
+
+export const finalOfferResponses = mysqlTable(
+  "final_offer_responses",
+  {
+    id: id(),
+    roundId: varchar("roundId", { length: 26 }).notNull(),
+    quotationId: varchar("quotationId", { length: 26 }).notNull(),
+    previousTotal: money("previousTotal").notNull(),
+    finalTotal: money("finalTotal").notNull(),
+    version: int("version").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("forr_round_quote").on(t.roundId, t.quotationId) }),
+);
+
 export const quotationItems = mysqlTable("quotation_items", {
   id: id(),
   quotationId: varchar("quotationId", { length: 26 }).notNull(),

@@ -1815,3 +1815,125 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     expect((await orgC.me.bootstrap()).capabilities.canSupply).toBe(false);
   });
 });
+
+/* ------------------------------------------------------------------------------------------ */
+suite("scenario 14: best & final offer round — invite, one anonymous final price, award waits", () => {
+  let reqId = "";
+  const qIds: string[] = [];
+  let roundId = "";
+  const lines = async (id: string, p0: string, p1: string) => {
+    const it = await reqItems(id);
+    return [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: p0, requestItemId: it[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: p1, requestItemId: it[1].id },
+    ];
+  };
+
+  it("needs at least two active offers, a sane deadline, a message without contact details, and the request's buyer", async () => {
+    reqId = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Final round: two split AC units for a townhouse" }))).id;
+    qIds.push(await quoteFor(ac[0].c, reqId, await lines(reqId, "2000", "500")));
+    qIds.push(await quoteFor(ac[1].c, reqId, await lines(reqId, "1900", "450")));
+    qIds.push(await quoteFor(ac[2].c, reqId, await lines(reqId, "2200", "600")));
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0]], deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[0]], deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inSec(600) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/deadline/i) });
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inDays(2), message: "Call me on +971 50 765 4321" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/contact/i) });
+    await expect(otherC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inDays(2) })).rejects.toThrow();
+    await expect(ac[0].c.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inDays(2) })).rejects.toThrow();
+    expect((await buyerC.finalOffer.forRequest({ requestId: reqId })).rounds).toHaveLength(0);
+  });
+
+  it("opens a round for two offers: the request closes, only the invited are told, the other provider can neither see nor answer it", async () => {
+    const r = await buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inDays(2), message: "Please give your best final price including installation." });
+    roundId = r.id;
+    expect(r.roundNo).toBe(1);
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].status).toBe("closed");
+    for (const [i, told] of [[0, true], [1, true], [2, false]] as const) {
+      const n = await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${ac[i].u.id} AND ${s.notifications.type} = 'quote.final_round'`);
+      expect(n.length > 0).toBe(told);
+    }
+    const other = await ac[2].c.finalOffer.forMyQuote({ quotationId: qIds[2] });
+    expect(other.live).toBeNull();
+    await expect(ac[2].c.finalOffer.submit({ quotationId: qIds[2], lines: [{ itemId: "x".repeat(26), unitPrice: "1" }], confirmFinal: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not invited/i) });
+    // nobody can read someone else's quote
+    await expect(ac[2].c.finalOffer.forMyQuote({ quotationId: qIds[0] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the invited provider learns nothing about the others
+    const mine = await ac[0].c.finalOffer.forMyQuote({ quotationId: qIds[0] });
+    expect(mine.live?.roundNo).toBe(1);
+    const json = JSON.stringify(mine);
+    expect(json).not.toContain(qIds[1]);
+    expect(json).not.toContain(ac[1].displayName);
+    // a second round cannot be opened while this one is live
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[2]], deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already open/i) });
+  });
+
+  it("award waits while the round is live", async () => {
+    await expect(buyerC.award.accept({ quotationId: qIds[1], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/final-offer round/i) });
+  });
+
+  it("the provider answers once: higher totals, identity in the note and a second answer are refused; the buyer sees old → final with no identity", async () => {
+    const mine = await ac[0].c.finalOffer.forMyQuote({ quotationId: qIds[0] });
+    const [i0, i1] = mine.items;
+    const before = (await db().select().from(s.quotations).where(eq(s.quotations.id, qIds[0])))[0];
+    await expect(ac[0].c.finalOffer.submit({ quotationId: qIds[0], lines: [{ itemId: i0.id, unitPrice: "2100" }], confirmFinal: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/higher/i) });
+    await expect(ac[0].c.finalOffer.submit({ quotationId: qIds[0], lines: [{ itemId: i0.id, unitPrice: "1800" }], note: `From ${ac[0].displayName}`, confirmFinal: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(ac[0].c.finalOffer.submit({ quotationId: qIds[0], lines: [{ itemId: "y".repeat(26), unitPrice: "1800" }], confirmFinal: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const res = await ac[0].c.finalOffer.submit({ quotationId: qIds[0], lines: [{ itemId: i0.id, unitPrice: "1800" }, { itemId: i1.id, unitPrice: "500", discountPct: "10" }], timelineDays: 6, note: "Includes free first service visit.", confirmFinal: true });
+    expect(Number(res.grandTotal)).toBeLessThan(Number(before.grandTotal));
+    expect(res.version).toBe(before.version + 1);
+    // 2 × 1800 + 500 × 0.9 = 4050 net, + 5% VAT = 4252.50 (fees none)
+    expect(money(res.grandTotal)).toBe(money(Number(before.grandTotal) - (2 * 200 + 50) * 1.05));
+    const after = (await db().select().from(s.quotations).where(eq(s.quotations.id, qIds[0])))[0];
+    expect(money(after.grandTotal)).toBe(money(res.grandTotal));
+    expect(after.timelineDays).toBe(6);
+    expect(after.status).toBe(before.status);
+    expect((await db().select().from(s.quotationVersions).where(eq(s.quotationVersions.quotationId, qIds[0]))).some((v) => v.version === res.version)).toBe(true);
+    await expect(ac[0].c.finalOffer.submit({ quotationId: qIds[0], lines: [{ itemId: i0.id, unitPrice: "1700" }], confirmFinal: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already/i) });
+    expect((await ac[0].c.finalOffer.forMyQuote({ quotationId: qIds[0] })).answered?.finalTotal).toBe(res.grandTotal);
+
+    const view = await buyerC.finalOffer.forRequest({ requestId: reqId });
+    const inv = view.rounds[0].invited;
+    expect(inv.find((x) => x.quotationId === qIds[0])).toMatchObject({ responded: true, finalTotal: res.grandTotal });
+    expect(inv.find((x) => x.quotationId === qIds[1])?.responded).toBe(false);
+    const all = JSON.stringify(view) + JSON.stringify(await buyerC.quote.compare({ requestId: reqId }));
+    for (const p of ac) expect(all).not.toContain(p.displayName);
+    const cmp = (await buyerC.quote.compare({ requestId: reqId })) as { offers: Array<{ id: string; total: number }> };
+    expect(money(cmp.offers.find((o) => o.id === qIds[0])!.total)).toBe(money(res.grandTotal));
+    expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${buyer.id} AND ${s.notifications.type} = 'quote.final_offer'`)).length).toBeGreaterThan(0);
+  });
+
+  it("cancelling keeps earlier offers; a new round is closed by the worker at its deadline, then award works", async () => {
+    await expect(ac[0].c.finalOffer.cancel({ roundId, reason: "not mine" })).rejects.toThrow();
+    await buyerC.finalOffer.cancel({ roundId, reason: "Want to compare once more" });
+    expect((await buyerC.finalOffer.forRequest({ requestId: reqId })).rounds[0].status).toBe("cancelled");
+    const r2 = await buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[0], qIds[1]], deadline: inDays(1) });
+    expect(r2.roundNo).toBe(2);
+    await db().update(s.finalOfferRounds).set({ deadline: agoSec(5) }).where(eq(s.finalOfferRounds.id, r2.id));
+    // a lapsed round no longer blocks, even before the worker runs
+    expect((await ac[1].c.finalOffer.forMyQuote({ quotationId: qIds[1] })).live).toBeNull();
+    const sw = await sweepDeadlines(new Date());
+    expect(sw.finalRoundsClosed).toBeGreaterThanOrEqual(1);
+    expect((await db().select().from(s.finalOfferRounds).where(eq(s.finalOfferRounds.id, r2.id)))[0].status).toBe("closed");
+    expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${buyer.id} AND ${s.notifications.type} = 'quote.final_round_closed'`)).length).toBeGreaterThan(0);
+    expect((await sweepDeadlines(new Date())).finalRoundsClosed).toBe(0);
+    const aw = (await buyerC.award.accept({ quotationId: qIds[0], confirm: true })) as { amount: string };
+    expect(money(aw.amount)).toBe(money((await db().select().from(s.quotations).where(eq(s.quotations.id, qIds[0])))[0].grandTotal));
+    // a decided request can no longer open rounds
+    await expect(buyerC.finalOffer.open({ requestId: reqId, quotationIds: [qIds[1], qIds[2]], deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("is not available for auctions, nor for sealed offers before their official opening", async () => {
+    const sid = (await publish(buyerC, reqInput(catIds["hvac-maintenance-cleaning"], {
+      title: "Final round on sealed: cleaning of AC units", competitionMode: "sealed", emirateCode: "AUH", city: "Abu Dhabi",
+      description: "Deep cleaning of split AC units at an office in Abu Dhabi, with a short maintenance report.",
+      items: [{ description: "Deep clean one split AC unit", quantity: "4", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+    }))).id;
+    const it0 = (await reqItems(sid))[0].id;
+    const sq = [await quoteFor(sealedP[0].c, sid, [{ description: "Deep clean", quantity: "4", unitPrice: "150", requestItemId: it0 }]), await quoteFor(sealedP[1].c, sid, [{ description: "Deep clean", quantity: "4", unitPrice: "140", requestItemId: it0 }])];
+    await expect(buyerC.finalOffer.open({ requestId: sid, quotationIds: sq, deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/sealed/i) });
+    await db().update(s.serviceRequests).set({ competitionMode: "auction" }).where(eq(s.serviceRequests.id, sid));
+    await expect(buyerC.finalOffer.open({ requestId: sid, quotationIds: sq, deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/auction/i) });
+    expect((await buyerC.finalOffer.forRequest({ requestId: sid })).canOpen).toBe(false);
+    await db().update(s.serviceRequests).set({ competitionMode: "sealed" }).where(eq(s.serviceRequests.id, sid));
+  });
+});

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataTable, type Column } from "@/components/app/DataTable";
+import { FinalOfferCard } from "./FinalOfferCard";
 import { ConfirmDialog, Countdown, EmptyState, ErrorState, Field, KV, Money, Note, Num, PageSkeleton, Section, SkeletonRows, Spinner, StatusBadge, Tag, PrivacyNote } from "@/components/app/ui";
 
 export type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -212,6 +213,7 @@ export function QuoteDetailSheet({ quote, open, onOpenChange }: {
             {q.isLoading ? <PageSkeleton /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : !d ? <EmptyState title={t("e.notFound")} /> : (
               <>
                 <PrivacyNote>{L("العرض يظهر للعميل باسم مستعار قبل الترسية. لا تُضِف بيانات تواصلك إلى النصوص.", "The buyer sees your offer under an alias before award. Do not add contact details to its text.")}</PrivacyNote>
+                {!auction && ["submitted", "revised", "shortlisted"].includes(d.status) && <FinalOfferCard quotationId={id} />}
                 {d.needsReconfirmation && <Note tone="warn">{L("تغيّر الطلب منذ تقديم عرضك. يلزم إعادة تأكيد شروط العرض قبل الاعتماد.", "The request changed after your submission. Re-confirm your offer terms before acceptance.")}</Note>}
                 <Section title={L("ملخص العرض", "Offer summary")} description={auction ? L("المبلغ الإجمالي هو أحدث مزايدة معتمدة للعرض.", "The total is the latest confirmed auction bid for your offer.") : undefined}>
                   <KV items={[

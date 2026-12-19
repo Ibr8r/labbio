@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, EmptyState, ErrorState, Field, Money, Note, Num, PageSkeleton, PrivacyNote, Section, SkeletonRows, Spinner, StatusBadge, Tag } from "@/components/app/ui";
+import { FinalOfferRoundSection, useLiveFinalRound } from "./FinalOfferRound";
 import { aliasText, evaluationLabel, pricingLabel, type Award, type Offer, type QuoteDetail, type RequestFull } from "./_shared";
 
 type OffersProps = { request: RequestFull; canDecide: boolean; auctionExpired: boolean };
@@ -49,6 +50,7 @@ export default function OffersPanel({ request, canDecide, auctionExpired }: Offe
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [shortlistPending, setShortlistPending] = useState<string | null>(null);
   const [closeConfirm, setCloseConfirm] = useState(false);
+  const liveRound = useLiveFinalRound(request.id, request.competitionMode !== "auction");
   const awardDetail = trpc.quote.detail.useQuery({ quotationId: awardId ?? "" }, { enabled: !!awardId });
   function invalidate() { void utils.quote.compare.invalidate({ requestId: request.id }); void utils.quote.detail.invalidate(); void utils.request.get.invalidate({ id: request.id }); void utils.request.mine.invalidate(); void utils.project.list.invalidate(); }
   const shortlist = trpc.quote.shortlist.useMutation({ onSuccess: () => { invalidate(); toast.success(L("حُدثت القائمة المختصرة.", "Shortlist updated.")); }, onError: (e) => toast.error(errMsg(e, t)), onSettled: () => setShortlistPending(null) });
@@ -72,10 +74,11 @@ export default function OffersPanel({ request, canDecide, auctionExpired }: Offe
   const remainingItems = request.items.filter((i) => Number(i.awardedQuantity) < Number(i.quantity));
   const openForAwards = ["published", "closed"].includes(request.status) || (request.status === "partially_awarded" && request.allowPartialAward && remainingItems.length > 0);
   function offerEligible(offer: Offer): boolean {
-    return canDecide && openForAwards && ["submitted", "revised", "shortlisted"].includes(offer.status) && !offer.needsReconfirmation && (!offer.validUntil || new Date(offer.validUntil).getTime() > Date.now()) && (request.competitionMode !== "auction" || auctionExpired) && (request.competitionMode !== "sealed" || request.status === "closed");
+    return canDecide && openForAwards && !liveRound && ["submitted", "revised", "shortlisted"].includes(offer.status) && !offer.needsReconfirmation && (!offer.validUntil || new Date(offer.validUntil).getTime() > Date.now()) && (request.competitionMode !== "auction" || auctionExpired) && (request.competitionMode !== "sealed" || request.status === "closed");
   }
   function awardBlockReason(offer: Offer): string {
     if (!canDecide) return L("دورك لا يسمح بترسية العروض.", "Your role cannot award offers.");
+    if (liveRound) return L("جولة العرض النهائي مفتوحة. انتظر موعدها أو ألغِها قبل الترسية.", "A final-offer round is open. Wait for its deadline or cancel it before awarding.");
     if (!openForAwards) return L("لم تعد هناك بنود متبقية أو حالة الطلب لا تسمح بترسية إضافية.", "No remaining items or the request status does not allow additional awards.");
     if (offer.needsReconfirmation) return L("بانتظار إعادة تأكيد المزود بعد طلب التعديل.", "Awaiting provider reconfirmation after the revision request.");
     if (offer.validUntil && new Date(offer.validUntil).getTime() <= Date.now()) return L("انتهت صلاحية العرض.", "The offer has expired.");
@@ -104,6 +107,7 @@ export default function OffersPanel({ request, canDecide, auctionExpired }: Offe
         </div>
         <Note className="mt-4" tone="privacy">{L("تبقى أسماء المزودين وبيانات التواصل مخفية حتى الترسية. يمكنك طلب تعديل العرض أو مراسلة الطرف من داخل المنصة فقط، بينما تظل البيانات الحساسة والمرفقات خاضعة لصلاحيات الخادم.", "Provider names and contact details remain hidden until award. You can request a revision or message the party only inside the platform; sensitive data and attachments remain subject to server permissions.")}</Note>
       </Section>
+      {<FinalOfferRoundSection request={request} offers={offers} canDecide={canDecide} onChanged={() => { invalidate(); void compare.refetch(); }} />}
       {offers.length === 0 ? <EmptyState icon={<Gavel className="size-7" aria-hidden />} title={L("لم تصل عروض بعد", "No offers yet")} hint={request.status === "draft" ? L("انشر الطلب لبدء استقبال العروض.", "Publish the request to start receiving offers.") : request.status === "published" ? L("المزودون المطابقون يتلقون إشعاراً بالفرصة. تُعرض العروض هنا فور وصولها.", "Matched providers are notified of the opportunity. Offers appear here as they arrive.") : L("لا توجد عروض نشطة لهذا الطلب الآن.", "There are no active offers for this request now.")} /> : <>
         <Section title={L("مقارنة العروض مجهولة الهوية", "Anonymous offer comparison")} description={L("كل عمود عرض منفصل. الأقل سعراً والأسرع حقائق وليست توصيات؛ اختر ما يناسب متطلباتك.", "Each column is a separate offer. Cheapest and fastest are facts, not recommendations. Choose what fits your requirements.")} actions={canDecide && request.status === "published" && request.competitionMode === "rfq" ? <Button variant="outline" size="sm" onClick={() => setCloseConfirm(true)}>{L("إغلاق تقديم العروض", "Close for offers")}</Button> : undefined}>
           <div className="mb-4 flex flex-wrap items-center gap-2"><Tag tone="teal">{L("درجات القيمة المحسوبة بالخادم", "Server-calculated value scores")}</Tag>{data.weights.map((w) => <Tag key={w.key}>{evaluationLabel(w.key, L)} <Num>{totalWeight > 0 ? Math.round((w.weight / totalWeight) * 1000) / 10 : 0}%</Num></Tag>)}</div>

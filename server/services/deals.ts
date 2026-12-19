@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { assertNoLiveRound } from "./finalOffer";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -132,6 +133,7 @@ export const awardRouter = router({
         if (!rl) throw notFound("Request");
         assertBuyerAccess(a, r0, "quote.decide");
         if (!["published", "closed", "partially_awarded"].includes(rl.status)) throw badRequest(`Request is already ${rl.status}`);
+        await assertNoLiveRound(tx, r0.id);
         const r = await loadRequest(tx, r0.id);
         if (rl.status === "partially_awarded" && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
         const q = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, q0.id))), "Quotation");
