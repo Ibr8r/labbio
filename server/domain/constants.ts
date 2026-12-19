@@ -60,6 +60,7 @@ export const FLAGS = {
   pushProvider: "notifications.push_provider",
   smsWhatsapp: "notifications.sms_whatsapp",
   identity2fa: "security.two_factor",
+  phoneLogin: "auth.phone_otp",
   gccExpansion: "growth.gcc_expansion",
   pwa: "growth.pwa",
 } as const;
@@ -72,6 +73,7 @@ export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string
   "notifications.email_provider": { ar: "يتطلب مزود بريد (مثل SES/SendGrid) ونطاق مرسل موثق", en: "Requires an email provider (e.g. SES/SendGrid) and a verified sending domain" },
   "notifications.push_provider": { ar: "يتطلب مفاتيح Web Push/PWA وتطبيقاً أو إذن المستخدم", en: "Requires Web Push keys and PWA opt-in" },
   "notifications.sms_whatsapp": { ar: "يتطلب مزود SMS/WhatsApp Business مصرح به في الإمارات", en: "Requires a UAE-approved SMS/WhatsApp Business provider" },
+  "auth.phone_otp": { ar: "يتطلب مزود SMS (مثل Twilio) واسم مرسل مسجل لدى هيئة تنظيم الاتصالات في الإمارات", en: "Requires an SMS provider (e.g. Twilio) and a sender ID registered with the UAE TDRA" },
   "security.two_factor": { ar: "يتطلب مزود TOTP/SMS والتحقق من قناة الاسترداد", en: "Requires a TOTP/SMS provider and recovery-channel verification" },
   "billing.pro_individual": { ar: "نموذج ربح مستقبلي معطل افتراضياً — المنصة مجانية عند الإطلاق", en: "Future revenue model, disabled by default — the platform is free at launch" },
   "billing.company_plans": { ar: "خطط مدفوعة معطلة حتى قرار الربح", en: "Paid plans disabled until the revenue decision" },

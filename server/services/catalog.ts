@@ -127,6 +127,7 @@ export const catalogRouter = router({
         pushNotifications: Boolean(f.get(FLAGS.pushProvider)),
         smsWhatsApp: Boolean(f.get(FLAGS.smsWhatsapp)),
         twoFactor: Boolean(f.get(FLAGS.identity2fa)),
+        phoneLogin: Boolean(f.get(FLAGS.phoneLogin)),
       },
       stats: { requests, verifiedProviders: providers, completedDeals: completed },
     };

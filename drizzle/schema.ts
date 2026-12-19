@@ -27,12 +27,39 @@ export const users = mysqlTable("users", {
   teamRole: varchar("teamRole", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
   status: mysqlEnum("status", ["active", "suspended", "closed"]).default("active").notNull(),
+  /** Verified mobile number in E.164 (e.g. +971501234567); a sign-in identifier once set. */
+  phone: varchar("phone", { length: 20 }).unique(),
+  phoneVerifiedAt: timestamp("phoneVerifiedAt"),
   createdAt: created(),
   updatedAt: updated(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/**
+ * One-time SMS codes for phone sign-in and for adding a phone to an account.
+ * Only an HMAC of the code is stored. Rows double as the send log used for
+ * per-number, per-IP and daily limits, so limits hold across server instances.
+ */
+export const phoneOtpChallenges = mysqlTable(
+  "phone_otp_challenges",
+  {
+    id: id(),
+    phone: varchar("phone", { length: 20 }).notNull(),
+    purpose: mysqlEnum("purpose", ["login", "link"]).notNull(),
+    /** Set for purpose=link: the signed-in account the number will be added to. */
+    userId: int("userId"),
+    codeHash: varchar("codeHash", { length: 64 }).notNull(),
+    attempts: int("attempts").default(0).notNull(),
+    ipHash: varchar("ipHash", { length: 64 }),
+    sendStatus: mysqlEnum("sendStatus", ["pending", "sent", "failed"]).default("pending").notNull(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    consumedAt: timestamp("consumedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ byPhone: index("poc_phone_created").on(t.phone, t.createdAt), byIp: index("poc_ip_created").on(t.ipHash, t.createdAt), byCreated: index("poc_created").on(t.createdAt) }),
+);
 
 export const userSettings = mysqlTable("user_settings", {
   userId: int("userId").primaryKey(),

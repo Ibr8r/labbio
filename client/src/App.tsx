@@ -184,10 +184,12 @@ const InvitePage = pub(InviteAccept);
 const NotFoundPage = pub(NotFound);
 
 const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
+const PhoneSettings = lazy(() => import("./pages/shared/PhoneSettings"));
 const AccountArea = area(function AccountRoutes() {
   return (
     <Switch>
       <Route path="/account/notifications" component={NotificationSettings} />
+      <Route path="/account/phone" component={PhoneSettings} />
       <Route>
         <Redirect to="/account/notifications" />
       </Route>

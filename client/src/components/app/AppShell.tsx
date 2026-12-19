@@ -314,6 +314,9 @@ function UserMenu({ name, email }: { name: string | null; email: string | null }
         <DropdownMenuItem asChild>
           <Link href="/account/notifications">{L("إشعارات البريد", "Email notifications")}</Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account/phone">{L("رقم الموبايل", "Mobile number")}</Link>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={pending} onClick={() => void logout()}>
           <LogOut className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.logout")}
@@ -549,7 +552,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <LocaleToggle />
             <ThemeToggle />
             <NotificationsMenu />
-            <UserMenu name={me.data.user.name} email={me.data.user.email} />
+            <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} />
           </div>
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-10">

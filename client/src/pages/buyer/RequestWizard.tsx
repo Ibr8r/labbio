@@ -232,7 +232,7 @@ function FormEditor({
     if (!initial?.contactName && !base.contact.name)
       base.contact.name = me?.buyerProfile?.fullName ?? me?.user.name ?? "";
     if (!initial?.contactPhone && !base.contact.phone)
-      base.contact.phone = me?.buyerProfile?.phone ?? "";
+      base.contact.phone = me?.buyerProfile?.phone || me?.user.phone || "";
     if (!initial?.contactEmail && !base.contact.email)
       base.contact.email = me?.user.email ?? "";
     const org =

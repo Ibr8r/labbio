@@ -21,4 +21,19 @@ export const ENV = {
   get emailLinkSecret() { return process.env.EMAIL_LINK_SECRET || process.env.MANUS_JWT_SECRET || ""; },
   /** Test harness only: allow sending to reserved test domains (.test, .example, .invalid, .localhost). */
   get emailAllowReservedDomains() { return process.env.EMAIL_ALLOW_RESERVED_DOMAINS === "1"; },
+  // Phone sign-in (one-time SMS codes).
+  /** "twilio" in production. "log" prints codes to the server log and is refused in production. */
+  get smsProvider() { return (process.env.SMS_PROVIDER ?? "").trim().toLowerCase(); },
+  get twilioAccountSid() { return process.env.TWILIO_ACCOUNT_SID ?? ""; },
+  get twilioAuthToken() { return process.env.TWILIO_AUTH_TOKEN ?? ""; },
+  /** Registered alphanumeric sender ID or number, e.g. "labbio". Ignored when a messaging service SID is set. */
+  get smsFrom() { return process.env.SMS_FROM ?? ""; },
+  /** Twilio Messaging Service SID (MG...), preferred for UAE sender ID routing. */
+  get twilioMessagingServiceSid() { return process.env.TWILIO_MESSAGING_SERVICE_SID ?? ""; },
+  /** Hard ceiling on codes sent per UTC day across the platform (protects against SMS pumping). */
+  get smsDailyCap() { const n = Number(process.env.SMS_DAILY_CAP ?? 1000); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1000; },
+  /** Hashes codes and IP addresses. Falls back to the session secret. */
+  get otpSecret() { return process.env.OTP_SECRET || process.env.MANUS_JWT_SECRET || ""; },
+  /** Number of reverse proxies in front of the app; the client IP is read from X-Forwarded-For accordingly. */
+  get trustedProxyHops() { const n = Number(process.env.TRUSTED_PROXY_HOPS ?? 1); return Number.isInteger(n) && n >= 0 ? n : 1; },
 };

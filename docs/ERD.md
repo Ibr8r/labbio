@@ -1306,6 +1306,7 @@ Relationships below are names from the schema, not enforced foreign keys. Child 
 | Parent → child / related entities | Cardinality / meaning | Integrity responsibility |
 |---|---|---|
 | users → user_roles, user_settings, buyer_profiles, provider_profiles | One identity can hold multiple workspace roles and at most one profile per kind; provider userId unique | Natural-key uniqueness, service checks |
+| users.phone; phone_otp_challenges.phone / userId → users | A verified mobile number belongs to at most one account; challenges store only an HMAC of the code and double as the SMS send log for rate limits | UNIQUE(users.phone), service checks |
 | organizations → organization_members, branches, cost_centers | One organization has members and optional branches/cost centers; membership orgId/userId is not a tenant key by itself | Explicit org capability checks; member lookup and transaction checks |
 | provider_profiles → provider_categories, service_areas, portfolio_items, verification_documents | Provider profile has specialties, service areas, portfolio and private documents | Profile ownership and app-level joins |
 | countries → regions; regions → regions.parentId | Country contains regions; region parent supports hierarchy | Seeded data; no enforced FK |

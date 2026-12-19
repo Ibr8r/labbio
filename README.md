@@ -8,8 +8,8 @@ This documentation reflects code reviewed on **2026-12-15**. A server procedure 
 
 - **No funds held or processed.** Parties settle externally; labbio records a reported payment and the counterparty's confirmation. `online_provider` is only a payment-method value, not an integrated PSP. Escrow cannot be enabled through the admin API.
 - **No labbio tax invoice.** The provider is responsible for its commercial/tax invoice. PDFs are generated application documents, not proof of tax registration or legal compliance.
-- **Email over SMTP; no SMS/WhatsApp/push.** Every in-app notification can also be emailed (see "Email notifications" below). SMS, WhatsApp and push are not implemented.
-- **Manus OAuth only.** UAE PASS, Apple, Google and alternative identity providers are not implemented. Development demo login is not production authentication.
+- **Email over SMTP; no SMS/WhatsApp/push notifications.** Every in-app notification can also be emailed (see "Email notifications" below). SMS is used only for sign-in codes; SMS, WhatsApp and push notifications are not implemented.
+- **Manus OAuth and phone sign-in.** UAE mobile numbers can sign in with a one-time SMS code once an SMS provider is configured and the `auth.phone_otp` flag is on (see "Phone sign-in" below). UAE PASS, Apple, Google and password accounts are not implemented. Development demo login is not production authentication.
 - **AI OFF by default.** The built-in model adapter is used when flags are enabled, not an external LLM key. The assistant cannot award or accept work or modify records.
 - **Free at launch.** Billing flags are off; no subscription checkout/commission flow is implemented. A `subscriptions` table does not establish billing functionality.
 - Regulated categories are catalog flags and save/publish blockers pending licensing/market review, not legal approval.
@@ -50,8 +50,15 @@ Copy `.env.example` to `.env.local` or inject production values through the plat
 | `EMAIL_REPLY_TO` | Optional | Empty or `support@your-domain.ae` | Reply-To header. |
 | `APP_BASE_URL` | For email | `https://labbio.app` | Public origin for links in emails. |
 | `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
+| `SMS_PROVIDER` | For phone sign-in | `twilio` (production) or `log` (development: codes go to the server log; refused in production) | |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | For phone sign-in | From the Twilio console | Secret (auth token). |
+| `TWILIO_MESSAGING_SERVICE_SID` | For phone sign-in (recommended) | `MG...` | A Messaging Service holding the UAE-registered sender ID. Takes precedence over `SMS_FROM`. |
+| `SMS_FROM` | For phone sign-in (if no messaging service) | Registered alphanumeric sender ID, e.g. `labbio` | UAE operators drop SMS from unregistered senders. |
+| `SMS_DAILY_CAP` | Optional | `1000` | Platform-wide ceiling on codes per UTC day (protects against SMS pumping fraud). |
+| `OTP_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Hashes codes and IP addresses. |
+| `TRUSTED_PROXY_HOPS` | Optional | `1` | Reverse proxies in front of the app; the client IP for rate limits is read from `X-Forwarded-For` accordingly. `0` uses the socket address. |
 
-These are all `process.env` names found in reviewed app/config source. Test-harness environment variables are injected by the harness, not application configuration. No PSP, alternate auth, SMS/push or provider-directory variables exist.
+These are all `process.env` names found in reviewed app/config source. Test-harness environment variables are injected by the harness, not application configuration. No PSP, push or provider-directory variables exist.
 
 ## Install and run
 
@@ -164,6 +171,16 @@ Each in-app notification can also be sent by email (`server/services/email`). Th
 - **Language:** the recipient's saved locale (Arabic RTL by default, English LTR).
 - **User control:** `/account/notifications` turns categories on or off (opportunities, offers, auctions, messages, deals). Account and security emails cannot be turned off. Every optional email has a signed one-click unsubscribe link (RFC 8058 `List-Unsubscribe`).
 - **Noise limits:** message emails never include the message text and are limited to one per conversation every 15 minutes; auction bid, rank and extension emails to one per auction every 30 minutes. Admin broadcasts stay in-app only.
+
+## Phone sign-in
+
+UAE mobile numbers (+971 5X XXX XXXX) can sign in with a 6-digit SMS code (`server/services/auth`). A new number creates an account and asks for a name; an existing account can add or change its number at `/account/phone` and then sign in with it.
+
+- **Turning it on:** set `SMS_PROVIDER=twilio` with `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_MESSAGING_SERVICE_SID` (or `SMS_FROM`), restart, then a platform admin enables the `auth.phone_otp` flag in Admin → Flags (the server refuses while settings are missing). Turning it off hides the option and stops pending codes. Set `APP_BASE_URL` so the SMS ends with the WebOTP line that lets Android browsers fill the code.
+- **Codes:** random 6 digits, valid 5 minutes, at most 5 tries, usable once. Only an HMAC is stored (`phone_otp_challenges`).
+- **Limits** (counted in the database, so they hold across instances): one code per number per minute, 5 per hour and 10 per day; 30 per network per hour; `SMS_DAILY_CAP` per day for the whole platform. Codes go to UAE mobiles only, which closes the international SMS-pumping route.
+- **Accounts:** phone accounts have `loginMethod = "phone"` and a random `openId` (`phone:<ULID>`), never derived from the number, so a number that moves to a new person cannot open the previous owner's account after that owner changes it. A number belongs to one account at a time (unique index). Suspended accounts cannot sign in. Sign-ins, sign-ups and number changes are audited with the number masked.
+- **Known limit:** like any SMS sign-in, whoever controls a number controls its account. If a carrier recycles a number whose owner never changed it on labbio, the new holder gets that account. Two-factor authentication and recovery email are not implemented yet.
 
 ## Privacy and security
 

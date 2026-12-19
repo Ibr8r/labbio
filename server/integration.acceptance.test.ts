@@ -24,6 +24,7 @@ import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { processOutbox, sweepDeadlines } from "./services/workers";
 import { setEmailSenderForTests } from "./services/email/send";
+import { setSmsSenderForTests } from "./services/sms/send";
 import { invalidateFlags } from "./services/core";
 import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
@@ -1416,6 +1417,195 @@ suite("scenario 11: email notifications", () => {
     expect(sent.some((m) => m.text.includes(r.id))).toBe(false);
     const rows = await emailRows(ac[0].u.id);
     expect(rows.at(-1)?.lastError).toMatch(/flag is off/);
+  });
+});
+
+suite("scenario 12: phone sign-in with SMS codes", () => {
+  const texts: Array<{ to: string; body: string }> = [];
+  let failNext = false;
+  const rnd = () => String(Math.floor(Math.random() * 1e7)).padStart(7, "0");
+  const newPhone = () => { const local = `05${["0", "2", "4", "5", "6", "8"][Math.floor(Math.random() * 6)]}${rnd()}`; return { local, e164: `+971${local.slice(1)}` }; };
+  const lastCode = (e164: string) => /\b(\d{6})\b/.exec([...texts].reverse().find((t) => t.to === e164)?.body ?? "")?.[1] ?? "";
+  const ipCaller = (ip: string, user: User | null = null) => appRouter.createCaller({ user, req: { headers: { "x-forwarded-for": ip } } as never, res: {} as never });
+  /** Moves this number's earlier codes back past the resend cooldown. */
+  const cool = async (e164: string) => { await db().update(s.phoneOtpChallenges).set({ createdAt: new Date(Date.now() - 120_000) }).where(eq(s.phoneOtpChallenges.phone, e164)); };
+  const userByPhone = async (e164: string) => (await db().select().from(s.users).where(eq(s.users.phone, e164)))[0];
+  const signIn = async (e164: string, local = e164) => {
+    await cool(e164);
+    const st = await anon.auth.phone.start({ phone: local, locale: "ar" });
+    return anon.auth.phone.verify({ challengeId: st.challengeId, code: lastCode(e164) });
+  };
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    delete process.env.SMS_PROVIDER;
+    process.env.APP_BASE_URL = "https://labbio.example";
+  });
+  afterAll(async () => {
+    if (!ISOLATED) return;
+    await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.phoneLogin));
+    invalidateFlags();
+    setSmsSenderForTests(null);
+    delete process.env.SMS_DAILY_CAP;
+    delete process.env.APP_BASE_URL;
+  });
+
+  it("is off until an admin enables it, and the flag needs an SMS provider", async () => {
+    expect(await anon.auth.phone.available()).toEqual({ enabled: false });
+    await expect(anon.auth.phone.start({ phone: "0501234567", locale: "ar" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(adminC.admin.setFlag({ key: FLAGS.phoneLogin, enabled: true, reason: "turn on phone sign-in" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/SMS_PROVIDER/) });
+    setSmsSenderForTests({ send: async (m) => { if (failNext) { failNext = false; throw new Error("provider down"); } texts.push(m); return { id: "SM1" }; } });
+    await adminC.admin.setFlag({ key: FLAGS.phoneLogin, enabled: true, reason: "turn on phone sign-in" });
+    expect(await anon.auth.phone.available()).toEqual({ enabled: true });
+    expect((await anon.catalog.publicInfo()).integrations.phoneLogin).toBe(true);
+  });
+
+  it("only UAE mobile numbers are accepted", async () => {
+    for (const bad of ["041234567", "+966501234567", "+447700900123", "hello"]) {
+      await expect(anon.auth.phone.start({ phone: bad, locale: "ar" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/UAE mobile/) });
+    }
+  });
+
+  it("a new number gets an account: the SMS carries the code, the database only its hash, and a code works once", async () => {
+    const p = newPhone();
+    const st = await anon.auth.phone.start({ phone: p.local.replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3"), locale: "ar" });
+    expect(st).toMatchObject({ phoneMasked: `+971 ${p.e164.slice(4, 6)} *** **${p.e164.slice(-2)}`, expiresInSec: 300, resendInSec: 60 });
+    const sms = texts.at(-1)!;
+    expect(sms.to).toBe(p.e164);
+    expect(sms.body).toMatch(/رمز التحقق في labbio هو \d{6}/);
+    expect(sms.body).toMatch(/@labbio\.example #\d{6}$/);
+    const code = lastCode(p.e164);
+    const row = (await db().select().from(s.phoneOtpChallenges).where(eq(s.phoneOtpChallenges.id, st.challengeId)))[0];
+    expect(row).toMatchObject({ phone: p.e164, purpose: "login", sendStatus: "sent", attempts: 0 });
+    expect(JSON.stringify(row)).not.toContain(code);
+
+    await expect(anon.auth.phone.start({ phone: p.local, locale: "ar" })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/Please wait \d+ seconds/) });
+    const wrong = code === "000000" ? "111111" : "000000";
+    await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code: wrong })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Incorrect code. 4 attempt(s) left" });
+    const ok = await anon.auth.phone.verify({ challengeId: st.challengeId, code: code.split("").map((d) => String.fromCharCode(0x0660 + Number(d))).join("") });
+    expect(ok).toEqual({ ok: true, isNew: true, needsProfile: true });
+    await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code })).rejects.toMatchObject({ message: expect.stringMatching(/expired or was tried too many times/) });
+
+    const u = await userByPhone(p.e164);
+    expect(u).toMatchObject({ loginMethod: "phone", status: "active", name: null, email: null });
+    expect(u.openId).toMatch(/^phone:[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(u.openId).not.toContain(p.e164.slice(1));
+    expect(u.phoneVerifiedAt).toBeTruthy();
+    const logs = await db().select().from(s.auditLogs).where(eq(s.auditLogs.entityId, String(u.id)));
+    expect(logs.some((l) => l.action === "auth.phone_signup")).toBe(true);
+    expect(JSON.stringify(logs)).not.toContain(p.e164);
+
+    const me = caller(u);
+    await me.auth.phone.setName({ name: "  Mariam Al Ali  " });
+    expect((await userByPhone(p.e164)).name).toBe("Mariam Al Ali");
+    expect((await me.me.bootstrap()).user.phone).toBe(p.e164);
+    await expect(adminC.auth.phone.setName({ name: "Someone else" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const again = await signIn(p.e164, p.local);
+    expect(again).toEqual({ ok: true, isNew: false, needsProfile: false });
+    expect((await db().select().from(s.users).where(eq(s.users.phone, p.e164))).length).toBe(1);
+
+    const found = await adminC.admin.users({ page: 1, pageSize: 10, q: p.local, status: "all", staffOnly: false, dir: "desc" });
+    expect(found.items.map((x) => x.id)).toEqual([u.id]);
+    expect(found.items[0].phone).toBe(p.e164);
+  });
+
+  it("five wrong tries burn a code, expired codes fail, and a code for one purpose cannot be used for another", async () => {
+    const p = newPhone();
+    const st = await anon.auth.phone.start({ phone: p.local, locale: "en" });
+    expect(texts.at(-1)!.body).toMatch(/^Your labbio code is \d{6}\./);
+    const code = lastCode(p.e164);
+    const wrong = code === "999999" ? "888888" : "999999";
+    for (let i = 0; i < 5; i++) await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code: wrong })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code })).rejects.toMatchObject({ message: expect.stringMatching(/expired or was tried too many times/) });
+    expect(await userByPhone(p.e164)).toBeUndefined();
+
+    await cool(p.e164);
+    const st2 = await anon.auth.phone.start({ phone: p.local, locale: "ar" });
+    await db().update(s.phoneOtpChallenges).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(s.phoneOtpChallenges.id, st2.challengeId));
+    await expect(anon.auth.phone.verify({ challengeId: st2.challengeId, code: lastCode(p.e164) })).rejects.toMatchObject({ message: expect.stringMatching(/expired/) });
+
+    const linker = await mkUser("Phone Linker", "user");
+    await cool(p.e164);
+    const st3 = await caller(linker).auth.phone.startLink({ phone: p.local, locale: "ar" });
+    await expect(anon.auth.phone.verify({ challengeId: st3.challengeId, code: lastCode(p.e164) })).rejects.toMatchObject({ message: expect.stringMatching(/expired/) });
+    const other = await mkUser("Other Account", "user");
+    await expect(caller(other).auth.phone.verifyLink({ challengeId: st3.challengeId, code: lastCode(p.e164) })).rejects.toMatchObject({ message: expect.stringMatching(/expired/) });
+    expect(await userByPhone(p.e164)).toBeUndefined();
+  });
+
+  it("an existing account adds a number and then signs in with it; the number cannot be taken by another account", async () => {
+    const p = newPhone();
+    const owner = await mkUser("Manus Owner", "user");
+    const oc = caller(owner);
+    expect(await oc.auth.phone.mine()).toMatchObject({ phone: null, signsInWithPhoneOnly: false, available: true });
+    const st = await oc.auth.phone.startLink({ phone: p.local, locale: "ar" });
+    expect(await oc.auth.phone.verifyLink({ challengeId: st.challengeId, code: lastCode(p.e164) })).toMatchObject({ ok: true });
+    const refreshed = (await db().select().from(s.users).where(eq(s.users.id, owner.id)))[0];
+    expect(refreshed.phone).toBe(p.e164);
+    await expect(caller(refreshed).auth.phone.startLink({ phone: p.local, locale: "ar" })).rejects.toMatchObject({ message: expect.stringMatching(/already verified/) });
+
+    expect(await signIn(p.e164)).toEqual({ ok: true, isNew: false, needsProfile: false });
+    expect((await userByPhone(p.e164)).id).toBe(owner.id);
+
+    const intruder = await mkUser("Intruder", "user");
+    await cool(p.e164);
+    const st2 = await caller(intruder).auth.phone.startLink({ phone: p.local, locale: "ar" });
+    await expect(caller(intruder).auth.phone.verifyLink({ challengeId: st2.challengeId, code: lastCode(p.e164) })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await userByPhone(p.e164)).id).toBe(owner.id);
+
+    // a phone account moves to a new number: the old number no longer opens it and makes a fresh account
+    const q = newPhone(), r = newPhone();
+    await signIn(q.e164);
+    const mover = await userByPhone(q.e164);
+    const st3 = await caller(mover).auth.phone.startLink({ phone: r.local, locale: "ar" });
+    await caller(mover).auth.phone.verifyLink({ challengeId: st3.challengeId, code: lastCode(r.e164) });
+    expect((await userByPhone(r.e164)).id).toBe(mover.id);
+    const fresh = await signIn(q.e164);
+    expect(fresh.isNew).toBe(true);
+    expect((await userByPhone(q.e164)).id).not.toBe(mover.id);
+  });
+
+  it("suspended accounts cannot sign in by phone", async () => {
+    const p = newPhone();
+    await signIn(p.e164);
+    const u = await userByPhone(p.e164);
+    await db().update(s.users).set({ status: "suspended" }).where(eq(s.users.id, u.id));
+    await expect(signIn(p.e164)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("limits: per number per hour, per network per hour, platform per day; a failed send is not usable", async () => {
+    const p = newPhone();
+    const d = db();
+    const past = (min: number) => new Date(Date.now() - min * 60_000);
+    await d.insert(s.phoneOtpChallenges).values([2, 10, 20, 30, 40].map((m) => ({ id: `01HPHONELIMIT${String(m).padStart(2, "0")}${rnd().slice(0, 9).padEnd(11, "0")}`.slice(0, 26), phone: p.e164, purpose: "login" as const, codeHash: "x".repeat(64), expiresAt: past(m - 5), createdAt: past(m) })));
+    await expect(anon.auth.phone.start({ phone: p.local, locale: "ar" })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/for this number/) });
+
+    const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
+    for (let i = 0; i < 30; i++) await ipCaller(ip).auth.phone.start({ phone: newPhone().local, locale: "ar" });
+    await expect(ipCaller(ip).auth.phone.start({ phone: newPhone().local, locale: "ar" })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS", message: expect.stringMatching(/from this network/) });
+    await ipCaller("203.0.113.5").auth.phone.start({ phone: newPhone().local, locale: "ar" });
+
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const [{ c }] = await d.select({ c: sql<number>`COUNT(*)` }).from(s.phoneOtpChallenges).where(sql`${s.phoneOtpChallenges.createdAt} >= ${today}`);
+    process.env.SMS_DAILY_CAP = String(c);
+    await expect(anon.auth.phone.start({ phone: newPhone().local, locale: "ar" })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    delete process.env.SMS_DAILY_CAP;
+
+    const f = newPhone();
+    failNext = true;
+    await expect(anon.auth.phone.start({ phone: f.local, locale: "ar" })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR", message: expect.stringMatching(/could not send/) });
+    const failed = (await d.select().from(s.phoneOtpChallenges).where(eq(s.phoneOtpChallenges.phone, f.e164)))[0];
+    expect(failed.sendStatus).toBe("failed");
+    expect(failed.consumedAt).toBeTruthy();
+  });
+
+  it("turning the flag off stops new codes and pending codes", async () => {
+    const p = newPhone();
+    const st = await anon.auth.phone.start({ phone: p.local, locale: "ar" });
+    await adminC.admin.setFlag({ key: FLAGS.phoneLogin, enabled: false, reason: "pause phone sign-in" });
+    await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code: lastCode(p.e164) })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await anon.auth.phone.available()).toEqual({ enabled: false });
   });
 });
 

@@ -5,6 +5,8 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
+import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
+import { normalizeUaeMobile } from "./auth/phoneNumber";
 import { invalidateCatalog } from "./catalog";
 import { evaluateMatches, invalidateMatchCache, loadMatchData } from "./requests";
 import { sweepDeadlines } from "./workers";
@@ -186,11 +188,14 @@ export const adminRouter = router({
     const d = db();
     const conds = [];
     if (input.status !== "all") conds.push(eq(s.users.status, input.status));
-    if (input.q) conds.push(sql`(${s.users.name} LIKE ${"%" + input.q + "%"} OR ${s.users.email} LIKE ${"%" + input.q + "%"})`);
+    if (input.q) {
+      const phone = normalizeUaeMobile(input.q);
+      conds.push(phone ? eq(s.users.phone, phone) : sql`(${s.users.name} LIKE ${"%" + input.q + "%"} OR ${s.users.email} LIKE ${"%" + input.q + "%"})`);
+    }
     if (input.staffOnly) conds.push(sql`(${s.users.role}='admin' OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.userId = users.id AND ur.role IN ('support','supervisor','super_admin')))`);
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM users WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
-    const rows = await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const rows = await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, phone: s.users.phone, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     const roles = ids.length ? await d.select().from(s.userRoles).where(inArray(s.userRoles.userId, ids)) : [];
     const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
@@ -309,6 +314,7 @@ export const adminRouter = router({
     const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
     if (!f) throw notFound("Flag");
     if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
+    if (input.enabled && f.key === FLAGS.phoneLogin && !smsSendingConfigured()) throw badRequest(`Phone sign-in cannot be enabled until the server is configured: missing ${missingSmsSettings().join(", ")}`);
     if (input.enabled && f.key === FLAGS.emailProvider && !emailSendingConfigured()) throw badRequest(`Email cannot be enabled until the server is configured: missing ${missingEmailSettings().join(", ")}`);
     await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));
     invalidateFlags();

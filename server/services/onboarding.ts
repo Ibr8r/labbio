@@ -28,7 +28,7 @@ export const meRouter = router({
     }));
     const pendingInvites = await d.select({ id: s.organizationMembers.id, orgId: s.organizationMembers.orgId, orgRole: s.organizationMembers.orgRole }).from(s.organizationMembers).where(and(eq(s.organizationMembers.userId, a.user.id), eq(s.organizationMembers.status, "invited")));
     return {
-      user: { id: a.user.id, name: a.user.name, email: a.user.email, role: a.user.role, status: a.user.status },
+      user: { id: a.user.id, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status },
       roles: a.roles,
       staff: a.staff,
       platformAdmin: a.platformAdmin,

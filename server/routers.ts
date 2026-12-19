@@ -12,6 +12,7 @@ import { messagingRouter, notificationRouter } from "./services/messaging";
 import { adminRouter } from "./services/admin";
 import { aiRouter } from "./services/ai";
 import { supplierRouter } from "./services/supplier";
+import { phoneAuthRouter } from "./services/auth/phoneOtp";
 
 export const appRouter = router({
   system: systemRouter,
@@ -22,6 +23,7 @@ export const appRouter = router({
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
+    phone: phoneAuthRouter,
   }),
   catalog: catalogRouter,
   cms: cmsRouter,
