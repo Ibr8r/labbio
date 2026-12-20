@@ -37,6 +37,7 @@ const Opportunities = lazy(() => import("./pages/provider/Opportunities"));
 const OpportunityDetail = lazy(() => import("./pages/provider/OpportunityDetail"));
 const Auctions = lazy(() => import("./pages/provider/Auctions"));
 const Quotes = lazy(() => import("./pages/provider/Quotes"));
+const Sourcing = lazy(() => import("./pages/provider/Sourcing"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
 const Verification = lazy(() => import("./pages/provider/Verification"));
 const Profile = lazy(() => import("./pages/provider/Profile"));
@@ -242,6 +243,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/auctions" component={Auctions} />
       <Route path="/provider/quote/:requestId" component={QuoteEditor} />
       <Route path="/provider/quotes" component={Quotes} />
+      <Route path="/provider/sourcing" component={Sourcing} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
       <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
       <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />

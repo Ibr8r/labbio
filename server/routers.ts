@@ -13,6 +13,7 @@ import { adminRouter } from "./services/admin";
 import { aiRouter } from "./services/ai";
 import { supplierRouter } from "./services/supplier";
 import { finalOfferRouter } from "./services/finalOffer";
+import { sourcingRouter } from "./services/sourcing";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 
 export const appRouter = router({
@@ -48,6 +49,7 @@ export const appRouter = router({
   ai: aiRouter,
   supplier: supplierRouter,
   finalOffer: finalOfferRouter,
+  sourcing: sourcingRouter,
 });
 
 export type AppRouter = typeof appRouter;

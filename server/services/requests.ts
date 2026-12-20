@@ -77,6 +77,8 @@ const saveInput = z.object({
   attachmentIds: z.array(z.string().max(26)).max(30).default([]),
   contact: z.object({ name: z.string().max(200).optional(), phone: z.string().max(40).optional(), email: z.string().email().max(320).optional() }).optional(),
   sourceTemplateId: z.string().max(26).optional(),
+  /** Provider sourcing materials for one of its projects (suppliers only). Fixed at creation. */
+  sourcingProjectId: z.string().max(26).optional(),
 });
 export type SaveRequestInput = z.infer<typeof saveInput>;
 
@@ -136,15 +138,24 @@ function buildSearchText(x: { title: string; description: string; cat?: { nameAr
   return `${x.title} ${x.description} ${x.cat?.nameAr ?? ""} ${x.cat?.nameEn ?? ""}`.slice(0, 6000);
 }
 
+/** A provider may source materials only for its own live project (as the provider, or a member of the provider company). */
+export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId: string) {
+  const p = (await tx.select().from(s.projects).where(eq(s.projects.id, projectId)).limit(1))[0];
+  const mine = p && (p.providerUserId === actor.user.id || (p.providerOrgId && actor.memberships.some((m) => m.orgId === p.providerOrgId)));
+  if (!p || !mine) throw notFound("Project");
+  if (["completed", "cancelled"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
+  return p;
+}
+
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string }>; areas: Array<{ providerProfileId: string; emirateCode: string }> };
+type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string }>; areas: Array<{ providerProfileId: string; emirateCode: string }> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
   ]);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [] }; matchCache = { at: Date.now(), data: empty }; return empty; }
   const pids = providers.map((p) => p.id);
@@ -158,8 +169,10 @@ export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
 }
 export function invalidateMatchCache() { matchCache = null; }
 
-export function evaluateMatches(data: MatchData, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null }) {
+export function evaluateMatches(data: MatchData, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null }) {
   if (!req.categoryId) return [];
+  // materials sourcing for a provider's project: only merchants & suppliers compete
+  if (req.sourcingProjectId) data = { ...data, providers: data.providers.filter((p) => p.businessType === "supplier") };
   const cat = data.allCats.find((c) => c.id === req.categoryId);
   if (!cat) return [];
   const ancestors = data.allCats
@@ -175,7 +188,7 @@ export function evaluateMatches(data: MatchData, req: { categoryId: string | nul
   return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null }, list);
 }
 
-export async function matchProviders(tx: DbOrTx, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; visibility: string; id: string }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
+export async function matchProviders(tx: DbOrTx, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; visibility: string; id: string; sourcingProjectId?: string | null }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
   const data = await loadMatchData(tx);
   let invited: number[] | null = null;
   if (req.visibility === "invited") {
@@ -234,6 +247,8 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
     buyerOrgId: revealed ? r.buyerOrgId : null,
     createdByUserId: 0,
     costCenterId: null,
+    // which project the materials are for is the provider's business, not the supplier's
+    sourcingProjectId: null,
   };
 }
 
@@ -260,6 +275,16 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
   if (wSum <= 0) throw badRequest("Evaluation weights must be > 0");
   const searchText = buildSearchText({ title: titleHit.clean, description: descHit.clean, cat });
 
+  if (input.sourcingProjectId) {
+    if (mode === "create") {
+      const p = await assertSourcingProject(tx, actor, input.sourcingProjectId);
+      // suppliers must not learn which project (and so which client) the materials are for
+      const text = `${input.title} ${input.description} ${input.items.map((i) => i.description).join(" ")}`.toLowerCase();
+      if (text.includes(p.projectNo.toLowerCase()) || text.includes(p.title.toLowerCase())) throw badRequest("Remove the project number or name: suppliers must not know which project the materials are for");
+    }
+    if (input.buyerOrgId) throw badRequest("A materials request for your project is made in your own name, not a company workspace");
+    if (!["supply", "rental"].includes(input.requestType)) throw badRequest("A materials request must be of type supply or rental");
+  }
   let id = input.id ?? null;
   if (mode === "create") {
     if (id) throw badRequest("Unknown request id");
@@ -275,6 +300,7 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility,
       contactName: input.contact?.name ?? actor.buyerProfile?.fullName ?? actor.user.name ?? null, contactPhone: input.contact?.phone ?? actor.buyerProfile?.phone ?? null, contactEmail: input.contact?.email ?? actor.user.email ?? null,
       searchText, createdByUserId: actor.user.id, publishedAt: null, sourceTemplateId: input.sourceTemplateId ?? null,
+      sourcingProjectId: input.sourcingProjectId ?? null,
     });
   } else {
     const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)))[0];
@@ -552,8 +578,10 @@ export const requestRouter = router({
   }),
 
   /** Matching preview for the buyer (counts and anonymous info, no identities). */
-  matchingCount: actorProcedure.input(z.object({ categoryId: z.string().max(26), emirateCode: z.string().max(8).optional(), executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"), visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"), id: z.string().max(26).optional() })).query(async ({ input }) => {
-    const list = await matchProviders(db(), { categoryId: input.categoryId, emirateCode: input.emirateCode ?? null, executionMode: input.executionMode, visibility: input.visibility, id: input.id ?? "" });
+  matchingCount: actorProcedure.input(z.object({ categoryId: z.string().max(26), emirateCode: z.string().max(8).optional(), executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"), visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"), id: z.string().max(26).optional() })).query(async ({ ctx, input }) => {
+    // a saved materials request only counts suppliers (the id is the caller's own request; others read as a normal count)
+    const src = input.id ? (await db().select({ sp: s.serviceRequests.sourcingProjectId, b: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)).limit(1))[0] : undefined;
+    const list = await matchProviders(db(), { categoryId: input.categoryId, emirateCode: input.emirateCode ?? null, executionMode: input.executionMode, visibility: input.visibility, id: input.id ?? "", sourcingProjectId: src && src.b === ctx.actor.user.id ? src.sp : null });
     return { count: list.length };
   }),
 

@@ -84,6 +84,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/auctions", labelKey: "nav.auctions", icon: Gavel },
     { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine },
     { to: "/provider/projects", labelKey: "nav.projects", icon: Package },
+    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck },
     { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText },
     { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },

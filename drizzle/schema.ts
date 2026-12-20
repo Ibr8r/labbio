@@ -533,11 +533,14 @@ export const serviceRequests = mysqlTable(
     closedAt: timestamp("closedAt"),
     cancelledReason: varchar("cancelledReason", { length: 400 }),
     sourceTemplateId: varchar("sourceTemplateId", { length: 26 }),
+    /** Set when a service provider sources materials for one of its own projects: only suppliers compete. */
+    sourcingProjectId: varchar("sourcingProjectId", { length: 26 }),
     createdAt: created(),
     updatedAt: updated(),
   },
   (t) => ({
     buyer: index("sr_buyer").on(t.buyerUserId, t.status),
+    sourcing: index("sr_sourcing").on(t.sourcingProjectId),
     org: index("sr_org").on(t.buyerOrgId, t.status),
     statusDeadline: index("sr_status_deadline").on(t.status, t.quotesDeadline),
     category: index("sr_category").on(t.categoryId),

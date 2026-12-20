@@ -23,6 +23,7 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { processOutbox, sweepDeadlines } from "./services/workers";
+import { matchProviders } from "./services/requests";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
 import { invalidateFlags } from "./services/core";
@@ -1935,5 +1936,81 @@ suite("scenario 14: best & final offer round — invite, one anonymous final pri
     await expect(buyerC.finalOffer.open({ requestId: sid, quotationIds: sq, deadline: inDays(2) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/auction/i) });
     expect((await buyerC.finalOffer.forRequest({ requestId: sid })).canOpen).toBe(false);
     await db().update(s.serviceRequests).set({ competitionMode: "sealed" }).where(eq(s.serviceRequests.id, sid));
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+suite("scenario 15: a provider sources its project's materials from suppliers", () => {
+  let projectId = "", supplier: User, supplierC: Caller, supOrg = "", srcId = "", supQuote = "";
+  const srcInput = (over: Record<string, unknown> = {}) => reqInput(catIds["air-conditioning-installation"], {
+    title: "Materials: two split AC units 1.5 ton with copper piping",
+    description: "Supply two inverter split AC units 1.5 ton and one 5 metre copper piping kit, delivered to site in Dubai.",
+    requestType: "supply", privateAddress: { line1: "Site gate 3, Al Quoz" }, contact: undefined, ...over,
+  });
+
+  it("only the provider's own live service project can be sourced for, in its own name, as supply or rental", async () => {
+    supplier = await mkUser("Merchant Sami", "user", `merchant2-${Date.now()}@labbio.test`);
+    supplierC = caller(supplier);
+    supOrg = (await supplierC.supplier.register({ name: `Dubai HVAC Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-55121", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
+    const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, supplier.id)))[0];
+    await adminC.admin.reviewVerification({ providerId: prof.id, decision: "approve", note: "ok", validMonths: 12 });
+    invalidateMatchCache();
+
+    const projects = await ac[0].c.sourcing.projects();
+    expect(projects.length).toBeGreaterThan(0);
+    projectId = projects[0].id;
+    // supplier sales orders are not service projects to source for
+    expect((await supplierC.sourcing.projects()).length).toBe(0);
+    await expect(ac[2].c.request.publish(srcInput({ sourcingProjectId: projectId }))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[2].c.sourcing.forProject({ projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId, requestType: "service" }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/supply or rental/i) });
+    await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: "z".repeat(26) }))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId, title: `Materials for ${projects[0].projectNo}` }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/project/i) });
+    const r = await ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId }));
+    expect(r.status).toBe("published");
+    srcId = r.id;
+  });
+
+  it("only merchants & suppliers are matched; service providers cannot quote; suppliers never see the project", async () => {
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, srcId)))[0];
+    expect(row.sourcingProjectId).toBe(projectId);
+    const m = await matchProviders(db(), row);
+    expect(m.some((x) => x.userId === supplier.id)).toBe(true);
+    for (const p of [...ac, scaffold]) expect(m.some((x) => x.userId === p.u.id)).toBe(false);
+    expect((await ac[0].c.request.matchingCount({ id: srcId, categoryId: row.categoryId!, emirateCode: "DXB", executionMode: "onsite", visibility: "public" })).count).toBe(m.length);
+    const items = await reqItems(srcId);
+    await expect(quoteFor(ac[1].c, srcId, [{ description: "AC unit", quantity: "2", unitPrice: "1500", requestItemId: items[0].id }])).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const view = await supplierC.request.providerView({ id: srcId });
+    expect((view as { sourcingProjectId: unknown }).sourcingProjectId).toBeNull();
+    expect(JSON.stringify(view)).not.toContain(projectId);
+    expect(JSON.stringify(view)).not.toContain("Al Quoz");
+    supQuote = await quoteFor(supplierC, srcId, [
+      { description: "Split AC 1.5 ton inverter", quantity: "2", unitPrice: "1300", requestItemId: items[0].id },
+      { description: "Copper piping kit 5 m", quantity: "1", unitPrice: "200", requestItemId: items[1].id },
+    ]);
+    // the provider's own client sees nothing of the sourcing
+    const mine = await buyerC.request.mine({ page: 1, pageSize: 100 });
+    expect(JSON.stringify(mine)).not.toContain(srcId);
+  });
+
+  it("award becomes the supplier's sales order and the project shows materials committed against the contract", async () => {
+    const before = await ac[0].c.sourcing.forProject({ projectId });
+    expect(before?.requests.map((r) => r.id)).toContain(srcId);
+    expect(before?.requests.find((r) => r.id === srcId)?.offers).toBe(1);
+    const aw = (await ac[0].c.award.accept({ quotationId: supQuote, confirm: true })) as { projectId: string; amount: string };
+    const order = (await db().select().from(s.projects).where(eq(s.projects.id, aw.projectId)))[0];
+    expect(order.providerOrgId).toBe(supOrg);
+    expect(order.buyerUserId).toBe(ac[0].u.id);
+    const after = (await ac[0].c.sourcing.forProject({ projectId }))!;
+    const req = after.requests.find((r) => r.id === srcId)!;
+    expect(money(req.awarded)).toBe(money(aw.amount));
+    expect(req.orders.map((o) => o.id)).toEqual([aw.projectId]);
+    expect(money(after.materialsCommitted)).toBe(money(aw.amount));
+    expect(after.contractValue).not.toBeNull();
+    expect(money(after.remaining)).toBe(money(Number(after.contractValue) - Number(aw.amount)));
+    expect((await ac[0].c.sourcing.mine()).find((r) => r.id === srcId)?.project?.id).toBe(projectId);
+    // the supplier now sees the order in its workspace, with the delivery address revealed after award
+    const view = await supplierC.request.providerView({ id: srcId });
+    expect(JSON.stringify(view)).toContain("Al Quoz");
   });
 });
