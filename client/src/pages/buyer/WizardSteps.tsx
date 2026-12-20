@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { normalizeSearch } from "@shared/search";
 import {
   ArrowDown,
   ArrowUp,
@@ -551,21 +552,30 @@ export function CategoryStep({
     }
     return out;
   }
-  const term = search.trim().toLowerCase();
-  const eligible = (categories ?? []).filter(
-    c =>
-      c.isActive &&
-      (c.level === 2 || c.level === 3) &&
-      !chain(c.id).some(p => p.isRegulated)
+  const terms = normalizeSearch(search).split(" ").filter(Boolean);
+  // services and subcategories in active, non-regulated sections; a service listed under two parents
+  // (catalog link) appears once, with the other place shown as "also under"
+  const orderable = (categories ?? []).filter(
+    c => c.isActive && (c.level === 2 || c.level === 3)
   );
+  const regulatedCount = orderable.filter(
+    c => !c.canonicalId && chain(c.id).some(p => p.isRegulated)
+  ).length;
+  const eligible = orderable.filter(
+    c => !c.canonicalId && !chain(c.id).some(p => p.isRegulated)
+  );
+  const linksOf = new Map<string, CatalogRow[]>();
+  for (const c of orderable)
+    if (c.canonicalId)
+      linksOf.set(c.canonicalId, [...(linksOf.get(c.canonicalId) ?? []), c]);
+  const haystack = (c: CatalogRow) =>
+    normalizeSearch(
+      [c, ...(linksOf.get(c.id) ?? [])]
+        .map(x => `${x.nameAr} ${x.nameEn} ${x.slug} ${chain(x.id).map(p => `${p.nameAr} ${p.nameEn}`).join(" ")}`)
+        .join(" ")
+    );
   const filtered = eligible.filter(
-    c =>
-      !term ||
-      `${c.nameAr} ${c.nameEn} ${c.slug} ${chain(c.id)
-        .map(p => `${p.nameAr} ${p.nameEn}`)
-        .join(" ")}`
-        .toLowerCase()
-        .includes(term)
+    c => !terms.length || terms.every(tk => haystack(c).includes(tk))
   );
   const selected = byId.get(form.categoryId);
   const eligibleIds = new Set(eligible.map(c => c.id));
@@ -607,8 +617,18 @@ export function CategoryStep({
             <p className="text-xs text-muted-foreground">
               <Num>{filtered.length}</Num>{" "}
               {L(
-                "نتيجة ضمن الخدمات والأقسام الفرعية",
-                "services and subcategories"
+                "نتيجة ضمن الخدمات والأقسام الفرعية المتاحة للطلب",
+                "services and subcategories you can request"
+              )}
+              {regulatedCount > 0 && !terms.length && (
+                <>
+                  {" · "}
+                  <Num>{regulatedCount}</Num>{" "}
+                  {L(
+                    "خدمة أخرى في أقسام منظَّمة (قانونية، مالية وتأمين، موارد بشرية، صحية، حراسة) تحتاج مراجعة ترخيص قبل فتح الطلبات عليها، لذلك لا تظهر هنا.",
+                    "more are in regulated sections (legal, finance and insurance, HR, healthcare, guarding) that need a licensing review before requests open, so they are not listed here."
+                  )}
+                </>
               )}
             </p>
             <div className="scroll-x max-h-72 space-y-1 overflow-y-auto pe-1">
@@ -631,6 +651,12 @@ export function CategoryStep({
                     <span className="mt-0.5 block text-xs text-muted-foreground">
                       {chain(c.id).slice(0, -1).map(bi).join(" / ")}
                     </span>
+                    {(linksOf.get(c.id) ?? []).map(l => (
+                      <span key={l.id} className="mt-0.5 block text-xs text-muted-foreground">
+                        {L("مدرجة أيضاً ضمن: ", "Also listed under: ")}
+                        {chain(l.id).slice(0, -1).map(bi).join(" / ")}
+                      </span>
+                    ))}
                   </span>
                 </button>
               ))}

@@ -486,6 +486,8 @@ export const categories = mysqlTable(
     icon: varchar("icon", { length: 60 }),
     imageKey: varchar("imageKey", { length: 500 }),
     aliases: json("aliases"),
+    /** A "link" row: the same service listed under a second parent. Requests, specialties and matching use the canonical service. */
+    canonicalId: varchar("canonicalId", { length: 26 }),
     sortOrder: int("sortOrder").default(0).notNull(),
     isActive: boolean("isActive").default(true).notNull(),
     requiresLicense: boolean("requiresLicense").default(false).notNull(),

@@ -5,9 +5,10 @@ import { router, publicProcedure } from "../_core/trpc";
 import { db, flags, getSettings, optionalActorProcedure, pageInput, likeTerm } from "./core";
 import { FLAGS } from "../domain/constants";
 import { classifyText } from "../domain/classify";
+import { normalizeSearch } from "./catalogLinks";
 
 type Cat = typeof s.categories.$inferSelect;
-type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number };
+type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null };
 
 let treeCache: { at: number; all: CatLite[] } | null = null;
 async function allCategories(): Promise<CatLite[]> {
@@ -15,7 +16,7 @@ async function allCategories(): Promise<CatLite[]> {
   const rows = await db().select({
     id: s.categories.id, parentId: s.categories.parentId, level: s.categories.level, path: s.categories.path, slug: s.categories.slug,
     nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, icon: s.categories.icon, isActive: s.categories.isActive,
-    isRegulated: s.categories.isRegulated, requiresLicense: s.categories.requiresLicense, sortOrder: s.categories.sortOrder,
+    isRegulated: s.categories.isRegulated, requiresLicense: s.categories.requiresLicense, sortOrder: s.categories.sortOrder, canonicalId: s.categories.canonicalId,
   }).from(s.categories).orderBy(asc(s.categories.path));
   treeCache = { at: Date.now(), all: rows as CatLite[] };
   return treeCache.all;
@@ -75,7 +76,11 @@ export const catalogRouter = router({
   classify: publicProcedure.input(z.object({ text: z.string().trim().min(3).max(1000) })).query(async ({ input }) => {
     const [all, aliases] = await Promise.all([allCategories(), categoryAliases()]);
     const r = classifyText(input.text, all.map((c) => ({ ...c, aliases: aliases.get(c.id) })));
-    return { ...r, categories: r.categories.map((x) => ({ ...x, breadcrumb: breadcrumb(all, x.id).map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, level: b.level })) })) };
+    // a link resolves to its canonical service, so the same service is never suggested twice
+    const byId = new Map(all.map((c) => [c.id, c]));
+    const seen = new Set<string>();
+    const cats = r.categories.map((x) => { const k = byId.get(x.id)?.canonicalId; const c = k ? byId.get(k) : undefined; return c ? { ...x, id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, level: c.level } : x; }).filter((x) => !seen.has(x.id) && seen.add(x.id));
+    return { ...r, categories: cats.map((x) => ({ ...x, breadcrumb: breadcrumb(all, x.id).map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, level: b.level })) })) };
   }),
 
   /** Flat list (for selects / admin). */
@@ -83,7 +88,9 @@ export const catalogRouter = router({
 
   get: publicProcedure.input(z.object({ slugOrId: z.string().max(160) })).query(async ({ input }) => {
     const all = await allCategories();
-    const cat = all.find((c) => c.id === input.slugOrId || c.slug === input.slugOrId);
+    const hit = all.find((c) => c.id === input.slugOrId || c.slug === input.slugOrId);
+    // a link (same service listed under another parent) shows its canonical service
+    const cat = hit?.canonicalId ? all.find((c) => c.id === hit.canonicalId) : hit;
     if (!cat || !cat.isActive || breadcrumb(all, cat.id).some((c) => !c.isActive)) return null;
     const full = (await db().select().from(s.categories).where(eq(s.categories.id, cat.id)))[0];
     const nestedChildren = (parentId: string): Array<CatLite & { children: Array<CatLite & { children: unknown[] }> }> =>
@@ -98,16 +105,15 @@ export const catalogRouter = router({
     return { ...full, children, breadcrumb: crumb, fields: fieldRows, providerCount: Number(providerCount) };
   }),
 
-  /** Search across Arabic and English names, slugs and synonyms. Public. */
-  search: publicProcedure.input(z.object({ q: z.string().trim().min(2).max(80), limit: z.number().int().min(1).max(30).default(10) })).query(async ({ input }) => {
-    const all = await allCategories();
-    const q = input.q.toLowerCase();
-    const aliasHit = new Set([...(await categoryAliases())].filter(([, a]) => JSON.stringify(a ?? "").toLowerCase().includes(q)).map(([id]) => id));
-    const hits = all
-      .filter((c) => c.isActive && breadcrumb(all, c.id).every((a) => a.isActive) && (c.nameAr.toLowerCase().includes(q) || c.nameEn.toLowerCase().includes(q) || c.slug.includes(q.replace(/\s+/g, "-")) || aliasHit.has(c.id)))
-      .sort((a, b) => (a.level === b.level ? a.path.localeCompare(b.path) : b.level - a.level))
-      .slice(0, input.limit);
-    return hits.map((c) => ({ ...c, breadcrumb: breadcrumb(all, c.id) }));
+  /**
+   * Search across Arabic and English names, synonyms and the category path. Public.
+   * Arabic letter variants and diacritics are ignored, small typos are tolerated, results are ranked by
+   * relevance, and a service listed under two parents appears once (with the other place in alsoIn).
+   */
+  search: publicProcedure.input(z.object({ q: z.string().trim().min(2).max(80), limit: z.number().int().min(1).max(30).default(10), offset: z.number().int().min(0).max(600).default(0) })).query(async ({ input }) => {
+    const [all, aliases] = await Promise.all([allCategories(), categoryAliases()]);
+    const ranked = rankCategories(all, aliases, input.q);
+    return ranked.slice(input.offset, input.offset + input.limit).map(({ cat, score, alsoIn }) => ({ ...cat, score, breadcrumb: breadcrumb(all, cat.id), alsoIn: alsoIn.map((id) => breadcrumb(all, id)) }));
   }),
 
   regions: publicProcedure.query(async () => {
@@ -181,3 +187,59 @@ export const meRouterFactory = null;
 // Optional-actor helper used by other routers (kept here to avoid cycles)
 export const optionalActor = optionalActorProcedure;
 export { likeTerm, inArray };
+
+/** Edit distance with an early exit (enough for typo tolerance on short words). */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+const tolerance = (w: string) => (w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0);
+const stripAl = (w: string) => (w.length > 4 && w.startsWith("ال") ? w.slice(2) : w);
+
+/** Rank active categories for a query; links fold into their canonical service. Exported for tests. */
+export function rankCategories(all: CatLite[], aliases: Map<string, unknown>, query: string) {
+  const q = normalizeSearch(query);
+  const tokens = q.split(" ").filter(Boolean).map(stripAl);
+  if (!tokens.length) return [];
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const activeChain = (c: CatLite) => breadcrumb(all, c.id).every((a) => a.isActive);
+  const scored = new Map<string, { cat: CatLite; score: number; alsoIn: string[] }>();
+  for (const c of all) {
+    if (!c.isActive || !activeChain(c)) continue;
+    const names = normalizeSearch(`${c.nameAr} ${c.nameEn}`);
+    const nameWords = names.split(" ").map(stripAl);
+    const aliasText = normalizeSearch(JSON.stringify(aliases.get(c.id) ?? ""));
+    const pathText = breadcrumb(all, c.id).slice(0, -1).map((p) => normalizeSearch(`${p.nameAr} ${p.nameEn}`)).join(" ");
+    const has = (hay: string) => tokens.every((tk) => hay.includes(tk));
+    let score = 0;
+    if (normalizeSearch(c.nameAr) === q || normalizeSearch(c.nameEn) === q) score = 100;
+    else if (nameWords.some((w) => w.startsWith(tokens[0])) && has(names)) score = 80;
+    else if (has(names)) score = 65;
+    else if (has(`${names} ${aliasText}`)) score = 50;
+    else if (has(`${names} ${aliasText} ${pathText}`)) score = 30;
+    else if (tokens.every((tk) => tolerance(tk) > 0 && nameWords.some((w) => editDistance(tk, w, tolerance(tk)) <= tolerance(tk) || (w.length > tk.length && editDistance(tk, w.slice(0, tk.length), tolerance(tk)) <= tolerance(tk))))) score = 20;
+    if (!score) continue;
+    score += c.level === 3 ? 4 : c.level === 2 ? 2 : 0;
+    const target = c.canonicalId ? byId.get(c.canonicalId) : c;
+    if (!target || !target.isActive) continue;
+    const prev = scored.get(target.id);
+    const alsoIn = c.canonicalId ? [c.id] : [];
+    if (!prev) scored.set(target.id, { cat: target, score, alsoIn });
+    else { prev.score = Math.max(prev.score, score); prev.alsoIn.push(...alsoIn); }
+  }
+  // links of a matched service are "also listed under" places even when only the canonical matched
+  for (const c of all) if (c.canonicalId && c.isActive && scored.has(c.canonicalId)) { const e = scored.get(c.canonicalId)!; if (!e.alsoIn.includes(c.id)) e.alsoIn.push(c.id); }
+  return [...scored.values()].sort((a, b) => b.score - a.score || b.cat.level - a.cat.level || a.cat.path.localeCompare(b.cat.path));
+}

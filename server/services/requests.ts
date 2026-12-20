@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { canonicalId } from "./catalogLinks";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
@@ -300,6 +301,8 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
 }
 
 async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
+  // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
+  input = { ...input, categoryId: await canonicalId(tx, input.categoryId) };
   const { cat } = await loadCategoryChain(tx, input.categoryId);
   await validateFieldValues(tx, input.categoryId, input.fieldValues);
   if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");

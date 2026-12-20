@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -145,6 +146,7 @@ function canEditProvider(a: Parameters<typeof orgMembership>[0]): boolean {
 
 /** Make a profile's specialty rows exactly `ids`, keeping existing rows (and their attributes) untouched. */
 async function syncSpecialtyIds(d: Pick<ReturnType<typeof db>, "select" | "delete" | "insert">, profileId: string, ids: string[]) {
+  ids = await canonicalIds(d as never, ids); // a service listed twice (catalog link) is one specialty
   const have = await d.select({ id: s.providerCategories.id, categoryId: s.providerCategories.categoryId }).from(s.providerCategories).where(eq(s.providerCategories.providerProfileId, profileId));
   const keep = new Set(ids);
   const drop = have.filter((h) => !keep.has(h.categoryId)).map((h) => h.id);
@@ -230,6 +232,8 @@ export const providerRouter = router({
     if (!canEditProvider(a)) throw forbidden("Only the company owner or manager can edit specialties");
     rateLimit(`prov-spec:${a.user.id}`, 30, 60_000);
     const d = db();
+    const canon = new Map((await d.select({ id: s.categories.id, canonicalId: s.categories.canonicalId }).from(s.categories).where(inArray(s.categories.id, input.items.map((i) => i.categoryId)))).map((r) => [r.id, r.canonicalId ?? r.id]));
+    input = { ...input, items: input.items.map((i) => ({ ...i, categoryId: canon.get(i.categoryId) ?? i.categoryId })) };
     const ids = [...new Set(input.items.map((i) => i.categoryId))];
     if (ids.length !== input.items.length) throw badRequest("Duplicate specialty");
     if (input.items.filter((i) => i.isPrimary).length > 3) throw badRequest("At most 3 main activities");

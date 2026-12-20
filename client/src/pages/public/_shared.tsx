@@ -27,6 +27,7 @@ export type CategoryNode = {
   isRegulated: boolean;
   requiresLicense: boolean;
   sortOrder: number;
+  canonicalId?: string | null;
   children: CategoryNode[];
 };
 export type CategoryDetail = NonNullable<RouterOutputs["catalog"]["get"]>;

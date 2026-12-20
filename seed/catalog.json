@@ -1148,8 +1148,8 @@
       "level": 3,
       "path": "03.05.02",
       "slug": "routine-maintenance",
-      "nameAr": "صيانة دورية",
-      "nameEn": "Routine Maintenance",
+      "nameAr": "صيانة دورية للمصاعد والسلالم المتحركة",
+      "nameEn": "Elevator & Escalator Routine Maintenance",
       "descriptionAr": null
      },
      {
@@ -2999,8 +2999,8 @@
       "level": 3,
       "path": "10.02.02",
       "slug": "feasibility-studies",
-      "nameAr": "دراسات جدوى",
-      "nameEn": "Feasibility Studies",
+      "nameAr": "دراسات جدوى اقتصادية وتسويقية",
+      "nameEn": "Economic & Market Feasibility Studies",
       "descriptionAr": null
      },
      {

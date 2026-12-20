@@ -10,6 +10,7 @@
  * This module adds what a merchant needs on top: catalog with prices and quantity breaks, warehouses,
  * an append-only stock ledger, dispatch of goods against orders, goods returns, and sales reports.
  */
+import { canonicalIds } from "./catalogLinks";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -230,7 +231,7 @@ export const supplierRouter = router({
         if (!a.provider) {
           const pid = newId();
           await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
-          for (const cid of new Set(input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
+          for (const cid of await canonicalIds(tx, input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
           for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [input.emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
           providerProfileCreated = true;
         }

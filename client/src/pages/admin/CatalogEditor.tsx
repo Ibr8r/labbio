@@ -20,9 +20,14 @@ export function CategoryEditor({ category, parentId, onClose, allowed }: { categ
   const [form, setForm] = useState(() => ({ parentId: category?.parentId ?? parentId ?? "", slug: category?.slug ?? "", nameAr: category?.nameAr ?? "", nameEn: category?.nameEn ?? "", descriptionAr: category?.descriptionAr ?? "", descriptionEn: category?.descriptionEn ?? "", icon: category?.icon ?? "", sortOrder: String(category?.sortOrder ?? 0), isActive: category?.isActive ?? true, requiresLicense: category?.requiresLicense ?? false, isRegulated: category?.isRegulated ?? false, regulatedReason: category?.regulatedReason ?? "" }));
   const utils = trpc.useUtils();
   const parents = trpc.catalog.flat.useQuery();
+  // the server refuses a second service with the same name: offer to save it as a link to the existing one, or confirm a different scope
+  const [dup, setDup] = useState<{ id: string; text: string } | null>(null);
   const mutation = trpc.admin.saveCategory.useMutation({
     onSuccess: () => { toast.success(t("a.saved")); void utils.admin.catalog.invalidate(); void utils.catalog.invalidate(); onClose(); },
-    onError: (error) => toast.error(errMsg(error, t)),
+    onError: (error) => {
+      const m = /^DUPLICATE_SERVICE:([0-9A-Z]{26}): (.*)$/.exec(error.message);
+      if (m) setDup({ id: m[1], text: m[2] }); else toast.error(errMsg(error, t));
+    },
   });
   const validParent = parents.data?.filter((parent) => parent.level < 3 && parent.isActive && parent.id !== category?.id && !(category && parent.path.startsWith(`${category.path}/`))) ?? [];
   const parentOptions = [{ value: "", label: L("تصنيف رئيسي من المستوى الأول", "Top-level category") }, ...validParent.map((parent) => ({ value: parent.id, label: `${parent.level} · ${L(parent.nameAr, parent.nameEn)}` }))];
@@ -38,10 +43,11 @@ export function CategoryEditor({ category, parentId, onClose, allowed }: { categ
     { key: "requiresLicense", label: L("يتطلب ترخيصاً مهنياً", "Requires a professional licence") },
     { key: "isRegulated", label: L("نشاط منظّم يحتاج مراجعة قانونية", "Regulated activity requiring legal review") },
   ] as const;
-  function save() {
+  function save(extra: { canonicalId?: string; allowSimilarName?: boolean } = {}) {
     if (!allowed || mutation.isPending) return;
+    setDup(null);
     if (nameError || slugError || orderError || regulationError) { toast.error(L("أكمل الحقول المطلوبة بشكل صحيح.","Complete the required fields correctly.")); return; }
-    mutation.mutate({ id: category?.id, parentId: category ? category.parentId : form.parentId || null, slug: form.slug, nameAr: form.nameAr.trim(), nameEn: form.nameEn.trim(), descriptionAr: form.descriptionAr, descriptionEn: form.descriptionEn, icon: form.icon || undefined, requiresLicense: form.requiresLicense, isRegulated: form.isRegulated, regulatedReason: form.isRegulated ? form.regulatedReason : undefined, isActive: form.isActive, sortOrder: order });
+    mutation.mutate({ ...extra, id: category?.id, parentId: category ? category.parentId : form.parentId || null, slug: form.slug, nameAr: form.nameAr.trim(), nameEn: form.nameEn.trim(), descriptionAr: form.descriptionAr, descriptionEn: form.descriptionEn, icon: form.icon || undefined, requiresLicense: form.requiresLicense, isRegulated: form.isRegulated, regulatedReason: form.isRegulated ? form.regulatedReason : undefined, isActive: form.isActive, sortOrder: order });
   }
   return <Dialog open onOpenChange={(open) => { if (!open && !mutation.isPending) onClose(); }}>
     <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{category ? L("تعديل التصنيف", "Edit category") : L("إنشاء تصنيف", "Create category")}</DialogTitle><DialogDescription>{category ? <Num>{category.path}</Num> : L("تحديث بيانات حقيقية في كتالوج الخدمات.","Update real data in the service catalog.")}</DialogDescription></DialogHeader>
@@ -60,8 +66,13 @@ export function CategoryEditor({ category, parentId, onClose, allowed }: { categ
       </div>
       <div className="space-y-3 rounded-lg border border-border p-4">{checkboxFields.map((item) => <div key={item.key} className="flex items-center gap-3"><Checkbox id={`${ids}-${item.key}`} checked={form[item.key]} disabled={mutation.isPending || !allowed} onCheckedChange={(checked) => update(item.key, checked === true)} /><label htmlFor={`${ids}-${item.key}`} className="text-sm">{item.label}</label></div>)}</div>
       {form.isRegulated && <Field label={L("سبب تصنيف النشاط كمنظّم", "Reason for regulated classification")} required htmlFor={`${ids}-regulated`} error={regulationError ? L("أدخل سبباً لا يقل عن حرفين.","Enter a reason of at least two characters.") : null} hint={L("الخدمات المنظّمة غير مفعّلة للتعاقد حتى اكتمال مراجعة الترخيص والقانون.","Regulated services are not contracting-enabled until licensing and legal review are complete.")}><Textarea id={`${ids}-regulated`} value={form.regulatedReason} maxLength={300} onChange={(e) => update("regulatedReason", e.target.value)} disabled={mutation.isPending || !allowed} className="min-h-20" /></Field>}
+      {dup && <Note tone="warn" title={L("يوجد تصنيف بالاسم نفسه", "A service with this name already exists")}>
+        <p className="text-sm">{L("لتجنّب تكرار الخدمات، اربط هذا الإدخال بالخدمة الموجودة: يظهر في المكانين، وتذهب الطلبات والمزودون إلى خدمة واحدة. إن كان النطاق مختلفاً فعلاً، وضّح ذلك في الاسم أو أكّد الحفظ.", "To avoid duplicate services, save this entry as a link to the existing service: it shows in both places while requests and providers go to one service. If the scope really differs, make that clear in the name or confirm.")}</p>
+        <p className="mt-1 text-xs text-muted-foreground" dir="ltr">{dup.text}</p>
+        <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" onClick={() => save({ canonicalId: dup.id })}>{L("احفظ كرابط للخدمة الموجودة", "Save as a link to the existing service")}</Button><Button size="sm" variant="outline" onClick={() => save({ allowSimilarName: true })}>{L("النطاق مختلف، احفظ", "Different scope, save")}</Button></div>
+      </Note>}
       <Note tone="warn">{L("يحدّث الحفظ بيانات الكتالوج الحقيقية، ويبطل الخادم مخزّنه المؤقت. المسارات والأسماء العامة قد تتغير فور حفظها.","Saving updates real catalog data and invalidates the server cache. Public paths and names can change immediately.")}</Note>
-      <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={onClose}>{t("a.cancel")}</Button><Button disabled={!allowed || mutation.isPending || nameError || slugError || orderError || regulationError} title={!allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : L("أكمل الحقول المطلوبة الصحيحة أولاً.","Complete valid required fields first.")} onClick={save}>{mutation.isPending && <Spinner />}{t("a.save")}</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={onClose}>{t("a.cancel")}</Button><Button disabled={!allowed || mutation.isPending || nameError || slugError || orderError || regulationError} title={!allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : L("أكمل الحقول المطلوبة الصحيحة أولاً.","Complete valid required fields first.")} onClick={() => save()}>{mutation.isPending && <Spinner />}{t("a.save")}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

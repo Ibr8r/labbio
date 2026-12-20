@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { catalogNameKey } from "./catalogLinks";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -253,7 +254,7 @@ export const adminRouter = router({
     return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0, providerCount: under(prov, c.path), requestCount: under(reqAll, c.path), openRequestCount: under(reqOpen, c.path), productCount: under(prod, c.path) }));
   }),
 
-  saveCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
+  saveCategory: staffProcedure("catalog.manage").input(z.object({ canonicalId: z.string().max(26).nullable().optional(), allowSimilarName: z.boolean().default(false), id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -271,7 +272,20 @@ export const adminRouter = router({
         level = parent.level + 1;
         path = `${parent.path}/${input.slug}`;
       }
-      const vals = { parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder };
+      // duplicates: the same service name twice is refused unless it is saved as a link to the existing service,
+      // or staff confirm the scope is different
+      if (input.canonicalId) {
+        const target = (await tx.select().from(s.categories).where(eq(s.categories.id, input.canonicalId)).limit(1))[0];
+        if (!target || target.id === input.id) throw badRequest("Choose an existing service to link to");
+        if (target.canonicalId) throw badRequest("Link to the original service, not to another link");
+        if (input.id && (await tx.select({ id: s.categories.id }).from(s.categories).where(eq(s.categories.parentId, input.id)).limit(1)).length) throw badRequest("A category with sub-items cannot be a link");
+      } else if (!input.allowSimilarName) {
+        const keyAr = catalogNameKey(input.nameAr), keyEn = catalogNameKey(input.nameEn);
+        const others = await tx.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, path: s.categories.path, canonicalId: s.categories.canonicalId }).from(s.categories).where(eq(s.categories.isActive, true));
+        const dup = others.find((o) => o.id !== input.id && !o.canonicalId && (catalogNameKey(o.nameAr) === keyAr || catalogNameKey(o.nameEn) === keyEn));
+        if (dup) throw badRequest(`DUPLICATE_SERVICE:${dup.id}: "${dup.nameEn}" already exists (${dup.path}). Link to it, or confirm that the scope is different.`);
+      }
+      const vals = { ...(input.canonicalId !== undefined ? { canonicalId: input.canonicalId } : {}), parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder };
       let id = input.id;
       if (id) {
         const before = (await tx.select().from(s.categories).where(eq(s.categories.id, id)).limit(1))[0];

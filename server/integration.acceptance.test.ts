@@ -2616,3 +2616,42 @@ suite("scenario 23: offers board (coverage, comparison facts, revisions, private
     await expect(ps[3].c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [L(unit, "1"), L(pipe, "1")], confirmAccuracy: true } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+suite("scenario 24: catalog links (one service in two places), duplicate prevention, search", () => {
+  it("routes requests and specialties on a link to the canonical service and refuses new duplicates", async () => {
+    const bySlug = async (slug: string) => (await db().select().from(s.categories).where(eq(s.categories.slug, slug)))[0];
+    const canon = await bySlug("glass-facades");
+    const link = await bySlug("glass-facades-2");
+    expect(link.canonicalId).toBe(canon.id);
+    expect((await bySlug("routine-maintenance")).nameEn).toBe("Elevator & Escalator Routine Maintenance");
+    expect((await bySlug("feasibility-studies")).nameEn).toBe("Economic & Market Feasibility Studies");
+
+    // search shows the service once, with the second place as "also listed under"
+    const res = (await anon.catalog.search({ q: "واجهات زجاجيه", limit: 30 })) as Array<{ id: string; alsoIn: unknown[] }>;
+    expect(res.filter((r) => r.id === canon.id)).toHaveLength(1);
+    expect(res.some((r) => r.id === link.id)).toBe(false);
+    expect(res.find((r) => r.id === canon.id)!.alsoIn).toHaveLength(1);
+    // the link's page shows the canonical service
+    expect((await anon.catalog.get({ slugOrId: link.slug }))?.id).toBe(canon.id);
+
+    // a provider choosing the link and the canonical gets one specialty on the canonical service
+    const p = await newProvider("Glass", link.id);
+    const specs = await db().select().from(s.providerCategories).where(eq(s.providerCategories.providerProfileId, p.profileId));
+    expect(specs.map((x) => x.categoryId)).toEqual([canon.id]);
+
+    // a request posted on the link is stored on the canonical service and reaches that provider
+    const b = caller(await mkUser("Glass buyer", "user", `glass-buyer-${Date.now()}@labbio.test`));
+    const reqId = (await publish(b, reqInput(link.id, { title: "Glass facade for a two-storey office" }))).id;
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].categoryId).toBe(canon.id);
+    const opps = ((await p.c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string }> }).items.map((x) => x.id);
+    expect(opps).toContain(reqId);
+
+    // staff cannot add another "Glass Facades" by accident; they can link it, or confirm a different scope
+    const parent = await bySlug("aluminium-glass");
+    await expect(adminC.admin.saveCategory({ parentId: parent.id, slug: `glass-facades-dup-${Date.now()}`, nameAr: "واجهات زجاجيّة", nameEn: "Glass  Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/^DUPLICATE_SERVICE:/) });
+    const asLink = await adminC.admin.saveCategory({ canonicalId: canon.id, parentId: parent.id, slug: `glass-facades-link-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
+    expect((await db().select().from(s.categories).where(eq(s.categories.id, (asLink as { id: string }).id)))[0].canonicalId).toBe(canon.id);
+    await expect(adminC.admin.saveCategory({ canonicalId: link.id, parentId: parent.id, slug: `glass-link-of-link-${Date.now()}`, nameAr: "رابط", nameEn: "Link of link", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await adminC.admin.saveCategory({ allowSimilarName: true, parentId: parent.id, slug: `glass-facades-scope-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
+  });
+});

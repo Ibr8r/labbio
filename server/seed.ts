@@ -16,6 +16,7 @@ import * as s from "../drizzle/schema";
 import { FLAGS, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, UAE_CITIES, GCC_COUNTRIES, brandDefaults } from "./domain/constants";
 import { newId } from "./domain/ids";
 import { CMS_PAGES } from "./seedCmsContent";
+import { applyCatalogLinks } from "./services/catalogLinks";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
@@ -148,6 +149,9 @@ export async function seedCatalog(db: Db) {
   await bulk(db, "categories", ["id", "parentId", "level", "path", "slug", "nameAr", "nameEn", "descriptionAr", "descriptionEn", "icon", "sortOrder", "isActive", "requiresLicense", "isRegulated", "regulatedReason"], rows,
     [], 60);
   console.log(`[seed] catalog: ${rows.length} categories/subcategories/services`);
+  // reviewed duplicates become links to one canonical service (idempotent, nothing deleted)
+  const links = await applyCatalogLinks(db as never);
+  if (links.linked || links.renamed) console.log(`[seed] catalog links: ${links.linked} linked, ${links.renamed} renamed`);
 
   // custom fields for representative services + generic supply fields (single read, bulk write)
   const catIds = (await db.select({ id: s.categories.id, path: s.categories.path }).from(s.categories)) as Array<{ id: string; path: string }>;
