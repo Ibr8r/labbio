@@ -22,6 +22,7 @@ const SupplierJoin = lazy(() => import("./pages/public/SupplierJoin"));
 const Help = lazy(() => import("./pages/public/Help"));
 const CmsPage = lazy(() => import("./pages/public/CmsPage"));
 const Login = lazy(() => import("./pages/public/Login"));
+const SmartRequest = lazy(() => import("./pages/public/SmartRequest"));
 const DemoLogin = lazy(() => import("./pages/public/DemoLogin"));
 const NotFound = lazy(() => import("./pages/public/NotFound"));
 
@@ -190,6 +191,7 @@ const SupplierJoinPage = pub(SupplierJoin);
 const HelpPage = pub(Help);
 const CmsPagePage = pub(CmsPage);
 const LoginPage = pub(Login);
+const SmartRequestPage = pub(SmartRequest);
 const DemoLoginPage = pub(DemoLogin);
 const InvitePage = pub(InviteAccept);
 const NotFoundPage = pub(NotFound);
@@ -410,6 +412,7 @@ export default function App() {
       <Route path="/faq" component={HelpPage} />
       <Route path="/page/:slug" component={CmsPagePage} />
       <Route path="/login" component={LoginPage} />
+      <Route path="/request" component={SmartRequestPage} />
       <Route path="/login/" component={LoginPage} />
       <Route path="/dev/demo" component={DemoLoginPage} />
       <Route path="/invite/:token" component={InvitePage} />

@@ -44,7 +44,7 @@ const BUILD_PATHS = ["01", "02"];
 
 export function capabilities() {
   const forge = Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey.trim());
-  return { transcription: forge && process.env.LABBIO_TRANSCRIPTION !== "off" };
+  return { transcription: forge && process.env.LABBIO_TRANSCRIPTION !== "off", emirates: UAE_EMIRATES.map((e) => ({ code: e.code, ar: e.ar, en: e.en })) };
 }
 
 type Candidate = { id: string; slug: string; nameAr: string; nameEn: string; path: string; level: number; score: number; matched: string[]; breadcrumb: Array<{ id: string; slug: string; nameAr: string; nameEn: string; level: number }> };
@@ -102,12 +102,15 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
 
   if (!facts.emirateCode) q.unshift({ key: "emirate", labelAr: "في أي إمارة؟", labelEn: "Which emirate?", type: "emirate", options: UAE_EMIRATES.map((e) => opt(e.code, e.ar, e.en)), required: true, allowUnknown: false, target: { kind: "form", field: "emirateCode" } });
 
+  // the category's own fields already ask these: never ask the same thing twice
+  const asked = (re: RegExp) => q.some((x) => re.test(`${x.key} ${x.labelAr} ${x.labelEn}`));
+  const askedQty = asked(/quantit|qty|الكمي|العدد/i);
   if (facts.requestType === "supply") {
-    if (!firstQty) q.push({ key: "quantity", labelAr: "كم الكمية المطلوبة؟", labelEn: "What quantity do you need?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
-    q.push({ key: "specs", labelAr: "مواصفات أو ماركة مفضلة؟", labelEn: "Any specifications or preferred brand?", type: "text", required: false, allowUnknown: true, target: { kind: "form", field: "specs" } });
-    q.push({ key: "warranty", labelAr: "الضمان المطلوب", labelEn: "Warranty needed", type: "chips", options: [opt("0", "بدون", "None"), opt("12", "سنة", "1 year"), opt("24", "سنتان أو أكثر", "2+ years")], required: false, allowUnknown: true, target: { kind: "form", field: "warrantyMonths" } });
+    if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية المطلوبة؟", labelEn: "What quantity do you need?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
+    if (!asked(/spec|مواصف/i)) q.push({ key: "specs", labelAr: "مواصفات أو ماركة مفضلة؟", labelEn: "Any specifications or preferred brand?", type: "text", required: false, allowUnknown: true, target: { kind: "form", field: "specs" } });
+    if (!asked(/warrant|ضمان/i)) q.push({ key: "warranty", labelAr: "الضمان المطلوب", labelEn: "Warranty needed", type: "chips", options: [opt("0", "بدون", "None"), opt("12", "سنة", "1 year"), opt("24", "سنتان أو أكثر", "2+ years")], required: false, allowUnknown: true, target: { kind: "form", field: "warrantyMonths" } });
   } else if (facts.requestType === "rental") {
-    if (!firstQty) q.push({ key: "quantity", labelAr: "كم الكمية؟", labelEn: "How many?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
+    if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية؟", labelEn: "How many?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
   } else {
     const build = category && BUILD_PATHS.some((p) => category.path === p || category.path.startsWith(`${p}.`));
     if (build && !area) q.push({ key: "area", labelAr: "المساحة التقريبية (م²)", labelEn: "Approximate area (m²)", type: "number", unit: "m2", required: false, allowUnknown: true, target: { kind: "form", field: "area" } });

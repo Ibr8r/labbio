@@ -14,6 +14,8 @@ const cats = [
   c("hvac", "mep", "03.03", "التكييف والتبريد", "Air conditioning"),
   c("acin", "hvac", "03.03.01", "تركيب مكيفات", "AC installation"),
   c("acm", "hvac", "03.03.02", "صيانة وتنظيف", "Maintenance and cleaning"),
+  c("gen", null, "05", "الصيانة العامة", "General maintenance"),
+  c("home", "gen", "05.01.01", "صيانة منازل", "Home maintenance"),
   c("sec", null, "07", "الأمن", "Security"),
   c("cctv", "sec", "07.08.01", "كاميرات مراقبة", "CCTV cameras"),
   c("b2b", null, "15", "التوريد", "Supply"),
@@ -40,6 +42,11 @@ describe("smart request intake (rules, no AI)", () => {
     expect(f.city).toBeNull(); // "احتاج" contains "حتا" (Hatta): whole words only
     expect(f.quantities[0]).toMatchObject({ qty: 5, unit: "pcs" });
     expect(f.timing).toEqual({ date: "2026-12-21", phrase: "بكره", urgency: "high" });
+  });
+
+  it("the place (a villa) does not outweigh the thing (AC units)", () => {
+    expect(intakeFacts("أحتاج صيانة 5 مكيفات في دبي، وحدات سبليت في فيلا", cats).categories[0].id).toBe("acm");
+    expect(intakeFacts("صيانة فيلا", cats).categories[0].id).toBe("home");
   });
 
   it("laptop supply in Abu Dhabi with a stated budget", () => {

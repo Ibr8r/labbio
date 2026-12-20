@@ -28,6 +28,8 @@ const STOP = new Set(
 /** Light Arabic stemming: definite article, attached prepositions and common plural/feminine endings. */
 function stem(w: string): string {
   let x = w;
+  // the conjunction "و" written onto a word ("وتنظيف" in "صيانة وتنظيف"), the same for text and names
+  if (x.length > 4 && x.startsWith("و") && !x.startsWith("وال")) x = x.slice(1);
   if (x.length > 4 && /^(وال|بال|كال|فال|لل)/.test(x)) x = x.slice(3);
   else if (x.length > 3 && x.startsWith("ال")) x = x.slice(2);
   if (x.length > 4 && /(ات|ون|ين|يه)$/.test(x)) x = x.slice(0, -2);
@@ -70,6 +72,7 @@ export function tokens(s: string): string[] {
 
 const RENT = /(ايجار|تاجير|استئجار|للايجار|rent|rental|hire|lease|leasing)/;
 const GENERIC_ACTIONS = new Set(["صيان", "تركيب", "تنظيف", "اصلاح", "توريد", "تاجير", "نقل", "فحص", "repair", "install", "maintenance", "supply", "clean"].map((w) => stem(normalizeText(w))));
+const PLACE_WORDS = new Set(["منازل", "فلل", "شقق", "مكاتب", "محلات", "home", "homes", "house", "villa", "apartment", "office"].map((w) => stem(normalizeText(w))));
 // wording that asks for work to be done (painting, fixing, installing, cleaning, building)
 const SERVICE_VERBS = /(صيان|تصليح|اصلاح|صلح|تركيب|ركب|نركب|اصبغ|نصبغ|صبغ|دهان|تنظيف|تنضيف|نظف|تشطيب|ترميم|بناء|تنفيذ|مقاول|نقل|فحص|install|repair|fix|paint|clean|maintain|maintenance|build|renovat|move|moving)/;
 const SALE = /(شراء|توريد|بيع|للبيع|اشتري|نشتري|supply|purchase|buy|procure|sale)/;
@@ -105,8 +108,11 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
       const lt = tokens(label);
       if (!lt.length) continue;
       const hit = lt.filter((t) => words.has(t));
-      coverage = Math.max(coverage, hit.length / lt.length);
-      if (hit.length && lt.some((t) => GENERIC_ACTIONS.has(t) && !words.has(t)) && [...words].some((w) => GENERIC_ACTIONS.has(w))) contradicts = true;
+      // "صيانة وتنظيف" lists two actions: an action word the text did not use does not count against it
+      const core = lt.filter((t) => words.has(t) || !GENERIC_ACTIONS.has(t));
+      coverage = Math.max(coverage, core.length ? hit.length / core.length : 0);
+      const acts = lt.filter((t) => GENERIC_ACTIONS.has(t));
+      if (hit.length && acts.length && !acts.some((t) => words.has(t)) && [...words].some((w) => GENERIC_ACTIONS.has(w))) contradicts = true;
       hit.forEach((h) => matched.add(h));
       if (hit.length === lt.length) score += 2 + lt.length; // the whole label is present
       else score += hit.length / lt.length;
@@ -133,7 +139,9 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, supply categories (15.*) step back
     // a category that matched only an action word ("صيانة", "تركيب") loses to one that also matched the thing itself
     if ([...union].every((w) => GENERIC_ACTIONS.has(w))) total *= 0.6;
-    if (mine.contradicts) total *= 0.8;
+    // "a villa" says where, not what: action + place only ("صيانة منازل") steps back for one that names the thing (AC)
+    else if ([...union].every((w) => GENERIC_ACTIONS.has(w) || PLACE_WORDS.has(w))) total *= 0.6;
+    if (mine.contradicts) total *= 0.65;
     const isSupplyCat = c.path === "15" || c.path.startsWith("15.");
     if (isSupplyCat && serviceIntent && !saleEarly) total *= 0.6;
     if (!isSupplyCat && saleEarly && !serviceIntent) total *= 0.85;
