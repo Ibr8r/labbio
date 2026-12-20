@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { ENV } from "../_core/env";
 import { sdk } from "../_core/sdk";
@@ -152,7 +152,40 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
 
 /* ---------------------------------------------------------------- handlers */
 
+const LOGO_MIMES = ["image/png", "image/jpeg", "image/webp"];
+async function uploadOrgLogo(req: Request, res: Response, actor: Actor, files: Express.Multer.File[]) {
+  const orgId = String(req.body?.orgId ?? "").slice(0, 26);
+  const m = orgId ? orgMembership(actor, orgId) : undefined;
+  if (!m || !["owner", "manager"].includes(m.role)) return deny(res, 404);
+  if (files.length !== 1) return res.status(400).json({ error: "Upload one image" });
+  const f = files[0];
+  const sniff = sniffFile(f.buffer, f.originalname);
+  if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "Logo must be a PNG, JPEG or WebP image" });
+  if (f.buffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: "Logo must be 2 MB or smaller" });
+  const stored = await storagePutPrivate(`logo/${orgId}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+  await db().update(s.organizations).set({ logoKey: stored.key }).where(eq(s.organizations.id, orgId));
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "org.logo", entityType: "organization", entityId: orgId, after: { mime: sniff.kind.mime, size: f.buffer.length } });
+  return res.json({ files: [{ id: orgId, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
+}
+
 export function registerAppRoutes(app: Express) {
+  /** A company's logo: its members and platform staff only (identity stays hidden from counterparties before award). */
+  app.get("/api/orgs/:id/logo", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const id = String(req.params.id).slice(0, 26);
+      if (!orgMembership(actor, id) && !actor.staff) return deny(res, 404);
+      const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, id)).limit(1))[0];
+      if (!o?.logoKey) return notFoundRes(res);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(o.logoKey, 300));
+    } catch (e) {
+      console.error("[logo] failed", (e as Error).message);
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
   app.post("/api/files", (req, res) => {
     upload.array("files", MAX_FILES)(req, res, async (err) => {
       if (err) {
@@ -166,6 +199,8 @@ export function registerAppRoutes(app: Express) {
         if (!files.length) return res.status(400).json({ error: "No files" });
         const context = String((req.body?.context ?? "message")) as Att["context"];
         // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
+        // "logo" is a company logo (owner/manager, images only), stored on the organization, not as an attachment
+        if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
         const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
         if (!allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
         const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
@@ -203,7 +238,13 @@ export function registerAppRoutes(app: Express) {
           ids.disputeId = d.id;
           ids.requestId = d.requestId ?? null;
         }
-        if (context === "verification" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
+        // company verification documents: an owner or manager of the named organization (buyer company, provider company or supplier)
+        const verifOrgId = context === "verification" ? bodyId("orgId") : null;
+        if (verifOrgId) {
+          const m = orgMembership(actor, verifOrgId);
+          if (!m || !["owner", "manager"].includes(m.role)) return deny(res, 404);
+        }
+        if (context === "verification" && !actor.provider && !verifOrgId) return res.status(400).json({ error: "Create a provider profile first" });
         if (context === "portfolio" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
 
         const DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;
@@ -238,8 +279,10 @@ export function registerAppRoutes(app: Express) {
             }
           }
           if (context === "verification") {
-            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: actor.provider?.id ?? null, orgId: actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
-            if (actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
+            const forOrgOnly = Boolean(verifOrgId && actor.provider?.orgId !== verifOrgId);
+            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+            if (verifOrgId) await db().update(s.organizations).set({ verificationStatus: "pending" }).where(and(eq(s.organizations.id, verifOrgId), inArray(s.organizations.verificationStatus, ["not_submitted", "needs_information", "rejected", "expired"])));
+            if (!forOrgOnly && actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {

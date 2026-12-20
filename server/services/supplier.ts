@@ -16,6 +16,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, rateLimit, type Actor, type DbOrTx } from "./core";
+import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
 import { nextDocNo } from "../domain/docnum";
 import { supplierCan, SUPPLIER_CAPABILITIES, type SupplierCapability } from "../domain/permissions";
@@ -187,7 +188,7 @@ async function orderLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
 export const supplierRouter = router({
   /** Supplier organizations the user belongs to, with what they may do in each. */
   myOrgs: actorProcedure.query(({ ctx }) =>
-    supplierMemberships(ctx.actor).map((m) => ({ orgId: m.orgId, name: m.org.name, role: m.role, status: m.org.status, verificationStatus: m.org.verificationStatus, capabilities: SUPPLIER_CAPABILITIES[m.role] ?? [] })),
+    supplierMemberships(ctx.actor).map((m) => ({ orgId: m.orgId, name: m.org.name, nameAr: m.org.nameAr, nameEn: m.org.nameEn, role: m.role, status: m.org.status, verificationStatus: m.org.verificationStatus, capabilities: SUPPLIER_CAPABILITIES[m.role] ?? [] })),
   ),
 
   /**
@@ -196,8 +197,10 @@ export const supplierRouter = router({
    */
   register: actorProcedure
     .input(z.object({
-      name: z.string().trim().min(2).max(200),
+      name: z.string().trim().min(2).max(200).optional(),
       legalName: z.string().trim().max(300).optional(),
+      website: z.string().trim().max(300).optional(),
+      ...companyProfileFields,
       emirateCode: emirate,
       taxRegNo: z.string().trim().max(40).optional(),
       licenseNo: z.string().trim().max(60).optional(),
@@ -215,21 +218,23 @@ export const supplierRouter = router({
         const found = await d.select({ id: s.categories.id }).from(s.categories).where(inArray(s.categories.id, [...new Set(input.categoryIds)]));
         if (found.length !== new Set(input.categoryIds).size) throw badRequest("Unknown category");
       }
+      const profile = companyProfileValues(input, { isCreate: true });
       const orgId = newId();
       let providerProfileCreated = false;
       await d.transaction(async (tx) => {
-        await tx.insert(s.organizations).values({ id: orgId, name: input.name, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, createdByUserId: a.user.id });
+        await assertNoDuplicateOrg(tx, { type: "supplier", licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
+        await tx.insert(s.organizations).values({ id: orgId, ...profile, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "supplier", orgId, status: "active" });
         await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode: input.emirateCode });
         if (!a.provider) {
           const pid = newId();
-          await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: input.name, legalName: input.legalName ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
+          await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
           for (const cid of new Set(input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
           for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [input.emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
           providerProfileCreated = true;
         }
-        await audit(tx, { actorUserId: a.user.id, actorRole: "supplier", action: "supplier.register", entityType: "organization", entityId: orgId, after: { name: input.name, providerProfileCreated } });
+        await audit(tx, { actorUserId: a.user.id, actorRole: "supplier", action: "supplier.register", entityType: "organization", entityId: orgId, after: { name: profile.name, providerProfileCreated } });
       });
       if (providerProfileCreated) invalidateMatchCache();
       return { orgId, providerProfileCreated };

@@ -107,12 +107,26 @@ export const organizations = mysqlTable("organizations", {
   phone: varchar("phone", { length: 40 }),
   website: varchar("website", { length: 300 }),
   logoKey: varchar("logoKey", { length: 500 }),
+  /** Bilingual trade name, shown by UI language wherever identity may be shown. NULL on rows created before: `name` is the fallback. */
+  nameAr: varchar("nameAr", { length: 200 }),
+  nameEn: varchar("nameEn", { length: 200 }),
+  aboutAr: text("aboutAr"),
+  aboutEn: text("aboutEn"),
+  licenseNo: varchar("licenseNo", { length: 60 }),
+  licenseAuthority: varchar("licenseAuthority", { length: 120 }),
+  licenseExpiresAt: timestamp("licenseExpiresAt"),
+  contactPersonName: varchar("contactPersonName", { length: 200 }),
+  contactPersonTitle: varchar("contactPersonTitle", { length: 120 }),
+  city: varchar("city", { length: 120 }),
+  addressLine: varchar("addressLine", { length: 400 }),
+  /** Reviewer's reason for rejected / needs_information, shown to the company. */
+  verificationNote: text("verificationNote"),
   status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
   createdByUserId: int("createdByUserId"),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({ byLicense: index("org_license").on(t.licenseNo), byTrn: index("org_trn").on(t.taxRegNo), byType: index("org_type").on(t.type, t.verificationStatus) }));
 
 export const organizationMembers = mysqlTable(
   "organization_members",

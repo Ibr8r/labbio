@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Bell, Building2, CheckCircle2, Clock, ShieldCheck, ShieldOff } from "lucide-react";
+import { Bell, Building2, CheckCircle2, Clock, FileText, MessageSquareWarning, ShieldCheck, ShieldOff, XCircle } from "lucide-react";
+import { fileUrl } from "@/lib/upload";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -26,7 +27,8 @@ function OrganizationsContent() {
   const [verificationStatus, setVerificationStatus] = useState<(typeof VERIF_OPTS)[number]>("all");
   const [q, setQ] = useState("");
   const [withinDays, setWithinDays] = useState(30);
-  const [actionTarget, setActionTarget] = useState<{ org: OrgRow; decision: "approve" | "suspend" | "reinstate" } | null>(null);
+  const [actionTarget, setActionTarget] = useState<{ org: OrgRow; decision: "approve" | "suspend" | "reinstate" | "reject" | "request_info" } | null>(null);
+  const [docsFor, setDocsFor] = useState<OrgRow | null>(null);
   const [reason, setReason] = useState("");
   const [productsOrg, setProductsOrg] = useState<OrgRow | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; name: string } | null>(null);
@@ -73,14 +75,21 @@ function OrganizationsContent() {
     {
       key: "name",
       header: L("المنظمة / الشركة", "Organization"),
-      searchValue: (o) => `${o.name} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""}`,
+      searchValue: (o) => `${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`,
       cell: (o) => (
         <div className="min-w-48">
-          <p className="font-semibold text-navy dark:text-white">{o.name}</p>
+          <p className="font-semibold text-navy dark:text-white">{o.nameAr || o.name}</p>
+          {o.nameEn && <p className="text-xs font-medium text-muted-foreground" dir="ltr">{o.nameEn}</p>}
           {o.legalName && o.legalName !== o.name && <p className="text-xs text-muted-foreground">{o.legalName}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">
-            {o.email ?? "—"}{o.taxRegNo ? ` · TRN: ${o.taxRegNo}` : ""}
+            {o.email ?? "—"}{o.taxRegNo ? ` · TRN: ${o.taxRegNo}` : ""}{o.licenseNo ? ` · LIC: ${o.licenseNo}` : ""}
           </p>
+          {o.licenseExpiresAt && (
+            <p className={`text-xs ${new Date(o.licenseExpiresAt).getTime() < Date.now() ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
+              {L("انتهاء الرخصة", "Licence expires")}: {fmtDate(o.licenseExpiresAt, locale)}
+            </p>
+          )}
+          {o.contactPersonName && <p className="text-xs text-muted-foreground">{L("المسؤول", "Responsible")}: {o.contactPersonName}{o.contactPersonTitle ? ` — ${o.contactPersonTitle}` : ""}</p>}
         </div>
       ),
     },
@@ -132,6 +141,22 @@ function OrganizationsContent() {
       cell: (o) =>
         canReview ? (
           <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => setDocsFor(o)}>
+              <FileText className="size-3.5" aria-hidden />
+              {L("المستندات", "Documents")}
+            </Button>
+            {["pending", "needs_information", "not_submitted"].includes(o.verificationStatus) && o.status !== "suspended" && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => { setActionTarget({ org: o, decision: "request_info" }); setReason(""); }}>
+                  <MessageSquareWarning className="size-3.5" aria-hidden />
+                  {L("طلب معلومات", "Request info")}
+                </Button>
+                <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => { setActionTarget({ org: o, decision: "reject" }); setReason(""); }}>
+                  <XCircle className="size-3.5" aria-hidden />
+                  {L("رفض", "Reject")}
+                </Button>
+              </>
+            )}
             {o.verificationStatus !== "verified" && o.status !== "suspended" && (
               <Button size="sm" variant="outline" onClick={() => { setActionTarget({ org: o, decision: "approve" }); setReason(""); }}>
                 <CheckCircle2 className="size-3.5" aria-hidden />
@@ -331,19 +356,50 @@ function OrganizationsContent() {
             ? L("تعليق المنظمة", "Suspend organization")
             : actionTarget?.decision === "reinstate"
               ? L("إعادة تفعيل المنظمة", "Reinstate organization")
-              : L("اعتماد توثيق المنظمة", "Verify organization")
+              : actionTarget?.decision === "reject"
+                ? L("رفض توثيق المنظمة — اكتب السبب ليظهر للشركة", "Reject verification — the reason is shown to the company")
+                : actionTarget?.decision === "request_info"
+                  ? L("طلب معلومات إضافية — اكتب المطلوب", "Request more information — say what is needed")
+                  : L("اعتماد توثيق المنظمة", "Verify organization")
         }
         description={actionTarget?.org.name}
         reason={reason}
         setReason={setReason}
-        destructive={actionTarget?.decision === "suspend"}
+        destructive={actionTarget?.decision === "suspend" || actionTarget?.decision === "reject"}
         pending={decideOrg.isPending}
         onConfirm={() => {
           if (!actionTarget) return;
           decideOrg.mutate({ orgId: actionTarget.org.id, decision: actionTarget.decision, reason: reason.trim() });
         }}
       />
+      <OrgDocsDialog org={docsFor} onClose={() => setDocsFor(null)} />
     </div>
+  );
+}
+
+function OrgDocsDialog({ org, onClose }: { org: { id: string; name: string; nameAr?: string | null; nameEn?: string | null } | null; onClose: () => void }) {
+  const { L, locale } = useI18n();
+  const docs = trpc.admin.organizationDocuments.useQuery({ orgId: org?.id ?? "" }, { enabled: Boolean(org) });
+  const label: Record<string, string> = { trade_license: L("الرخصة التجارية", "Trade licence"), identity: L("هوية المسؤول", "Responsible person's ID"), insurance: L("تأمين", "Insurance"), certification: L("شهادة", "Certificate"), other: L("أخرى", "Other") };
+  return (
+    <Dialog open={Boolean(org)} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{L("مستندات التوثيق", "Verification documents")} — {org ? (locale === "ar" ? org.nameAr || org.name : org.nameEn || org.name) : ""}</DialogTitle></DialogHeader>
+        {docs.isLoading ? <p className="text-sm text-muted-foreground">…</p> : !docs.data?.length ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">{L("لم ترفع الشركة مستندات بعد.", "The company has not uploaded documents yet.")}</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {docs.data.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 py-2.5 text-sm">
+                <FileText className="size-4 text-muted-foreground" aria-hidden />
+                <span className="flex-1">{label[d.type] ?? d.type} <span className="text-xs text-muted-foreground">· {fmtDate(d.createdAt, locale)}</span></span>
+                <a className="text-xs font-semibold text-teal-700 underline dark:text-teal-300" href={fileUrl(d.id)} target="_blank" rel="noreferrer">{L("فتح (يُسجَّل)", "Open (logged)")}</a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

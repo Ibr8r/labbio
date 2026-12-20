@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
+import { orgName } from "@/lib/orgName";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
@@ -15,13 +16,19 @@ export function useMe() {
     staleTime: 15_000,
     enabled: Boolean(auth.data),
   });
+  const { locale } = useI18n();
+  // company names follow the interface language everywhere the user's own companies are listed
+  const data = useMemo(
+    () => (boot.data ? { ...boot.data, memberships: boot.data.memberships.map((m) => ({ ...m, name: orgName(m, locale) })) } : boot.data),
+    [boot.data, locale],
+  );
   if (auth.isLoading) {
     return { ...boot, data: undefined, isLoading: true };
   }
   if (!auth.data) {
     return { ...boot, data: undefined, isLoading: false };
   }
-  return boot;
+  return { ...boot, data };
 }
 
 export type Workspace = "buyer" | "provider" | "company" | "supplier" | "admin";

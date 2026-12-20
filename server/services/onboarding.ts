@@ -7,6 +7,7 @@ import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, no
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
 import { invalidateMatchCache } from "./requests";
+import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 
 const localeInput = z.enum(["ar", "en"]);
 const emirate = z.string().max(8);
@@ -19,6 +20,8 @@ export const meRouter = router({
       orgId: m.orgId,
       role: m.role,
       name: m.org.name,
+      nameAr: m.org.nameAr,
+      nameEn: m.org.nameEn,
       legalName: m.org.legalName,
       type: m.org.type,
       status: m.org.status,
@@ -318,17 +321,19 @@ export const providerRouter = router({
 
 export const orgRouter = router({
   create: actorProcedure
-    .input(z.object({ name: z.string().trim().min(2).max(200), legalName: z.string().trim().max(300).optional(), type: z.enum(["buyer_company", "provider_company", "supplier"]), countryCode: z.enum(["AE"]).default("AE"), emirateCode: emirate.optional(), taxRegNo: z.string().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional() }))
+    .input(z.object({ name: z.string().trim().min(2).max(200).optional(), legalName: z.string().trim().max(300).optional(), type: z.enum(["buyer_company", "provider_company", "supplier"]), countryCode: z.enum(["AE"]).default("AE"), emirateCode: emirate.optional(), taxRegNo: z.string().trim().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional(), ...companyProfileFields }))
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
       const d = db();
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
+      const profile = companyProfileValues(input, { isCreate: true });
       const orgId = newId();
       await d.transaction(async (tx) => {
-        await tx.insert(s.organizations).values({ id: orgId, ...input, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, website: input.website ?? null, createdByUserId: a.user.id });
+        await assertNoDuplicateOrg(tx, { type: input.type, licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
+        await tx.insert(s.organizations).values({ id: orgId, ...profile, type: input.type, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: input.type === "supplier" ? "supplier" : "company_employee", orgId, status: "active" });
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: input.name, type: input.type } });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: input.type } });
       });
       return { id: orgId };
     }),
@@ -340,14 +345,45 @@ export const orgRouter = router({
   }),
 
   update: actorProcedure
-    .input(z.object({ orgId: z.string().max(26), name: z.string().trim().min(2).max(200), legalName: z.string().max(300).optional(), emirateCode: emirate.optional(), taxRegNo: z.string().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional() }))
+    .input(z.object({ orgId: z.string().max(26), name: z.string().trim().min(2).max(200).optional(), legalName: z.string().max(300).optional(), emirateCode: emirate.optional(), taxRegNo: z.string().trim().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional(), ...companyProfileFields }))
     .mutation(async ({ ctx, input }) => {
       requireOrgCap(ctx.actor, input.orgId, "org.manage");
-      const before = (await db().select().from(s.organizations).where(eq(s.organizations.id, input.orgId)))[0];
-      await db().update(s.organizations).set({ name: input.name, legalName: input.legalName ?? null, emirateCode: input.emirateCode ?? null, taxRegNo: input.taxRegNo ?? null, email: input.email ?? null, phone: input.phone ?? null, website: input.website ?? null }).where(eq(s.organizations.id, input.orgId));
-      await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.update", entityType: "organization", entityId: input.orgId, before, after: input });
-      return { ok: true };
+      const d = db();
+      const before = (await d.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)))[0];
+      if (!before) throw notFound("Organization");
+      // fields a caller leaves out keep their stored value (older clients send only name and contact fields)
+      const merged = {
+        name: input.name ?? before.name,
+        nameAr: input.nameAr ?? before.nameAr ?? undefined, nameEn: input.nameEn ?? before.nameEn ?? undefined,
+        aboutAr: input.aboutAr ?? before.aboutAr ?? undefined, aboutEn: input.aboutEn ?? before.aboutEn ?? undefined,
+        licenseNo: input.licenseNo ?? before.licenseNo ?? undefined, licenseAuthority: input.licenseAuthority ?? before.licenseAuthority ?? undefined,
+        licenseExpiresAt: input.licenseExpiresAt ?? before.licenseExpiresAt ?? undefined,
+        contactPersonName: input.contactPersonName ?? before.contactPersonName ?? undefined, contactPersonTitle: input.contactPersonTitle ?? before.contactPersonTitle ?? undefined,
+        city: input.city ?? before.city ?? undefined, addressLine: input.addressLine ?? before.addressLine ?? undefined,
+        website: input.website,
+      };
+      const profile = companyProfileValues(merged, { isCreate: false });
+      // an older client that sends only `name` renames the legacy name; stored bilingual names are kept
+      if (input.name && input.nameAr === undefined && input.nameEn === undefined) profile.name = input.name;
+      await assertNoDuplicateOrg(d, { type: before.type, licenseNo: profile.licenseNo, taxRegNo: input.taxRegNo, excludeOrgId: before.id });
+      const regChanged = normalizeRegNo(profile.licenseNo) !== normalizeRegNo(before.licenseNo) || normalizeRegNo(input.taxRegNo) !== normalizeRegNo(before.taxRegNo);
+      const nameChanged = (before.nameAr !== null && profile.nameAr !== before.nameAr) || (before.nameEn !== null && profile.nameEn !== before.nameEn);
+      const identityChanged = before.verificationStatus === "verified" && (regChanged || nameChanged);
+      await d.update(s.organizations).set({
+        ...profile, legalName: input.legalName ?? null, emirateCode: input.emirateCode ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null,
+        // changing the legal identity of a verified company sends it back for review
+        ...(identityChanged ? { verificationStatus: "needs_information" as const, verificationNote: "Legal details changed — re-verification required" } : {}),
+      }).where(eq(s.organizations.id, input.orgId));
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.update", entityType: "organization", entityId: input.orgId, before, after: { ...input, reverification: identityChanged } });
+      return { ok: true, reverificationRequired: identityChanged };
     }),
+
+  /** The company's verification documents (members see the list; files open for the uploader and platform staff). */
+  documents: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    return db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, reviewNote: s.verificationDocuments.reviewNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt, mine: sql<number>`${s.verificationDocuments.ownerUserId} = ${ctx.actor.user.id}` })
+      .from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, input.orgId)).orderBy(asc(s.verificationDocuments.createdAt));
+  }),
 
   members: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
     if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");

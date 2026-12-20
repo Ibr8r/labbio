@@ -587,7 +587,7 @@ export const adminRouter = router({
       const rows = await d.select().from(s.organizations).where(where).orderBy(desc(s.organizations.createdAt)).limit(500);
       const needle = input.q?.trim().toLowerCase() ?? "";
       const filtered = needle
-        ? rows.filter((o) => `${o.name} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""}`.toLowerCase().includes(needle))
+        ? rows.filter((o) => `${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`.toLowerCase().includes(needle))
         : rows;
       const total = filtered.length;
       const pageRows = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
@@ -666,16 +666,20 @@ export const adminRouter = router({
     });
   }),
 
+  organizationDocuments: staffProcedure("verification.review").input(z.object({ orgId: z.string().max(26) })).query(async ({ input }) =>
+    db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
+      .from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, input.orgId)).orderBy(desc(s.verificationDocuments.createdAt))),
+
   setOrganizationStatus: staffProcedure("verification.review")
-    .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate"]), reason: z.string().min(3).max(400) }))
+    .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400) }))
     .mutation(async ({ ctx, input }) => {
       const d = db();
       return d.transaction(async (tx) => {
         const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
         if (!org) throw notFound("Organization");
-        const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : "suspended";
-        const nextStatus = input.decision === "suspend" ? "suspended" : "active";
-        await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus }).where(eq(s.organizations.id, org.id));
+        const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : input.decision === "reject" ? "rejected" : input.decision === "request_info" ? "needs_information" : "suspended";
+        const nextStatus = input.decision === "suspend" ? "suspended" : input.decision === "reject" || input.decision === "request_info" ? org.status : "active";
+        await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus, verificationNote: nextVerif === "verified" ? null : input.reason }).where(eq(s.organizations.id, org.id));
         const owners = await tx
           .select({ userId: s.organizationMembers.userId })
           .from(s.organizationMembers)
@@ -684,12 +688,12 @@ export const adminRouter = router({
         if (recipientIds.length) {
           await notify(tx, recipientIds, {
             type: "organization.status",
-            titleAr: input.decision === "suspend" ? `تم تعليق المنظمة ${org.name}` : `تم اعتماد المنظمة ${org.name}`,
-            titleEn: input.decision === "suspend" ? `Organization ${org.name} suspended` : `Organization ${org.name} verified`,
+            titleAr: { suspend: `تم تعليق المنظمة ${org.nameAr || org.name}`, reject: `رُفض توثيق ${org.nameAr || org.name}`, request_info: `مطلوب معلومات إضافية لتوثيق ${org.nameAr || org.name}` }[input.decision as string] ?? `تم اعتماد المنظمة ${org.nameAr || org.name}`,
+            titleEn: { suspend: `Organization ${org.nameEn || org.name} suspended`, reject: `Verification of ${org.nameEn || org.name} rejected`, request_info: `More information needed to verify ${org.nameEn || org.name}` }[input.decision as string] ?? `Organization ${org.nameEn || org.name} verified`,
             bodyAr: input.reason,
             bodyEn: input.reason,
             link: "/company",
-            priority: input.decision === "suspend" ? "high" : "normal",
+            priority: input.decision === "approve" || input.decision === "reinstate" ? "normal" : "high",
           });
         }
         await audit(tx, {

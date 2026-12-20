@@ -4,6 +4,7 @@ import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { SimpleSelect } from "@/components/app/ui";
+import { orgName } from "@/lib/orgName";
 
 export type SupplierOutputs = inferRouterOutputs<AppRouter>["supplier"];
 export type SupplierCap = SupplierOutputs["myOrgs"][number]["capabilities"][number];
@@ -20,10 +21,10 @@ export function useSupplierOrg() {
 }
 
 export function SupplierOrgPicker() {
-  const { L } = useI18n();
+  const { L, locale } = useI18n();
   const { orgs, current, select } = useSupplierOrg();
   if (!orgs.data || orgs.data.length < 2 || !current) return null;
-  return <SimpleSelect className="w-56" ariaLabel={L("المنشأة", "Business")} value={current.orgId} onChange={select} options={orgs.data.map((o) => ({ value: o.orgId, label: o.name }))} />;
+  return <SimpleSelect className="w-56" ariaLabel={L("المنشأة", "Business")} value={current.orgId} onChange={select} options={orgs.data.map((o) => ({ value: o.orgId, label: orgName(o, locale) }))} />;
 }
 
 export function movementLabel(type: string, L: (ar: string, en: string) => string) {

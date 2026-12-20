@@ -2268,3 +2268,89 @@ suite("scenario 18: specialties with attributes drive matching (scaffolding rent
     expect(r.categories[0].breadcrumb.length).toBeGreaterThan(1);
   });
 });
+
+suite("scenario 19: bilingual company profile, duplicate prevention and organization verification", () => {
+  let ownerU: User;
+  let oc: Caller;
+  let coId = "";
+  const lic = `CN-${Date.now() % 1_000_000}`;
+  const trn = `100${String(Date.now()).slice(-12)}`;
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  beforeAll(async () => {
+    ownerU = await mkUser("Co owner", "user", `co-owner-${Date.now()}@labbio.test`);
+    oc = caller(ownerU);
+  });
+
+  it("creates a company with Arabic and English names, licence and responsible person", async () => {
+    await expect(oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "Latin only", nameEn: "Alnoor" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "النور", nameEn: "Alnoor", licenseNo: "X-1", licenseExpiresAt: inDays(-5) } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC", licenseNo: lic, licenseAuthority: "DED Dubai", licenseExpiresAt: inDays(300), taxRegNo: trn, contactPersonName: "Huda Saeed", contactPersonTitle: "Operations manager", city: "Dubai", addressLine: "Al Quoz 3", aboutAr: "مقاولات عامة", aboutEn: "General contracting" } as never);
+    coId = org.id;
+    const row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
+    expect(row).toMatchObject({ nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC", name: "شركة النور للمقاولات", licenseNo: lic, contactPersonName: "Huda Saeed", verificationStatus: "not_submitted" });
+    const boot = (await oc.me.bootstrap()) as { memberships: Array<{ orgId: string; nameAr: string | null; nameEn: string | null }> };
+    expect(boot.memberships.find((m) => m.orgId === coId)).toMatchObject({ nameEn: "Al Noor Contracting LLC" });
+  });
+
+  it("refuses the same licence or TRN for the same account type, allows another type", async () => {
+    const other = caller(await mkUser("Co copycat"));
+    await expect(other.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", licenseNo: ` ${lic.toLowerCase()} ` } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/invite/i) });
+    await expect(other.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", taxRegNo: trn } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const sup = await other.supplier.register({ nameAr: "النور للتوريد", nameEn: "Al Noor Supply", emirateCode: "DXB", licenseNo: lic } as never);
+    expect(sup).toBeTruthy();
+    expect(JSON.stringify(sup)).toMatch(/[A-Z0-9]{26}/);
+  });
+
+  it("a name-only legacy update keeps the bilingual names; an identity change on a verified company asks for re-verification", async () => {
+    await oc.org.update({ orgId: coId, phone: "+971500000001" } as never);
+    let row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
+    expect(row).toMatchObject({ nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC" });
+    // the company uploads its licence: the organization goes to review
+    const fd = new FormData();
+    fd.append("context", "verification");
+    fd.append("docType", "trade_license");
+    fd.append("orgId", coId);
+    fd.append("files", new Blob([PNG], { type: "image/png" }), "licence.png");
+    expect((await http(ownerU, "/api/files", { method: "POST", body: fd })).status).toBe(200);
+    const docs = await oc.org.documents({ orgId: coId });
+    expect(docs).toHaveLength(1);
+    row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
+    expect(row.verificationStatus).toBe("pending");
+    // outsiders cannot attach documents to someone else's company nor list them
+    const outsiderU = await mkUser("Co outsider");
+    const fd2 = new FormData();
+    fd2.append("context", "verification");
+    fd2.append("docType", "trade_license");
+    fd2.append("orgId", coId);
+    fd2.append("files", new Blob([PNG], { type: "image/png" }), "x.png");
+    expect((await http(outsiderU, "/api/files", { method: "POST", body: fd2 })).status).toBeGreaterThanOrEqual(400);
+    await expect(caller(outsiderU).org.documents({ orgId: coId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await adminC.admin.organizationDocuments({ orgId: coId })).length).toBe(1);
+    // admin asks for info, then rejects with a reason, then approves
+    await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "request_info", reason: "Please upload the VAT certificate" });
+    row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
+    expect(row).toMatchObject({ verificationStatus: "needs_information", verificationNote: "Please upload the VAT certificate" });
+    await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "reject", reason: "Licence copy unreadable" });
+    expect((await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0].verificationStatus).toBe("rejected");
+    await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "approve", reason: "Documents verified" });
+    row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
+    expect(row).toMatchObject({ verificationStatus: "verified", verificationNote: null });
+    // non-identity edits keep verification; a licence change sends it back for review
+    expect((await oc.org.update({ orgId: coId, aboutEn: "General contracting and fit-out" } as never)).reverificationRequired).toBe(false);
+    const res = await oc.org.update({ orgId: coId, licenseNo: `${lic}-B` } as never);
+    expect(res.reverificationRequired).toBe(true);
+    expect((await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0].verificationStatus).toBe("needs_information");
+  });
+
+  it("the logo is private to members and staff", async () => {
+    const fd = new FormData();
+    fd.append("context", "logo");
+    fd.append("orgId", coId);
+    fd.append("files", new Blob([PNG], { type: "image/png" }), "logo.png");
+    expect((await http(ownerU, "/api/files", { method: "POST", body: fd })).status).toBe(200);
+    expect((await http(ownerU, `/api/orgs/${coId}/logo`)).status).toBe(200);
+    expect((await http(admin, `/api/orgs/${coId}/logo`)).status).toBe(200);
+    expect((await http(await mkUser("Logo outsider"), `/api/orgs/${coId}/logo`)).status).toBe(404);
+  });
+});

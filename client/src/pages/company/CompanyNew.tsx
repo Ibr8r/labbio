@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Note, PageHeader, Section, Spinner, StatusBadge } from "@/components/app/ui";
-import { OrgProfileForm, OrgSwitcher, emptyOrgForm, orgHref, validateOrgForm } from "./_shared";
+import { OrgProfileForm, OrgSwitcher, emptyOrgForm, orgHref, orgPayload, validateOrgForm } from "./_shared";
 
 export default function CompanyNew() {
   const { L, t } = useI18n();
@@ -22,21 +22,19 @@ export default function CompanyNew() {
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (create.isPending) return;
-    const nextErrors = validateOrgForm(value, L);
+    const nextErrors = validateOrgForm(value, L, { isCreate: true });
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) { toast.error(L("تحقق من الحقول المطلوبة", "Check the required fields")); return; }
     try {
       const org = await create.mutateAsync({
-        name: value.name.trim(), legalName: value.legalName.trim() || undefined,
+        ...orgPayload(value),
         type: value.type as "buyer_company" | "provider_company" | "supplier", countryCode: "AE",
-        emirateCode: value.emirateCode || undefined, taxRegNo: value.taxRegNo.trim() || undefined,
-        email: value.email.trim() || undefined, phone: value.phone.trim() || undefined, website: value.website.trim() || undefined,
       });
       await utils.me.bootstrap.invalidate();
       await utils.org.get.invalidate({ orgId: org.id });
-      toast.success(L("تم إنشاء المنظمة. أصبحت مالكها.", "Organization created. You are its owner."));
-      // supplier organizations live in the merchant workspace
-      nav(value.type === "supplier" ? `/supplier?org=${org.id}` : orgHref("/company", org.id));
+      toast.success(L("تم إنشاء المنظمة. أضف الشعار ووثائق التوثيق لإكمال الملف.", "Organization created. Add the logo and verification documents to complete the profile."));
+      // next step: logo and verification documents (supplier organizations live in the merchant workspace)
+      nav(value.type === "supplier" ? `/supplier?org=${org.id}` : `${orgHref("/company/settings", org.id)}#documents`);
     } catch { /* mutation onError reports the server error */ }
   }
   return <div className="mx-auto max-w-4xl">

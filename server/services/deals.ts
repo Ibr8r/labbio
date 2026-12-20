@@ -375,12 +375,17 @@ export const contractRouter = router({
     const prov = await first(d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, c.providerUserId)));
     const buyer = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.buyerUserId)));
     const provUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.providerUserId)));
+    // identities are revealed once a contract exists: both companies' bilingual names, licence and TRN
+    const orgIds = [c.buyerOrgId, c.providerOrgId].filter((x): x is string => Boolean(x));
+    const orgs = orgIds.length ? await d.select({ id: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, licenseNo: s.organizations.licenseNo, taxRegNo: s.organizations.taxRegNo, addressLine: s.organizations.addressLine, city: s.organizations.city, emirateCode: s.organizations.emirateCode }).from(s.organizations).where(inArray(s.organizations.id, orgIds)) : [];
+    const buyerOrg = orgs.find((o) => o.id === c.buyerOrgId) ?? null;
+    const providerOrg = orgs.find((o) => o.id === c.providerOrgId) ?? null;
     return {
       ...c, side, requestNo: r.requestNo, project: p, changeOrders: changes,
       signatures: signatures.map((signature) => ({ ...signature, documentHash: signature.documentHash })),
       total: round2(D(c.total).plus(changes.filter((x) => x.status === "approved").reduce((acc, x) => acc.plus(x.priceDelta), D(0)))),
       typeLabel: contractTypeLabel(c.type),
-      parties: { buyer: buyer ?? null, buyerOrgName: null, provider: prov ? { displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, licenseAuthority: prov.licenseAuthority, userId: prov.userId } : provUser, providerUser: provUser ?? null },
+      parties: { buyer: buyer ?? null, buyerOrgName: buyerOrg?.name ?? null, buyerOrg, providerOrg, provider: prov ? { displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, licenseAuthority: prov.licenseAuthority, userId: prov.userId } : provUser, providerUser: provUser ?? null },
       award: awarded ? { awardNo: awarded.awardNo, amount: awarded.amount } : null,
       disclaimer: "Contract template is a draft for the parties' review; have a qualified legal professional review it. labbio is not a party to the contract and issues no tax invoice.",
     };

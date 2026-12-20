@@ -16,18 +16,18 @@ export function authHeaders(): Record<string, string> {
   return {};
 }
 
-export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio";
+export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo";
 
 export type UploadedFile = { id: string; name: string; mime: string; size: number; warning?: string };
 
 export async function uploadFiles(
   files: File[],
-  ctx: { context: UploadContext; requestId?: string; quotationId?: string; messageId?: string; conversationId?: string; disputeId?: string; docType?: string; note?: string },
+  ctx: { context: UploadContext; requestId?: string; quotationId?: string; messageId?: string; conversationId?: string; disputeId?: string; docType?: string; note?: string; orgId?: string },
 ): Promise<UploadedFile[]> {
   const fd = new FormData();
   for (const f of files) fd.append("files", f);
   fd.append("context", ctx.context);
-  for (const k of ["requestId", "quotationId", "messageId", "conversationId", "disputeId", "docType", "note"] as const) {
+  for (const k of ["requestId", "quotationId", "messageId", "conversationId", "disputeId", "docType", "note", "orgId"] as const) {
     const v = ctx[k];
     if (v) fd.append(k, v);
   }

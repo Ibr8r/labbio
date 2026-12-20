@@ -3,6 +3,7 @@ import { ArrowRight, Building2, ClipboardList, FileText, Network, Settings, Shie
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
+import { orgName } from "@/lib/orgName";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, KV, Note, Num, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
 import { CompanyHeader, CompanyLink, orgCan, orgHref, roleLabel, useOrg, useRegions } from "./_shared";
@@ -34,7 +35,7 @@ export default function CompanyHome() {
     { to: "/settings", label: t("nav.settings"), icon: Settings },
   ];
   return <>
-    <CompanyHeader title={o.name} subtitle={L("مساحة منظمتك للمشتريات والتعاون الداخلي", "Your organization’s procurement and internal collaboration workspace")} actions={<Button disabled={!canCreate} title={!canCreate ? L("تحتاج صلاحية إنشاء الطلبات في هذه المنظمة", "Request-creation permission required in this organization") : undefined} asChild={canCreate}>{canCreate ? <Link href={orgHref("/requests/new", orgId)}><ClipboardList className="size-4" aria-hidden />{L("طلب باسم المنظمة", "Post company request")}</Link> : <span><ClipboardList className="size-4" aria-hidden />{L("طلب باسم المنظمة", "Post company request")}</span>}</Button>} />
+    <CompanyHeader title={orgName(o, locale)} subtitle={L("مساحة منظمتك للمشتريات والتعاون الداخلي", "Your organization’s procurement and internal collaboration workspace")} actions={<Button disabled={!canCreate} title={!canCreate ? L("تحتاج صلاحية إنشاء الطلبات في هذه المنظمة", "Request-creation permission required in this organization") : undefined} asChild={canCreate}>{canCreate ? <Link href={orgHref("/requests/new", orgId)}><ClipboardList className="size-4" aria-hidden />{L("طلب باسم المنظمة", "Post company request")}</Link> : <span><ClipboardList className="size-4" aria-hidden />{L("طلب باسم المنظمة", "Post company request")}</span>}</Button>} />
     <div className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Building2 className="size-4 text-teal" aria-hidden /><span>{L("دورك", "Your role")}: <strong className="text-foreground">{roleLabel(role, L)}</strong></span><Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag></div>
     <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
       <StatCard label={t("nav.members")} icon={<Users className="size-4" />} value={members.data ? <Num>{members.data.length}</Num> : "—"} hint={L("الأعضاء والدعوات المعلّقة", "Members and pending invitations")} />
@@ -53,7 +54,8 @@ export default function CompanyHome() {
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <Section title={L("بيانات المنظمة", "Organization information")} actions={orgCan(role, "manage") ? <Button variant="outline" size="sm" asChild><Link href={orgHref("/settings", orgId)}>{t("a.edit")}</Link></Button> : undefined}>
         <KV items={[
-          { k: L("اسم المنظمة", "Organization name"), v: o.name },
+          { k: L("الاسم بالعربية", "Name in Arabic"), v: o.nameAr || o.name },
+          { k: L("الاسم بالإنجليزية", "Name in English"), v: o.nameEn || "—" },
           { k: L("الاسم القانوني", "Legal name"), v: o.legalName || "—" },
           { k: L("النوع", "Type"), v: typeLabel },
           { k: L("حالة المنظمة", "Organization status"), v: <Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag> },

@@ -7,7 +7,8 @@ import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ErrorState, KV, Note, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
-import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
+import { CompanyFiles } from "./CompanyFiles";
+import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, orgPayload, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
 
 function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean }) {
   const { L, t, locale } = useI18n();
@@ -25,9 +26,10 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
     setErrors(next);
     if (Object.keys(next).length) return;
     try {
-      await save.mutateAsync({ orgId, name: value.name.trim(), legalName: value.legalName.trim() || undefined, emirateCode: value.emirateCode || undefined, taxRegNo: value.taxRegNo.trim() || undefined, email: value.email.trim() || undefined, phone: value.phone.trim() || undefined, website: value.website.trim() || undefined });
+      const r = await save.mutateAsync({ orgId, ...orgPayload(value) });
       await Promise.all([utils.org.get.invalidate({ orgId }), utils.me.bootstrap.invalidate()]);
-      toast.success(L("تم حفظ بيانات المنظمة", "Organization profile saved"));
+      if (r.reverificationRequired) toast.warning(L("حُفظت البيانات. تغيّرت بيانات قانونية فأُعيدت المنشأة للمراجعة.", "Saved. Legal details changed, so the company is back under review."));
+      else toast.success(L("تم حفظ بيانات المنظمة", "Organization profile saved"));
     } catch { /* mutation onError reports the server error */ }
   }
   const emirate = regions.regions.find((r) => r.value === org.emirateCode)?.label ?? org.emirateCode ?? "—";
@@ -38,6 +40,7 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
         <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!canManage || save.isPending} onClick={() => { setValue(orgFormFrom(org)); setErrors({}); }}>{t("a.reset")}</Button><Button type="submit" disabled={!canManage || save.isPending} title={!canManage ? L("تحتاج صلاحية إدارة المنظمة", "Organization-management permission required") : undefined}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
       </form>
     </Section>
+    <div className="mt-5"><CompanyFiles orgId={orgId} canManage={canManage} verificationStatus={org.verificationStatus} verificationNote={org.verificationNote} hasLogo={Boolean(org.logoKey)} /></div>
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
       <Section title={L("حالة المنظمة", "Organization status")}><KV items={[
         { k: L("دورك", "Your role"), v: roleLabel(role, L) },

@@ -3,7 +3,7 @@
  * Every action goes through the real tRPC procedures (callers) so the demo data obeys the same
  * validation, permissions and state machines as user actions. All people/companies are fictional.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import * as s from "../drizzle/schema";
 import { db, newId } from "./services/core";
 import { appRouter } from "./routers";
@@ -57,6 +57,31 @@ async function seedSpecialtyDetails() {
   if (n) log(`specialty details filled for ${n} demo specialties`);
 }
 
+/**
+ * Bilingual company identity for the demo companies (Arabic + English name, licence, responsible person).
+ * Only fills companies that have no Arabic name yet, so edits made in the demo UI are kept.
+ */
+async function seedCompanyProfiles() {
+  const d = db();
+  const rows: Array<[string, Record<string, unknown>]> = [
+    ["Reem Property Management LLC", { nameAr: "ريم لإدارة العقارات ذ.م.م", nameEn: "Reem Property Management LLC", licenseNo: "CN-1100231", licenseAuthority: "ADDED Abu Dhabi", licenseDays: 240, contactPersonName: "مريم الهاشمي", contactPersonTitle: "مديرة المرافق", city: "أبوظبي", addressLine: "جزيرة الريم، برج 3", aboutAr: "إدارة وتشغيل أبراج سكنية وتجارية في أبوظبي.", aboutEn: "Managing and operating residential and commercial towers in Abu Dhabi." }],
+    ["Gulf Cool Air Conditioning LLC", { nameAr: "الخليج كول للتكييف ذ.م.م", nameEn: "Gulf Cool Air Conditioning LLC", licenseNo: "DED-778201", licenseAuthority: "DED Dubai", licenseDays: 300, contactPersonName: "Rashid Al Marri", city: "Dubai", aboutAr: "تركيب وصيانة أنظمة التكييف المركزية والسبليت.", aboutEn: "Installation and maintenance of central and split AC systems." }],
+    ["Cool Line Technical Services", { nameAr: "كول لاين للخدمات الفنية", nameEn: "Cool Line Technical Services", licenseNo: "SEDD-55120", licenseAuthority: "SEDD Sharjah", licenseDays: 25, city: "Sharjah" }],
+    ["Bright Nest Cleaning Services", { nameAr: "برايت نست لخدمات التنظيف", nameEn: "Bright Nest Cleaning Services", licenseNo: "DED-660914", licenseAuthority: "DED Dubai", licenseDays: 180, city: "Dubai" }],
+    ["Falcon IT Solutions", { nameAr: "فالكون لحلول تقنية المعلومات", nameEn: "Falcon IT Solutions", licenseNo: "DED-901277", licenseAuthority: "DED Dubai", licenseDays: 400, city: "Dubai" }],
+    ["SafeScaff Rentals", { nameAr: "سيف سكاف لتأجير السقالات", nameEn: "SafeScaff Rentals", licenseNo: "ADDED-331870", licenseAuthority: "ADDED Abu Dhabi", licenseDays: 200, city: "Abu Dhabi" }],
+    ["AquaShield Waterproofing", { nameAr: "أكوا شيلد للعزل المائي", nameEn: "AquaShield Waterproofing", licenseNo: "AJ-44018", licenseAuthority: "Ajman DED", licenseDays: 150, city: "Ajman" }],
+    ["مؤسسة الخليج للتبريد التجارية", { nameAr: "مؤسسة الخليج للتبريد التجارية", nameEn: "Gulf Refrigeration Trading Est.", licenseNo: "DED-512006", licenseAuthority: "DED Dubai", licenseDays: 330, contactPersonName: "Omar Haddad", city: "Dubai", aboutAr: "توريد قطع ومكيفات وغاز تبريد بالجملة والتجزئة.", aboutEn: "Wholesale and retail supply of AC units, parts and refrigerant." }],
+  ];
+  let n = 0;
+  for (const [name, v] of rows) {
+    const { licenseDays, ...rest } = v as { licenseDays: number } & Record<string, unknown>;
+    const res = await d.update(s.organizations).set({ ...(rest as object), licenseExpiresAt: new Date(Date.now() + licenseDays * 86_400_000) }).where(and(eq(s.organizations.name, name), isNull(s.organizations.nameAr)));
+    n += Number((res as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
+  }
+  if (n) log(`bilingual company profiles filled for ${n} demo companies`);
+}
+
 export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
@@ -69,6 +94,7 @@ export async function seedDemo() {
   if (done[0]) {
     log("already seeded — skipping");
     await seedSpecialtyDetails();
+    await seedCompanyProfiles();
     return;
   }
   const cat = await findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "waterproofing"]).catch(async () => findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "roof-bathroom-waterproofing"]));
@@ -197,6 +223,7 @@ export async function seedDemo() {
   const provCount = await d.execute(sql`SELECT COUNT(*) c FROM provider_profiles`);
   if (Number(((provCount as unknown as [Array<{ c: number }>])[0][0]?.c) ?? 0) < 3) throw new Error("Demo seed failed: providers were not created (see logs)");
   await seedSpecialtyDetails();
+  await seedCompanyProfiles();
   await d.execute(sql`INSERT INTO system_settings (\`key\`, value) VALUES ('demo_seeded', ${JSON.stringify({ at: new Date().toISOString() })}) ON DUPLICATE KEY UPDATE \`key\`=\`key\``);
   log("done. demo users: maryam.buyer@demo.labbio.test (buyer), owner.gulfcool@demo.labbio.test (provider)");
   log("To sign in as a demo user, use the developer session switcher on /dev/demo (only available when APP_ENV is not production).");

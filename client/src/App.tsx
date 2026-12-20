@@ -314,6 +314,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/returns" component={SupplierReturns} />
       <Route path="/supplier/reports" component={SupplierReports} />
       <Route path="/supplier/staff" component={Members} />
+      <Route path="/supplier/company" component={CompanySettings} />
       <Route path="/supplier/branches" component={Branches} />
       <Route path="/supplier/messages" component={MessagesRoute} />
       <Route path="/supplier/messages/:id" component={MessagesRoute} />
