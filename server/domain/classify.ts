@@ -1,0 +1,145 @@
+/**
+ * Rule-based request classifier (works with no AI). Reads a free-text need such as
+ * "أحتاج 5000 متر مكعب سقالات في أبوظبي لمدة 3 أشهر" and suggests:
+ * categories (by name/alias token overlap, deeper levels preferred), the request type
+ * (service / supply / rental), quantity + unit, rental duration and emirate.
+ * Deterministic and explainable: every suggestion carries the words that produced it.
+ */
+import { normalizeText, normalizeUnit } from "./matching";
+import { UAE_EMIRATES } from "./constants";
+
+export type ClassifiableCategory = { id: string; parentId: string | null; level: number; path: string; nameAr: string; nameEn: string; aliases?: unknown; isActive: boolean };
+export type Classification = {
+  categories: Array<{ id: string; score: number; matched: string[] }>;
+  requestType: "service" | "supply" | "rental";
+  requestTypeHint: string | null;
+  quantity: { qty: number; unit: string } | null;
+  duration: { value: number; unit: "day" | "week" | "month" | "year" } | null;
+  emirateCode: string | null;
+};
+
+// common words that carry no category meaning
+const STOP = new Set(
+  "احتاج نحتاج اريد نريد مطلوب طلب عرض سعر اسعار في من الى على عن مع او و لمدة مده خلال فوري سريع the a an for of in to with and or need needed want looking quote price please i we my our".split(" "),
+);
+
+/** Light Arabic stemming: definite article, attached prepositions and common plural/feminine endings. */
+function stem(w: string): string {
+  let x = w;
+  if (x.length > 4 && /^(وال|بال|كال|فال|لل)/.test(x)) x = x.slice(3);
+  else if (x.length > 3 && x.startsWith("ال")) x = x.slice(2);
+  if (x.length > 4 && /(ات|ون|ين|يه)$/.test(x)) x = x.slice(0, -2);
+  else if (x.length > 3 && /[هي]$/.test(x)) x = x.slice(0, -1);
+  if (/^[a-z]+$/.test(x) && x.length > 4) x = x.replace(/(ings|ing|ies|es|s)$/, "");
+  return x;
+}
+
+/** Everyday words → words used in category names (both directions are covered by also indexing aliases). */
+const SYNONYMS: Record<string, string[]> = {
+  ac: ["تكييف"], aircon: ["تكييف"], مكيف: ["تكييف"], مكيفات: ["تكييف"], hvac: ["تكييف"], chiller: ["تكييف"],
+  laptop: ["حاسوب", "اجهزه"], لابتوب: ["حاسوب", "اجهزه"], كمبيوتر: ["حاسوب", "اجهزه"], computer: ["حاسوب", "اجهزه"], pc: ["حاسوب"],
+  scaffolding: ["سقال"], scaffold: ["سقال"], cement: ["اسمنت"], steel: ["حديد"], rebar: ["حديد"],
+  car: ["سيار"], cars: ["سيار"], auto: ["سيار"], furniture: ["اثاث"], cleaning: ["تنظيف"], painting: ["دهان"],
+  plumbing: ["سباك"], electrical: ["كهرباء"], moving: ["نقل"], movers: ["نقل"], pest: ["حشر"],
+};
+const UNIT_WORDS = new Set(["قطعه", "قطع", "طن", "متر", "مكعب", "مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "kg", "كغ", "كيلو", "ton", "tons", "pcs", "piece", "pieces"]);
+
+export function tokens(s: string): string[] {
+  return normalizeText(s)
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(" ")
+    .filter((w) => w.length >= 2 && !STOP.has(w) && !UNIT_WORDS.has(w) && !/^\d/.test(w))
+    .map(stem)
+    .filter((w) => w.length >= 2);
+}
+
+const RENT = /(ايجار|تاجير|استئجار|للايجار|rent|rental|hire|lease|leasing)/;
+const SALE = /(شراء|توريد|بيع|للبيع|اشتري|نشتري|supply|purchase|buy|procure|sale)/;
+
+const DURATION_UNITS: Array<[RegExp, "day" | "week" | "month" | "year"]> = [
+  [/^(يوم|ايام|days?)$/, "day"],
+  [/^(اسبوع|اسابيع|weeks?)$/, "week"],
+  [/^(شهر|اشهر|شهور|months?)$/, "month"],
+  [/^(سنه|سنوات|سنين|عام|اعوام|years?)$/, "year"],
+];
+
+const QTY_UNITS = ["متر مكعب", "متر مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "طن", "ton", "tons", "kg", "كغ", "كيلو", "قطعه", "قطع", "pcs", "pieces", "piece", "متر", "m"];
+
+export function classifyText(text: string, cats: ClassifiableCategory[]): Classification {
+  const norm = normalizeText(text).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[³]/g, "3").replace(/[²]/g, "2").replace(/(\d),(\d{3})/g, "$1$2");
+  const words = new Set(tokens(norm));
+  for (const raw of normalizeText(norm).split(/\s+/)) for (const syn of [...(SYNONYMS[raw] ?? []), ...(SYNONYMS[stem(raw)] ?? [])]) words.add(stem(syn));
+
+  // categories: each word of a name/alias that appears in the text counts; whole-name hits count more
+  const active = new Set(cats.filter((c) => c.isActive).map((c) => c.id));
+  const own = new Map<string, { score: number; matched: Set<string> }>();
+  for (const c of cats) {
+    if (!active.has(c.id)) continue;
+    const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string") : [];
+    const matched = new Set<string>();
+    let score = 0;
+    for (const label of [c.nameAr, c.nameEn, ...aliases]) {
+      const lt = tokens(label);
+      if (!lt.length) continue;
+      const hit = lt.filter((t) => words.has(t));
+      hit.forEach((h) => matched.add(h));
+      if (hit.length === lt.length) score += 2 + lt.length; // the whole label is present
+      else score += hit.length / lt.length;
+    }
+    if (matched.size) own.set(c.id, { score, matched });
+  }
+  // a category also earns (at a discount) the words its parents matched: "AC maintenance" → maintenance under HVAC
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  const scored: Classification["categories"] = [];
+  for (const c of cats) {
+    if (!active.has(c.id) || (c.parentId && !active.has(c.parentId))) continue;
+    const mine = own.get(c.id);
+    const union = new Set(mine?.matched ?? []);
+    let score = mine?.score ?? 0;
+    for (let p = c.parentId ? byId.get(c.parentId) : undefined, depth = 0; p && depth < 3; p = p.parentId ? byId.get(p.parentId) : undefined, depth++) {
+      const po = own.get(p.id);
+      if (!po) continue;
+      const fresh = [...po.matched].filter((w) => !union.has(w));
+      fresh.forEach((w) => union.add(w));
+      score += fresh.length * (depth === 0 ? 2 : 0.75) + po.score * 0.1;
+    }
+    if (!mine) continue; // only categories whose own name matched are suggested
+    scored.push({ id: c.id, score: Math.round((score + union.size * 2 + c.level * 0.25) * 100) / 100, matched: [...union] });
+  }
+  scored.sort((a, b) => b.score - a.score);
+
+  const rent = norm.match(RENT);
+  const sale = norm.match(SALE);
+  // a hire period with no purchase wording ("for 3 months") means rental
+  const periodWord = /(لمده|مده|for)\s*\d+\s*(يوم|ايام|اسبوع|اسابيع|شهر|اشهر|شهور|days?|weeks?|months?)/.test(norm);
+
+  let quantity: Classification["quantity"] = null;
+  const unitAlt = QTY_UNITS.map((u) => u.replace(/\s+/g, "\\s*")).join("|");
+  const qm = norm.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${unitAlt})(?![\\p{L}])`, "u"));
+  if (qm) quantity = { qty: Number(qm[1]), unit: normalizeUnit(qm[2]) ?? qm[2] };
+
+  let duration: Classification["duration"] = null;
+  const dm = norm.match(/(\d+)\s*(\p{L}+)/gu) ?? [];
+  for (const m of dm) {
+    const [, n, w] = m.match(/(\d+)\s*(\p{L}+)/u)!;
+    const u = DURATION_UNITS.find(([re]) => re.test(w));
+    if (u) { duration = { value: Number(n), unit: u[1] }; break; }
+  }
+  if (!duration) {
+    if (/\b(شهرين)\b/.test(norm)) duration = { value: 2, unit: "month" };
+    else if (/(سنه كامله|سنويا|annual|yearly)/.test(norm)) duration = { value: 1, unit: "year" };
+  }
+
+  const requestType: Classification["requestType"] = rent ? "rental" : sale ? "supply" : periodWord ? "rental" : "service";
+
+  const emirate = UAE_EMIRATES.find((e) => norm.includes(normalizeText(e.ar)) || norm.includes(e.en.toLowerCase()));
+
+  return {
+    categories: scored.slice(0, 6),
+    requestType,
+    requestTypeHint: (rent ?? sale)?.[0] ?? null,
+    quantity,
+    duration,
+    emirateCode: emirate?.code ?? null,
+  };
+}

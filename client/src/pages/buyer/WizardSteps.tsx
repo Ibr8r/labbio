@@ -7,6 +7,7 @@ import {
   LockKeyhole,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -375,6 +376,157 @@ export function DynamicFields({
   );
 }
 
+/**
+ * "Describe what you need" — rule-based classification (no AI, nothing stored): suggests the category,
+ * request type, quantity, rental period and emirate from one sentence. Nothing is applied until the buyer clicks.
+ */
+function DescribeNeed({
+  form,
+  setForm,
+  busy,
+  eligibleIds,
+  simple,
+}: {
+  form: FormState;
+  setForm: React.Dispatch<React.SetStateAction<FormState>>;
+  busy?: boolean;
+  eligibleIds: Set<string>;
+  simple: boolean;
+}) {
+  const { t, L, bi } = useI18n();
+  const [text, setText] = useState("");
+  const [asked, setAsked] = useState("");
+  const q = trpc.catalog.classify.useQuery(
+    { text: asked },
+    { enabled: asked.length >= 3, staleTime: 300_000 }
+  );
+  const r = q.data;
+  const cats = (r?.categories ?? []).filter(c => eligibleIds.has(c.id)).slice(0, 4);
+  const emirateName = (code: string | null) =>
+    code ? EMIRATE_NAMES[code]?.[L("ar", "en") as "ar" | "en"] ?? code : null;
+  function apply(categoryId: string) {
+    if (!r) return;
+    setForm(f => {
+      const items = [...f.items];
+      if (items[0] && (r.quantity || (r.requestType === "rental" && r.duration))) {
+        items[0] = {
+          ...items[0],
+          description: items[0].description || asked.slice(0, 300),
+          ...(r.quantity ? { quantity: String(r.quantity.qty), unit: r.quantity.unit } : {}),
+          ...(r.requestType === "rental" && r.duration
+            ? { rentalPeriodValue: String(r.duration.value), rentalPeriodUnit: r.duration.unit }
+            : r.requestType === "rental"
+              ? { rentalPeriodUnit: items[0].rentalPeriodUnit || "day" }
+              : {}),
+        };
+      }
+      return {
+        ...f,
+        categoryId,
+        title: f.title || asked.slice(0, 200),
+        description: f.description || asked,
+        ...(simple ? {} : { requestType: r.requestType }),
+        ...(r.emirateCode && !f.emirateCode ? { emirateCode: r.emirateCode } : {}),
+        items,
+      };
+    });
+    toast.success(L("طُبّقت الاقتراحات — راجعها في الخطوات التالية.", "Suggestions applied — review them in the next steps."));
+  }
+  return (
+    <Section
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Sparkles className="size-4 text-gold" aria-hidden />
+          {L("صف ما تحتاجه بجملة واحدة", "Describe what you need in one sentence")}
+        </span>
+      }
+      description={L(
+        "مثال: «أحتاج 5000 متر مكعب سقالات في أبوظبي لمدة 3 أشهر». نقترح الفئة ونوع الطلب والكمية والإمارة، وأنت تؤكد.",
+        "Example: “I need 5,000 m³ of scaffolding in Abu Dhabi for 3 months”. We suggest the category, request type, quantity and emirate — you confirm."
+      )}
+    >
+      <form
+        className="flex flex-col gap-2 sm:flex-row"
+        onSubmit={e => {
+          e.preventDefault();
+          setAsked(text.trim());
+        }}
+      >
+        <Input
+          value={text}
+          onChange={e => setText(e.target.value)}
+          maxLength={1000}
+          disabled={busy}
+          placeholder={L("اكتب طلبك هنا…", "Type your need here…")}
+          aria-label={L("وصف الطلب", "Describe your need")}
+        />
+        <Button type="submit" variant="outline" disabled={busy || text.trim().length < 3 || q.isFetching}>
+          {L("اقترح", "Suggest")}
+        </Button>
+      </form>
+      {asked && r && (
+        <div className="mt-4 space-y-3" aria-live="polite">
+          <div className="flex flex-wrap gap-2 text-xs">
+            {!simple && <Tag tone="blue">{t(`type.${r.requestType}`)}</Tag>}
+            {r.quantity && (
+              <Tag tone="neutral">
+                <Num>{r.quantity.qty.toLocaleString("en")}</Num> {r.quantity.unit}
+              </Tag>
+            )}
+            {r.duration && (
+              <Tag tone="neutral">
+                <Num>{r.duration.value}</Num> {periodUnitLabel(r.duration.unit, L)}
+              </Tag>
+            )}
+            {r.emirateCode && <Tag tone="teal">{emirateName(r.emirateCode)}</Tag>}
+          </div>
+          {cats.length ? (
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {cats.map((c, i) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => apply(c.id)}
+                    aria-pressed={form.categoryId === c.id}
+                    className={`flex w-full items-start gap-2 rounded-lg border p-3 text-start transition-colors ${form.categoryId === c.id ? "border-teal bg-teal/5" : "border-border hover:bg-muted/50"}`}
+                  >
+                    {form.categoryId === c.id ? (
+                      <Check className="mt-0.5 size-4 shrink-0 text-teal" aria-hidden />
+                    ) : (
+                      <span className="mt-0.5 size-4 shrink-0 text-center text-xs font-bold text-muted-foreground">{i + 1}</span>
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">{bi(c.breadcrumb[c.breadcrumb.length - 1] ?? c)}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {c.breadcrumb.slice(0, -1).map(b => bi(b)).join(" / ")}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {L("لم نجد فئة مطابقة — اختر من القائمة أدناه.", "No matching category — pick from the list below.")}
+            </p>
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+const EMIRATE_NAMES: Record<string, { ar: string; en: string }> = {
+  AUH: { ar: "أبوظبي", en: "Abu Dhabi" },
+  DXB: { ar: "دبي", en: "Dubai" },
+  SHJ: { ar: "الشارقة", en: "Sharjah" },
+  AJM: { ar: "عجمان", en: "Ajman" },
+  UAQ: { ar: "أم القيوين", en: "Umm Al Quwain" },
+  RAK: { ar: "رأس الخيمة", en: "Ras Al Khaimah" },
+  FUJ: { ar: "الفجيرة", en: "Fujairah" },
+};
+
 export function CategoryStep({
   form,
   setForm,
@@ -414,8 +566,16 @@ export function CategoryStep({
         .includes(term)
   );
   const selected = byId.get(form.categoryId);
+  const eligibleIds = new Set(eligible.map(c => c.id));
   return (
     <div className="space-y-6">
+      <DescribeNeed
+        form={form}
+        setForm={setForm}
+        busy={busy}
+        eligibleIds={eligibleIds}
+        simple={simple}
+      />
       <Section
         title={L("ما الذي تحتاجه؟", "What do you need?")}
         description={L(

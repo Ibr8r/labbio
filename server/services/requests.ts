@@ -7,7 +7,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
-import { rankProviders, type MatchProvider } from "../domain/matching";
+import { rankProviders, type MatchProvider, type MatchRules, type OfferType } from "../domain/matching";
 import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 
@@ -148,7 +148,7 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string }>; areas: Array<{ providerProfileId: string; emirateCode: string }> };
+type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
@@ -157,19 +157,25 @@ export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
     tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
   ]);
-  if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [] }; matchCache = { at: Date.now(), data: empty }; return empty; }
+  const rules = await loadMatchRules(tx);
+  if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
   const pids = providers.map((p) => p.id);
   const [cats, areas] = await Promise.all([
-    tx.select({ providerProfileId: s.providerCategories.providerProfileId, categoryId: s.providerCategories.categoryId }).from(s.providerCategories).where(inArray(s.providerCategories.providerProfileId, pids)),
+    tx.select({ providerProfileId: s.providerCategories.providerProfileId, categoryId: s.providerCategories.categoryId, isPrimary: s.providerCategories.isPrimary, offerTypes: s.providerCategories.offerTypes, minOrderValue: s.providerCategories.minOrderValue, capacityQty: s.providerCategories.capacityQty, capacityUnit: s.providerCategories.capacityUnit, keywords: s.providerCategories.keywords }).from(s.providerCategories).where(inArray(s.providerCategories.providerProfileId, pids)),
     tx.select({ providerProfileId: s.serviceAreas.providerProfileId, emirateCode: s.serviceAreas.emirateCode }).from(s.serviceAreas).where(inArray(s.serviceAreas.providerProfileId, pids)),
   ]);
-  const data = { allCats, providers, cats, areas };
+  const data = { allCats, providers, cats, areas, rules };
   matchCache = { at: Date.now(), data };
   return data;
 }
 export function invalidateMatchCache() { matchCache = null; }
 
-export function evaluateMatches(data: MatchData, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null }) {
+type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; requestType?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
+
+const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const numOrNull = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
+
+export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   if (!req.categoryId) return [];
   // materials sourcing for a provider's project: only merchants & suppliers compete
   if (req.sourcingProjectId) data = { ...data, providers: data.providers.filter((p) => p.businessType === "supplier") };
@@ -178,23 +184,41 @@ export function evaluateMatches(data: MatchData, req: { categoryId: string | nul
   const ancestors = data.allCats
     .filter((c) => c.id === cat.id || cat.path.startsWith(c.path + ".") || c.path.startsWith(cat.path + "."))
     .map((c) => c.id);
-  const list: MatchProvider[] = data.providers.map((p) => ({
-    userId: p.userId, verificationStatus: p.verificationStatus, status: p.status,
-    categoryIds: data.cats.filter((c) => c.providerProfileId === p.id).map((c) => c.categoryId),
-    emirates: data.areas.filter((a) => a.providerProfileId === p.id).map((a) => a.emirateCode),
-    rating: p.reviewCount ? p.ratingSum / p.reviewCount : null, reviewCount: p.reviewCount, completedCount: p.completedCount,
-    responseMinutes: p.responseCount ? p.responseMinutesSum / p.responseCount : null, capacityNote: p.capacityNote,
-  }));
-  return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null }, list);
+  const list: MatchProvider[] = data.providers.map((p) => {
+    const mine = data.cats.filter((c) => c.providerProfileId === p.id);
+    return {
+      userId: p.userId, verificationStatus: p.verificationStatus, status: p.status,
+      categoryIds: mine.map((c) => c.categoryId),
+      specialties: mine.map((c) => ({ categoryId: c.categoryId, isPrimary: !!c.isPrimary, offerTypes: Array.isArray(c.offerTypes) ? (asStrings(c.offerTypes) as OfferType[]) : null, minOrderValue: numOrNull(c.minOrderValue), capacityQty: numOrNull(c.capacityQty), capacityUnit: c.capacityUnit ?? null, keywords: asStrings(c.keywords) })),
+      emirates: data.areas.filter((a) => a.providerProfileId === p.id).map((a) => a.emirateCode),
+      rating: p.reviewCount ? p.ratingSum / p.reviewCount : null, reviewCount: p.reviewCount, completedCount: p.completedCount,
+      responseMinutes: p.responseCount ? p.responseMinutesSum / p.responseCount : null, capacityNote: p.capacityNote,
+    };
+  });
+  const text = req.searchText ?? [req.title, req.description].filter(Boolean).join(" ");
+  return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null, requestType: req.requestType ?? null, budget: numOrNull(req.budget), text: text || null, quantities: req.quantities, rules: data.rules }, list);
 }
 
-export async function matchProviders(tx: DbOrTx, req: { categoryId: string | null; emirateCode: string | null; executionMode: string; visibility: string; id: string; sourcingProjectId?: string | null }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
+/** Admin-tunable matching rules from system_settings ("matching.rules"); defaults when unset or malformed. */
+export async function loadMatchRules(tx: DbOrTx): Promise<Partial<MatchRules>> {
+  const row = (await tx.select({ v: s.systemSettings.value }).from(s.systemSettings).where(eq(s.systemSettings.key, "matching.rules")).limit(1))[0];
+  const v = (row?.v ?? null) as Record<string, unknown> | null;
+  if (!v || typeof v !== "object") return {};
+  const out: Partial<MatchRules> = {};
+  if (typeof v.requireVerified === "boolean") out.requireVerified = v.requireVerified;
+  for (const k of ["keywordWeight", "primaryWeight", "capacityPenalty"] as const) if (typeof v[k] === "number" && v[k] >= 0 && v[k] <= 50) out[k] = v[k];
+  return out;
+}
+
+export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "invitedUserIds" | "quantities"> & { visibility: string; id: string }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
   const data = await loadMatchData(tx);
   let invited: number[] | null = null;
   if (req.visibility === "invited") {
     invited = req.id ? (await tx.select({ u: s.requestInvitations.providerUserId }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, req.id))).map((r) => r.u) : [];
   }
-  return evaluateMatches(data, { ...req, invitedUserIds: invited });
+  // line quantities feed the soft capacity check (one indexed read for one request)
+  const quantities = req.id ? (await tx.select({ q: s.requestItems.quantity, u: s.requestItems.unit }).from(s.requestItems).where(eq(s.requestItems.requestId, req.id))).map((r) => ({ qty: Number(r.q), unit: r.u })) : undefined;
+  return evaluateMatches(data, { ...req, invitedUserIds: invited, quantities });
 }
 
 async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | null) {
@@ -578,10 +602,17 @@ export const requestRouter = router({
   }),
 
   /** Matching preview for the buyer (counts and anonymous info, no identities). */
-  matchingCount: actorProcedure.input(z.object({ categoryId: z.string().max(26), emirateCode: z.string().max(8).optional(), executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"), visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"), id: z.string().max(26).optional() })).query(async ({ ctx, input }) => {
-    // a saved materials request only counts suppliers (the id is the caller's own request; others read as a normal count)
-    const src = input.id ? (await db().select({ sp: s.serviceRequests.sourcingProjectId, b: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)).limit(1))[0] : undefined;
-    const list = await matchProviders(db(), { categoryId: input.categoryId, emirateCode: input.emirateCode ?? null, executionMode: input.executionMode, visibility: input.visibility, id: input.id ?? "", sourcingProjectId: src && src.b === ctx.actor.user.id ? src.sp : null });
+  matchingCount: actorProcedure.input(z.object({ categoryId: z.string().max(26), emirateCode: z.string().max(8).optional(), executionMode: z.enum(["onsite", "remote", "hybrid"]).default("onsite"), visibility: z.enum(["public", "invited", "approved_suppliers"]).default("public"), id: z.string().max(26).optional(), requestType: z.enum(["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"]).optional(), budget: z.string().regex(/^\d{1,14}(\.\d{1,4})?$/).optional(), text: z.string().max(3000).optional() })).query(async ({ ctx, input }) => {
+    // a saved request of the caller's own counts with its stored type, budget, text and lines (others read as a normal count)
+    const own = input.id ? (await db().select({ sp: s.serviceRequests.sourcingProjectId, b: s.serviceRequests.buyerUserId, requestType: s.serviceRequests.requestType, budget: s.serviceRequests.budget, searchText: s.serviceRequests.searchText }).from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)).limit(1))[0] : undefined;
+    const mine = own && own.b === ctx.actor.user.id ? own : undefined;
+    const list = await matchProviders(db(), {
+      categoryId: input.categoryId, emirateCode: input.emirateCode ?? null, executionMode: input.executionMode, visibility: input.visibility, id: mine ? input.id! : "",
+      sourcingProjectId: mine?.sp ?? null,
+      requestType: input.requestType ?? mine?.requestType ?? null,
+      budget: input.budget ?? mine?.budget ?? null,
+      searchText: input.text ?? mine?.searchText ?? null,
+    });
     return { count: list.length };
   }),
 

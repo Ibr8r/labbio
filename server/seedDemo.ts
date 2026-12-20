@@ -32,6 +32,31 @@ async function upsertUser(name: string, email: string): Promise<User> {
 
 const caller = (user: User) => appRouter.createCaller({ user, req: { headers: {} } as never, res: {} as never });
 
+/**
+ * Specialty details for demo providers (main activity, offer types, keywords, capacity) so smart matching
+ * has something to show. Runs on every demo seed but only fills rows that still have no attributes,
+ * so changes made in the demo UI are never overwritten.
+ */
+async function seedSpecialtyDetails() {
+  const d = db();
+  const details: Record<string, { offerTypes: string[]; keywords: string[]; capacityQty?: string; capacityUnit?: string }> = {
+    "owner.safescaff@demo.labbio.test": { offerTypes: ["rental", "service"], keywords: ["كويك لوك", "كب لوك", "quick-lock", "cup-lock"], capacityQty: "8000", capacityUnit: "m3" },
+    "owner.gulfcool@demo.labbio.test": { offerTypes: ["service"], keywords: ["سبليت", "split", "VRF", "تنظيف مكيفات"] },
+    "owner.coolline@demo.labbio.test": { offerTypes: ["service"], keywords: ["سبليت", "split", "صيانة دورية"] },
+    "owner.brightnest@demo.labbio.test": { offerTypes: ["service"], keywords: ["تنظيف مكاتب", "office cleaning", "تعقيم"] },
+    "owner.falconit@demo.labbio.test": { offerTypes: ["service"], keywords: ["شبكات", "network", "helpdesk"] },
+    "owner.aquashield@demo.labbio.test": { offerTypes: ["service"], keywords: ["عزل أسطح", "membrane", "bitumen"] },
+  };
+  let n = 0;
+  for (const [email, v] of Object.entries(details)) {
+    const res = await d.execute(sql`UPDATE provider_categories pc JOIN provider_profiles p ON p.id = pc.providerProfileId JOIN users u ON u.id = p.userId
+      SET pc.isPrimary = true, pc.offerTypes = ${JSON.stringify(v.offerTypes)}, pc.keywords = ${JSON.stringify(v.keywords)}, pc.capacityQty = ${v.capacityQty ?? null}, pc.capacityUnit = ${v.capacityUnit ?? null}
+      WHERE u.email = ${email} AND pc.offerTypes IS NULL`);
+    n += Number((res as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
+  }
+  if (n) log(`specialty details filled for ${n} demo specialties`);
+}
+
 export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
@@ -43,6 +68,7 @@ export async function seedDemo() {
   const done = await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
   if (done[0]) {
     log("already seeded — skipping");
+    await seedSpecialtyDetails();
     return;
   }
   const cat = await findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "waterproofing"]).catch(async () => findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "roof-bathroom-waterproofing"]));
@@ -170,6 +196,7 @@ export async function seedDemo() {
   // public demo ratings for providers (shown as anonymous reviews need projects; use real reviews only)
   const provCount = await d.execute(sql`SELECT COUNT(*) c FROM provider_profiles`);
   if (Number(((provCount as unknown as [Array<{ c: number }>])[0][0]?.c) ?? 0) < 3) throw new Error("Demo seed failed: providers were not created (see logs)");
+  await seedSpecialtyDetails();
   await d.execute(sql`INSERT INTO system_settings (\`key\`, value) VALUES ('demo_seeded', ${JSON.stringify({ at: new Date().toISOString() })}) ON DUPLICATE KEY UPDATE \`key\`=\`key\``);
   log("done. demo users: maryam.buyer@demo.labbio.test (buyer), owner.gulfcool@demo.labbio.test (provider)");
   log("To sign in as a demo user, use the developer session switcher on /dev/demo (only available when APP_ENV is not production).");

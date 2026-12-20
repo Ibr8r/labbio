@@ -25,6 +25,7 @@ import {
   Search,
   ShieldCheck,
   Store,
+  Tags,
   Sun,
   Users,
   Wallet,
@@ -93,6 +94,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles },
     { to: "/provider/verification", labelKey: "nav.verification", icon: ShieldCheck },
+    { to: "/provider/specialties", labelKey: "nav.specialties", icon: Tags },
     { to: "/provider/profile", labelKey: "nav.profile", icon: Store },
   ],
   company: [
@@ -121,6 +123,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/supplier/branches", labelKey: "nav.branches", icon: Network },
     { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/supplier/verification", labelKey: "nav.verification", icon: ShieldCheck },
+    { to: "/supplier/specialties", labelKey: "nav.specialties", icon: Tags },
     { to: "/supplier/profile", labelKey: "nav.profile", icon: Store },
   ],
   admin: [

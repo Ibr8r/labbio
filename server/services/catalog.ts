@@ -4,6 +4,7 @@ import * as s from "../../drizzle/schema";
 import { router, publicProcedure } from "../_core/trpc";
 import { db, flags, getSettings, optionalActorProcedure, pageInput, likeTerm } from "./core";
 import { FLAGS } from "../domain/constants";
+import { classifyText } from "../domain/classify";
 
 type Cat = typeof s.categories.$inferSelect;
 type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number };
@@ -21,6 +22,15 @@ async function allCategories(): Promise<CatLite[]> {
 }
 export function invalidateCatalog() {
   treeCache = null;
+  aliasCache = null;
+}
+
+let aliasCache: { at: number; map: Map<string, unknown> } | null = null;
+async function categoryAliases(): Promise<Map<string, unknown>> {
+  if (aliasCache && Date.now() - aliasCache.at < 60_000) return aliasCache.map;
+  const rows = await db().select({ id: s.categories.id, aliases: s.categories.aliases }).from(s.categories).where(sql`${s.categories.aliases} IS NOT NULL`);
+  aliasCache = { at: Date.now(), map: new Map(rows.map((r) => [r.id, r.aliases])) };
+  return aliasCache.map;
 }
 
 export function buildTree(all: CatLite[]) {
@@ -57,6 +67,17 @@ export const catalogRouter = router({
   /** Full 3-level tree for the mega menu (active only). */
   tree: publicProcedure.query(async () => buildTree(await allCategories())),
 
+  /**
+   * Rule-based classification of a free-text need (no AI): suggested categories with breadcrumbs,
+   * request type (service/supply/rental), quantity, rental period and emirate. Used by the request
+   * wizard and the matching preview; the AI suggestion, when enabled, is offered next to it.
+   */
+  classify: publicProcedure.input(z.object({ text: z.string().trim().min(3).max(1000) })).query(async ({ input }) => {
+    const [all, aliases] = await Promise.all([allCategories(), categoryAliases()]);
+    const r = classifyText(input.text, all.map((c) => ({ ...c, aliases: aliases.get(c.id) })));
+    return { ...r, categories: r.categories.map((x) => ({ ...x, breadcrumb: breadcrumb(all, x.id).map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, level: b.level })) })) };
+  }),
+
   /** Flat list (for selects / admin). */
   flat: publicProcedure.query(async () => allCategories()),
 
@@ -81,8 +102,7 @@ export const catalogRouter = router({
   search: publicProcedure.input(z.object({ q: z.string().trim().min(2).max(80), limit: z.number().int().min(1).max(30).default(10) })).query(async ({ input }) => {
     const all = await allCategories();
     const q = input.q.toLowerCase();
-    const aliasRows = await db().select({ id: s.categories.id, aliases: s.categories.aliases }).from(s.categories).where(sql`${s.categories.aliases} IS NOT NULL`);
-    const aliasHit = new Set(aliasRows.filter((r) => JSON.stringify(r.aliases ?? "").toLowerCase().includes(q)).map((r) => r.id));
+    const aliasHit = new Set([...(await categoryAliases())].filter(([, a]) => JSON.stringify(a ?? "").toLowerCase().includes(q)).map(([id]) => id));
     const hits = all
       .filter((c) => c.isActive && breadcrumb(all, c.id).every((a) => a.isActive) && (c.nameAr.toLowerCase().includes(q) || c.nameEn.toLowerCase().includes(q) || c.slug.includes(q.replace(/\s+/g, "-")) || aliasHit.has(c.id)))
       .sort((a, b) => (a.level === b.level ? a.path.localeCompare(b.path) : b.level - a.level))

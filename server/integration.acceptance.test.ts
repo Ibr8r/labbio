@@ -2204,3 +2204,67 @@ suite("scenario 17: 'waiting for you' gathers each side's next actions and clear
     expect(JSON.stringify(await otherC.pending.list())).not.toContain(projectId);
   });
 });
+
+suite("scenario 18: specialties with attributes drive matching (scaffolding rental in Abu Dhabi)", () => {
+  let renter: Awaited<ReturnType<typeof newProvider>>;
+  let seller: Awaited<ReturnType<typeof newProvider>>;
+  let rentalId = "";
+  let bc: Caller;
+  const scafItems = [{ description: "Steel scaffolding, quick-lock system", quantity: "5000", unit: "م³", rentalPeriodValue: 3, rentalPeriodUnit: "month", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }];
+
+  beforeAll(async () => {
+    renter = await newProvider("ScafRent", catIds["scaffolding-rental"], ["AUH"]);
+    seller = await newProvider("ScafSell", catIds["scaffolding-rental"], ["AUH"]);
+    bc = caller(await mkUser("Scaffold buyer"));
+  });
+
+  it("saves specialty attributes and validates them", async () => {
+    await renter.c.provider.saveSpecialties({ items: [{ categoryId: catIds["scaffolding-rental"], isPrimary: true, offerTypes: ["rental", "service"], keywords: ["كويك لوك", "quick-lock"], capacityQty: 8000, capacityUnit: "m3" }], emirateCodes: ["AUH", "DXB"] });
+    await seller.c.provider.saveSpecialties({ items: [{ categoryId: catIds["scaffolding-rental"], isPrimary: false, offerTypes: ["sale"], saleMode: "wholesale", minOrderValue: 100000, keywords: [] }] });
+    const mine = await renter.c.provider.specialties();
+    expect(mine.items[0]).toMatchObject({ isPrimary: true, offerTypes: ["rental", "service"], capacityUnit: "m3" });
+    expect(mine.emirateCodes.sort()).toEqual(["AUH", "DXB"]);
+    await expect(renter.c.provider.saveSpecialties({ items: [{ categoryId: "z".repeat(26), offerTypes: ["sale"] }] as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const four = ["scaffolding-rental", "air-conditioning-installation", "hvac-maintenance-cleaning", "it-support-and-hardware-maintenance"].map((k) => ({ categoryId: catIds[k], isPrimary: true, offerTypes: ["service" as const] }));
+    await expect(renter.c.provider.saveSpecialties({ items: four as never })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/3 main/) });
+    // a buyer with no provider profile cannot save specialties
+    await expect(buyerC.provider.saveSpecialties({ items: [{ categoryId: catIds["scaffolding-rental"], offerTypes: ["sale"] }] as never })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("a rental request reaches the renter only, ranked with explainable reasons", async () => {
+    const r = await publish(bc, reqInput(catIds["scaffolding-rental"], { title: "Scaffolding rental 5000 m3 Abu Dhabi", description: "We need 5000 cubic metres of quick-lock steel scaffolding for a tower in Abu Dhabi for 3 months.", requestType: "rental", budget: "50000", emirateCode: "AUH", city: "Abu Dhabi", items: scafItems }));
+    rentalId = r.id;
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rentalId)))[0];
+    const m = await matchProviders(db(), row);
+    const hit = m.find((x) => x.userId === renter.u.id);
+    expect(hit?.reasons).toEqual(expect.arrayContaining(["offers_rental", "primary_activity", "keyword_match", "capacity_covers_quantity"]));
+    expect(m.some((x) => x.userId === seller.u.id)).toBe(false);
+    const feed = await renter.c.request.opportunities({ page: 1, pageSize: 100 } as never);
+    expect(feed.items.some((i: { id: string }) => i.id === rentalId)).toBe(true);
+    const sellerFeed = await seller.c.request.opportunities({ page: 1, pageSize: 100 } as never);
+    expect(sellerFeed.items.some((i: { id: string }) => i.id === rentalId)).toBe(false);
+    expect((await bc.request.matchingCount({ id: rentalId, categoryId: row.categoryId!, emirateCode: "AUH", executionMode: "onsite", visibility: "public" })).count).toBe(m.length);
+  });
+
+  it("the seller's minimum order applies to supply requests; old profile saves keep the attributes", async () => {
+    const supplyCount = (budget: string) => bc.request.matchingCount({ categoryId: catIds["scaffolding-rental"], emirateCode: "AUH", executionMode: "onsite", visibility: "public", requestType: "supply", budget });
+    invalidateMatchCache();
+    const low = await supplyCount("5000");
+    const high = await supplyCount("250000");
+    expect(high.count).toBe(low.count + 1);
+    // the legacy profile form re-saves categories: attributes must survive
+    const prof = await renter.c.provider.profile();
+    await renter.c.provider.saveProfile({ displayName: renter.displayName, legalName: `${renter.displayName} LLC`, businessType: "independent", licenseNo: prof!.licenseNo ?? undefined, licenseAuthority: prof!.licenseAuthority ?? undefined, experienceYears: 6, categoryIds: prof!.categoryIds, emirateCodes: prof!.emirateCodes } as never);
+    const after = await renter.c.provider.specialties();
+    expect(after.items[0]).toMatchObject({ isPrimary: true, offerTypes: ["rental", "service"], keywords: ["كويك لوك", "quick-lock"] });
+  });
+
+  it("classifies the free-text need without AI", async () => {
+    const r = await anon.catalog.classify({ text: "أحتاج 5000 متر مكعب سقالات في أبوظبي لمدة 3 أشهر" });
+    expect(r.requestType).toBe("rental");
+    expect(r.emirateCode).toBe("AUH");
+    expect(r.quantity).toEqual({ qty: 5000, unit: "m3" });
+    expect(r.categories.slice(0, 3).map((c) => c.id)).toContain(catIds["scaffolding-rental"]);
+    expect(r.categories[0].breadcrumb.length).toBeGreaterThan(1);
+  });
+});

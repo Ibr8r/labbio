@@ -373,9 +373,22 @@ export const providerCategories = mysqlTable(
     id: id(),
     providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
     categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    /** Main activity (vs. an additional one): ranks first in matching and on the profile. */
+    isPrimary: boolean("isPrimary").default(false).notNull(),
+    /** What is offered in this specialty: any of "service" | "sale" | "rental". NULL = all (rows saved before specialties had attributes). */
+    offerTypes: json("offerTypes"),
+    /** Sales channel for goods: retail, wholesale or both. NULL = not stated. */
+    saleMode: mysqlEnum("saleMode", ["retail", "wholesale", "both"]),
+    /** Smallest order accepted (AED). Requests with a lower stated budget are not matched. */
+    minOrderValue: money("minOrderValue"),
+    /** Largest quantity that can be supplied in one order, in capacityUnit (soft: lowers rank only). */
+    capacityQty: decimal("capacityQty", { precision: 18, scale: 4 }),
+    capacityUnit: varchar("capacityUnit", { length: 40 }),
+    /** Free keywords (brands, sizes, materials) matched against request text. */
+    keywords: json("keywords"),
     createdAt: created(),
   },
-  (t) => ({ uniq: uniqueIndex("pc_unique").on(t.providerProfileId, t.categoryId) }),
+  (t) => ({ uniq: uniqueIndex("pc_unique").on(t.providerProfileId, t.categoryId), byCategory: index("pc_category").on(t.categoryId) }),
 );
 
 export const serviceAreas = mysqlTable("service_areas", {
@@ -383,7 +396,7 @@ export const serviceAreas = mysqlTable("service_areas", {
   providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
   emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
   city: varchar("city", { length: 100 }),
-});
+}, (t) => ({ byProfile: index("sa_profile").on(t.providerProfileId), byEmirate: index("sa_emirate").on(t.emirateCode) }));
 
 export const portfolioItems = mysqlTable("portfolio_items", {
   id: id(),
@@ -577,7 +590,7 @@ export const requestItems = mysqlTable("request_items", {
   rentalPeriodValue: int("rentalPeriodValue"),
   rentalPeriodUnit: varchar("rentalPeriodUnit", { length: 16 }),
   sortOrder: int("sortOrder").default(0).notNull(),
-});
+}, (t) => ({ byRequest: index("ri_request").on(t.requestId, t.itemNo) }));
 
 export const requestFieldValues = mysqlTable("request_field_values", {
   id: id(),

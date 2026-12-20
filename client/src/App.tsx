@@ -43,6 +43,7 @@ const Pending = lazy(() => import("./pages/shared/Pending"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
 const Verification = lazy(() => import("./pages/provider/Verification"));
 const Profile = lazy(() => import("./pages/provider/Profile"));
+const Specialties = lazy(() => import("./pages/provider/Specialties"));
 
 /* company */
 const CompanyNew = lazy(() => import("./pages/company/CompanyNew"));
@@ -263,6 +264,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/messages/:id" component={MessagesRoute} />
       <Route path="/provider/verification" component={Verification} />
       <Route path="/provider/profile" component={Profile} />
+      <Route path="/provider/specialties" component={Specialties} />
       <Route>
         <Redirect to="/provider" />
       </Route>
@@ -319,6 +321,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/disputes/:id" component={DisputeDetailRoute} />
       <Route path="/supplier/verification" component={Verification} />
       <Route path="/supplier/profile" component={Profile} />
+      <Route path="/supplier/specialties" component={Specialties} />
       <Route>
         <Redirect to="/supplier" />
       </Route>

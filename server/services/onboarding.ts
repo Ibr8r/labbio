@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -117,6 +117,39 @@ const providerProfileInput = z.object({
   orgId: z.string().max(26).optional(),
 });
 
+const specialtiesInput = z.object({
+  items: z.array(z.object({
+    categoryId: z.string().max(26),
+    isPrimary: z.boolean().default(false),
+    offerTypes: z.array(z.enum(["service", "sale", "rental"])).max(3).default([]),
+    saleMode: z.enum(["retail", "wholesale", "both"]).nullable().optional(),
+    minOrderValue: z.number().min(0).max(1e12).nullable().optional(),
+    capacityQty: z.number().positive().max(1e12).nullable().optional(),
+    capacityUnit: z.string().max(40).nullable().optional(),
+    keywords: z.array(z.string().max(60)).max(30).default([]),
+  })).min(1).max(60),
+  emirateCodes: z.array(emirate).min(1).max(10).optional(),
+});
+
+/** The provider profile's editor: the person (independent) or the owner/manager of its company. */
+function canEditProvider(a: Parameters<typeof orgMembership>[0]): boolean {
+  const p = a.provider;
+  if (!p) return false;
+  if (!p.orgId) return p.userId === a.user.id;
+  const m = orgMembership(a, p.orgId);
+  return !!m && ["owner", "manager"].includes(m.role);
+}
+
+/** Make a profile's specialty rows exactly `ids`, keeping existing rows (and their attributes) untouched. */
+async function syncSpecialtyIds(d: Pick<ReturnType<typeof db>, "select" | "delete" | "insert">, profileId: string, ids: string[]) {
+  const have = await d.select({ id: s.providerCategories.id, categoryId: s.providerCategories.categoryId }).from(s.providerCategories).where(eq(s.providerCategories.providerProfileId, profileId));
+  const keep = new Set(ids);
+  const drop = have.filter((h) => !keep.has(h.categoryId)).map((h) => h.id);
+  if (drop.length) await d.delete(s.providerCategories).where(inArray(s.providerCategories.id, drop));
+  const present = new Set(have.map((h) => h.categoryId));
+  for (const cid of ids) if (!present.has(cid)) await d.insert(s.providerCategories).values({ id: newId(), providerProfileId: profileId, categoryId: cid });
+}
+
 export const providerRouter = router({
   /** Create or update the provider profile (onboarding). */
   saveProfile: actorProcedure.input(providerProfileInput).mutation(async ({ ctx, input }) => {
@@ -161,13 +194,67 @@ export const providerRouter = router({
         await d.update(s.providerProfiles).set({ verificationStatus: "needs_information", verificationNote: "Legal details changed — re-verification required" }).where(eq(s.providerProfiles.id, profile.id));
       }
     }
-    await d.delete(s.providerCategories).where(eq(s.providerCategories.providerProfileId, profile.id));
-    for (const cid of [...new Set(input.categoryIds)]) await d.insert(s.providerCategories).values({ id: newId(), providerProfileId: profile.id, categoryId: cid });
+    // keep attributes of specialties that stay (primary, offer types, keywords…): remove only dropped ones, add new ones
+    await syncSpecialtyIds(d, profile.id, [...new Set(input.categoryIds)]);
     await d.delete(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, profile.id));
     for (const code of [...new Set(input.emirateCodes)]) await d.insert(s.serviceAreas).values({ id: newId(), providerProfileId: profile.id, emirateCode: code });
     invalidateMatchCache();
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.saveProfile", entityType: "provider_profile", entityId: profile.id, after: { businessType: input.businessType, categories: input.categoryIds.length, areas: input.emirateCodes } });
     return { ok: true, id: profile.id, verificationStatus: (await d.select({ v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(eq(s.providerProfiles.id, profile.id)))[0]?.v };
+  }),
+
+  /** Specialties with their attributes (primary/additional, offer types, sales channel, minimum order, capacity, keywords). */
+  specialties: actorProcedure.query(async ({ ctx }) => {
+    const a = ctx.actor;
+    if (!a.provider) return { items: [], emirateCodes: [], canEdit: false };
+    const d = db();
+    const [rows, areas] = await Promise.all([
+      d.select({ categoryId: s.providerCategories.categoryId, isPrimary: s.providerCategories.isPrimary, offerTypes: s.providerCategories.offerTypes, saleMode: s.providerCategories.saleMode, minOrderValue: s.providerCategories.minOrderValue, capacityQty: s.providerCategories.capacityQty, capacityUnit: s.providerCategories.capacityUnit, keywords: s.providerCategories.keywords, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, path: s.categories.path, level: s.categories.level })
+        .from(s.providerCategories).leftJoin(s.categories, eq(s.categories.id, s.providerCategories.categoryId))
+        .where(eq(s.providerCategories.providerProfileId, a.provider.id)).orderBy(asc(s.categories.path)),
+      d.select({ emirateCode: s.serviceAreas.emirateCode }).from(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, a.provider.id)),
+    ]);
+    return {
+      items: rows.map((r) => ({ ...r, offerTypes: Array.isArray(r.offerTypes) ? (r.offerTypes as string[]) : null, keywords: Array.isArray(r.keywords) ? (r.keywords as string[]) : [] })),
+      emirateCodes: areas.map((x) => x.emirateCode),
+      canEdit: canEditProvider(a),
+    };
+  }),
+
+  saveSpecialties: actorProcedure.input(specialtiesInput).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    if (!canEditProvider(a)) throw forbidden("Only the company owner or manager can edit specialties");
+    rateLimit(`prov-spec:${a.user.id}`, 30, 60_000);
+    const d = db();
+    const ids = [...new Set(input.items.map((i) => i.categoryId))];
+    if (ids.length !== input.items.length) throw badRequest("Duplicate specialty");
+    if (input.items.filter((i) => i.isPrimary).length > 3) throw badRequest("At most 3 main activities");
+    const known = await d.select({ id: s.categories.id, isActive: s.categories.isActive }).from(s.categories).where(inArray(s.categories.id, ids));
+    if (known.length !== ids.length) throw badRequest("Unknown category");
+    const profileId = a.provider.id;
+    await d.transaction(async (tx) => {
+      await syncSpecialtyIds(tx, profileId, ids);
+      for (const it of input.items) {
+        const kw = [...new Set(it.keywords.map((k) => k.trim()).filter(Boolean))].slice(0, 20);
+        await tx.update(s.providerCategories).set({
+          isPrimary: it.isPrimary,
+          offerTypes: it.offerTypes.length ? [...new Set(it.offerTypes)] : null,
+          saleMode: it.offerTypes.includes("sale") ? it.saleMode ?? null : null,
+          minOrderValue: it.minOrderValue != null ? String(it.minOrderValue) : null,
+          capacityQty: it.capacityQty != null ? String(it.capacityQty) : null,
+          capacityUnit: it.capacityQty != null ? it.capacityUnit?.trim() || null : null,
+          keywords: kw.length ? kw : null,
+        }).where(and(eq(s.providerCategories.providerProfileId, profileId), eq(s.providerCategories.categoryId, it.categoryId)));
+      }
+      if (input.emirateCodes) {
+        await tx.delete(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, profileId));
+        for (const code of [...new Set(input.emirateCodes)]) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: profileId, emirateCode: code });
+      }
+    });
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.saveSpecialties", entityType: "provider_profile", entityId: profileId, after: { specialties: ids.length, primary: input.items.filter((i) => i.isPrimary).length, areas: input.emirateCodes ?? null } });
+    return { ok: true, count: ids.length };
   }),
 
   profile: actorProcedure.query(async ({ ctx }) => {

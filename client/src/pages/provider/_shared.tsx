@@ -26,7 +26,7 @@ export type QuoteDetail = RouterOutputs["quote"]["detail"];
 export type ProfileData = NonNullable<RouterOutputs["provider"]["profile"]>;
 export type Category = RouterOutputs["catalog"]["flat"][number];
 export type Emirate = RouterOutputs["catalog"]["regions"][number];
-export type MatchReason = "exact_category" | "parent_category" | "rated" | "new_provider_no_reviews" | "serves_area" | "not_verified" | "category_not_offered" | "outside_service_area" | "not_invited" | "provider_suspended";
+export type MatchReason = "exact_category" | "parent_category" | "rated" | "new_provider_no_reviews" | "serves_area" | "not_verified" | "category_not_offered" | "outside_service_area" | "not_invited" | "provider_suspended" | "offers_service" | "offers_sale" | "offers_rental" | "primary_activity" | "keyword_match" | "capacity_covers_quantity" | "capacity_below_quantity" | "offer_type_not_offered" | "below_minimum_order";
 
 export const QUOTE_STATUSES = ["draft", "submitted", "revised", "shortlisted", "accepted", "rejected", "withdrawn", "expired"] as const;
 export const REQUEST_TYPES = ["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"] as const;
@@ -103,7 +103,7 @@ export function DocumentStatusBadge({ status }: { status: string }) {
 }
 
 export function matchReasonLabel(reason: string): MatchReason | null {
-  return (["exact_category", "parent_category", "rated", "new_provider_no_reviews", "serves_area", "not_verified", "category_not_offered", "outside_service_area", "not_invited", "provider_suspended"] as string[]).includes(reason) ? reason as MatchReason : null;
+  return (["exact_category", "parent_category", "rated", "new_provider_no_reviews", "serves_area", "not_verified", "category_not_offered", "outside_service_area", "not_invited", "provider_suspended", "offers_service", "offers_sale", "offers_rental", "primary_activity", "keyword_match", "capacity_covers_quantity", "capacity_below_quantity", "offer_type_not_offered", "below_minimum_order"] as string[]).includes(reason) ? reason as MatchReason : null;
 }
 
 export function MatchReasons({ reasons }: { reasons: string[] }) {
@@ -120,6 +120,15 @@ export function MatchReasons({ reasons }: { reasons: string[] }) {
     outside_service_area: L("الطلب خارج مناطق خدمتك", "The request is outside your service areas"),
     not_invited: L("هذا الطلب متاح بالدعوة فقط", "This request is invitation-only"),
     provider_suspended: L("حساب المزود موقوف", "Provider account is suspended"),
+    offers_service: L("تقدّم هذه الخدمة", "You offer this as a service"),
+    offers_sale: L("تبيع في هذا التخصص", "You sell in this specialty"),
+    offers_rental: L("تؤجّر في هذا التخصص", "You rent out in this specialty"),
+    primary_activity: L("من أنشطتك الرئيسية", "One of your main activities"),
+    keyword_match: L("الطلب يذكر كلماتك المفتاحية", "The request mentions your keywords"),
+    capacity_covers_quantity: L("طاقتك تغطي الكمية المطلوبة", "Your capacity covers the quantity"),
+    capacity_below_quantity: L("الكمية أكبر من طاقتك المعلنة", "The quantity exceeds your stated capacity"),
+    offer_type_not_offered: L("نوع الطلب (بيع/تأجير/خدمة) لا تقدّمه", "You don't offer this request type (sale/rental/service)"),
+    below_minimum_order: L("الطلب أقل من الحد الأدنى للطلب لديك", "The request is below your minimum order"),
   };
   return <ul className="space-y-1 text-xs text-muted-foreground">{reasons.map((reason, i) => { const known = matchReasonLabel(reason); return <li key={`${reason}:${i}`}>{known ? labels[known] : L("عامل مطابقة آخر", "Another matching factor")}</li>; })}</ul>;
 }

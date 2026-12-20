@@ -296,6 +296,7 @@ function FormEditor({
   );
   const debouncedCategory = useDebounced(form.categoryId, 400);
   const debouncedEmirate = useDebounced(form.emirateCode, 400);
+  const debouncedBudget = useDebounced(form.budget, 600);
   const matching = trpc.request.matchingCount.useQuery(
     {
       categoryId: debouncedCategory,
@@ -303,6 +304,8 @@ function FormEditor({
       executionMode: form.executionMode,
       visibility: form.visibility === "invited" ? "public" : form.visibility,
       id: idRef.current,
+      requestType: form.requestType,
+      budget: debouncedBudget && /^\d{1,14}(\.\d{1,4})?$/.test(debouncedBudget) ? debouncedBudget : undefined,
     },
     {
       enabled: !!debouncedCategory && !!debouncedEmirate && !initial?.auction,
