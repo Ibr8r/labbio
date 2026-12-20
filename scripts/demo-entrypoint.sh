@@ -30,7 +30,7 @@ if [ -z "$MANUS_JWT_SECRET" ]; then
 fi
 
 echo "[demo] applying migrations..."
-pnpm -s db:migrate
+node scripts/demo-migrate.mjs
 echo "[demo] loading demo data (safe to re-run)..."
 pnpm -s seed:demo
 node scripts/test-storage-stub.mjs &
