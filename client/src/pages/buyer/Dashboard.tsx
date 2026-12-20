@@ -61,7 +61,7 @@ export default function Dashboard() {
     </div>
     {(all.error || open.error || projects.error || activeProjects.error || approvals.error) && <div className="mt-4"><ErrorState error={all.error ?? open.error ?? projects.error ?? activeProjects.error ?? approvals.error} onRetry={retryStats} title={L("تعذر تحميل بعض الإحصاءات", "Some statistics could not be loaded")} /></div>}
     {!hasRequests && canShowEmptyRequests && <EmptyState className="mt-6" icon={<Gavel className="size-7" aria-hidden />} title={L("ابدأ أول طلب شراء لك", "Post your first request")} hint={L("صف احتياجك، واستقبل عروضاً رسمية من مزودين موثقين. قارن السعر والجودة والجدول الزمني، ثم اختر الطرف المناسب.", "Describe what you need and receive formal offers from verified providers. Compare price, quality and timing before choosing.")} action={<Button asChild size="lg"><Link href="/app/requests/new">{L("انشر أول طلب", "Post your first request")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>} />}
-    <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="min-w-0 space-y-6">
         <SavingsCard />
         <Section title={t("nav.requests")} description={L("آخر الطلبات، مرتبة حسب آخر تحديث.", "Your latest requests, ordered by last update.")} actions={<Button variant="outline" size="sm" asChild><Link href="/app/requests">{t("nav.requests")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}>

@@ -1,7 +1,6 @@
 import { useParams, useLocation } from "wouter";
 import { toast } from "sonner";
 import { ArrowRight, LogIn, MailCheck, MailX } from "lucide-react";
-import { startLogin } from "@/const";
 import { useI18n } from "@/i18n";
 import { useMe } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
@@ -34,13 +33,14 @@ export default function InviteAccept() {
     } catch { /* mutation onError reports the server error */ }
   }
   function signIn() {
-    try { startLogin(); } catch (e) { toast.error(errMsg(e, t)); }
+    // the sign-in page brings the user back to this invitation afterwards
+    nav(`/login?next=${encodeURIComponent(window.location.pathname)}`);
   }
   const typeLabel = invite.data?.orgType === "buyer_company" ? L("منظمة مشترية", "Buyer organization") : invite.data?.orgType === "supplier" ? L("مورد", "Supplier") : L("منظمة مزودة", "Provider organization");
   return <div className="mx-auto max-w-2xl py-6 sm:py-12">
     <PageHeader title={L("دعوة للانضمام إلى منظمة", "Join an organization")} subtitle={L("راجع المنظمة والدور قبل قبول الدعوة.", "Review the organization and role before accepting.")} />
     {auth.isLoading ? <PageSkeleton /> : auth.error ? <ErrorState error={auth.error} onRetry={() => void auth.refetch()} /> : !signedIn ? <Section>
-      <EmptyState icon={<LogIn className="size-6" />} title={L("تحتاج إلى حساب أولاً", "You need an account first")} hint={L("سجّل الدخول إلى labbio بالبريد الإلكتروني الذي وصلته الدعوة. بعد تسجيل الدخول، افتح رابط الدعوة مجدداً لقبولها.", "Sign in to labbio using the email address that received the invitation. After signing in, reopen this invitation link to accept it.")} action={<Button onClick={signIn}><LogIn className="size-4" aria-hidden />{t("nav.login")}</Button>} />
+      <EmptyState icon={<LogIn className="size-6" />} title={L("تحتاج إلى حساب أولاً", "You need an account first")} hint={L("سجّل الدخول إلى labbio بالبريد الإلكتروني الذي وصلته الدعوة، وستعود إلى هذه الدعوة لقبولها.", "Sign in to labbio using the email address that received the invitation; you will come back here to accept it.")} action={<Button onClick={signIn}><LogIn className="size-4" aria-hidden />{t("nav.login")}</Button>} />
       <Note tone="warn" className="mt-5">{L("تسجيل الدخول عبر Manus في هذه النسخة. بريد الدعوة يجب أن يطابق بريد حسابك؛ لا يمكن قبول دعوة شخص آخر.", "This build uses Manus sign-in. Your account email must match the invitation; you cannot accept someone else’s invitation.")}</Note>
       <Button variant="outline" className="mt-5 w-full" onClick={() => nav("/app")}>{L("العودة إلى مساحة المشتري", "Return to buyer workspace")}<ArrowRight className="size-4 rtl:rotate-180" /></Button>
     </Section> : me.isLoading ? <PageSkeleton /> : me.error ? <ErrorState error={me.error} onRetry={() => void me.refetch()} /> : !token || token.length < 10 || token.length > 200 ? <EmptyState icon={<MailX className="size-6" />} title={L("رابط الدعوة غير صالح", "Invalid invitation link")} hint={L("اطلب من مالك المنظمة إرسال رابط دعوة صالح.", "Ask the organization owner to share a valid invitation link.")} action={<Button variant="outline" onClick={() => nav("/app")}>{t("nav.dashboard")}</Button>} /> : invite.isLoading ? <PageSkeleton /> : invite.error ? <ErrorState error={invite.error} onRetry={() => void invite.refetch()} /> : !invite.data ? <Section><EmptyState icon={<MailX className="size-6" />} title={L("الدعوة غير متاحة", "Invitation unavailable")} hint={L("قد تكون الدعوة منتهية أو ملغاة أو مقبولة مسبقاً. يكتفي الخادم بإرجاع دعوة معلّقة غير منتهية، لذلك لا نستطيع تحديد السبب. اطلب من المنظمة رابطاً جديداً.", "The invitation may be expired, revoked or already accepted. The server returns only pending, unexpired invitations, so the exact reason is unavailable. Ask the organization for a new link.")} /><Button variant="outline" className="mt-5 w-full" onClick={() => nav("/app")}>{L("العودة إلى مساحة المشتري", "Return to buyer workspace")}</Button></Section> : <Section title={L("راجع تفاصيل الدعوة", "Review invitation details")}><div className="mb-5 flex items-center gap-3 rounded-lg bg-accent/60 p-4"><MailCheck className="size-8 shrink-0 text-teal" aria-hidden /><div><p className="font-semibold">{invite.data.orgName}</p><p className="mt-1 text-xs text-muted-foreground">{typeLabel}</p></div></div><KV items={[

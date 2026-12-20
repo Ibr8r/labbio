@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Bot, MessageSquarePlus, Sparkles } from "lucide-react";
 import type { Message } from "@/components/AIChatBox";
-import { Note, PageHeader, Section } from "@/components/app/ui";
+import { EmptyState, Note, PageHeader, PageSkeleton, Section } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -14,22 +14,30 @@ export default function Assistant({ mode = "buyer" }: { mode?: "buyer" | "provid
   const { L } = useI18n();
   const [conversationId, setConversationId] = useState<string | null>(null);
   const bootstrapped = useRef(false);
-  const list = trpc.ai.conversationList.useQuery({ status: "active", page: 1, pageSize: 20 });
+  // the feature flag decides first: when the assistant is off nothing else is requested
+  const status = trpc.ai.status.useQuery(undefined, { retry: false, staleTime: 60_000 });
+  const on = status.data?.assistant === true;
+  const list = trpc.ai.conversationList.useQuery({ status: "active", page: 1, pageSize: 20 }, { enabled: on });
   const create = trpc.ai.conversationCreate.useMutation({ onSuccess: (data) => { setConversationId(data.id); void list.refetch(); } });
   const detail = trpc.ai.conversationGet.useQuery({ conversationId: conversationId ?? "" }, { enabled: Boolean(conversationId) });
   const send = trpc.ai.conversationSend.useMutation({ onSuccess: async () => { await detail.refetch(); await list.refetch(); } });
 
   useEffect(() => {
-    if (bootstrapped.current || list.isLoading || create.isPending || conversationId) return;
+    if (!on || bootstrapped.current || list.isLoading || create.isPending || conversationId) return;
     bootstrapped.current = true;
     const existing = list.data?.items.find((item) => item.mode === mode);
     if (existing) setConversationId(existing.id);
     else create.mutate({ mode });
-  }, [conversationId, create, list.data?.items, list.isLoading, create.isPending, mode]);
+  }, [on, conversationId, create, list.data?.items, list.isLoading, create.isPending, mode]);
 
   const messages: Message[] = (detail.data?.messages ?? []).map((message) => ({ role: message.role, content: message.content }));
   const error = list.error ?? create.error ?? detail.error ?? send.error;
 
+  if (status.isLoading) return <PageSkeleton />;
+  if (!on) return <>
+    <PageHeader title={L("مساعد labbio AI", "labbio AI assistant")} />
+    <EmptyState icon={<Bot className="size-7" aria-hidden />} title={L("المساعد غير مفعّل حالياً", "The assistant is not enabled right now")} hint={status.error ? L("تعذر التحقق من حالة الميزة. حاول لاحقاً.", "Could not check the feature status. Try again later.") : L("تُفعَّل هذه الميزة من إعدادات المنصة عند ربط مزود ذكاء اصطناعي. باقي المنصة يعمل بشكل طبيعي دونها.", "This feature is turned on in platform settings once an AI provider is connected. The rest of the platform works normally without it.")} />
+  </>;
   return (
     <>
       <PageHeader

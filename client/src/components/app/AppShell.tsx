@@ -60,13 +60,12 @@ import { settingsPaths } from "./SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Workspace } from "@/lib/me";
-import { startLogin } from "@/const";
 import { useTheme } from "@/lib/theme";
 import { fmtRel } from "@/lib/format";
 import { Note, PageSkeleton, Spinner, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[] };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai" };
 
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
@@ -77,7 +76,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText },
     { to: "/app/invoices", labelKey: "nav.invoices", icon: FileText },
     { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/app/ai", labelKey: "nav.ai", icon: Sparkles },
+    { to: "/app/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
     { to: "/app/disputes", labelKey: "nav.disputes", icon: Scale },
     { to: "/app/support", labelKey: "nav.support", icon: HelpCircle },
   ],
@@ -92,13 +91,13 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText },
     { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles },
+    { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
     { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsPaths("provider") },
   ],
   company: [
     { to: "/company", labelKey: "nav.organization", icon: Building2, end: true },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList },
-    { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles },
+    { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
     { to: "/company/members", labelKey: "nav.members", icon: Users },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network },
@@ -406,12 +405,21 @@ function usePendingCount(ws: Workspace, signedIn = true) {
   return side && q.data ? q.data.counts[side] : 0;
 }
 
+/** Nav items of a workspace without features that are switched off (no link to a page that would only refuse). */
+function useNavItems(ws: Workspace): NavItem[] {
+  const me = useMe();
+  const ai = trpc.ai.status.useQuery(undefined, { enabled: Boolean(me.data), staleTime: 5 * 60_000, retry: false });
+  const aiOn = ai.data?.assistant === true;
+  return NAV[ws].filter((item) => item.feature !== "ai" || aiOn);
+}
+
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
   const { t } = useI18n();
   const pending = usePendingCount(ws);
+  const items = useNavItems(ws);
   return (
     <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")}>
-      {NAV[ws].map((item) => {
+      {items.map((item) => {
         const active = isActive(loc, item);
         const I = item.icon;
         return (
@@ -447,12 +455,10 @@ function SignInCard({ next }: { next: string }) {
         </div>
         <h1 className="text-xl font-bold">{t("auth.title")}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{t("auth.subtitle")}</p>
-        <Button className="mt-6 w-full" size="lg" onClick={() => startLogin(next)}>
-          <LogIn className="size-4" aria-hidden /> {t("nav.login")}
+        <Button className="mt-6 w-full" size="lg" asChild>
+          <Link href={`/login?next=${encodeURIComponent(next)}`}><LogIn className="size-4" aria-hidden /> {t("nav.login")}</Link>
         </Button>
-        <Button variant="outline" className="mt-2 w-full" asChild>
-          <Link href={`/login?next=${encodeURIComponent(next)}`}>{L("خيارات دخول أخرى", "Other sign-in options")}</Link>
-        </Button>
+        <p className="mt-3 text-xs text-muted-foreground">{L("ستعود إلى هذه الصفحة بعد تسجيل الدخول.", "You will come back to this page after signing in.")}</p>
       </div>
     </div>
   );
@@ -554,7 +560,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const bottom = NAV[ws].slice(0, 4);
+  const bottom = NAV[ws].filter((item) => !item.feature).slice(0, 4);
 
   return (
     <div className="min-h-screen bg-background">

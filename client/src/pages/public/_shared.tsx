@@ -39,7 +39,7 @@ type LinkSize = "default" | "sm" | "lg";
 
 /** Only a same-origin pathname is accepted as a continuation target. */
 export function safeNext(value: string | null | undefined, fallback = "/app"): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || value.includes("&") || /[\u0000-\u0020]/.test(value)) return fallback;
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u0020]/.test(value)) return fallback;
   try {
     const url = new URL(value, window.location.origin);
     return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : fallback;

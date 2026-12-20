@@ -12,6 +12,14 @@ export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 // call would desync it from an in-flight login and the callback would reject it
 // with "invalid oauth state". It returns void by design, so there is no URL to
 // stash across renders.
+/** Whether Manus OAuth is set up in this environment (portal URL and project id are present). */
+export const manusLoginConfigured = () => Boolean(window.__MANUS_CONFIG__?.oauthPortalUrl && window.__MANUS_CONFIG__?.projectId);
+
+/** A same-origin path to continue to after sign-in (query string allowed). */
+export function isSafeNext(next: string): boolean {
+  return next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\u0000-\u0020]/.test(next) && next.length <= 512;
+}
+
 export const startLogin = (next = "/app") => {
   const oauthPortalUrl = window.__MANUS_CONFIG__?.oauthPortalUrl;
   const appId = window.__MANUS_CONFIG__?.projectId;
@@ -20,7 +28,7 @@ export const startLogin = (next = "/app") => {
 
   const nonce = crypto.randomUUID();
   document.cookie = `${OAUTH_STATE_COOKIE}=${nonce}; Path=/; Max-Age=600; SameSite=None; Secure`;
-  const safeNext = next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !next.includes("&") && !/[\u0000-\u0020]/.test(next) ? next : "/app";
+  const safeNext = isSafeNext(next) ? next : "/app";
   const state = encodeOAuthState({ redirectUri, nonce, next: safeNext });
 
   const url = new URL(`${oauthPortalUrl}/app-auth`);

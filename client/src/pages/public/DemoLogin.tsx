@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+import { safeNext } from "./_shared";
 import { ArrowLeft, FlaskConical, LogIn, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
@@ -14,6 +15,10 @@ type UsersState = "loading" | "ready" | "disabled" | "error";
 export default function DemoLogin() {
   const { t, L } = useI18n();
   const [, navigate] = useLocation();
+  // the page the visitor was heading to before sign-in (e.g. a new request with a chosen category)
+  const search = useSearch();
+  const nextParam = new URLSearchParams(search).get("next") ?? (() => { try { return sessionStorage.getItem("labbio-login-next"); } catch { return null; } })();
+  const next = nextParam ? safeNext(nextParam, "") : "";
   const utils = trpc.useUtils();
   const [users, setUsers] = useState<DemoUser[]>([]);
   const [state, setState] = useState<UsersState>("loading");
@@ -77,7 +82,8 @@ export default function DemoLogin() {
       if (!body || typeof body !== "object" || !("ok" in body) || body.ok !== true) throw new Error(L("لم يؤكد الخادم تسجيل الدخول. حاول مرة أخرى.", "The server did not confirm sign-in. Please try again."));
       await utils.auth.me.invalidate();
       toast.success(L("تم تسجيل الدخول إلى العرض التوضيحي", "Signed in to the demo"));
-      navigate(destination(email));
+      try { sessionStorage.removeItem("labbio-login-next"); } catch { /* storage unavailable */ }
+      navigate(next || destination(email));
     } catch (error) {
       const message = errMsg(error, t); setLoginError(message); setFailedEmail(email); toast.error(message);
     } finally { setPendingEmail(null); }

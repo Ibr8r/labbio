@@ -50,7 +50,7 @@ export function registerOAuthRoutes(app: Express) {
       res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
 
       const fallback = typeof next === "undefined" ? "/" : "/app";
-      const destination = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !next.includes("&") && !/[\u0000-\u0020]/.test(next) ? next : fallback;
+      const destination = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\u0000-\u0020]/.test(next) && next.length <= 512 ? next : fallback;
       res.redirect(302, destination);
     } catch (error) {
       console.error(`[OAuth] Callback failed (${classifyAuthError(error)})`);

@@ -286,13 +286,13 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             {me.data ? (
               <Button asChild size="sm" className="ms-1">
                 <Link href="/app">
-                  <LayoutDashboard className="size-4" aria-hidden /> {t("nav.dashboard")}
+                  <LayoutDashboard className="size-4" aria-hidden /> <span className="max-[359px]:sr-only">{t("nav.dashboard")}</span>
                 </Link>
               </Button>
             ) : (
               <Button asChild variant="outline" size="sm" className="ms-1">
                 <Link href="/login">
-                  <LogIn className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.login")}
+                  <LogIn className="size-4 rtl:rotate-180" aria-hidden /> <span className="max-[359px]:sr-only">{t("nav.login")}</span>
                 </Link>
               </Button>
             )}

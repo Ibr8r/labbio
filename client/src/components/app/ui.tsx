@@ -477,7 +477,7 @@ export function Tag({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap",
+        "inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap",
         tone === "teal" ? teal : tone === "gold" ? gold : toneCls[tone],
         className
       )}
@@ -576,7 +576,7 @@ export function Section({
   id?: string;
 }) {
   return (
-    <section id={id} className={cn("surface p-4 sm:p-6", className)}>
+    <section id={id} className={cn("surface min-w-0 p-4 sm:p-6", className)}>
       {(title || actions) && (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
