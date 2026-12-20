@@ -37,7 +37,9 @@ function stem(w: string): string {
 /** Everyday words → words used in category names (both directions are covered by also indexing aliases). */
 const SYNONYMS: Record<string, string[]> = {
   ac: ["تكييف"], aircon: ["تكييف"], مكيف: ["تكييف"], مكيفات: ["تكييف"], hvac: ["تكييف"], chiller: ["تكييف"],
-  laptop: ["حاسوب", "اجهزه"], لابتوب: ["حاسوب", "اجهزه"], كمبيوتر: ["حاسوب", "اجهزه"], computer: ["حاسوب", "اجهزه"], pc: ["حاسوب"],
+  laptop: ["حاسوب", "اجهزه", "لابتوب"], laptops: ["لابتوب", "اجهزه"], notebook: ["لابتوب"], لابتوب: ["حاسوب", "اجهزه"], كمبيوتر: ["حاسوب", "اجهزه"], computer: ["حاسوب", "اجهزه", "كمبيوتر"], pc: ["حاسوب", "كمبيوتر"], desktop: ["كمبيوتر", "مكتبي"],
+  monitor: ["شاشات"], monitors: ["شاشات"], screen: ["شاشات"], screens: ["شاشات"], شاشه: ["شاشات"], router: ["شبكات", "راوتر"], راوتر: ["شبكات"], switch: ["شبكات", "سويتش"], سويتش: ["شبكات"], wifi: ["شبكات"],
+  iphone: ["هواتف"], phone: ["هواتف"], phones: ["هواتف"], موبايل: ["هواتف"], جوال: ["هواتف"], tablet: ["لوحيه"], ipad: ["لوحيه"], ايباد: ["لوحيه"], ups: ["ups"], server: ["سيرفرات"], سيرفر: ["سيرفرات"],
   scaffolding: ["سقال"], scaffold: ["سقال"], cement: ["اسمنت"], steel: ["حديد"], rebar: ["حديد"],
   car: ["سيار"], cars: ["سيار"], auto: ["سيار"], furniture: ["اثاث"], cleaning: ["تنظيف"], painting: ["دهان"],
   plumbing: ["سباك"], electrical: ["كهرباء"], moving: ["نقل"], movers: ["نقل"], pest: ["حشر"],
@@ -63,6 +65,7 @@ const DURATION_UNITS: Array<[RegExp, "day" | "week" | "month" | "year"]> = [
   [/^(سنه|سنوات|سنين|عام|اعوام|years?)$/, "year"],
 ];
 
+const MONEY_WORDS = /^(درهم|دراهم|aed|dhs?|dirhams?|ريال|دولار|usd|الف|الاف|k)$/;
 const QTY_UNITS = ["متر مكعب", "متر مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "طن", "ton", "tons", "kg", "كغ", "كيلو", "قطعه", "قطع", "pcs", "pieces", "piece", "متر", "m"];
 
 export function classifyText(text: string, cats: ClassifiableCategory[]): Classification {
@@ -117,6 +120,15 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
   const unitAlt = QTY_UNITS.map((u) => u.replace(/\s+/g, "\\s*")).join("|");
   const qm = norm.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${unitAlt})(?![\\p{L}])`, "u"));
   if (qm) quantity = { qty: Number(qm[1]), unit: normalizeUnit(qm[2]) ?? qm[2] };
+  if (!quantity) {
+    // a count followed by the item itself ("25 لابتوب", "10 switches") means pieces; money, durations and percentages do not
+    for (const m of norm.matchAll(/(\d+)\s*(\p{L}+)/gu)) {
+      const w = m[2];
+      if (DURATION_UNITS.some(([re]) => re.test(w)) || MONEY_WORDS.test(w)) continue;
+      const n = Number(m[1]);
+      if (n > 0 && n < 1_000_000) { quantity = { qty: n, unit: "pcs" }; break; }
+    }
+  }
 
   let duration: Classification["duration"] = null;
   const dm = norm.match(/(\d+)\s*(\p{L}+)/gu) ?? [];
@@ -130,7 +142,11 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     else if (/(سنه كامله|سنويا|annual|yearly)/.test(norm)) duration = { value: 1, unit: "year" };
   }
 
-  const requestType: Classification["requestType"] = rent ? "rental" : sale ? "supply" : periodWord ? "rental" : "service";
+  // with no buy/hire wording, the best category decides: a supply category (B2B supply, "15.*") means supply,
+  // a rental category means rental ("we need 25 laptops" → supply)
+  const top = scored[0] ? byId.get(scored[0].id) : undefined;
+  const fromCategory = !top ? null : top.path === "15" || top.path.startsWith("15.") ? "supply" : RENT.test(normalizeText(`${top.nameAr} ${top.nameEn}`)) ? "rental" : null;
+  const requestType: Classification["requestType"] = rent ? "rental" : sale ? "supply" : periodWord ? "rental" : fromCategory ?? "service";
 
   const emirate = UAE_EMIRATES.find((e) => norm.includes(normalizeText(e.ar)) || norm.includes(e.en.toLowerCase()));
 

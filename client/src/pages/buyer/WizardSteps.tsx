@@ -402,6 +402,8 @@ function DescribeNeed({
   );
   const r = q.data;
   const cats = (r?.categories ?? []).filter(c => eligibleIds.has(c.id)).slice(0, 4);
+  // the classifier returns normalised unit codes; buyers read and keep them in their own language
+  const unitLabel = (u: string) => ({ m3: L("م³", "m³"), m2: L("م²", "m²"), m: L("م", "m"), pcs: L("قطعة", "pcs"), t: L("طن", "t"), kg: L("كغ", "kg") } as Record<string, string>)[u] ?? u;
   const emirateName = (code: string | null) =>
     code ? EMIRATE_NAMES[code]?.[L("ar", "en") as "ar" | "en"] ?? code : null;
   function apply(categoryId: string) {
@@ -412,7 +414,7 @@ function DescribeNeed({
         items[0] = {
           ...items[0],
           description: items[0].description || asked.slice(0, 300),
-          ...(r.quantity ? { quantity: String(r.quantity.qty), unit: r.quantity.unit } : {}),
+          ...(r.quantity ? { quantity: String(r.quantity.qty), unit: unitLabel(r.quantity.unit) } : {}),
           ...(r.requestType === "rental" && r.duration
             ? { rentalPeriodValue: String(r.duration.value), rentalPeriodUnit: r.duration.unit }
             : r.requestType === "rental"
@@ -470,7 +472,7 @@ function DescribeNeed({
             {!simple && <Tag tone="blue">{t(`type.${r.requestType}`)}</Tag>}
             {r.quantity && (
               <Tag tone="neutral">
-                <Num>{r.quantity.qty.toLocaleString("en")}</Num> {r.quantity.unit}
+                <Num>{r.quantity.qty.toLocaleString("en")}</Num> {unitLabel(r.quantity.unit)}
               </Tag>
             )}
             {r.duration && (

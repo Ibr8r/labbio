@@ -4539,6 +4539,129 @@
       "descriptionAr": null
      }
     ]
+   },
+   {
+    "level": 2,
+    "path": "15.10",
+    "slug": "it-electronics-supply",
+    "nameAr": "الأجهزة التقنية والإلكترونيات",
+    "nameEn": "IT Hardware & Electronics",
+    "descriptionAr": "توريد وتأجير أجهزة الحاسوب والشبكات والهواتف وملحقاتها للأفراد والشركات.",
+    "descriptionEn": "Supply and rental of computers, networking, phones and accessories for individuals and businesses.",
+    "requiresLicense": false,
+    "isRegulated": false,
+    "services": [
+     {
+      "level": 3,
+      "path": "15.10.01",
+      "slug": "laptops-desktops",
+      "nameAr": "أجهزة لابتوب وكمبيوتر مكتبي",
+      "nameEn": "Laptops & Desktop Computers",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.02",
+      "slug": "monitors-peripherals",
+      "nameAr": "شاشات وملحقات (لوحات مفاتيح، فأرة، كاميرات)",
+      "nameEn": "Monitors & Peripherals",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.03",
+      "slug": "servers-storage-hardware",
+      "nameAr": "سيرفرات ووحدات تخزين",
+      "nameEn": "Servers & Storage Hardware",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.04",
+      "slug": "networking-equipment",
+      "nameAr": "معدات شبكات (سويتش، راوتر، نقاط وصول)",
+      "nameEn": "Networking Equipment (Switches, Routers, Access Points)",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.05",
+      "slug": "phones-tablets",
+      "nameAr": "هواتف وأجهزة لوحية",
+      "nameEn": "Phones & Tablets",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.06",
+      "slug": "pos-hardware",
+      "nameAr": "أجهزة نقاط البيع وقارئات الباركود",
+      "nameEn": "POS Hardware & Barcode Scanners",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.07",
+      "slug": "ups-power-backup",
+      "nameAr": "أجهزة UPS ومزودات الطاقة الاحتياطية",
+      "nameEn": "UPS & Power Backup",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.08",
+      "slug": "software-licenses",
+      "nameAr": "تراخيص برمجيات وأنظمة تشغيل",
+      "nameEn": "Software & OS Licences",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.09",
+      "slug": "it-equipment-rental",
+      "nameAr": "تأجير أجهزة تقنية (لابتوب، شاشات، طابعات)",
+      "nameEn": "IT Equipment Rental (Laptops, Screens, Printers)",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     },
+     {
+      "level": 3,
+      "path": "15.10.10",
+      "slug": "refurbished-it-equipment",
+      "nameAr": "أجهزة تقنية مجدّدة ومستعملة",
+      "nameEn": "Refurbished & Used IT Equipment",
+      "descriptionAr": null,
+      "descriptionEn": null,
+      "requiresLicense": false,
+      "isRegulated": false
+     }
+    ]
    }
   ]
  },

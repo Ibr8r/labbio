@@ -2395,4 +2395,19 @@ suite("scenario 20: admin category center (usage, order, enable, merge keeps spe
     await adminC.admin.saveMatchingRules({ ...rules });
     await expect(buyerC.admin.saveMatchingRules({ ...rules })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  it("the new IT hardware & electronics categories exist and the classifier finds them", async () => {
+    const cats = await db().select().from(s.categories).where(sql`${s.categories.path} LIKE '15.10%'`);
+    expect(cats.length).toBe(11);
+    const bySlug = (slug: string) => cats.find((c) => c.slug === slug)!.id;
+    const buy = await anon.catalog.classify({ text: "نحتاج توريد 25 لابتوب للموظفين في دبي" });
+    expect(buy.requestType).toBe("supply");
+    expect(buy.emirateCode).toBe("DXB");
+    expect(buy.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("laptops-desktops"));
+    const rent = await anon.catalog.classify({ text: "تأجير 40 لابتوب وشاشات لمعرض لمدة أسبوع" });
+    expect(rent.requestType).toBe("rental");
+    expect(rent.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("it-equipment-rental"));
+    const net = await anon.catalog.classify({ text: "need 10 network switches and wifi access points" });
+    expect(net.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("networking-equipment"));
+  });
 });

@@ -71,7 +71,7 @@ export function normalizeText(s: string): string {
     .trim();
 }
 
-const UNIT_ALIASES: Record<string, string> = { "m3": "m3", "م3": "m3", "متر مكعب": "m3", "cbm": "m3", "m2": "m2", "م2": "m2", "متر مربع": "m2", "sqm": "m2", "m": "m", "متر": "m", "pcs": "pcs", "قطعة": "pcs", "piece": "pcs", "ton": "t", "طن": "t", "t": "t", "kg": "kg", "كغ": "kg", "كيلو": "kg" };
+const UNIT_ALIASES: Record<string, string> = { "m3": "m3", "م3": "m3", "متر مكعب": "m3", "cbm": "m3", "m2": "m2", "م2": "m2", "متر مربع": "m2", "sqm": "m2", "m": "m", "متر": "m", "م": "m", "pcs": "pcs", "قطعة": "pcs", "piece": "pcs", "ton": "t", "طن": "t", "t": "t", "kg": "kg", "كغ": "kg", "كيلو": "kg" };
 const NORMALIZED_UNITS = new Map(Object.entries(UNIT_ALIASES).map(([k, v]) => [normalizeText(k), v]));
 export function normalizeUnit(u: string | null | undefined): string | null {
   if (!u) return null;

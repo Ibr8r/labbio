@@ -56,6 +56,8 @@ describe("specialty-aware matching", () => {
     expect(normalizeUnit("متر مكعب")).toBe("m3");
     expect(normalizeUnit("CBM")).toBe("m3");
     expect(normalizeUnit("قطعة")).toBe("pcs");
+    expect(normalizeUnit("م")).toBe("m");
+    expect(normalizeUnit("م²")).toBe("m2");
   });
 });
 
@@ -84,5 +86,16 @@ describe("rule-based request classification", () => {
     expect(r.categories[0].id).toBe("hvm");
     expect(r.emirateCode).toBe("DXB");
     expect(classifyText("توريد ٢٠٠ طن اسمنت", cats)).toMatchObject({ requestType: "supply", quantity: { qty: 200, unit: "t" } });
+  });
+
+  it("reads a plain count as pieces, but never money or a duration", () => {
+    expect(classifyText("نحتاج توريد 25 لابتوب للموظفين", cats).quantity).toEqual({ qty: 25, unit: "pcs" });
+    expect(classifyText("need 10 switches", cats).quantity).toEqual({ qty: 10, unit: "pcs" });
+    // no buy/hire word: the category decides the type
+    const it = [{ id: "b2b", parentId: null, level: 1, path: "15", nameAr: "التوريد", nameEn: "Supply", isActive: true }, { id: "lap", parentId: "b2b", level: 3, path: "15.10.01", nameAr: "أجهزة لابتوب", nameEn: "Laptops", isActive: true }];
+    expect(classifyText("We need 25 laptops", it)).toMatchObject({ requestType: "supply", quantity: { qty: 25, unit: "pcs" } });
+    expect(classifyText("need scaffolding", cats).requestType).toBe("rental");
+    expect(classifyText("صيانة مكيفات بميزانية 5000 درهم", cats).quantity).toBeNull();
+    expect(classifyText("تأجير سقالات لمدة 3 أشهر", cats).quantity).toBeNull();
   });
 });
