@@ -16,7 +16,8 @@ for (let attempt = 1; ; attempt++) {
     process.exit(0);
   } catch (e) {
     await conn?.end().catch(() => {});
-    console.error(`[demo-migrate] attempt ${attempt} failed: ${e?.code ?? ""} ${e?.message ?? e}`);
+    const c = e?.cause ?? e;
+    console.error(`[demo-migrate] attempt ${attempt} failed: ${c?.code ?? ""} ${c?.sqlMessage ?? c?.message ?? e}`.split("\n")[0]);
     if (attempt >= 10) process.exit(1);
     await new Promise((r) => setTimeout(r, 5000));
   }
