@@ -18,6 +18,7 @@ import type { User } from "../drizzle/schema";
 import { getDb } from "./db";
 import { appRouter } from "./routers";
 import { computeQuote } from "./domain/money";
+import { newId } from "./domain/ids";
 import { FLAGS } from "./domain/constants";
 import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
@@ -2664,6 +2665,34 @@ suite("scenario 24: catalog links (one service in two places), duplicate prevent
     expect((await db().select().from(s.categories).where(eq(s.categories.id, (asLink as { id: string }).id)))[0].canonicalId).toBe(canon.id);
     await expect(adminC.admin.saveCategory({ canonicalId: link.id, parentId: parent.id, slug: `glass-link-of-link-${Date.now()}`, nameAr: "رابط", nameEn: "Link of link", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await adminC.admin.saveCategory({ allowSimilarName: true, parentId: parent.id, slug: `glass-facades-scope-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
+  });
+
+  it("linking a service keeps a provider's details from the duplicate specialty and audits the removed row", async () => {
+    const tag = Date.now().toString(36);
+    const mk = async (slug: string) => {
+      await db().insert(s.categories).values({ id: newId(), level: 1, path: `t${slug}`.slice(-40), slug, nameAr: `خدمة ${slug}`, nameEn: `Service ${slug}`, isActive: true } as never);
+      return (await db().select().from(s.categories).where(eq(s.categories.slug, slug)))[0];
+    };
+    const canon = await mk(`merge-canon-${tag}`), link = await mk(`merge-link-${tag}`);
+    const p = await newProvider("Merge", canon.id);
+    // the same provider also holds the link, with details the canonical row does not have
+    await db().insert(s.providerCategories).values({ id: newId(), providerProfileId: p.profileId, categoryId: link.id, isPrimary: true, saleMode: "wholesale", minOrderValue: "500.00", capacityQty: "20.0000", capacityUnit: "unit" } as never);
+    const dup = (await db().select().from(s.providerCategories).where(and(eq(s.providerCategories.providerProfileId, p.profileId), eq(s.providerCategories.categoryId, link.id))))[0];
+    const { CATALOG_LINKS, applyCatalogLinks } = await import("./services/catalogLinks");
+    CATALOG_LINKS.push({ link: link.slug, canonical: canon.slug, note: "test merge" });
+    try {
+      expect((await applyCatalogLinks(db() as never)).linked).toBeGreaterThanOrEqual(1);
+    } finally {
+      CATALOG_LINKS.pop();
+    }
+    const specs = await db().select().from(s.providerCategories).where(eq(s.providerCategories.providerProfileId, p.profileId));
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({ categoryId: canon.id, isPrimary: true, saleMode: "wholesale", capacityUnit: "unit" });
+    expect(Number(specs[0].minOrderValue)).toBe(500);
+    const log = (await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "catalog.link_specialty_merged"), eq(s.auditLogs.entityId, dup.id))))[0];
+    expect(log).toBeTruthy();
+    expect(JSON.stringify(log.before)).toContain(link.id);
+    expect((await db().select().from(s.categories).where(eq(s.categories.id, link.id)))[0].canonicalId).toBe(canon.id);
   });
 });
 

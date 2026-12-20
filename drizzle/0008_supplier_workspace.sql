@@ -82,4 +82,4 @@ CREATE INDEX `ssm_ref` ON `supplier_stock_movements` (`refType`,`refId`);--> sta
 CREATE INDEX `sw_org` ON `supplier_warehouses` (`orgId`);--> statement-breakpoint
 INSERT IGNORE INTO `supplier_warehouses` (`id`, `orgId`, `code`, `name`, `isActive`) SELECT UPPER(CONCAT('01WH', LEFT(SHA2(CONCAT(x.`orgId`, '|', x.`warehouseLabel`), 256), 22))), x.`orgId`, LEFT(x.`warehouseLabel`, 40), LEFT(x.`warehouseLabel`, 160), true FROM (SELECT DISTINCT `orgId`, `warehouseLabel` FROM `supplier_inventory`) x;
 --> statement-breakpoint
-UPDATE `supplier_inventory` i JOIN `supplier_warehouses` w ON w.`orgId` = i.`orgId` AND w.`code` = LEFT(i.`warehouseLabel`, 40) SET i.`warehouseId` = w.`id` WHERE i.`warehouseId` IS NULL;
+UPDATE `supplier_inventory` i JOIN `supplier_warehouses` w ON w.`orgId` = i.`orgId` AND w.`code` = LEFT(i.`warehouseLabel`, 40) SET i.`warehouseId` = w.`id`, i.`updatedAt` = i.`updatedAt` WHERE i.`warehouseId` IS NULL;

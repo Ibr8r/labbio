@@ -6,7 +6,7 @@
  * canonical service. This avoids splitting providers and requests between two copies of the same service
  * without deleting any category.
  */
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { audit, type DbOrTx } from "./core";
 import { normalizeSearch } from "../../shared/search";
@@ -65,6 +65,20 @@ export async function applyCatalogLinks(tx: DbOrTx, actorUserId: number | null =
     await tx.update(s.serviceRequests).set({ categoryId: into.id }).where(eq(s.serviceRequests.categoryId, from.id));
     await tx.update(s.supplierProducts).set({ categoryId: into.id }).where(eq(s.supplierProducts.categoryId, from.id));
     await tx.execute(sql`UPDATE provider_categories pc LEFT JOIN provider_categories t ON t.providerProfileId = pc.providerProfileId AND t.categoryId = ${into.id} SET pc.categoryId = ${into.id} WHERE pc.categoryId = ${from.id} AND t.id IS NULL`);
+    // what is left on the link is a duplicate of a specialty the provider already has on the canonical service:
+    // fill the canonical row's empty details from it, keep the whole row in the audit log, then remove it
+    const dups = await tx.select().from(s.providerCategories).where(eq(s.providerCategories.categoryId, from.id));
+    for (const dup of dups) {
+      const keep = (await tx.select().from(s.providerCategories).where(and(eq(s.providerCategories.providerProfileId, dup.providerProfileId), eq(s.providerCategories.categoryId, into.id))).limit(1))[0];
+      if (keep) {
+        await tx.update(s.providerCategories).set({
+          isPrimary: keep.isPrimary || dup.isPrimary,
+          offerTypes: keep.offerTypes ?? dup.offerTypes, saleMode: keep.saleMode ?? dup.saleMode, minOrderValue: keep.minOrderValue ?? dup.minOrderValue,
+          capacityQty: keep.capacityQty ?? dup.capacityQty, capacityUnit: keep.capacityUnit ?? dup.capacityUnit, keywords: keep.keywords ?? dup.keywords,
+        }).where(eq(s.providerCategories.id, keep.id));
+      }
+      await audit(tx, { actorUserId, actorRole: actorUserId ? "admin" : "system", action: "catalog.link_specialty_merged", entityType: "provider_category", entityId: dup.id, reason: `Duplicate of ${keep?.id ?? "canonical specialty"} after linking ${l.link} to ${l.canonical}`, before: dup as never, after: { mergedInto: keep?.id ?? null } });
+    }
     await tx.execute(sql`DELETE FROM provider_categories WHERE categoryId = ${from.id}`);
     await tx.update(s.categories).set({ canonicalId: into.id }).where(eq(s.categories.id, from.id));
     await audit(tx, { actorUserId, actorRole: actorUserId ? "admin" : "system", action: "catalog.link", entityType: "category", entityId: from.id, reason: l.note, after: { canonicalId: into.id } });
