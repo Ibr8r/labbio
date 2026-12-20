@@ -2020,7 +2020,7 @@ suite("scenario 16: annual maintenance contract — plan, visits, call-outs, per
   let projectId = "", contractTotal = "", planId = "";
   let b: User, bC: Caller;
   const P = () => ac[2];
-  const plan = (over: Record<string, unknown> = {}) => ({ projectId, startDate: new Date(), termMonths: 12, visitFrequency: "quarterly" as const, billingCycle: "quarterly" as const, responseHours: 24, includedCallouts: 1, scopeNote: "Filter cleaning, gas pressure check, drain line flush and a written report.", ...over });
+  const plan = (over: Record<string, unknown> = {}) => ({ projectId, startDate: new Date(Date.now() + 2000), termMonths: 12, visitFrequency: "quarterly" as const, billingCycle: "quarterly" as const, responseHours: 24, includedCallouts: 1, scopeNote: "Filter cleaning, gas pressure check, drain line flush and a written report.", ...over });
   const visits = async () => db().select().from(s.maintenanceVisits).where(eq(s.maintenanceVisits.planId, planId)).orderBy(s.maintenanceVisits.seq);
 
   it("a recurring service is competed, awarded, signed and started as usual", async () => {

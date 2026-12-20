@@ -59,6 +59,12 @@ export function billingSchedule(plan: Pick<Plan, "startDate" | "termMonths" | "b
   return rows;
 }
 
+/** A billing period can be invoiced from its first day (timestamps are stored to the second, so not "this instant"). */
+export function periodStarted(from: Date, now = new Date()) {
+  const endOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return from.getTime() < endOfToday;
+}
+
 async function loadPlan(tx: DbOrTx, id: string) {
   const p = (await tx.select().from(s.maintenancePlans).where(eq(s.maintenancePlans.id, id)).limit(1))[0];
   if (!p) throw notFound("Maintenance plan");
@@ -142,7 +148,7 @@ export const maintenanceRouter = router({
     if (!plan) return { side, plan: null, visits: [], billing: [], canPropose, currency: contract?.currency ?? "AED", calloutsUsed: 0 };
     const visits = await d.select().from(s.maintenanceVisits).where(eq(s.maintenanceVisits.planId, plan.id)).orderBy(asc(s.maintenanceVisits.dueDate), asc(s.maintenanceVisits.seq));
     const invoices = await d.select({ id: s.invoices.id, invoiceNo: s.invoices.invoiceNo, status: s.invoices.status, period: s.invoices.maintenancePeriod, total: s.invoices.total }).from(s.invoices).where(and(eq(s.invoices.projectId, project.id), sql`${s.invoices.maintenancePeriod} IS NOT NULL`, sql`${s.invoices.status} <> 'cancelled'`));
-    const billing = contract ? billingSchedule(plan, contract.total).map((b) => ({ ...b, invoice: invoices.find((i) => i.period === b.period) ?? null, due: b.from.getTime() <= Date.now() })) : [];
+    const billing = contract ? billingSchedule(plan, contract.total).map((b) => ({ ...b, invoice: invoices.find((i) => i.period === b.period) ?? null, due: periodStarted(b.from) })) : [];
     return { side, plan, visits, billing, canPropose, currency: contract?.currency ?? "AED", calloutsUsed: visits.filter((v) => v.kind === "callout").length };
   }),
 

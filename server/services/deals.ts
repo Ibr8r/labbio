@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
-import { activePlan, billingSchedule } from "./maintenance";
+import { activePlan, billingSchedule, periodStarted } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -690,7 +690,7 @@ export const billingRouter = router({
         if (!plan) throw badRequest("This project has no active maintenance plan");
         const row = billingSchedule(plan, c.total).find((b) => b.period === input.maintenancePeriod);
         if (!row) throw badRequest("Unknown billing period");
-        if (row.from.getTime() > Date.now()) throw badRequest("This billing period has not started yet");
+        if (!periodStarted(row.from)) throw badRequest("This billing period has not started yet");
         if (existing.some((x) => x.maintenancePeriod === input.maintenancePeriod)) throw badRequest("This billing period is already invoiced");
         gross = D(row.amount).lt(remaining) ? D(row.amount) : remaining;
         lineDesc = `Maintenance period ${row.period} (${row.from.toISOString().slice(0, 10)} – ${row.to.toISOString().slice(0, 10)}) for ${p.projectNo}`;

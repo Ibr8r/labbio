@@ -15,6 +15,13 @@ describe("maintenance plan schedules", () => {
     expect(visitDates(start, 18, "semiannual")).toHaveLength(3);
     expect(visitDates(start, 12, "quarterly")[1].toISOString()).toBe("2027-04-30T08:00:00.000Z");
   });
+  it("a period is open for invoicing from the start of its first day", async () => {
+    const { periodStarted } = await import("./maintenance");
+    const now = new Date("2027-03-10T10:00:00Z");
+    expect(periodStarted(new Date("2027-03-10T23:59:00Z"), now)).toBe(true);
+    expect(periodStarted(new Date("2027-03-11T00:00:00Z"), now)).toBe(false);
+    expect(periodStarted(new Date("2027-01-01T00:00:00Z"), now)).toBe(true);
+  });
   it("splits billing into equal periods and the last takes the rounding remainder", () => {
     const q = billingSchedule({ startDate: start, termMonths: 12, billingCycle: "quarterly" }, "1000");
     expect(q.map((r) => r.amount)).toEqual(["250.00", "250.00", "250.00", "250.00"]);
