@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
 import { NextActions } from "@/components/app/NextActions";
 import { roleLabel } from "../company/_shared";
-import { n4, SupplierOrgPicker, useSupplierOrg } from "./_shared";
+import { n4, useSupplierOrg } from "./_shared";
 
 export default function SupplierDashboard() {
   const { L } = useI18n();
@@ -25,7 +25,7 @@ export default function SupplierDashboard() {
       <PageHeader
         title={d.orgName}
         subtitle={<div className="flex flex-wrap items-center gap-2"><span>{L("لوحة التاجر والمورّد", "Merchant & supplier dashboard")}</span><Tag tone="teal">{roleLabel(d.role, L)}</Tag></div>}
-        actions={<div className="flex flex-wrap gap-2"><SupplierOrgPicker /><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("طلبات الشراء المطابقة", "Matching purchase requests")}</Link></Button><Button asChild variant="outline"><Link href="/supplier/auctions"><Gavel className="size-4" aria-hidden />{L("المزادات", "Auctions")}</Link></Button></div>}
+        actions={<div className="flex flex-wrap gap-2"><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("طلبات الشراء المطابقة", "Matching purchase requests")}</Link></Button><Button asChild variant="outline"><Link href="/supplier/auctions"><Gavel className="size-4" aria-hidden />{L("المزادات", "Auctions")}</Link></Button></div>}
       />
 
       {!d.hasProviderProfile && <Note tone="warn" title={L("ملف المنافسة غير مرتبط بهذه المنشأة", "Competition profile not linked to this business")}>{L("لتقديم عروض الأسعار والمشاركة بالمزادات باسم هذه المنشأة (بهوية مخفية حتى الترسية) اربط ملف النشاط بها.", "To quote and bid for this business (anonymously until award), link your business profile to it.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/supplier/profile">{L("ملف النشاط", "Business profile")}</Link></Button></Note>}

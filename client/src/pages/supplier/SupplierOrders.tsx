@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, Field, Money, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, Spinner, StatusBadge, Tag } from "@/components/app/ui";
-import { n4, SupplierOrgPicker, useSupplierOrg, type SupplierOutputs } from "./_shared";
+import { n4, useSupplierOrg, type SupplierOutputs } from "./_shared";
 
 type Order = SupplierOutputs["orders"][number];
 
@@ -56,7 +56,7 @@ export default function SupplierOrders() {
   const canShip = org.can("orders.fulfil");
   return (
     <div className="space-y-6">
-      <PageHeader title={L("الطلبات والتسليم", "Orders & delivery")} subtitle={L("كل عرض تمت ترسيته يصبح طلب بيع: اشحن الكميات من مستودعاتك ثم سلّم الطلب من صفحته ليؤكد المشتري الاستلام.", "Every awarded offer becomes a sales order: dispatch quantities from your warehouses, then submit delivery from the order page for buyer acceptance.")} actions={<div className="flex gap-2"><SupplierOrgPicker /><SimpleSelect className="w-40" ariaLabel={L("الحالة", "Status")} value={status} onChange={(v) => setStatus(v as typeof status)} options={[{ value: "open", label: L("قيد التنفيذ", "Open") }, { value: "completed", label: L("مكتملة", "Completed") }, { value: "all", label: L("الكل", "All") }]} /></div>} />
+      <PageHeader title={L("الطلبات والتسليم", "Orders & delivery")} subtitle={L("كل عرض تمت ترسيته يصبح طلب بيع: اشحن الكميات من مستودعاتك ثم سلّم الطلب من صفحته ليؤكد المشتري الاستلام.", "Every awarded offer becomes a sales order: dispatch quantities from your warehouses, then submit delivery from the order page for buyer acceptance.")} actions={<div className="flex gap-2"><SimpleSelect className="w-40" ariaLabel={L("الحالة", "Status")} value={status} onChange={(v) => setStatus(v as typeof status)} options={[{ value: "open", label: L("قيد التنفيذ", "Open") }, { value: "completed", label: L("مكتملة", "Completed") }, { value: "all", label: L("الكل", "All") }]} /></div>} />
       <Note tone="info">{L("الشحن يخصم المخزون فوراً ويسجل حركة مرتبطة بالطلب. البنود غير المرتبطة بمنتج من الكتالوج تُسلَّم دون خصم مخزون.", "Dispatch deducts stock immediately and records a movement linked to the order. Lines not linked to a catalog product are delivered without stock deduction.")}</Note>
       {orders.error ? <ErrorState error={orders.error} onRetry={() => void orders.refetch()} /> : orders.isLoading ? <Spinner /> : !orders.data?.length ? <EmptyState title={L("لا توجد طلبات", "No orders")} hint={L("تظهر الطلبات هنا بعد ترسية عروضك على طلبات الشراء أو المزادات.", "Orders appear here after your offers on purchase requests or auctions are awarded.")} action={<Button asChild variant="outline"><Link href="/supplier/opportunities">{L("الفرص", "Opportunities")}</Link></Button>} /> :
         <div className="space-y-4">{orders.data.map((o) => {

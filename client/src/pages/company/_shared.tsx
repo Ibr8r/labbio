@@ -1,10 +1,11 @@
-import { useMemo, type ReactNode, type ChangeEvent } from "react";
+import { useEffect, useMemo, type ReactNode, type ChangeEvent } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import { Link, useSearchParams } from "wouter";
-import { Building2 } from "lucide-react";
+
 import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useMe } from "@/lib/me";
+import { getActiveOrg, pickOrg, setActiveOrg } from "@/lib/activeOrg";
 import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { useI18n } from "@/i18n";
 import { ErrorState, Field, Note, PageHeader, SimpleSelect } from "@/components/app/ui";
@@ -36,10 +37,15 @@ export function useOrg() {
   const inSupplier = typeof window !== "undefined" && window.location.pathname.startsWith("/supplier");
   const memberships = (me.data?.memberships ?? []).filter((m) => (m.type === "supplier") === inSupplier);
   const queryOrg = search.get("org");
-  const selected = memberships.find((m) => m.orgId === queryOrg) ?? memberships[0];
+  const userId = me.data?.user.id;
+  const area = inSupplier ? "supplier" : "company";
+  // the link's company, else the one chosen last (so a menu link never silently shows another company), else the first
+  const selected = pickOrg(memberships, queryOrg, getActiveOrg(userId, area));
   const orgId = selected?.orgId ?? "";
   const role = selected?.role ?? "reader";
+  useEffect(() => { if (orgId) setActiveOrg(userId, area, orgId); }, [userId, area, orgId]);
   function selectOrg(id: string) {
+    setActiveOrg(userId, area, id);
     const params = new URLSearchParams(search.toString());
     params.set("org", id);
     setSearch(params, { replace: true });
@@ -95,20 +101,8 @@ export function orgCan(role: string, cap: "manage" | "invite" | "remove" | "bran
   return caps[role]?.includes(cap) ?? false;
 }
 
-export function OrgSwitcher({ className }: { className?: string }) {
-  const { memberships, orgId, selectOrg } = useOrg();
-  const { L } = useI18n();
-  if (!memberships.length) return null;
-  if (memberships.length === 1) {
-    return <div className={`inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm ${className ?? ""}`}><Building2 className="size-4 shrink-0 text-teal" aria-hidden /><span className="truncate">{memberships[0].name}</span></div>;
-  }
-  return <div className={`w-full min-w-0 sm:w-72 ${className ?? ""}`}>
-    <SimpleSelect ariaLabel={L("اختيار الشركة", "Choose organization")} value={orgId} onChange={selectOrg} options={Array.from(new Map(memberships.map((m) => [m.orgId, m])).values()).map((m) => ({ value: m.orgId, label: `${m.name} — ${roleLabel(m.role, L)}` }))} />
-  </div>;
-}
-
 export function CompanyHeader({ title, subtitle, actions, tabs = false }: { title: string; subtitle?: string; actions?: ReactNode; tabs?: boolean }) {
-  return <><OrgSwitcher className="mb-5" />{tabs && <SettingsTabs />}<PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
+  return <>{tabs && <SettingsTabs />}<PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
 }
 
 export function CompanyLink({ href, children, orgId, className }: { href: string; children: ReactNode; orgId: string; className?: string }) {

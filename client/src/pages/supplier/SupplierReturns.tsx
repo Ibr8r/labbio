@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, Field, Money, Num, PageHeader, PageSkeleton, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
-import { n4, returnStatusLabel, returnTone, SupplierOrgPicker, useSupplierOrg, type SupplierOutputs } from "./_shared";
+import { n4, returnStatusLabel, returnTone, useSupplierOrg, type SupplierOutputs } from "./_shared";
 
 type Ret = SupplierOutputs["returns"][number];
 type Item = { productId: string | null; description: string; quantity: string; unitPrice: string | null };
@@ -52,7 +52,7 @@ export default function SupplierReturns() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={L("المرتجعات", "Returns")} subtitle={L("يطلب المشتري الإرجاع من صفحة الطلب؛ وافق أو ارفض مع سبب، ثم استلم البضاعة وأعدها للمخزون إن كانت صالحة. استرداد المبلغ يتم عبر مسار الفواتير والمدفوعات الحالي.", "Buyers request returns from the order page; approve or reject with a reason, then receive the goods and restock them if sellable. Refunds go through the existing invoices & payments flow.")} actions={<SupplierOrgPicker />} />
+      <PageHeader title={L("المرتجعات", "Returns")} subtitle={L("يطلب المشتري الإرجاع من صفحة الطلب؛ وافق أو ارفض مع سبب، ثم استلم البضاعة وأعدها للمخزون إن كانت صالحة. استرداد المبلغ يتم عبر مسار الفواتير والمدفوعات الحالي.", "Buyers request returns from the order page; approve or reject with a reason, then receive the goods and restock them if sellable. Refunds go through the existing invoices & payments flow.")} />
       <DataTable data={list.data} columns={cols} rowKey={(r) => r.id} isLoading={list.isLoading} error={list.error} onRetry={() => void list.refetch()} exportName="returns" initialPageSize={25} emptyTitle={L("لا توجد مرتجعات", "No returns")} />
 
       <Dialog open={Boolean(decide)} onOpenChange={(v) => { if (!v && !decideM.isPending) setDecide(null); }}>

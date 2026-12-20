@@ -12,7 +12,7 @@ import { useTheme } from "@/lib/theme";
 import { CatIcon } from "./CatIcon";
 import { Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
-import { NotificationsMenu, UserMenu, WorkspaceSwitcher } from "./HeaderMenus";
+import { AccountSwitcher, NotificationsMenu, UserMenu } from "./HeaderMenus";
 
 type TreeNode = { id: string; slug: string; nameAr: string; nameEn: string; icon: string | null; children: TreeNode[] };
 
@@ -272,7 +272,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             {me.data ? (
               <>
                 <NotificationsMenu />
-                {boot.data && <div className="hidden w-40 md:block"><WorkspaceSwitcher ws={(boot.data.settings?.activeWorkspace as Workspace) ?? "buyer"} compact /></div>}
+                {boot.data && <AccountSwitcher ws={(boot.data.settings?.activeWorkspace as Workspace) ?? "buyer"} className="hidden md:flex" />}
                 <Button asChild variant="ghost" size="icon" className="md:hidden max-[359px]:hidden" aria-label={t("nav.dashboard")}><Link href="/app"><LayoutDashboard className="size-5" aria-hidden /></Link></Button>
                 <UserMenu name={boot.data?.user.name ?? me.data.name ?? null} email={boot.data?.user.email ?? null} />
               </>

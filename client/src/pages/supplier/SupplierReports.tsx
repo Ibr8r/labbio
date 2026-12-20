@@ -3,7 +3,7 @@ import { BarChart3, Percent, Trophy, Undo2, Wallet } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { EmptyState, ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatCard, Tag } from "@/components/app/ui";
-import { n4, returnStatusLabel, returnTone, SupplierOrgPicker, useSupplierOrg } from "./_shared";
+import { n4, returnStatusLabel, returnTone, useSupplierOrg } from "./_shared";
 
 export default function SupplierReports() {
   const { L } = useI18n();
@@ -17,7 +17,7 @@ export default function SupplierReports() {
   const max = Math.max(1, ...r.monthly.map((m) => Number(m.invoiced)));
   return (
     <div className="space-y-6">
-      <PageHeader title={L("التقارير والأرباح", "Reports & earnings")} subtitle={L("المبيعات والتحصيل من الفواتير الفعلية، أداء العروض، أفضل المنتجات والمرتجعات.", "Sales and collections from actual invoices, offer performance, top products and returns.")} actions={<div className="flex gap-2"><SupplierOrgPicker /><SimpleSelect className="w-36" ariaLabel={L("الفترة", "Period")} value={String(months)} onChange={(v) => setMonths(Number(v))} options={[3, 6, 12, 24].map((m) => ({ value: String(m), label: L(`آخر ${m} شهر`, `Last ${m} months`) }))} /></div>} />
+      <PageHeader title={L("التقارير والأرباح", "Reports & earnings")} subtitle={L("المبيعات والتحصيل من الفواتير الفعلية، أداء العروض، أفضل المنتجات والمرتجعات.", "Sales and collections from actual invoices, offer performance, top products and returns.")} actions={<div className="flex gap-2"><SimpleSelect className="w-36" ariaLabel={L("الفترة", "Period")} value={String(months)} onChange={(v) => setMonths(Number(v))} options={[3, 6, 12, 24].map((m) => ({ value: String(m), label: L(`آخر ${m} شهر`, `Last ${m} months`) }))} /></div>} />
       {!r.finance && <Note tone="info">{L("دورك لا يتيح عرض المبالغ المالية؛ تظهر لك المؤشرات التشغيلية فقط.", "Your role does not include financial figures; only operational indicators are shown.")}</Note>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {r.totals && <StatCard label={L("المفوتر", "Invoiced")} value={<Money value={r.totals.invoiced} />} icon={<BarChart3 className="size-5" />} tone="teal" />}

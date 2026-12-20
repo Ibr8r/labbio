@@ -23,7 +23,6 @@ import {
   Users,
   Wallet,
   Workflow,
-  XCircle,
   Flag,
   Settings,
   Library,
@@ -52,7 +51,7 @@ import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Worksp
 import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
-import { NotificationsMenu, UserMenu, WorkspaceSwitcher } from "./HeaderMenus";
+import { AccountSwitcher, NotificationsMenu, UserMenu } from "./HeaderMenus";
 
 type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai" };
 
@@ -137,19 +136,19 @@ function isActive(loc: string, item: NavItem) {
   return loc === item.to || loc.startsWith(item.to + "/");
 }
 
-function LocaleToggle() {
+function LocaleToggle({ className }: { className?: string }) {
   const { toggleLocale, locale } = useI18n();
   return (
-    <Button variant="ghost" size="icon" onClick={toggleLocale} aria-label="language" title={locale === "ar" ? "English" : "العربية"}>
+    <Button variant="ghost" size="icon" className={className} onClick={toggleLocale} aria-label="language" title={locale === "ar" ? "English" : "العربية"}>
       <Languages className="size-5" />
     </Button>
   );
 }
 
-function ThemeToggle() {
+function ThemeToggle({ className }: { className?: string }) {
   const { theme, toggle } = useTheme();
   return (
-    <Button variant="ghost" size="icon" onClick={toggle} aria-label="theme">
+    <Button variant="ghost" size="icon" className={className} onClick={toggle} aria-label="theme">
       {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
     </Button>
   );
@@ -296,6 +295,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   useUserPrefs();
   useScrollTop();
   useEffect(() => setSheet(false), [path]);
+  // the saved account follows the page in use (also when it was opened from a link or a notification),
+  // so the site header and the next sign-in show the same account as this page
+  const utils = trpc.useUtils();
+  const syncWs = trpc.me.switchWorkspace.useMutation({ onSuccess: () => void utils.me.bootstrap.invalidate() });
+  const savedWs = me.data?.settings?.activeWorkspace;
+  const hasWs = me.data ? (ws === "buyer" || (ws === "provider" && !!me.data.provider) || (ws === "company" && me.data.memberships.some((m) => m.type !== "supplier")) || (ws === "supplier" && me.data.memberships.some((m) => m.type === "supplier")) || (ws === "admin" && !!me.data.staff)) : false;
+  useEffect(() => {
+    if (hasWs && savedWs && savedWs !== ws && !syncWs.isPending) syncWs.mutate({ workspace: ws });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasWs, savedWs, ws]);
   useEffect(() => {
     if (path !== "/app" || !me.data) return;
     if (me.data.staff) nav("/admin");
@@ -333,7 +342,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
         </div>
         <div className="px-3 pb-2">
-          <WorkspaceSwitcher ws={ws} />
+          <AccountSwitcher ws={ws} variant="sidebar" />
         </div>
         <div className="scroll-x flex-1 overflow-y-auto px-3 pb-4">
           <NavList ws={ws} loc={path} />
@@ -353,12 +362,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">
             <Menu className="size-5" />
           </Button>
-          <div className="lg:hidden">
-            <Wordmark />
-          </div>
-          <div className="ms-auto flex items-center gap-0.5 sm:gap-1">
-            <LocaleToggle />
-            <ThemeToggle />
+          {/* on phones the account in use sits in the top bar, one tap from any page */}
+          <AccountSwitcher ws={ws} className="min-w-0 flex-1 lg:hidden" />
+          <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <LocaleToggle className="hidden sm:inline-flex" />
+            <ThemeToggle className="hidden sm:inline-flex" />
             <NotificationsMenu />
             <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} />
           </div>
@@ -394,15 +402,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SheetHeader className="border-b border-border px-5 py-4 text-start">
             <SheetTitle className="flex items-center justify-between">
               <Wordmark />
-              <button type="button" onClick={() => setSheet(false)} aria-label={t("a.close")}>
-                <XCircle className="size-5 text-muted-foreground" />
-              </button>
             </SheetTitle>
           </SheetHeader>
           <div className="space-y-4 p-4">
-            <WorkspaceSwitcher ws={ws} compact />
             <NavList ws={ws} loc={path} onNavigate={() => setSheet(false)} dark={false} />
             <div className="border-t border-border pt-3">
+              <div className="mb-1 flex items-center gap-1 sm:hidden">
+                <LocaleToggle />
+                <ThemeToggle />
+              </div>
               <Button variant="ghost" className="w-full justify-start gap-3" asChild>
                 <Link href="/" onClick={() => setSheet(false)}>
                   <Home className="size-4.5" aria-hidden /> {t("nav.home")}

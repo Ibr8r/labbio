@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Field, Money, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
-import { n4, SupplierOrgPicker, useSupplierOrg, type SupplierOutputs } from "./_shared";
+import { n4, useSupplierOrg, type SupplierOutputs } from "./_shared";
 
 type Product = SupplierOutputs["list"]["items"][number];
 type Status = "draft" | "active" | "archived";
@@ -141,7 +141,7 @@ export default function SupplierCatalog() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={L("المنتجات والأسعار", "Products & prices")} subtitle={L("كتالوج منشأتك: أسعار القائمة، الضريبة، شرائح الكمية والمخزون المتاح. المنتجات النشطة فقط يمكن ربطها بعروض الأسعار.", "Your business catalog: list prices, VAT, quantity breaks and available stock. Only active products can be linked to offers.")} actions={<div className="flex flex-wrap gap-2"><SupplierOrgPicker />{canEdit && <Button onClick={() => { setEditing(null); setDialog(true); }}><Plus className="size-4" aria-hidden />{L("منتج جديد", "New product")}</Button>}</div>} />
+      <PageHeader title={L("المنتجات والأسعار", "Products & prices")} subtitle={L("كتالوج منشأتك: أسعار القائمة، الضريبة، شرائح الكمية والمخزون المتاح. المنتجات النشطة فقط يمكن ربطها بعروض الأسعار.", "Your business catalog: list prices, VAT, quantity breaks and available stock. Only active products can be linked to offers.")} actions={<div className="flex flex-wrap gap-2">{canEdit && <Button onClick={() => { setEditing(null); setDialog(true); }}><Plus className="size-4" aria-hidden />{L("منتج جديد", "New product")}</Button>}</div>} />
       <Note tone="privacy">{L("الكتالوج خاص بمنشأتك ولا يظهر للمشترين. عند ربط بند عرض بمنتج، يرى المشتري الوصف والسعر فقط دون هويتك حتى الترسية.", "Your catalog is private to your business. When an offer line is linked to a product the buyer sees only the description and price — never your identity — until award.")}</Note>
       <Section title={L("الكتالوج", "Catalog")}>
         {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :

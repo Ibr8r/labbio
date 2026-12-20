@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, Field, Num, PageHeader, PageSkeleton, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
-import { movementLabel, n4, SupplierOrgPicker, useSupplierOrg, type SupplierOutputs } from "./_shared";
+import { movementLabel, n4, useSupplierOrg, type SupplierOutputs } from "./_shared";
 
 type WarehouseRow = SupplierOutputs["warehouses"][number];
 type Mode = "receipt" | "adjustment" | "reservation" | "release" | "transfer";
@@ -127,7 +127,7 @@ export default function SupplierInventory() {
   return (
     <div className="space-y-6">
       <PageHeader title={L("المخزون والمستودعات", "Inventory & warehouses")} subtitle={L("كل تغيير في الرصيد يُسجَّل كحركة مع المستخدم والسبب. لا يمكن أن ينزل الرصيد تحت الصفر أو يتجاوز الحجز المتاح.", "Every stock change is recorded as a movement with user and reason. Balances never go below zero and reservations never exceed stock.")}
-        actions={<div className="flex flex-wrap gap-2"><SupplierOrgPicker />{canStock && <><Button onClick={() => { setPreset(undefined); setMode("receipt"); }} disabled={!goods.length || !warehouses.data?.length}><PackagePlus className="size-4" aria-hidden />{L("استلام", "Receive")}</Button><Button variant="outline" onClick={() => { setPreset(undefined); setMode("adjustment"); }} disabled={!goods.length}><SlidersHorizontal className="size-4" aria-hidden />{L("تسوية", "Adjust")}</Button><Button variant="outline" onClick={() => { setPreset(undefined); setMode("transfer"); }} disabled={(warehouses.data?.length ?? 0) < 2}><ArrowLeftRight className="size-4" aria-hidden />{L("تحويل", "Transfer")}</Button></>}</div>} />
+        actions={<div className="flex flex-wrap gap-2">{canStock && <><Button onClick={() => { setPreset(undefined); setMode("receipt"); }} disabled={!goods.length || !warehouses.data?.length}><PackagePlus className="size-4" aria-hidden />{L("استلام", "Receive")}</Button><Button variant="outline" onClick={() => { setPreset(undefined); setMode("adjustment"); }} disabled={!goods.length}><SlidersHorizontal className="size-4" aria-hidden />{L("تسوية", "Adjust")}</Button><Button variant="outline" onClick={() => { setPreset(undefined); setMode("transfer"); }} disabled={(warehouses.data?.length ?? 0) < 2}><ArrowLeftRight className="size-4" aria-hidden />{L("تحويل", "Transfer")}</Button></>}</div>} />
 
       <Section title={L("المستودعات", "Warehouses")} actions={canStock && <Button size="sm" variant="outline" onClick={() => setWhDialog({ open: true, row: null })}><Plus className="size-4" aria-hidden />{L("مستودع", "Warehouse")}</Button>}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

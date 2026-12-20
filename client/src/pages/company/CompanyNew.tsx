@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Note, PageHeader, Section, Spinner, StatusBadge } from "@/components/app/ui";
-import { OrgProfileForm, OrgSwitcher, emptyOrgForm, orgHref, orgPayload, validateOrgForm } from "./_shared";
+import { OrgProfileForm, emptyOrgForm, orgHref, orgPayload, validateOrgForm } from "./_shared";
 
 export default function CompanyNew() {
   const { L, t } = useI18n();
@@ -38,7 +38,7 @@ export default function CompanyNew() {
     } catch { /* mutation onError reports the server error */ }
   }
   return <div className="mx-auto max-w-4xl">
-    <OrgSwitcher className="mb-5" />
+    
     <PageHeader title={L("أنشئ مساحة شركتك", "Create your organization workspace")} subtitle={L("مركز واحد لأعضاء فريقك وموافقات المشتريات وفروعكم. يمكنك إنشاء أكثر من شركة لاحقاً.", "One place for your team, procurement approvals and branches. You can create more organizations later.")} back={<Button variant="ghost" size="sm" asChild><Link href="/company"><ArrowLeft className="size-4 rtl:rotate-180" />{t("a.back")}</Link></Button>} />
     <form onSubmit={submit} className="space-y-5">
       <Section title={L("بيانات الشركة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
