@@ -7,8 +7,10 @@ import http from "node:http";
 
 const port = Number(process.env.STORAGE_STUB_PORT || 4599);
 const host = process.env.STORAGE_STUB_HOST || "127.0.0.1";
-// URL handed to browsers in presigned links; the local Docker demo sets it to http://localhost:<port>.
-const base = (process.env.STORAGE_STUB_PUBLIC_URL || `http://127.0.0.1:${port}`).replace(/\/+$/, "");
+const base = `http://127.0.0.1:${port}`;
+// Download links handed to browsers. The demo sets "/api/dev/storage" so the site itself relays them
+// (one public port); uploads always go straight to this stub from the server.
+const publicBase = (process.env.STORAGE_STUB_PUBLIC_URL || base).replace(/\/+$/, "");
 const objects = new Map();
 
 http
@@ -18,7 +20,8 @@ http
     if (url.pathname.startsWith("/v1/storage/presign/")) {
       const path = url.searchParams.get("path") ?? "";
       res.setHeader("content-type", "application/json");
-      return res.end(JSON.stringify({ url: `${base}/obj?path=${encodeURIComponent(path)}` }));
+      const linkBase = url.pathname.endsWith("/get") ? publicBase : base;
+      return res.end(JSON.stringify({ url: `${linkBase}/obj?path=${encodeURIComponent(path)}` }));
     }
     if (url.pathname === "/obj" && req.method === "PUT") {
       const chunks = [];
@@ -37,4 +40,4 @@ http
     res.statusCode = 404;
     res.end();
   })
-  .listen(port, host, () => console.log(`[storage-stub] listening on ${host}:${port} (links: ${base})`));
+  .listen(port, host, () => console.log(`[storage-stub] listening on ${host}:${port} (download links: ${publicBase})`));

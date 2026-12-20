@@ -25,26 +25,16 @@ services:
   app:
     build:
       context: .
-      target: build
-    command: ["sh", "scripts/demo-entrypoint.sh"]
+      dockerfile: Dockerfile.demo
     depends_on:
       db:
         condition: service_healthy
     environment:
       DATABASE_URL: mysql://labbio:demo-only@db:3306/labbio_demo
       PORT: "3000"
-      LABBIO_PORT: ${LABBIO_PORT:-3000}
-      APP_ENV: development
-      LABBIO_ENABLE_DEMO_LOGIN: "true"
-      MANUS_PROJECT_ID: labbio-local-demo
       MANUS_JWT_SECRET: local-demo-session-key-change-me-0123456789
-      MANUS_API_URL: http://127.0.0.1:4599
-      MANUS_API_KEY: local-demo
-      STORAGE_STUB_HOST: 0.0.0.0
-      STORAGE_STUB_PUBLIC_URL: http://localhost:4599
     ports:
       - "${LABBIO_PORT:-3000}:3000"
-      - "4599:4599"
 
 volumes:
   demo-db:

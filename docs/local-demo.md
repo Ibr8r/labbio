@@ -30,9 +30,32 @@ docker compose -f docker-compose.demo.yml up --build
 ```bash
 LABBIO_PORT=3001 docker compose -f docker-compose.demo.yml up --build
 ```
-وافتح http://localhost:3001/dev/demo . (المنفذ 4599 للملفات المرفوعة لازم يكون فاضي.)
+وافتح http://localhost:3001/dev/demo .
 
 ## ملاحظات
 - الإيميل والـ SMS معطّلين بالنسخة التجريبية، والإشعارات بتظهر داخل الموقع.
 - الملفات المرفوعة محفوظة بالذاكرة وبتنمسح عند إعادة التشغيل.
 - السكربت بيرفض يشتغل إذا كان `DATABASE_URL` مش قاعدة الديمو، حماية لقاعدة الإنتاج.
+
+---
+
+# نسخة تجريبية برابط دائم على Railway
+
+نفس النسخة التجريبية بس على الإنترنت: رابط بتفتحه من أي جهاز، وبيتحدّث لحاله مع كل تحديث على فرع `main`.
+الإعدادات جاهزة بالمستودع (`railway.json` و `Dockerfile.demo`).
+
+1. على railway.com: **New Project → Deploy from GitHub repo** واختار `Ibr8r/labbio`
+   (إذا ما ظهر، اسمح لـ Railway يوصل للمستودع الخاص من إعدادات GitHub).
+2. بنفس المشروع: **Create → Database → MySQL**.
+3. افتح خدمة labbio → **Variables** وضيف:
+   - `DATABASE_URL` = `${{MySQL.MYSQL_URL}}`
+   - `LABBIO_DEMO_DATABASE` = `yes`
+   - (اختياري) `MANUS_JWT_SECRET` = نص عشوائي طويل، لتضل الجلسات محفوظة بعد إعادة التشغيل
+4. خدمة labbio → **Settings → Networking → Generate Domain**.
+5. استنى أول نشر يخلص (بضع دقائق) وافتح: `https://<الرابط>/dev/demo`
+
+## مهم
+- هاي نسخة تجريبية ببيانات خيالية: أي حدا معه الرابط بيقدر يدخل بالحسابات التجريبية. لا تحط فيها بيانات حقيقية.
+- `LABBIO_DEMO_DATABASE=yes` بتنحط بس على قاعدة MySQL الخاصة بالديمو، أبداً مش على قاعدة الإنتاج.
+- السكربت بيرفض يشتغل إذا `APP_ENV` أو `NODE_ENV` = `production`.
+- الملفات المرفوعة بالذاكرة وبتنمسح مع كل نشر جديد.
