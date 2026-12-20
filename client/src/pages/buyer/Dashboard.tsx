@@ -1,6 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { ArrowRight, Building2, ClipboardList, FolderKanban, Gavel, HelpCircle, Inbox, Plus, ShieldCheck, Workflow, ListChecks, Search } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { SavingsCard, FavoritesCard } from "@/components/app/BuyerInsights";
 import { trpc } from "@/lib/trpc";
 import { fmtRel } from "@/lib/format";
 import { useMe } from "@/lib/me";
@@ -62,6 +63,7 @@ export default function Dashboard() {
     {!hasRequests && canShowEmptyRequests && <EmptyState className="mt-6" icon={<Gavel className="size-7" aria-hidden />} title={L("ابدأ أول طلب شراء لك", "Post your first request")} hint={L("صف احتياجك، واستقبل عروضاً رسمية من مزودين موثقين. قارن السعر والجودة والجدول الزمني، ثم اختر الطرف المناسب.", "Describe what you need and receive formal offers from verified providers. Compare price, quality and timing before choosing.")} action={<Button asChild size="lg"><Link href="/app/requests/new">{L("انشر أول طلب", "Post your first request")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>} />}
     <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="min-w-0 space-y-6">
+        <SavingsCard />
         <Section title={t("nav.requests")} description={L("آخر الطلبات، مرتبة حسب آخر تحديث.", "Your latest requests, ordered by last update.")} actions={<Button variant="outline" size="sm" asChild><Link href="/app/requests">{t("nav.requests")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}>
           <DataTable data={recent.data?.items} columns={requestColumns} rowKey={(r) => r.id} onRowClick={(r) => nav(`/app/requests/${r.id}`)} initialPageSize={5} pageSizeOptions={[5]} exportName={L("آخر-الطلبات", "recent-requests")} emptyTitle={t("a.noData")} />
         </Section>
@@ -70,6 +72,7 @@ export default function Dashboard() {
         </Section>
       </div>
       <div className="space-y-6">
+        <FavoritesCard />
         <Section title={L("إجراءات سريعة", "Quick actions")}><div className="space-y-2"><Button className="w-full justify-start" asChild><Link href="/app/requests/new"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button><Button className="w-full justify-start" variant="outline" asChild><Link href="/app/requests"><ClipboardList className="size-4" aria-hidden />{t("nav.requests")}</Link></Button>{me.data?.memberships.length ? <Button className="w-full justify-start" variant="outline" asChild><Link href="/company"><Building2 className="size-4" aria-hidden />{L("مساحة الشركة", "Company workspace")}</Link></Button> : null}<Button className="w-full justify-start" variant="outline" asChild><Link href="/help"><HelpCircle className="size-4" aria-hidden />{t("nav.help")}</Link></Button><Button className="w-full justify-start" variant="ghost" asChild><Link href="/faq"><ShieldCheck className="size-4" aria-hidden />{t("nav.faq")}</Link></Button></div></Section>
         <Note tone="privacy" title={t("p.anonymous")}><p>{L("قارن العروض بهويتها المستعارة. لا يلزمك اختيار الأرخص، ولا تكشف هويات المزودين إلا بعد الترسية بين الطرفين المعنيين.", "Compare anonymous offers. You are not obliged to pick the cheapest, and provider identities are revealed only after award to the relevant parties.")}</p></Note>
         <Note tone="legal">{t("flags.free")} {t("m.noFunds")} {t("m.noTaxInvoice")}</Note>

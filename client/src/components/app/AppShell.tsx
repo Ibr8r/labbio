@@ -49,8 +49,7 @@ import {
   BarChart3,
   UserPlus,
   type LucideIcon,
-  BellRing,
-} from "lucide-react";
+  BellRing, FileSignature } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -103,6 +102,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/members", labelKey: "nav.members", icon: Users },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network },
+    { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard },
     { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsPaths("company") },
   ],

@@ -16,6 +16,7 @@ import { finalOfferRouter } from "./services/finalOffer";
 import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
+import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 
 export const appRouter = router({
@@ -48,6 +49,7 @@ export const appRouter = router({
   messaging: messagingRouter,
   notification: notificationRouter,
   admin: adminRouter,
+  favorites: favoritesRouter,
   ai: aiRouter,
   supplier: supplierRouter,
   finalOffer: finalOfferRouter,

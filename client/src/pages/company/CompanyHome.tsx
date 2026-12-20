@@ -1,11 +1,12 @@
 import { Link } from "wouter";
-import { ArrowRight, Building2, ClipboardList, FileText, Network, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
+import { ArrowRight, Building2, ClipboardList, FileSignature, FileText, Network, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
 import { orgName } from "@/lib/orgName";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, KV, Note, Num, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { SavingsCard } from "@/components/app/BuyerInsights";
 import { CompanyHeader, CompanyLink, OrgPublishingNote, orgCan, orgHref, roleLabel, useOrg, useRegions } from "./_shared";
 
 export default function CompanyHome() {
@@ -31,6 +32,7 @@ export default function CompanyHome() {
     { to: "/members", label: t("nav.members"), icon: Users },
     { to: "/approvals", label: t("nav.approvals"), icon: Workflow },
     { to: "/branches", label: t("nav.branches"), icon: Network },
+    { to: "/contracts", label: t("nav.contractsLpo"), icon: FileSignature },
     { to: "/invoices", label: t("nav.invoices"), icon: FileText },
     { to: "/settings", label: t("nav.settings"), icon: Settings },
   ];
@@ -52,6 +54,7 @@ export default function CompanyHome() {
       {requests.error ? <ErrorState error={requests.error} onRetry={() => void requests.refetch()} /> : null}
       {approvals.error ? <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} /> : null}
     </div> : null}
+    <div className="mb-5"><SavingsCard orgId={orgId} /></div>
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <Section title={L("بيانات المنظمة", "Organization information")} actions={orgCan(role, "manage") ? <Button variant="outline" size="sm" asChild><Link href={orgHref("/settings", orgId)}>{t("a.edit")}</Link></Button> : undefined}>
         <KV items={[

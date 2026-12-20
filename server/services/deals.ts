@@ -339,10 +339,17 @@ function contractTypeLabel(t: string) {
 }
 
 export const contractRouter = router({
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), orgId: z.string().max(26).optional(), docType: z.enum(["contract", "lpo"]).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
+    // one company's agreements as the client (company workspace "Contracts & LPOs")
+    if (input.orgId) {
+      if (!orgMembership(a, input.orgId)) throw forbidden("Not a member of this organization");
+      conds.push(eq(s.contracts.buyerOrgId, input.orgId));
+    }
+    if (input.docType === "lpo") conds.push(inArray(s.contracts.type, ["purchase_order", "lpo"]));
+    if (input.docType === "contract") conds.push(inArray(s.contracts.type, ["service_contract", "rental_agreement"]));
     const buyer = [eq(s.contracts.buyerUserId, a.user.id)];
     const prov = [eq(s.contracts.providerUserId, a.user.id)];
     if (a.user.role !== "admin") {

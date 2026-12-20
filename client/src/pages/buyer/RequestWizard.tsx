@@ -247,6 +247,7 @@ function FormEditor({
       )
     )
       base.categoryId = initialCategory;
+    if (!initial && initialFlow === "professional" && query.get("invite") === "favorites") base.visibility = "invited";
     return base;
   });
   const [savedAttachments, setSavedAttachments] = useState<
@@ -490,6 +491,11 @@ function FormEditor({
     }
     const competition = flow === "quick" ? false : include(3);
     if (competition) {
+      if (f.visibility === "invited" && !f.invitedUserIds.length)
+        all.invitedUserIds = L(
+          "اختر مزوداً واحداً على الأقل من المفضلين لدعوته.",
+          "Choose at least one favourite provider to invite."
+        );
       if (f.budget && (!DECIMAL_RE.test(f.budget) || Number(f.budget) <= 0))
         all.budget = L(
           "الميزانية يجب أن تكون رقماً موجباً.",
@@ -646,7 +652,7 @@ function FormEditor({
       })),
       fieldValues,
       attachmentIds: [...new Set(f.attachmentIds)],
-      invitedUserIds: [],
+      invitedUserIds: f.visibility === "invited" ? [...new Set(f.invitedUserIds)] : [],
       contact:
         f.contact.name || f.contact.phone || f.contact.email
           ? {

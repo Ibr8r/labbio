@@ -375,6 +375,7 @@ export type FormState = {
   visitWindow: string;
   allowPartialAward: boolean;
   visibility: "public" | "invited" | "approved_suppliers";
+  invitedUserIds: number[];
   evaluationCriteria: Record<(typeof EVALUATION_KEYS)[number], string>;
   items: FormItem[];
   fieldValues: Record<string, unknown>;
@@ -472,6 +473,7 @@ export function emptyForm(): FormState {
     visitWindow: "",
     allowPartialAward: false,
     visibility: "public",
+    invitedUserIds: [],
     evaluationCriteria: {
       price: "40",
       timeline: "20",
@@ -538,6 +540,7 @@ export function formFromRequest(r: RequestFull): FormState {
     visitWindow: r.visitWindow ?? "",
     allowPartialAward: r.allowPartialAward,
     visibility: r.visibility,
+    invitedUserIds: r.invitedUserIds ?? [],
     buyerOrgId: r.buyerOrgId ?? "",
     evaluationCriteria: { ...f.evaluationCriteria },
     fieldValues: Object.fromEntries(

@@ -53,6 +53,7 @@ const Approvals = lazy(() => import("./pages/company/Approvals"));
 const Branches = lazy(() => import("./pages/company/Branches"));
 const CompanyRequests = lazy(() => import("./pages/company/CompanyRequests"));
 const CompanyInvoices = lazy(() => import("./pages/company/CompanyInvoices"));
+const CompanyContracts = lazy(() => import("./pages/company/CompanyContracts"));
 const CompanySettings = lazy(() => import("./pages/company/CompanySettings"));
 const CompanyVerification = lazy(() => import("./pages/company/CompanyVerification"));
 const InviteAccept = lazy(() => import("./pages/company/InviteAccept"));
@@ -283,6 +284,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/approvals" component={Approvals} />
       <Route path="/company/branches" component={Branches} />
       <Route path="/company/requests" component={CompanyRequests} />
+      <Route path="/company/contracts" component={CompanyContracts} />
       <Route path="/company/invoices" component={CompanyInvoices} />
       <Route path="/company/settings" component={CompanySettings} />
       <Route path="/company/verification" component={CompanyVerification} />

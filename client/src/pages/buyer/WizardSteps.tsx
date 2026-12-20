@@ -1712,6 +1712,7 @@ export function CompetitionStep(props: StepProps) {
     policyHint,
   } = props;
   const { t, L, bi } = useI18n();
+  const favorites = trpc.favorites.list.useQuery(undefined, { retry: 1, staleTime: 60_000 });
   const total = EVALUATION_KEYS.reduce(
     (sum, key) => sum + Number(form.evaluationCriteria[key] || 0),
     0
@@ -1785,19 +1786,43 @@ export function CompetitionStep(props: StepProps) {
             }
           />
           <SelectionCard
-            active={false}
-            disabled
+            active={form.visibility === "invited"}
+            disabled={busy || (!favorites.isLoading && !favorites.data?.length && form.visibility !== "invited")}
             title={t("vis.invited")}
-            description={L("دعوة مزودين بعينهم", "Invite specific providers")}
-            note={L(
-              "معطّل: يتطلب دليل مزودين قبل الترسية؛ هذا الدليل غير متاح حفاظاً على الخصوصية.",
-              "Disabled: requires a provider directory before award. That directory is intentionally unavailable to protect anonymity."
+            description={L(
+              "ادعُ مزودين تعاملت معهم سابقاً بعقد وأضفتهم للمفضلة. لا يوجد دليل مزودين عام حفاظاً على الخصوصية.",
+              "Invite providers you have had a contract with and saved as favourites. There is no public provider directory, to protect anonymity."
             )}
-            onClick={() => {}}
+            note={!favorites.isLoading && !favorites.data?.length ? L(
+              "أضف مزوداً للمفضلة من صفحة أي عقد لتفعيل هذا الخيار.",
+              "Add a provider to favourites from any contract page to enable this option."
+            ) : undefined}
+            onClick={() => setForm(f => ({ ...f, visibility: "invited" }))}
           />
         </div>
+        {form.visibility === "invited" && (
+          <div className="mt-4 rounded-lg border border-border p-3" data-testid="invite-favorites">
+            <p className="mb-2 text-sm font-semibold">{L("المزودون المدعوون", "Invited providers")}</p>
+            {favorites.isLoading ? <p className="text-sm text-muted-foreground">{t("a.loading")}</p> : !favorites.data?.length ? <p className="text-sm text-muted-foreground">{L("لا يوجد مزودون في المفضلة.", "No favourite providers.")}</p> :
+              <div className="grid gap-2 sm:grid-cols-2">{favorites.data.map(fav => {
+                const checked = form.invitedUserIds.includes(fav.providerUserId);
+                return <label key={fav.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border p-2 text-sm">
+                  <Checkbox checked={checked} disabled={busy} onCheckedChange={v => setForm(f => ({ ...f, invitedUserIds: v ? [...new Set([...f.invitedUserIds, fav.providerUserId])] : f.invitedUserIds.filter(x => x !== fav.providerUserId) }))} />
+                  <span className="min-w-0 flex-1 truncate">{fav.name ?? L("مزود خدمة", "Service provider")}</span>
+                  {fav.verified && <span className="text-xs text-teal">{L("موثّق", "Verified")}</span>}
+                </label>;
+              })}</div>}
+            {errors.invitedUserIds && <p role="alert" className="mt-2 text-sm text-destructive">{errors.invitedUserIds}</p>}
+            <p className="mt-2 text-xs text-muted-foreground">{L("يرى الطلب المدعوون فقط، ويبقى التنافس مجهول الهوية حتى الترسية.", "Only invited providers see the request; competition stays anonymous until award.")}</p>
+          </div>
+        )}
         <div className="mt-4">
-          {form.categoryId && form.emirateCode ? (
+          {form.visibility === "invited" ? (
+            <p className="text-sm text-muted-foreground">
+              <Num>{form.invitedUserIds.length}</Num>{" "}
+              {L("مزود مدعو. لا تُعرض المطابقة العامة لطلب بالدعوة.", "invited providers. Public matching does not apply to an invite-only request.")}
+            </p>
+          ) : form.categoryId && form.emirateCode ? (
             matchingLoading ? (
               <p className="text-sm text-muted-foreground">
                 {L("جارٍ احتساب المطابقات…", "Calculating matches…")}

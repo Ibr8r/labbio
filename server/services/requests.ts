@@ -10,6 +10,7 @@ import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } 
 import { rankProviders, type MatchProvider, type MatchRules, type OfferType } from "../domain/matching";
 import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+import { contractPartnerIds } from "./favorites";
 
 const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
 const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
@@ -305,6 +306,11 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
   if (input.buyerOrgId && status !== "draft") await assertOrgMayPublish(tx, input.buyerOrgId, input.id);
+  if (input.invitedUserIds.length) {
+    // Invitations go only to providers the buyer (or their company) has actually contracted with: no cold-calling arbitrary accounts.
+    const partners = await contractPartnerIds(tx, actor);
+    if (input.invitedUserIds.some((u) => u !== actor.user.id && !partners.has(u))) throw badRequest("You can only invite providers you have worked with");
+  }
   if (input.competitionMode === "auction") {
     if (!input.auction) throw badRequest("Auction rules are required for reverse auctions");
     if (status !== "draft") {

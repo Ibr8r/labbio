@@ -2463,3 +2463,75 @@ suite("scenario 21: verification expiry reminders and limits for unverified comp
     expect((await oc.org.get({ orgId: org.id })).publishing.blocked).toBe(true);
   });
 });
+
+suite("scenario 22: buyer dashboards (favourite providers, invite-only requests, savings, contracts & LPOs)", () => {
+  it("favourites come only from your own contracts, invitations only to past partners, savings from real awards", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const b = await mkUser("Fav buyer", "user", `fav-buyer-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const p1 = await newProvider("Fav1", cat);
+    const p2 = await newProvider("Fav2", cat);
+    const p3 = await newProvider("Fav3", cat);
+    const stranger = caller(await mkUser("Fav stranger"));
+
+    // nothing awarded yet: empty savings, no favourites
+    expect((await bc.favorites.savings({})).awards).toBe(0);
+    expect(await bc.favorites.list()).toEqual([]);
+
+    const reqId = (await publish(bc, reqInput(cat, { title: "Favourites test: AC units for a flat", budget: "5000" }))).id;
+    const items = await reqItems(reqId);
+    const q1 = await quoteFor(p1.c, reqId, [{ description: "AC unit", quantity: "2", unitPrice: "1000", requestItemId: items[0].id }, { description: "Piping", quantity: "1", unitPrice: "100", requestItemId: items[1].id }]);
+    await quoteFor(p2.c, reqId, [{ description: "AC unit", quantity: "2", unitPrice: "1400", requestItemId: items[0].id }, { description: "Piping", quantity: "1", unitPrice: "200", requestItemId: items[1].id }]);
+    const aw = (await bc.award.accept({ quotationId: q1, confirm: true })) as { contractId: string };
+
+    // only the client of the contract can save its provider
+    await expect(stranger.favorites.add({ contractId: aw.contractId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(p1.c.favorites.add({ contractId: aw.contractId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await bc.favorites.add({ contractId: aw.contractId, note: "Quick and tidy" });
+    await bc.favorites.add({ contractId: aw.contractId }); // idempotent
+    const favs = await bc.favorites.list();
+    expect(favs).toHaveLength(1);
+    expect(favs[0]).toMatchObject({ providerUserId: p1.u.id, contractsWithYou: 1 });
+    expect((await bc.favorites.isFavorite({ providerUserId: p1.u.id })).favorite).toBe(true);
+    expect(await stranger.favorites.list()).toEqual([]);
+
+    // savings: against the budget and the average of the two offers
+    const sv = await bc.favorites.savings({});
+    expect(sv.awards).toBe(1);
+    expect(sv.withBudget).toBe(1);
+    expect(sv.withCompetition).toBe(1);
+    expect(sv.offersPerRequest).toBe(2);
+    expect(sv.savedVsBudget).toBeCloseTo(5000 - sv.awardedTotal, 2);
+    expect(sv.savedVsAverage).toBeGreaterThan(0);
+    expect(sv.savedVsAverage).toBeCloseTo(sv.averageOfferTotal - sv.awardedTotal, 2);
+    // the provider's own savings view does not include the buyer's award
+    expect((await p1.c.favorites.savings({})).awards).toBe(0);
+
+    // invitations: only providers you have contracted with
+    await expect(publish(bc, reqInput(cat, { title: "Invite-only test: AC servicing", visibility: "invited", invitedUserIds: [p2.u.id] }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/worked with/) });
+    await expect(publish(bc, reqInput(cat, { title: "Invite-only test: AC servicing", visibility: "invited", invitedUserIds: [] }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const inv = (await publish(bc, reqInput(cat, { title: "Invite-only test: AC servicing", visibility: "invited", invitedUserIds: [p1.u.id] }))).id;
+    expect((await bc.request.get({ id: inv })).invitedUserIds).toEqual([p1.u.id]);
+    const opps = async (c: Caller) => ((await c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string }> }).items.map((x) => x.id);
+    expect(await opps(p1.c)).toContain(inv);
+    expect(await opps(p3.c)).not.toContain(inv);
+    expect(await opps(p2.c)).not.toContain(inv);
+
+    // contracts list: company filter needs membership; document-type filter
+    const org = await bc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة المفضلة", nameEn: "Fav Co" } as never);
+    await expect(stranger.contract.list({ page: 1, pageSize: 20, orgId: org.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await bc.contract.list({ page: 1, pageSize: 20, orgId: org.id })).total).toBe(0);
+    const all = await bc.contract.list({ page: 1, pageSize: 20 });
+    const docType = all.items.find((c) => c.id === aw.contractId)!.type;
+    const asContract = (await bc.contract.list({ page: 1, pageSize: 20, docType: "contract" })).items.map((c) => c.id);
+    const asLpo = (await bc.contract.list({ page: 1, pageSize: 20, docType: "lpo" })).items.map((c) => c.id);
+    expect(["purchase_order", "lpo"].includes(docType) ? asLpo : asContract).toContain(aw.contractId);
+    expect(["purchase_order", "lpo"].includes(docType) ? asContract : asLpo).not.toContain(aw.contractId);
+    // company savings need a company role
+    await expect(stranger.favorites.savings({ orgId: org.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await bc.favorites.savings({ orgId: org.id })).awards).toBe(0);
+
+    await bc.favorites.remove({ providerUserId: p1.u.id });
+    expect(await bc.favorites.list()).toEqual([]);
+  });
+});

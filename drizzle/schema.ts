@@ -613,6 +613,23 @@ export const requestFieldValues = mysqlTable("request_field_values", {
   value: json("value"),
 });
 
+/**
+ * A buyer's favourite providers: only providers the buyer (or one of the buyer's companies) has already
+ * contracted with, so identities are known and anonymity before award is never broken. Used to invite
+ * them to new requests.
+ */
+export const favoriteProviders = mysqlTable(
+  "favorite_providers",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    note: varchar("note", { length: 300 }),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("fav_user_provider").on(t.userId, t.providerUserId) })
+);
+
 export const requestInvitations = mysqlTable("request_invitations", {
   id: id(),
   requestId: varchar("requestId", { length: 26 }).notNull(),
