@@ -248,16 +248,16 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       <AnnouncementBanner />
       <header className={cn("sticky top-0 z-40 border-b bg-white/95 backdrop-blur transition-shadow dark:bg-card/95", scrolled ? "border-border shadow-[0_6px_24px_-16px_rgba(11,30,53,0.35)]" : "border-transparent")}>
         <div className="container flex h-16 items-center gap-2 sm:gap-3">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label={locale === "ar" ? "القائمة" : "Menu"}>
+          <Button variant="ghost" size="icon" className="xl:hidden" onClick={() => setSheet(true)} aria-label={locale === "ar" ? "القائمة" : "Menu"}>
             <Menu className="size-5" />
           </Button>
           <Link href="/" aria-label="labbio">
             <Wordmark />
           </Link>
-          <nav className="ms-2 hidden items-center gap-0.5 lg:flex xl:ms-4 xl:gap-1" aria-label={locale === "ar" ? "الرئيسية" : "Main"}>
+          <nav className="ms-4 hidden items-center gap-1 xl:flex" aria-label={locale === "ar" ? "الرئيسية" : "Main"}>
             <MegaMenu />
             {links.map((l) => (
-              <Link key={l.to} href={l.to} className={cn("whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium hover:bg-muted xl:px-2.5", loc === l.to ? "text-teal" : "text-foreground/85")}>
+              <Link key={l.to} href={l.to} className={cn("whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium hover:bg-muted", loc === l.to ? "text-teal" : "text-foreground/85")}>
                 {l.label}
               </Link>
             ))}
@@ -273,7 +273,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               <>
                 <NotificationsMenu />
                 {boot.data && <div className="hidden w-40 md:block"><WorkspaceSwitcher ws={(boot.data.settings?.activeWorkspace as Workspace) ?? "buyer"} compact /></div>}
-                <Button asChild variant="ghost" size="icon" className="md:hidden" aria-label={t("nav.dashboard")}><Link href="/app"><LayoutDashboard className="size-5" aria-hidden /></Link></Button>
+                <Button asChild variant="ghost" size="icon" className="md:hidden max-[359px]:hidden" aria-label={t("nav.dashboard")}><Link href="/app"><LayoutDashboard className="size-5" aria-hidden /></Link></Button>
                 <UserMenu name={boot.data?.user.name ?? me.data.name ?? null} email={boot.data?.user.email ?? null} />
               </>
             ) : (
@@ -287,7 +287,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               <Button asChild size="sm" className={cn("ms-1 h-9 shrink-0 rounded-lg bg-teal text-white hover:bg-teal-600 sm:px-4", me.data ? "w-9 px-0 sm:w-auto" : "px-3")}>
                 <Link href="/request" aria-label={locale === "ar" ? "اطلب خدمة" : "Request a service"}>
                   {me.data && <Plus className="size-5 sm:hidden" aria-hidden />}
-                  <span className={cn(me.data && "hidden sm:inline")}>{locale === "ar" ? "اطلب خدمة" : "Request a service"}</span>
+                  <span className={cn(me.data && "hidden sm:inline")}>{locale === "ar" ? "اطلب خدمة" : <><span className="sm:hidden">Request</span><span className="hidden sm:inline">Request a service</span></>}</span>
                   <ArrowUpRight className="hidden size-4 rtl:-scale-x-100 sm:block" aria-hidden />
                 </Link>
               </Button>
@@ -296,7 +296,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main id="main" className="flex-1">
+      <main id="main" className="min-h-[calc(100svh-4rem)] flex-1">
         {children}
       </main>
       <Footer />

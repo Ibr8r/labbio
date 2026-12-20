@@ -281,7 +281,7 @@ function HowItWorks() {
         <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {steps.map((s) => (
             <li key={s.n} className="relative rounded-2xl border border-border bg-background p-5">
-              <span className="text-3xl font-extrabold text-teal-brand/80" aria-hidden>{s.n}</span>
+              <span className="text-3xl font-extrabold text-teal dark:text-turquoise" aria-hidden>{s.n}</span>
               <h3 className="mt-3 text-base font-bold text-foreground">{s.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
             </li>

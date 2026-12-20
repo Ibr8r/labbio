@@ -12,7 +12,9 @@ import { PublicLayout } from "@/components/app/PublicLayout";
 import { PageSkeleton } from "@/components/app/ui";
 
 /* public */
-const Home = lazy(() => import("./pages/public/Home"));
+// the home page and the smart request page ship with the main bundle: they are the entry
+// points of the main flow, and loading them up front saves a round trip on phones
+import Home from "./pages/public/Home";
 const Categories = lazy(() => import("./pages/public/Categories"));
 const CategoryDetail = lazy(() => import("./pages/public/CategoryDetail"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
@@ -22,7 +24,7 @@ const SupplierJoin = lazy(() => import("./pages/public/SupplierJoin"));
 const Help = lazy(() => import("./pages/public/Help"));
 const CmsPage = lazy(() => import("./pages/public/CmsPage"));
 const Login = lazy(() => import("./pages/public/Login"));
-const SmartRequest = lazy(() => import("./pages/public/SmartRequest"));
+import SmartRequest from "./pages/public/SmartRequest";
 const DemoLogin = lazy(() => import("./pages/public/DemoLogin"));
 const NotFound = lazy(() => import("./pages/public/NotFound"));
 
@@ -161,7 +163,7 @@ function pub(C: ComponentType) {
   return function PublicPage() {
     return (
       <PublicLayout>
-        <Suspense fallback={<Fallback />}>
+        <Suspense fallback={<div className="min-h-[100svh]"><Fallback /></div>}>
           <C />
         </Suspense>
       </PublicLayout>

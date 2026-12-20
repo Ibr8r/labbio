@@ -59,6 +59,8 @@ export function serveStatic(app: Express) {
     );
   }
 
+  // hashed build files never change, so browsers may keep them for a year
+  app.use("/assets", express.static(path.join(distPath, "assets"), { immutable: true, maxAge: "365d", fallthrough: false }));
   app.use(express.static(distPath));
 
   // the app's not-found page keeps a real 404 status for crawlers

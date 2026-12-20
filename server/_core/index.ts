@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import compression from "compression";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
@@ -15,6 +16,8 @@ import { startWorkers } from "../services/workers";
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  // gzip text responses (HTML, JS, CSS, JSON); uploads and images are left as they are
+  app.use(compression());
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));

@@ -139,7 +139,7 @@ export function SmartRequestBox({ kind, className, autoFocus, onStarted }: { kin
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1 border-t border-border/70 px-1 pt-2">
-        <input ref={fileInput} type="file" multiple accept={ACCEPT} className="sr-only" id={`${id}-files`} onChange={(e) => void addFiles(e.target.files)} tabIndex={-1} />
+        <input ref={fileInput} type="file" multiple accept={ACCEPT} className="sr-only" id={`${id}-files`} onChange={(e) => void addFiles(e.target.files)} tabIndex={-1} aria-label={L("إرفاق ملفات", "Attach files")} />
         <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} className="h-10 gap-1.5 px-3 text-muted-foreground hover:text-foreground" aria-label={L("إرفاق ملفات أو صور", "Attach files or photos")}>
           <Paperclip className="size-[18px]" aria-hidden /><span className="hidden sm:inline">{L("إرفاق", "Attach")}</span>
         </Button>
