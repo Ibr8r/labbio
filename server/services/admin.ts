@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { catalogNameKey } from "./catalogLinks";
+import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
@@ -192,7 +192,7 @@ export const adminRouter = router({
     if (input.status !== "all") conds.push(eq(s.users.status, input.status));
     if (input.q) {
       const phone = normalizeUaeMobile(input.q);
-      conds.push(phone ? eq(s.users.phone, phone) : sql`(${s.users.name} LIKE ${"%" + input.q + "%"} OR ${s.users.email} LIKE ${"%" + input.q + "%"})`);
+      conds.push(phone ? eq(s.users.phone, phone) : sql`(${textMatch(input.q, s.users.name)} OR ${s.users.email} LIKE ${likeTerm(input.q)})`);
     }
     if (input.staffOnly) conds.push(sql`(${s.users.role}='admin' OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.userId = users.id AND ur.role IN ('support','supervisor','super_admin')))`);
     const where = conds.length ? and(...conds) : undefined;
@@ -237,7 +237,7 @@ export const adminRouter = router({
     const d = db();
     const conds = [];
     if (input.parentId) conds.push(eq(s.categories.parentId, input.parentId));
-    if (input.q) conds.push(sql`(${s.categories.nameAr} LIKE ${"%" + input.q + "%"} OR ${s.categories.nameEn} LIKE ${"%" + input.q + "%"} OR ${s.categories.slug} LIKE ${"%" + input.q + "%"})`);
+    if (input.q) conds.push(textMatch(input.q, s.categories.nameAr, s.categories.nameEn, s.categories.slug));
     const rows = await d.select().from(s.categories).where(conds.length ? and(...conds) : undefined).orderBy(s.categories.level, s.categories.sortOrder).limit(500);
     const counts = await d.execute(sql`SELECT parentId, COUNT(*) c FROM categories GROUP BY parentId`);
     const cm = new Map(((counts as unknown as [Array<{ parentId: string; c: number }>])[0]).map((r) => [r.parentId, Number(r.c)]));
@@ -599,14 +599,14 @@ export const adminRouter = router({
         zeroMatchesPublished: publishedRows.filter((r) => r.matchingCount === 0).length,
       };
 
-      const needle = input.q?.trim().toLowerCase() ?? "";
+      const needle = normalizeSearch(input.q ?? "");
       const filtered = enriched.filter((r) => {
         if (input.status !== "all" && r.status !== input.status) return false;
         if (input.mode !== "all" && r.competitionMode !== input.mode) return false;
         if (input.emirateCode && r.emirateCode !== input.emirateCode) return false;
         if (input.zeroQuotesOnly && !(r.status === "published" && r.quotesCount === 0)) return false;
         if (needle) {
-          const hay = `${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""} ${r.categoryNameAr ?? ""} ${r.categoryNameEn ?? ""}`.toLowerCase();
+          const hay = normalizeSearch(`${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""} ${r.categoryNameAr ?? ""} ${r.categoryNameEn ?? ""}`);
           if (!hay.includes(needle)) return false;
         }
         return true;
@@ -665,9 +665,9 @@ export const adminRouter = router({
       if (input.verificationStatus !== "all") conds.push(eq(s.organizations.verificationStatus, input.verificationStatus));
       const where = conds.length ? and(...conds) : undefined;
       const rows = await d.select().from(s.organizations).where(where).orderBy(desc(s.organizations.createdAt)).limit(500);
-      const needle = input.q?.trim().toLowerCase() ?? "";
+      const needle = normalizeSearch(input.q ?? "");
       const filtered = needle
-        ? rows.filter((o) => `${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`.toLowerCase().includes(needle))
+        ? rows.filter((o) => normalizeSearch(`${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`).includes(needle))
         : rows;
       const total = filtered.length;
       const pageRows = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);

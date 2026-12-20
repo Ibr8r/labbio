@@ -5,7 +5,7 @@ import { z } from "zod";
 import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
 import { rankProviders, type MatchProvider, type MatchRules, type OfferType } from "../domain/matching";
@@ -545,7 +545,7 @@ export const requestRouter = router({
     if (input.status) conds.push(eq(s.serviceRequests.status, input.status as never));
     if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));
     if (input.mode) conds.push(eq(s.serviceRequests.competitionMode, input.mode));
-    if (input.q) conds.push(sql`${s.serviceRequests.searchText} LIKE ${`%${input.q}%`}`);
+    if (input.q) conds.push(textMatch(input.q, s.serviceRequests.searchText, s.serviceRequests.requestNo));
     const where = and(...conds);
     const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);

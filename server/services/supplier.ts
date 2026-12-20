@@ -16,7 +16,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, rateLimit, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
 import { nextDocNo } from "../domain/docnum";
@@ -166,10 +166,12 @@ function productValues(input: Partial<{ [K in keyof typeof productFields]: unkno
   };
 }
 
-async function assertCategory(tx: DbOrTx, categoryId?: string) {
-  if (!categoryId) return;
-  const c = (await tx.select({ id: s.categories.id }).from(s.categories).where(eq(s.categories.id, categoryId)).limit(1))[0];
+/** Checks the category and returns the service products are filed under: a catalog link resolves to its canonical service. */
+async function assertCategory(tx: DbOrTx, categoryId?: string): Promise<string | undefined> {
+  if (!categoryId) return categoryId;
+  const c = (await tx.select({ id: s.categories.id, canonicalId: s.categories.canonicalId }).from(s.categories).where(eq(s.categories.id, categoryId)).limit(1))[0];
   if (!c) throw badRequest("Unknown category");
+  return c.canonicalId ?? c.id;
 }
 
 const ORDER_OPEN = ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance"] as const;
@@ -297,7 +299,7 @@ export const supplierRouter = router({
     const { orgId } = supplierAccess(ctx.actor, "supplier.view", input.orgId);
     const conditions = [eq(s.supplierProducts.orgId, orgId)];
     if (input.status !== "all") conditions.push(eq(s.supplierProducts.status, input.status));
-    if (input.q) conditions.push(sql`(${s.supplierProducts.name} LIKE ${`%${input.q}%`} OR ${s.supplierProducts.sku} LIKE ${`%${input.q}%`} OR ${s.supplierProducts.barcode} = ${input.q})`);
+    if (input.q) conditions.push(sql`(${textMatch(input.q, s.supplierProducts.name, s.supplierProducts.sku)} OR ${s.supplierProducts.barcode} = ${input.q})`);
     const d = db();
     const where = and(...conditions);
     const [items, countRows] = await Promise.all([
@@ -329,7 +331,7 @@ export const supplierRouter = router({
     if (input.price !== undefined) supplierAccess(ctx.actor, "pricing.manage", orgId);
     rateLimit(`supplier-product-create:${ctx.actor.user.id}`, 100, 3600_000);
     const d = db();
-    await assertCategory(d, input.categoryId);
+    input = { ...input, categoryId: await assertCategory(d, input.categoryId) };
     const id = newId();
     await d.insert(s.supplierProducts).values({ id, orgId, createdByUserId: ctx.actor.user.id, ...productValues(input), status: input.status ?? "draft" });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "supplier.product.create", entityType: "supplier_product", entityId: id, after: { orgId, kind: input.kind, price: input.price ?? null } });
@@ -343,7 +345,7 @@ export const supplierRouter = router({
     const vals = productValues(input);
     const priceChanged = (before.price === null ? null : round4(before.price)) !== (vals.price === null ? null : round4(vals.price)) || (before.taxRatePct ?? null) !== (vals.taxRatePct === null ? null : round4(vals.taxRatePct));
     if (priceChanged) supplierAccess(ctx.actor, "pricing.manage", orgId);
-    await assertCategory(d, input.categoryId);
+    vals.categoryId = (await assertCategory(d, input.categoryId)) || null;
     await d.update(s.supplierProducts).set({ ...vals, ...(input.status ? { status: input.status } : {}) }).where(and(eq(s.supplierProducts.id, input.id), eq(s.supplierProducts.orgId, orgId)));
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "supplier.product.update", entityType: "supplier_product", entityId: input.id, before: { price: before.price, status: before.status }, after: { price: vals.price, status: input.status ?? before.status } });
     return { ok: true };
@@ -379,7 +381,7 @@ export const supplierRouter = router({
     if (!orgIds.length) return [];
     const d = db();
     const conds = [inArray(s.supplierProducts.orgId, orgIds), eq(s.supplierProducts.status, "active")];
-    if (input?.q) conds.push(sql`(${s.supplierProducts.name} LIKE ${`%${input.q}%`} OR ${s.supplierProducts.sku} LIKE ${`%${input.q}%`})`);
+    if (input?.q) conds.push(textMatch(input.q, s.supplierProducts.name, s.supplierProducts.sku));
     const products = await d.select().from(s.supplierProducts).where(and(...conds)).orderBy(asc(s.supplierProducts.name)).limit(200);
     const ids = products.map((p) => p.id);
     if (!ids.length) return [];

@@ -349,6 +349,29 @@ export function pageOf(p: PageInput) {
   return { limit, offset: ((p.page ?? 1) - 1) * limit };
 }
 
+const AR_GROUPS: Record<string, string> = { "ا": "[اأإآٱ]", "أ": "[اأإآٱ]", "إ": "[اأإآٱ]", "آ": "[اأإآٱ]", "ٱ": "[اأإآٱ]", "ه": "[هة]", "ة": "[هة]", "ي": "[يىئ]", "ى": "[يىئ]", "ئ": "[يىئ]", "و": "[وؤ]", "ؤ": "[وؤ]" };
+const AR_MARKS = "[\\x{064B}-\\x{065F}\\x{0670}\\x{0640}]*";
+/**
+ * MySQL REGEXP pattern for a dashboard search box: Arabic letter variants (hamza forms, taa marbuta,
+ * alif maqsura) match each other, diacritics and tatweel in stored text are ignored, case is ignored.
+ */
+export function searchPattern(q: string): string {
+  const clean = q.trim().slice(0, 120).replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/\s+/g, " ");
+  let out = "";
+  for (const ch of clean) {
+    if (ch === " ") out += "[[:space:]]+";
+    else if (AR_GROUPS[ch]) out += AR_GROUPS[ch] + AR_MARKS;
+    else if (/[\u0600-\u06FF]/.test(ch)) out += ch + AR_MARKS;
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return out;
+}
+/** `column REGEXP pattern` for one or more columns (OR). */
+export function textMatch(q: string, ...cols: unknown[]) {
+  const pat = searchPattern(q);
+  return sql`(${sql.join(cols.map((c) => sql`${c} REGEXP ${pat}`), sql` OR `)})`;
+}
+
 export function likeTerm(q?: string) {
   if (!q) return null;
   return `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
