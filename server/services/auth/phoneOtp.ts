@@ -36,9 +36,9 @@ export const PER_PHONE_DAY = 10;
 export const PER_IP_HOUR = 30;
 export const PHONE_OPEN_ID_PREFIX = "phone:";
 
-type Purpose = "login" | "link";
+export type Purpose = "login" | "link";
 
-const hmac = (v: string) => crypto.createHmac("sha256", ENV.otpSecret).update(v).digest("hex");
+export const hmac = (v: string) => crypto.createHmac("sha256", ENV.otpSecret).update(v).digest("hex");
 export const codeHashFor = (challengeId: string, code: string) => hmac(`otp:${challengeId}:${code}`);
 
 /** Client IP: the entry X-Forwarded-For gained from the nearest trusted proxy, else the socket address. */
@@ -51,12 +51,12 @@ export function clientIp(req: Pick<Request, "headers" | "ip" | "socket"> | undef
   return req.ip ?? req.socket?.remoteAddress ?? null;
 }
 
-function affected(result: unknown): number {
+export function affected(result: unknown): number {
   const r = Array.isArray(result) ? result[0] : result;
   return Number((r as { affectedRows?: number } | undefined)?.affectedRows ?? 0);
 }
 
-const tooMany = (message: string) => new TRPCError({ code: "TOO_MANY_REQUESTS", message });
+export const tooMany = (message: string) => new TRPCError({ code: "TOO_MANY_REQUESTS", message });
 
 function smsBody(code: string, locale: "ar" | "en"): string {
   const minutes = CODE_TTL_MS / 60_000;
@@ -90,7 +90,7 @@ async function startChallenge(opts: { phone: string; purpose: Purpose; userId: n
   if ((await byPhone(3600_000)) >= PER_PHONE_HOUR || (await byPhone(86_400_000)) >= PER_PHONE_DAY) throw tooMany("Too many codes were requested for this number. Try again later");
   if (ipHash && (await count(eq(s.phoneOtpChallenges.ipHash, ipHash), gte(s.phoneOtpChallenges.createdAt, new Date(now - 3600_000)))) >= PER_IP_HOUR) throw tooMany("Too many codes were requested from this network. Try again later");
   const dayStart = new Date(now); dayStart.setUTCHours(0, 0, 0, 0);
-  if ((await count(gte(s.phoneOtpChallenges.createdAt, dayStart))) >= ENV.smsDailyCap) {
+  if ((await count(eq(s.phoneOtpChallenges.channel, "sms"), gte(s.phoneOtpChallenges.createdAt, dayStart))) >= ENV.smsDailyCap) {
     console.error("[OTP] Daily SMS cap reached; phone codes are paused until 00:00 UTC");
     throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "Phone codes are temporarily unavailable. Please try again later" });
   }
@@ -117,6 +117,7 @@ async function checkChallenge(challengeId: string, rawCode: string, purpose: Pur
   const now = new Date();
   const open = and(
     eq(s.phoneOtpChallenges.id, challengeId),
+    eq(s.phoneOtpChallenges.channel, "sms"),
     eq(s.phoneOtpChallenges.purpose, purpose),
     userId === null ? isNull(s.phoneOtpChallenges.userId) : eq(s.phoneOtpChallenges.userId, userId),
     isNull(s.phoneOtpChallenges.consumedAt),
@@ -197,7 +198,7 @@ export const phoneAuthRouter = router({
   /** Phone accounts have no name from an identity provider: the person types it once after sign-up. */
   setName: actorProcedure.input(z.object({ name: z.string().trim().min(2).max(120) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
-    if (a.user.loginMethod !== "phone") throw forbidden("Your name comes from your sign-in provider");
+    if (a.user.loginMethod !== "phone" && a.user.loginMethod !== "email") throw forbidden("Your name comes from your sign-in provider");
     const name = input.name.replace(/[\u0000-\u001f\u007f]/g, "").trim();
     if (name.length < 2) throw badRequest("Enter your name");
     await db().update(s.users).set({ name }).where(eq(s.users.id, a.user.id));

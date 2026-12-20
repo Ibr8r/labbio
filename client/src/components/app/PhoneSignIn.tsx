@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { TRPCClientError } from "@trpc/client";
-import { ArrowRight, MessageSquareText, Pencil, Smartphone } from "lucide-react";
+import { ArrowRight, Mail, MessageSquareText, Pencil, Smartphone } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
@@ -23,6 +23,11 @@ function usePhoneError() {
     const left = /^Incorrect code\. (\d+) attempt/.exec(m);
     if (left) return L(`الرمز غير صحيح. بقي ${left[1]} محاولات.`, `Incorrect code. ${left[1]} attempt(s) left.`);
     const known: Array<[RegExp, string, string]> = [
+      [/^Enter a valid email address/, "أدخل بريداً إلكترونياً صحيحاً.", "Enter a valid email address."],
+      [/^Too many codes were requested for this address/, "طُلبت رموز كثيرة لهذا البريد. حاول لاحقاً.", "Too many codes were requested for this address. Try again later."],
+      [/^We could not send the code\. Check the address/, "تعذر إرسال الرمز. تأكد من البريد وحاول مرة أخرى.", "We could not send the code. Check the address and try again."],
+      [/^Email codes are temporarily unavailable/, "رموز البريد غير متاحة مؤقتاً. حاول لاحقاً.", "Email codes are temporarily unavailable. Please try again later."],
+      [/^Email sign-in is not available/, "الدخول بالبريد الإلكتروني غير متاح حالياً.", "Email sign-in is not available yet."],
       [/^Enter a UAE mobile number/, "أدخل رقم موبايل إماراتي، مثل 050 123 4567.", "Enter a UAE mobile number, for example 050 123 4567."],
       [/^Enter the 6-digit code/, "أدخل الرمز المكوّن من 6 أرقام.", "Enter the 6-digit code."],
       [/^Incorrect code\. Request a new code/, "الرمز غير صحيح. اطلب رمزاً جديداً.", "Incorrect code. Request a new code."],
@@ -55,7 +60,9 @@ function useWebOtp(active: boolean, onCode: (code: string) => void) {
   }, [active]);
 }
 
-export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: { mode: Mode; onDone: (r: { isNew: boolean }) => void; onStepChange?: (step: Step["kind"]) => void; initialPhone?: string }) {
+/** Sign-in with a one-time code sent by SMS (channel "sms") or by email (channel "email", sign-in only). */
+export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "", channel = "sms" }: { mode: Mode; onDone: (r: { isNew: boolean }) => void; onStepChange?: (step: Step["kind"]) => void; initialPhone?: string; channel?: "sms" | "email" }) {
+  const byEmail = channel === "email";
   const { L, locale } = useI18n();
   const utils = trpc.useUtils();
   const phoneError = usePhoneError();
@@ -82,12 +89,22 @@ export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: {
   const startLink = trpc.auth.phone.startLink.useMutation();
   const verifyLink = trpc.auth.phone.verifyLink.useMutation();
   const setNameM = trpc.auth.phone.setName.useMutation();
-  const busy = start.isPending || verify.isPending || startLink.isPending || verifyLink.isPending || setNameM.isPending;
+  const emailStart = trpc.auth.email.start.useMutation();
+  const emailVerify = trpc.auth.email.verify.useMutation();
+  const busy = start.isPending || verify.isPending || startLink.isPending || verifyLink.isPending || setNameM.isPending || emailStart.isPending || emailVerify.isPending;
 
   async function sendCode() {
     setError("");
     try {
-      const input = { phone, locale: locale === "en" ? "en" as const : "ar" as const };
+      const lang = locale === "en" ? "en" as const : "ar" as const;
+      if (byEmail) {
+        const r = await emailStart.mutateAsync({ email: phone, locale: lang });
+        setCode("");
+        setResendIn(r.resendInSec);
+        setStep({ kind: "code", challengeId: r.challengeId, masked: r.emailMasked });
+        return;
+      }
+      const input = { phone, locale: lang };
       const r = mode === "login" ? await start.mutateAsync(input) : await startLink.mutateAsync(input);
       setCode("");
       setResendIn(r.resendInSec);
@@ -102,7 +119,7 @@ export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: {
     setError("");
     try {
       if (mode === "login") {
-        const r = await verify.mutateAsync({ challengeId: step.challengeId, code: value });
+        const r = byEmail ? await emailVerify.mutateAsync({ challengeId: step.challengeId, code: value }) : await verify.mutateAsync({ challengeId: step.challengeId, code: value });
         setIsNew(r.isNew);
         // Refresh the signed-in user only at the end: pages that switch on auth.me would unmount this flow mid-way.
         if (r.needsProfile) { setStep({ kind: "name" }); return; }
@@ -130,15 +147,15 @@ export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: {
     }
   }
 
-  useWebOtp(step.kind === "code", (c) => { setCode(c); void submitCode(c); });
+  useWebOtp(step.kind === "code" && !byEmail, (c) => { setCode(c); void submitCode(c); });
 
   if (step.kind === "name") {
     return (
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void saveName(); }}>
-        <p className="text-sm font-semibold text-foreground">{L("تم التحقق من رقمك ✓", "Your number is verified ✓")}</p>
+        <p className="text-sm font-semibold text-foreground">{byEmail ? L("تم التحقق من بريدك ✓", "Your email is verified ✓") : L("تم التحقق من رقمك ✓", "Your number is verified ✓")}</p>
         <div className="space-y-1.5">
-          <Label htmlFor="phone-name">{L("ما اسمك؟", "What's your name?")}</Label>
-          <Input id="phone-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required minLength={2} autoFocus />
+          <Label htmlFor={`${channel}-name`}>{L("ما اسمك؟", "What's your name?")}</Label>
+          <Input id={`${channel}-name`} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required minLength={2} autoFocus />
           <p className="text-xs text-muted-foreground">{L("يظهر اسمك لمزودي الخدمة بعد الترسية فقط.", "Providers see your name only after an award.")}</p>
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -151,14 +168,14 @@ export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: {
     return (
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submitCode(); }}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-          <MessageSquareText className="size-4 text-teal" aria-hidden />
+          {byEmail ? <Mail className="size-4 text-teal" aria-hidden /> : <MessageSquareText className="size-4 text-teal" aria-hidden />}
           <span>{L("أرسلنا رمزاً من 6 أرقام إلى", "We sent a 6-digit code to")}</span>
           <span dir="ltr" className="font-semibold text-foreground">{step.masked}</span>
-          <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-teal hover:underline" onClick={() => { setStep({ kind: "phone" }); setError(""); }}><Pencil className="size-3" aria-hidden />{L("تغيير الرقم", "Change number")}</button>
+          <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-teal hover:underline" onClick={() => { setStep({ kind: "phone" }); setError(""); }}><Pencil className="size-3" aria-hidden />{byEmail ? L("تغيير البريد", "Change email") : L("تغيير الرقم", "Change number")}</button>
         </div>
-        <Label htmlFor="phone-code" className="sr-only">{L("رمز التحقق", "Verification code")}</Label>
+        <Label htmlFor={`${channel}-code`} className="sr-only">{L("رمز التحقق", "Verification code")}</Label>
         <div dir="ltr" className="flex justify-start rtl:justify-end">
-          <InputOTP id="phone-code" maxLength={6} value={code} onChange={(v) => { const d = v.replace(/\D/g, ""); setCode(d); if (d.length === 6) void submitCode(d); }} autoComplete="one-time-code" inputMode="numeric" pattern="^[0-9]*$" autoFocus disabled={busy} aria-invalid={Boolean(error)}>
+          <InputOTP id={`${channel}-code`} maxLength={6} value={code} onChange={(v) => { const d = v.replace(/\D/g, ""); setCode(d); if (d.length === 6) void submitCode(d); }} autoComplete="one-time-code" inputMode="numeric" pattern="^[0-9]*$" autoFocus disabled={busy} aria-invalid={Boolean(error)}>
             <InputOTPGroup>{[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} className="h-11 w-11 text-base" />)}</InputOTPGroup>
           </InputOTP>
         </div>
@@ -169,6 +186,23 @@ export function PhoneSignIn({ mode, onDone, onStepChange, initialPhone = "" }: {
             {resendIn > 0 ? L(`إعادة الإرسال بعد ${resendIn} ث`, `Resend in ${resendIn}s`) : L("إعادة إرسال الرمز", "Resend code")}
           </Button>
         </div>
+      </form>
+    );
+  }
+
+  if (byEmail) {
+    return (
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void sendCode(); }}>
+        <div className="space-y-1.5">
+          <Label htmlFor="email-address">{L("البريد الإلكتروني", "Email address")}</Label>
+          <div dir="ltr" className="flex max-w-sm items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:ring-[3px] focus-within:ring-ring/50">
+            <span className="flex items-center border-r border-input bg-muted/40 px-3 text-muted-foreground"><Mail className="size-4" aria-hidden /></span>
+            <input id="email-address" type="email" inputMode="email" autoComplete="email" placeholder="name@company.ae" className="h-11 min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-muted-foreground/70" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={254} required disabled={busy} aria-invalid={Boolean(error)} aria-describedby="email-hint" />
+          </div>
+          <p id="email-hint" className="text-xs text-muted-foreground">{L("سنرسل رمز دخول من 6 أرقام إلى بريدك. لا حاجة لكلمة مرور.", "We'll email you a 6-digit sign-in code. No password needed.")}</p>
+        </div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(phone.trim())}>{busy ? <Spinner /> : null}{L("أرسل رمز الدخول", "Email me a code")}</Button>
       </form>
     );
   }

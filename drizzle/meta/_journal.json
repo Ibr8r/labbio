@@ -127,6 +127,13 @@
       "when": 1797764390020,
       "tag": "0017_hot_path_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1797777639787,
+      "tag": "0018_email_login_codes",
+      "breakpoints": true
     }
   ]
 }

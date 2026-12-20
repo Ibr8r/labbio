@@ -1,5 +1,7 @@
 import type { Express } from "express";
 import { ENV } from "./env";
+import { s3Configured } from "../storageS3";
+import { storageGetSignedUrl } from "../storage";
 
 function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined): boolean {
   if (!rawKey) return false;
@@ -20,7 +22,7 @@ function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined)
     current = decoded;
   }
   const normalized = current.replace(/^\/+/, "");
-  const mode = (modeRaw ?? "").trim();
+  const mode = (modeRaw ?? "").trim() || (s3Configured() ? "strict_public_only" : "");
   if (mode === "") return false;
   if (mode === "strict_public_only") return normalized.startsWith("public/");
   return false;
@@ -37,6 +39,16 @@ export function registerStorageProxy(app: Express) {
       res.set("Cache-Control", "no-store");
       res.status(404).send("Not Found");
       return;
+    }
+
+    if (s3Configured()) {
+      try {
+        res.set("Cache-Control", "no-store");
+        return res.redirect(307, await storageGetSignedUrl(key, 300));
+      } catch (err) {
+        console.error("[StorageProxy] s3 failed:", err);
+        return res.status(502).send("Storage backend error");
+      }
     }
 
     if (!ENV.forgeApiUrl || !ENV.forgeApiKey) {

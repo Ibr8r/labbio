@@ -6,6 +6,7 @@
 //   after authenticating & authorizing the end-user in your backend.
 
 import { ENV } from "./_core/env";
+import { s3Configured, s3Put, s3SignedGet } from "./storageS3";
 
 function getForgeConfig() {
   const forgeUrl = ENV.forgeApiUrl;
@@ -51,8 +52,13 @@ export async function storagePut(
   data: Buffer | Uint8Array | string,
   contentType = "application/octet-stream",
 ): Promise<{ key: string; url: string }> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
   const key = appendHashSuffix(normalizeKey(relKey));
+  // own bucket (AWS S3 or any S3-compatible store) when configured; Manus Forge otherwise
+  if (s3Configured()) {
+    await s3Put(key, data, contentType);
+    return { key, url: `/manus-storage/${key}` };
+  }
+  const { forgeUrl, forgeKey } = getForgeConfig();
 
   // 1. Get presigned PUT URL from Forge
   const presignUrl = new URL("v1/storage/presign/put", forgeUrl + "/");
@@ -134,8 +140,12 @@ export async function storageGetSignedUrl(
   relKey: string,
   expiresSeconds?: number,
 ): Promise<string> {
-  const { forgeUrl, forgeKey } = getForgeConfig();
   const key = normalizeKey(relKey);
+  if (s3Configured()) {
+    const secs = typeof expiresSeconds === "number" && Number.isFinite(expiresSeconds) && expiresSeconds > 0 ? Math.min(3600, Math.max(60, Math.floor(expiresSeconds))) : 300;
+    return s3SignedGet(key, secs);
+  }
+  const { forgeUrl, forgeKey } = getForgeConfig();
 
   const getUrl = new URL("v1/storage/presign/get", forgeUrl + "/");
   getUrl.searchParams.set("path", key);

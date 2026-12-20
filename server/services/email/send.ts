@@ -49,6 +49,14 @@ export function missingEmailSettings(): string[] {
 const RESERVED_TLD = /\.(test|example|invalid|localhost)$/i;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** One-off transactional email (sign-in codes). Same SMTP settings and reserved-domain rule as notifications. */
+export async function sendTransactionalEmail(m: { to: string; subject: string; text: string; html: string }): Promise<void> {
+  if (!emailSendingConfigured()) throw new Error(`email_not_configured: missing ${missingEmailSettings().join(", ")}`);
+  if (!EMAIL_SHAPE.test(m.to)) throw new Error("invalid_address");
+  if (RESERVED_TLD.test(m.to) && !ENV.emailAllowReservedDomains && !testSender) throw new Error("reserved_domain");
+  await sender().sendMail({ from: ENV.smtpFrom, to: m.to, ...(ENV.emailReplyTo ? { replyTo: ENV.emailReplyTo } : {}), subject: m.subject, text: m.text, html: m.html, headers: { "Auto-Submitted": "auto-generated" } });
+}
+
 export const hashLink = (v: string) => crypto.createHash("sha1").update(v).digest("hex");
 
 export type SendOutcome = { ok: true; note?: string } | { ok: false; reason: string; permanent: boolean };

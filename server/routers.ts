@@ -18,6 +18,7 @@ import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
 import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
+import { emailAuthRouter } from "./services/auth/emailOtp";
 
 export const appRouter = router({
   system: systemRouter,
@@ -29,6 +30,7 @@ export const appRouter = router({
       return { success: true } as const;
     }),
     phone: phoneAuthRouter,
+    email: emailAuthRouter,
   }),
   catalog: catalogRouter,
   cms: cmsRouter,

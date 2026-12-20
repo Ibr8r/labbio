@@ -2720,3 +2720,110 @@ suite("scenario 25: a request that gets no offers by its deadline", () => {
     expect((await nbC.request.get({ id: r.id }))!.status).toBe("published");
   });
 });
+
+suite("scenario 26: email sign-in with one-time codes (hosting without Manus)", () => {
+  type Mail = { to: string; subject: string; text: string; html: string; headers: Record<string, string> };
+  const mails: Mail[] = [];
+  const cookies: string[] = [];
+  const ipCaller = (ip: string) => appRouter.createCaller({ user: null, req: { headers: { "x-forwarded-for": ip } } as never, res: { cookie: (name: string) => { cookies.push(name); } } as never });
+  const codeFor = (to: string) => /\b(\d{6})\b/.exec([...mails].reverse().find((m) => m.to === to)?.text ?? "")?.[1] ?? "";
+  const cool = async (email: string) => { await db().update(s.phoneOtpChallenges).set({ createdAt: new Date(Date.now() - 120_000) }).where(eq(s.phoneOtpChallenges.email, email)); };
+  const ip = () => `10.26.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+  const signIn = async (email: string) => {
+    await cool(email.toLowerCase());
+    const c = ipCaller(ip());
+    const st = await c.auth.email.start({ email, locale: "en" });
+    return c.auth.email.verify({ challengeId: st.challengeId, code: codeFor(email.toLowerCase()) });
+  };
+  const userByEmail = async (email: string) => db().select().from(s.users).where(eq(s.users.email, email));
+
+  beforeAll(() => {
+    if (!ISOLATED) return;
+    setEmailSenderForTests(null);
+    delete process.env.APP_BASE_URL;
+  });
+  afterAll(() => {
+    if (!ISOLATED) return;
+    setEmailSenderForTests(null);
+    delete process.env.APP_BASE_URL;
+    delete process.env.LABBIO_ADMIN_EMAILS;
+    delete process.env.LABBIO_EMAIL_LOGIN;
+  });
+
+  it("is offered only when email sending is configured", async () => {
+    expect(await anon.auth.email.available()).toEqual({ enabled: false });
+    await expect(anon.auth.email.start({ email: "a@labbio.test", locale: "ar" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    setEmailSenderForTests({ sendMail: async (m: Mail) => { mails.push(m); } });
+    process.env.SMTP_FROM = "labbio <no-reply@labbio.example>";
+    process.env.APP_BASE_URL = "https://labbio.example";
+    expect(await anon.auth.email.available()).toEqual({ enabled: true });
+    process.env.LABBIO_EMAIL_LOGIN = "off";
+    expect(await anon.auth.email.available()).toEqual({ enabled: false });
+    delete process.env.LABBIO_EMAIL_LOGIN;
+  });
+
+  it("signs up a new address, sets the session, asks for a name once, and stores only a hash of the code", async () => {
+    const email = `New.Person-${Date.now()}@Labbio.TEST`;
+    const lower = email.toLowerCase();
+    const r = await signIn(email);
+    expect(r).toMatchObject({ ok: true, isNew: true, needsProfile: true });
+    expect(cookies.length).toBeGreaterThan(0);
+    const [u] = await userByEmail(lower);
+    expect(u).toMatchObject({ loginMethod: "email", role: "user", status: "active" });
+    expect(u.openId.startsWith("email:")).toBe(true);
+    const mail = [...mails].reverse().find((m) => m.to === lower)!;
+    expect(mail.subject).toMatch(/sign-in code/);
+    const row = (await db().select().from(s.phoneOtpChallenges).where(eq(s.phoneOtpChallenges.email, lower)))[0];
+    expect(row.channel).toBe("email");
+    expect(row.codeHash).not.toContain(codeFor(lower));
+    await caller(u).auth.phone.setName({ name: "Noor Email" });
+    // signing in again lands on the same account
+    const again = await signIn(lower);
+    expect(again).toMatchObject({ isNew: false, needsProfile: false });
+    expect(await userByEmail(lower)).toHaveLength(1);
+  });
+
+  it("refuses wrong, reused and expired codes, and enforces the resend cooldown", async () => {
+    const email = `codes-${Date.now()}@labbio.test`;
+    const c = ipCaller(ip());
+    const st = await c.auth.email.start({ email, locale: "ar" });
+    await expect(c.auth.email.start({ email, locale: "ar" })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    const good = codeFor(email);
+    const bad = good === "000000" ? "111111" : "000000";
+    await expect(c.auth.email.verify({ challengeId: st.challengeId, code: bad })).rejects.toMatchObject({ message: expect.stringMatching(/^Incorrect code\. 4/) });
+    await c.auth.email.verify({ challengeId: st.challengeId, code: good });
+    await expect(c.auth.email.verify({ challengeId: st.challengeId, code: good })).rejects.toMatchObject({ message: expect.stringMatching(/expired/) });
+    await cool(email);
+    const st2 = await c.auth.email.start({ email, locale: "ar" });
+    await db().update(s.phoneOtpChallenges).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(s.phoneOtpChallenges.id, st2.challengeId));
+    await expect(c.auth.email.verify({ challengeId: st2.challengeId, code: codeFor(email) })).rejects.toMatchObject({ message: expect.stringMatching(/expired/) });
+    await expect(c.auth.email.start({ email: "not-an-email", locale: "ar" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("links to the account that already has the address (e.g. created by Manus sign-in) instead of creating another", async () => {
+    const email = `existing-${Date.now()}@labbio.test`;
+    const existing = await mkUser("Existing Manus User", "user", email);
+    const r = await signIn(email.toUpperCase());
+    expect(r).toMatchObject({ isNew: false, needsProfile: false });
+    const rows = await userByEmail(email);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(existing.id);
+    const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "auth.email_login"), eq(s.auditLogs.entityId, String(existing.id))));
+    expect(log.length).toBe(1);
+  });
+
+  it("makes an address listed in LABBIO_ADMIN_EMAILS a platform admin, with an audit entry", async () => {
+    const email = `first-admin-${Date.now()}@labbio.test`;
+    process.env.LABBIO_ADMIN_EMAILS = ` other@labbio.test , ${email.toUpperCase()} `;
+    await signIn(email);
+    const [u] = await userByEmail(email);
+    expect(u.role).toBe("admin");
+    const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "auth.bootstrap_admin"), eq(s.auditLogs.entityId, String(u.id))));
+    expect(log).toHaveLength(1);
+    delete process.env.LABBIO_ADMIN_EMAILS;
+    // not listed: stays a normal user
+    const plain = `plain-${Date.now()}@labbio.test`;
+    await signIn(plain);
+    expect((await userByEmail(plain))[0].role).toBe("user");
+  });
+});

@@ -38,7 +38,7 @@ export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
 /**
- * One-time SMS codes for phone sign-in and for adding a phone to an account.
+ * One-time codes (SMS or email) for sign-in and for adding a phone to an account.
  * Only an HMAC of the code is stored. Rows double as the send log used for
  * per-number, per-IP and daily limits, so limits hold across server instances.
  */
@@ -46,7 +46,12 @@ export const phoneOtpChallenges = mysqlTable(
   "phone_otp_challenges",
   {
     id: id(),
+    /** E.164 number for SMS codes; empty for email codes. */
     phone: varchar("phone", { length: 20 }).notNull(),
+    /** How the code was sent. Email codes sign in without a Manus account (independent hosting). */
+    channel: mysqlEnum("channel", ["sms", "email"]).default("sms").notNull(),
+    /** Lower-cased address for email codes; NULL for SMS codes. */
+    email: varchar("email", { length: 320 }),
     purpose: mysqlEnum("purpose", ["login", "link"]).notNull(),
     /** Set for purpose=link: the signed-in account the number will be added to. */
     userId: int("userId"),
@@ -58,7 +63,7 @@ export const phoneOtpChallenges = mysqlTable(
     consumedAt: timestamp("consumedAt"),
     createdAt: created(),
   },
-  (t) => ({ byPhone: index("poc_phone_created").on(t.phone, t.createdAt), byIp: index("poc_ip_created").on(t.ipHash, t.createdAt), byCreated: index("poc_created").on(t.createdAt) }),
+  (t) => ({ byPhone: index("poc_phone_created").on(t.phone, t.createdAt), byIp: index("poc_ip_created").on(t.ipHash, t.createdAt), byCreated: index("poc_created").on(t.createdAt), byEmail: index("poc_email_created").on(t.email, t.createdAt) }),
 );
 
 export const userSettings = mysqlTable("user_settings", {
