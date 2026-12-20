@@ -45,7 +45,7 @@ export function DraftFileList({ files, uploaded, onRemove }: { files: DraftFile[
  * The smart request box: describe the need in your own words (or by voice), attach files, start.
  * Nothing is sent to the server here; the draft lives on this device and the request page takes it from there.
  */
-export function SmartRequestBox({ kind, className, autoFocus, onStarted }: { kind?: SmartKind | null; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
+export function SmartRequestBox({ kind, buyerOrgId, className, autoFocus, onStarted }: { kind?: SmartKind | null; buyerOrgId?: string | null; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
   const { L, locale } = useI18n();
   const [, navigate] = useLocation();
   const id = useId();
@@ -107,7 +107,7 @@ export function SmartRequestBox({ kind, className, autoFocus, onStarted }: { kin
     if (!ready || busy) return;
     setBusy(true);
     setError("");
-    const d: SmartDraft = { ...draft, text: text.trim(), step: "understand", kind: kind ?? draft.kind };
+    const d: SmartDraft = { ...draft, text: text.trim(), step: "understand", kind: kind ?? draft.kind, buyerOrgId: buyerOrgId ?? draft.buyerOrgId };
     if (!saveDraft(d)) setError(L("لا يمكن حفظ المسودة على هذا الجهاز؛ سنكمل بدون حفظ.", "The draft cannot be stored on this device; continuing without saving."));
     onStarted?.(d);
     navigate("/request");

@@ -29,6 +29,7 @@ type Question = Understood["questions"][number];
 type Emirate = { code: string; ar: string; en: string };
 
 const ORG_ROLES_THAT_REQUEST = ["owner", "manager", "procurement", "project_manager", "employee"];
+const ORG_ROLES_THAT_PUBLISH = ["owner", "manager", "procurement"];
 const UNIT_LABEL: Record<string, [string, string]> = { pcs: ["قطعة", "pcs"], m2: ["م²", "m²"], m3: ["م³", "m³"], m: ["متر", "m"], ton: ["طن", "ton"], kg: ["كغ", "kg"], lot: ["بند", "lot"] };
 const todayPlus = (days: number) => new Date(Date.now() + 4 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -206,7 +207,9 @@ export default function SmartRequest() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const params = useMemo(() => new URLSearchParams(search), [search]);
-  const kindParam = (["service", "supply", "procurement"].includes(params.get("kind") ?? "") ? params.get("kind") : null) as SmartKind | null;
+  // ?org=<id> comes from a company workspace: the request is company procurement in that company's name
+  const orgParam = /^[0-9A-Z]{26}$/.test(params.get("org") ?? "") ? params.get("org")! : null;
+  const kindParam = (orgParam ? "procurement" : ["service", "supply", "procurement"].includes(params.get("kind") ?? "") ? params.get("kind") : null) as SmartKind | null;
   const resume = params.get("resume") === "1";
   const isMobile = useIsMobile();
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
@@ -217,7 +220,7 @@ export default function SmartRequest() {
 
   const [d, setD] = useState<SmartDraft | null>(() => {
     const x = loadDraft();
-    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service") };
+    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "" };
     return x;
   });
   const update = useCallback((patch: Partial<SmartDraft>) => setD((cur) => { if (!cur) return cur; const next = { ...cur, ...patch }; saveDraft(next); return next; }), []);
@@ -228,6 +231,13 @@ export default function SmartRequest() {
   const [busy, setBusy] = useState<null | "save" | "publish" | "professional">(null);
   const [boq, setBoq] = useState<{ key: string; items: Array<{ description: string; quantity: string; unit: string; specs: string; keep: boolean }>; errors: string[] } | null>(null);
   const resumed = useRef(false);
+
+  // a company in the draft that this account cannot request for (left the company, or a hand-edited link) is dropped
+  useEffect(() => {
+    if (!d?.buyerOrgId || !boot.data) return;
+    const ok = boot.data.memberships.some((m) => m.orgId === d.buyerOrgId && m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
+    if (!ok) update({ buyerOrgId: "" });
+  }, [boot.data, d?.buyerOrgId, update]);
   /** one save/publish at a time: a second click while one runs does nothing (no second upload, no second publish) */
   const inflight = useRef(false);
 
@@ -372,6 +382,8 @@ export default function SmartRequest() {
     }
   }
 
+  const orgName = (id: string) => boot.data?.memberships.find((m) => m.orgId === id)?.name ?? "";
+
   function startOver() {
     void clearDraft(d);
     setUnderstood(null);
@@ -382,10 +394,11 @@ export default function SmartRequest() {
   if (!d || d.step === "write") {
     return (
       <div className="container max-w-3xl py-8 sm:py-12">
-        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{kindParam === "supply" ? L("طلب توريد", "Supply request") : kindParam === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("اطلب خدمة", "Request a service")}</h1>
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{orgParam ? L("طلب باسم الشركة", "Company request") : kindParam === "supply" ? L("طلب توريد", "Supply request") : kindParam === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("اطلب خدمة", "Request a service")}</h1>
+        {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
-        <SmartRequestBox kind={kindParam} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
-        <p className="mt-3 text-xs text-muted-foreground">{L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
+        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
+        <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );
   }
@@ -396,6 +409,9 @@ export default function SmartRequest() {
   const missing = missingFor(d, L);
   const requiredOpen = questions.filter((q) => q.required && !(q.target.kind === "form" && q.target.field === "emirateCode" ? d.emirateCode : q.target.kind === "form" && q.target.field === "quantity" ? Number(d.quantity) > 0 || d.items.length : q.target.kind === "field" ? d.fieldValues[q.target.fieldId] !== undefined && d.fieldValues[q.target.fieldId] !== "" : d.answers[q.key]));
   const orgs = (boot.data?.memberships ?? []).filter((m) => m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
+  const chosenOrg = d.kind === "procurement" && d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
+  // employees and project managers may draft for their company; publishing needs the owner, a manager or procurement
+  const draftOnly = !!chosenOrg && !ORG_ROLES_THAT_PUBLISH.includes(chosenOrg.role);
   const unitText = (u: string) => L(UNIT_LABEL[u]?.[0] ?? u, UNIT_LABEL[u]?.[1] ?? u);
 
   /* ---- step: understand */
@@ -543,6 +559,7 @@ export default function SmartRequest() {
           {!me.data ? <p className="text-sm text-muted-foreground">{L("تختار مساحة الشركة بعد تسجيل الدخول. الموافقات تطبّق حسب سياسة شركتك.", "You choose the company workspace after signing in. Your company's approval policy applies.")}</p>
             : orgs.length ? <select value={d.buyerOrgId} onChange={(e) => update({ buyerOrgId: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الشركة", "Company")}><option value="">{L("باسمي الشخصي", "In my own name")}</option>{orgs.map((o) => <option key={o.orgId} value={o.orgId}>{o.name}</option>)}</select>
             : <p className="text-sm text-muted-foreground">{L("لا تملك مساحة شركة بعد. ", "You don't have a company workspace yet. ")}<Link href="/company/new" className="font-medium text-teal underline underline-offset-4">{L("أنشئ شركة", "Create a company")}</Link></p>}
+          {draftOnly && <p className="mt-2 text-xs leading-relaxed text-amber-700 dark:text-amber-400">{L("دورك في هذه الشركة يسمح بحفظ الطلب كمسودة فقط. النشر يقوم به المالك أو المدير أو مسؤول المشتريات من طلبات الشركة.", "Your role in this company can save the request as a draft only. The owner, a manager or procurement publishes it from the company's requests.")}</p>}
         </ReviewRow>
       )}
       <ReviewRow icon={ShieldCheck} title={L("الخصوصية", "Privacy")}>
@@ -557,7 +574,8 @@ export default function SmartRequest() {
 
   const actions = (
     <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:items-center">
-      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>
+      {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
+      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || draftOnly} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>
       <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-1 sm:flex-wrap sm:gap-2">
         <Button variant="ghost" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => update({ step: "understand" })} disabled={!!busy}><Pencil className="hidden size-4 sm:block" aria-hidden />{L("تعديل الطلب", "Edit request")}</Button>
         <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("save")} disabled={!!busy}>{busy === "save" && <Spinner />}{L("حفظ كمسودة", "Save as draft")}</Button>
