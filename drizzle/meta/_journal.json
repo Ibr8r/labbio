@@ -141,6 +141,13 @@
       "when": 1797779398934,
       "tag": "0019_smart_request_client_ref",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "5",
+      "when": 1797798400725,
+      "tag": "0020_notification_scope",
+      "breakpoints": true
     }
   ]
 }

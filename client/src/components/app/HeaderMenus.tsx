@@ -41,6 +41,12 @@ const ROLE_AR: Record<string, [string, string]> = {
   finance: ["المالية", "Finance"], approver: ["معتمد", "Approver"], employee: ["موظف", "Employee"], reader: ["قراءة فقط", "Read only"],
 };
 
+/** The merchant whose competition profile this is, when the provider profile belongs to one of the user's merchant businesses. */
+function merchantOrgOf(d: { provider?: unknown; memberships: Array<{ orgId: string; type: string }> } | null | undefined): string | null {
+  const p = d?.provider as { businessType?: string; orgId?: string | null } | null | undefined;
+  return p?.businessType === "supplier" && p.orgId && d!.memberships.some((m) => m.type === "supplier" && m.orgId === p.orgId) ? p.orgId : null;
+}
+
 /** One account the user can act as: their personal (buyer) account, their provider profile, each company, each merchant business, or platform admin. */
 export type Account = { key: string; ws: Workspace; orgId?: string; title: string; kind: string };
 
@@ -58,7 +64,7 @@ export function useAccounts(): Account[] {
       seen.add(m.orgId);
       out.push({ key: `company:${m.orgId}`, ws: "company", orgId: m.orgId, title: m.name, kind: `${t("ws.company")} · ${role(m.role)}` });
     }
-    if (d.provider) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: t("ws.provider") });
+    if (d.provider && !merchantOrgOf(d)) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: t("ws.provider") });
     for (const m of d.memberships) {
       if (m.type !== "supplier" || seen.has(m.orgId)) continue;
       seen.add(m.orgId);
@@ -74,9 +80,23 @@ export function useCurrentAccount(ws: Workspace): Account | undefined {
   const accounts = useAccounts();
   const me = useMe();
   const [search] = useSearchParams();
+  // a merchant's competition profile is the merchant account: its provider pages belong to it
+  const merchant = ws === "provider" ? merchantOrgOf(me.data) : null;
+  if (merchant) return accounts.find((a) => a.key === `supplier:${merchant}`);
   if (ws !== "company" && ws !== "supplier") return accounts.find((a) => a.ws === ws);
   const own = accounts.filter((a) => a.ws === ws).map((a) => ({ ...a, orgId: a.orgId! }));
   return pickOrg(own, search.get("org"), getActiveOrg(me.data?.user.id, ws));
+}
+
+/** Unread notifications waiting in each account (keyed like Account.key). */
+export function useUnreadByAccount() {
+  const me = useMe();
+  return trpc.notification.unreadByAccount.useQuery(undefined, { enabled: Boolean(me.data), refetchInterval: 30_000, staleTime: 15_000 }).data ?? {};
+}
+
+function CountPill({ n, className }: { n: number; className?: string }) {
+  if (n <= 0) return null;
+  return <span className={cn("num grid min-w-5 place-items-center rounded-full bg-teal px-1.5 text-[11px] font-bold leading-5 text-white", className)} aria-label={`${n}`}>{n > 99 ? "99+" : n}</span>;
 }
 
 /** Switch account: remember the company, tell the server, drop every cached list so nothing from the previous account is shown, and say where you are. */
@@ -120,6 +140,8 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
   const cur = useCurrentAccount(ws);
   const { t, L } = useI18n();
   const { go, pending } = useSwitchAccount();
+  const unread = useUnreadByAccount();
+  const elsewhere = accounts.filter((a) => a.key !== cur?.key).reduce((n, a) => n + (unread[a.key] ?? 0), 0);
   if (!accounts.length) return null;
   // an area you have no account in yet (its sign-up form or gate): say so, never look like an account you have
   const label = cur?.title ?? L("حساب جديد", "New account");
@@ -134,13 +156,14 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
             variant === "sidebar" ? "w-full bg-white/5 px-2.5 py-2 text-sidebar-foreground ring-1 ring-sidebar-border hover:bg-sidebar-accent" : "max-w-[13rem] border border-border bg-card px-1.5 py-1 hover:bg-muted sm:max-w-[16rem]",
             className,
           )}
-          aria-label={L(`الحساب الحالي: ${label}. تبديل الحساب`, `Current account: ${label}. Switch account`)}
+          aria-label={L(`الحساب الحالي: ${label}. تبديل الحساب${elsewhere ? ` (${elsewhere} إشعار جديد في حسابات أخرى)` : ""}`, `Current account: ${label}. Switch account${elsewhere ? ` (${elsewhere} new in other accounts)` : ""}`)}
         >
           {pending ? <span className="grid size-8 place-items-center"><Spinner /></span> : <AccountTile ws={ws} className={variant === "bar" ? "size-7" : undefined} />}
           <span className="min-w-0 flex-1 leading-tight">
             <span className="block truncate text-sm font-semibold">{label}</span>
             <span className={cn("block truncate text-[11px]", variant === "sidebar" ? "text-sidebar-foreground/70" : "text-muted-foreground")}>{kind}</span>
           </span>
+          {elsewhere > 0 && <span className="size-2 shrink-0 rounded-full bg-teal ring-2 ring-card" title={L(`${elsewhere} إشعار جديد في حساباتك الأخرى`, `${elsewhere} new in your other accounts`)} />}
           <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden />
         </button>
       </DropdownMenuTrigger>
@@ -161,6 +184,7 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
                 <span className={cn("block truncate text-sm", active ? "font-semibold" : "font-medium")}>{a.title}</span>
                 <span className="block truncate text-xs text-muted-foreground">{a.kind}</span>
               </span>
+              {!active && <CountPill n={unread[a.key] ?? 0} />}
               {active && <Check className="size-4 shrink-0 text-teal" aria-label={L("الحالي", "Current")} />}
             </DropdownMenuItem>
           );
@@ -176,16 +200,27 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
 
 /* -------------------------------------------------------------- notifications */
 
-export function NotificationsMenu() {
+/**
+ * Notifications of the account in use only (plus account and security notices, which belong to every account).
+ * Other accounts' unread items are listed underneath by account, one tap switches there.
+ */
+export function NotificationsMenu({ ws }: { ws: Workspace }) {
   const { t, L, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [, nav] = useLocation();
   const [currentPath] = useLocation();
   const utils = trpc.useUtils();
-  const q = trpc.notification.list.useQuery({ page: 1, pageSize: 8 }, { refetchInterval: 30_000, enabled: open || true });
-  const markRead = trpc.notification.markRead.useMutation({ onSuccess: () => utils.notification.list.invalidate() });
-  const markAll = trpc.notification.markAllRead.useMutation({ onSuccess: () => utils.notification.list.invalidate() });
+  const accounts = useAccounts();
+  const cur = useCurrentAccount(ws);
+  const scopes = cur ? [cur.key] : undefined;
+  const q = trpc.notification.list.useQuery({ page: 1, pageSize: 8, scopes }, { refetchInterval: 30_000 });
+  const refresh = () => Promise.all([utils.notification.list.invalidate(), utils.notification.unreadByAccount.invalidate()]);
+  const markRead = trpc.notification.markRead.useMutation({ onSuccess: refresh });
+  const markAll = trpc.notification.markAllRead.useMutation({ onSuccess: refresh });
   const unread = q.data?.unread ?? 0;
+  const byAccount = useUnreadByAccount();
+  const others = accounts.filter((a) => a.key !== cur?.key && (byAccount[a.key] ?? 0) > 0);
+  const { go } = useSwitchAccount();
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -197,8 +232,11 @@ export function NotificationsMenu() {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)] p-0">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <p className="font-semibold">{t("nav.notifications")}</p>
-          <Button variant="ghost" size="sm" disabled={!unread || markAll.isPending} onClick={() => markAll.mutate()}>
+          <div className="min-w-0">
+            <p className="font-semibold">{t("nav.notifications")}</p>
+            {cur && <p className="truncate text-xs text-muted-foreground">{cur.title}</p>}
+          </div>
+          <Button variant="ghost" size="sm" disabled={!unread || markAll.isPending} onClick={() => markAll.mutate({ scopes })}>
             {markAll.isPending ? <Spinner /> : <CheckCheck className="size-4" />} <span className="text-xs">{L("تعليم الكل كمقروء", "Mark all read")}</span>
           </Button>
         </div>
@@ -231,6 +269,22 @@ export function NotificationsMenu() {
             </ul>
           )}
         </div>
+        {others.length > 0 && (
+          <div className="border-t border-border bg-muted/30 px-2 py-2">
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{L("جديد في حساباتك الأخرى", "New in your other accounts")}</p>
+            <ul>
+              {others.map((a) => (
+                <li key={a.key}>
+                  <button type="button" className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-muted" onClick={() => { setOpen(false); void go(a, ws); }}>
+                    <AccountTile ws={a.ws} className="size-7" />
+                    <span className="min-w-0 flex-1 truncate">{a.title}</span>
+                    <CountPill n={byAccount[a.key] ?? 0} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="border-t border-border px-4 py-2 text-end">
           <Button variant="ghost" size="sm" onClick={() => { setOpen(false); nav("/account/notifications"); }}>
             <Settings className="size-4" aria-hidden /> <span className="text-xs">{L("إعدادات البريد", "Email settings")}</span>

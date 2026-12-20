@@ -740,7 +740,7 @@ export const adminRouter = router({
       if (p.status === "archived") return { ok: true };
       await tx.update(s.supplierProducts).set({ status: "archived" }).where(eq(s.supplierProducts.id, p.id));
       const owners = await tx.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, p.orgId), inArray(s.organizationMembers.orgRole, ["owner", "manager"]), eq(s.organizationMembers.status, "active")));
-      await notify(tx, owners.map((o) => o.userId), { type: "organization.product_archived", titleAr: "أُرشف منتج من الكتالوج", titleEn: "A catalog product was archived", bodyAr: `${p.name}: ${input.reason}`, bodyEn: `${p.name}: ${input.reason}`, link: "/supplier/catalog" });
+      await notify(tx, owners.map((o) => o.userId), { type: "organization.product_archived", titleAr: "أُرشف منتج من الكتالوج", titleEn: "A catalog product was archived", bodyAr: `${p.name}: ${input.reason}`, bodyEn: `${p.name}: ${input.reason}`, link: `/supplier/catalog?org=${encodeURIComponent(p.orgId)}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "admin.supplier_product.archive", entityType: "supplier_product", entityId: p.id, before: { status: p.status }, after: { status: "archived" }, reason: input.reason });
       return { ok: true };
     });
@@ -772,7 +772,7 @@ export const adminRouter = router({
             titleEn: { suspend: `Organization ${org.nameEn || org.name} suspended`, reject: `Verification of ${org.nameEn || org.name} rejected`, request_info: `More information needed to verify ${org.nameEn || org.name}` }[input.decision as string] ?? `Organization ${org.nameEn || org.name} verified`,
             bodyAr: input.reason,
             bodyEn: input.reason,
-            link: "/company",
+            link: org.type === "supplier" ? `/supplier/company?org=${encodeURIComponent(org.id)}` : `/company?org=${encodeURIComponent(org.id)}`,
             priority: input.decision === "approve" || input.decision === "reinstate" ? "normal" : "high",
           });
         }

@@ -370,6 +370,13 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     const pending = await approverC.org.myApprovals({ orgId });
     const ar = pending.find((x) => x.entityId === reqId)!;
     expect(ar).toBeTruthy();
+    // the approver's notice belongs to the company account, not to their personal account
+    const inCompany = await approverC.notification.list({ page: 1, pageSize: 50, scopes: [`company:${orgId}`] });
+    expect(inCompany.items.some((n) => n.type === "approval.needed" && n.scope === `company:${orgId}`)).toBe(true);
+    const personal = await approverC.notification.list({ page: 1, pageSize: 50, scopes: ["buyer"] });
+    expect(personal.items.some((n) => n.type === "approval.needed")).toBe(false);
+    await approverC.notification.markAllRead({ scopes: ["buyer"] });
+    expect((await approverC.notification.unreadByAccount())[`company:${orgId}`]).toBeGreaterThan(0);
     await expect(orgC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/own request/i) });
     const dec = await approverC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved", comment: "Approved" });
     expect(dec.status).toBe("approved");

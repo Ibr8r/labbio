@@ -1236,9 +1236,15 @@ export const notifications = mysqlTable(
     priority: mysqlEnum("priority", ["low", "normal", "high", "security"]).default("normal").notNull(),
     dedupeKey: varchar("dedupeKey", { length: 120 }),
     readAt: timestamp("readAt"),
+    /**
+     * The account the notification belongs to, so each account shows only its own: "buyer", "provider", "admin",
+     * "company:<orgId>", "supplier:<orgId>", or "all" (account and security notices, shown in every account).
+     * NULL on rows written before this column; they are worked out from the link the first time they are listed.
+     */
+    scope: varchar("scope", { length: 40 }),
     createdAt: created(),
   },
-  (t) => ({ user: index("nt_user").on(t.userId, t.createdAt), dedupe: uniqueIndex("nt_dedupe").on(t.userId, t.dedupeKey) }),
+  (t) => ({ user: index("nt_user").on(t.userId, t.createdAt), dedupe: uniqueIndex("nt_dedupe").on(t.userId, t.dedupeKey), scope: index("nt_scope").on(t.userId, t.scope, t.readAt) }),
 );
 
 /* -------------------------------------------------- disputes & support */

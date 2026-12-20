@@ -586,7 +586,7 @@ export const supplierRouter = router({
       const returnNo = await nextDocNo(tx as never, "LAB-RMA");
       const priced = (p.priceSnapshot ?? {}) as { currency?: string };
       await tx.insert(s.supplierReturns).values({ id, returnNo, orgId: org.id, projectId: p.id, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, items: items as object, reason: input.reason, currency: priced.currency ?? "AED", requestedByUserId: a.user.id });
-      await notify(tx, [p.providerUserId], { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: "/supplier/returns", priority: "high" });
+      await notify(tx, [p.providerUserId], { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: `/supplier/returns?org=${encodeURIComponent(org.id)}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "return.request", entityType: "supplier_return", entityId: id, after: { projectId: p.id, items: items.length } });
       return { id, returnNo };
     });

@@ -398,7 +398,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
             <LocaleToggle className="hidden sm:inline-flex" />
             <ThemeToggle className="hidden sm:inline-flex" />
-            <NotificationsMenu />
+            <NotificationsMenu ws={ws} />
             <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} />
           </div>
         </header>

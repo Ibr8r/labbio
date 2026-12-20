@@ -10,6 +10,7 @@ import { DEFAULT_PAGE_SIZE, FLAGS, MAX_PAGE_SIZE, type AppRole, type OrgRole } f
 import { categoryOf, emailDedupeKey } from "./email/categories";
 import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
 import { newId } from "../domain/ids";
+import { scopeFor } from "./notifyScope";
 
 export { newId };
 type GetDbResult = ReturnType<typeof getDbSync>;
@@ -186,6 +187,8 @@ export type NotifyInput = {
   link?: string;
   priority?: "low" | "normal" | "high" | "security";
   dedupeKey?: string;
+  /** The account it belongs to; worked out from the link (and the person's accounts) when left out. */
+  scope?: string;
 };
 
 /**
@@ -196,8 +199,12 @@ export type NotifyInput = {
 export async function notify(tx: DbOrTx, userIds: Array<number | null | undefined>, n: NotifyInput) {
   const ids = [...new Set(userIds.filter((x): x is number => typeof x === "number" && x > 0))];
   if (!ids.length) return;
+  const people = new Map();
+  const scopes = new Map<number, string>();
+  for (const userId of ids) scopes.set(userId, n.scope ?? (await scopeFor(tx as never, userId, n.link, people)));
   const rows = ids.map((userId) => ({
     id: newId(),
+    scope: scopes.get(userId) ?? null,
     userId,
     type: n.type,
     titleAr: n.titleAr.slice(0, 300),

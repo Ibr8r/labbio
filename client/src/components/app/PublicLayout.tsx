@@ -271,7 +271,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             </Button>
             {me.data ? (
               <>
-                <NotificationsMenu />
+                <NotificationsMenu ws={(boot.data?.settings?.activeWorkspace as Workspace) ?? "buyer"} />
                 {boot.data && <AccountSwitcher ws={(boot.data.settings?.activeWorkspace as Workspace) ?? "buyer"} className="hidden md:flex" />}
                 <Button asChild variant="ghost" size="icon" className="md:hidden max-[359px]:hidden" aria-label={t("nav.dashboard")}><Link href="/app"><LayoutDashboard className="size-5" aria-hidden /></Link></Button>
                 <UserMenu name={boot.data?.user.name ?? me.data.name ?? null} email={boot.data?.user.email ?? null} />

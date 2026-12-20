@@ -1,3 +1,4 @@
+import { SCOPE_ALL, backfillScopes, inScopes } from "./notifyScope";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -280,16 +281,30 @@ export const messagingRouter = router({
 });
 
 export const notificationRouter = router({
-  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false) })).query(async ({ ctx, input }) => {
+  /**
+   * Notifications of the account in use: `scopes` are its keys ("buyer", "provider", "company:<id>", ...); notices
+   * for every account ("all") are always included. Without scopes, everything (older clients).
+   */
+  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false), scopes: z.array(z.string().max(40)).max(8).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    const conds = [eq(s.notifications.userId, a.user.id)];
+    await backfillScopes(d, a.user.id);
+    const mine = and(eq(s.notifications.userId, a.user.id), inScopes(input.scopes ?? []));
+    const conds = [mine];
     if (input.unreadOnly) conds.push(sql`${s.notifications.readAt} IS NULL`);
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.notifications).where(where).orderBy(desc(s.notifications.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    const unread = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE userId = ${a.user.id} AND readAt IS NULL`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const unread = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${mine} AND readAt IS NULL`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     return { items: rows, total, unread, page: input.page, pageSize: input.pageSize };
+  }),
+
+  /** Unread count of each account, so the account menu can say where something is waiting. */
+  unreadByAccount: actorProcedure.query(async ({ ctx }) => {
+    const d = db();
+    await backfillScopes(d, ctx.actor.user.id);
+    const rows = (await d.execute(sql`SELECT scope, COUNT(*) as c FROM notifications WHERE userId = ${ctx.actor.user.id} AND readAt IS NULL GROUP BY scope`)) as unknown as [Array<{ scope: string | null; c: number }>];
+    return Object.fromEntries(rows[0].map((r) => [r.scope ?? SCOPE_ALL, Number(r.c)])) as Record<string, number>;
   }),
 
   markRead: actorProcedure.input(z.object({ ids: z.array(z.string().max(26)).max(200) })).mutation(async ({ ctx, input }) => {
@@ -299,8 +314,9 @@ export const notificationRouter = router({
     return { ok: true };
   }),
 
-  markAllRead: actorProcedure.mutation(async ({ ctx }) => {
-    await db().update(s.notifications).set({ readAt: new Date() }).where(and(eq(s.notifications.userId, ctx.actor.user.id), sql`${s.notifications.readAt} IS NULL`));
+  /** Mark read in the account in use only (with `scopes`), so another account's unread items stay visible there. */
+  markAllRead: actorProcedure.input(z.object({ scopes: z.array(z.string().max(40)).max(8).optional() }).optional()).mutation(async ({ ctx, input }) => {
+    await db().update(s.notifications).set({ readAt: new Date() }).where(and(eq(s.notifications.userId, ctx.actor.user.id), sql`${s.notifications.readAt} IS NULL`, inScopes(input?.scopes ?? [])));
     return { ok: true };
   }),
 

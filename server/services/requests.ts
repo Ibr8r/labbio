@@ -824,7 +824,7 @@ export const requestRouter = router({
       await tx.update(s.approvalRequests).set({ currentStep: next }).where(eq(s.approvalRequests.id, ar.id));
       const stepNext = steps[next - 1];
       const ids = stepNext?.userId ? [stepNext.userId] : await approverUserIds(tx, ar.orgId, stepNext?.orgRole ?? "approver");
-      await notify(tx, ids, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyEn: req ? req.title : "", bodyAr: req ? req.title : "", link: "/company/requests", priority: "high" });
+      await notify(tx, ids, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyEn: req ? req.title : "", bodyAr: req ? req.title : "", link: `/company/requests?org=${encodeURIComponent(ar.orgId)}`, priority: "high" });
       return { status: "pending" as const, nextStep: next };
     });
   }),
