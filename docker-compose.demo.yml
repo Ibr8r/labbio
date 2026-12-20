@@ -1,0 +1,50 @@
+# Local demo of labbio with Arabic demo data and one-click demo sign-in.
+#   docker compose -f docker-compose.demo.yml up --build
+#   then open http://localhost:3000/dev/demo
+# Everything stays on your computer. Values below are throwaway local defaults, not secrets.
+# Stop: Ctrl+C. Wipe demo data: docker compose -f docker-compose.demo.yml down -v
+name: labbio-demo
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: labbio_demo
+      MYSQL_USER: labbio
+      MYSQL_PASSWORD: demo-only
+      MYSQL_ROOT_PASSWORD: demo-only-root
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - demo-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pdemo-only-root"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      target: build
+    command: ["sh", "scripts/demo-entrypoint.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://labbio:demo-only@db:3306/labbio_demo
+      PORT: "3000"
+      LABBIO_PORT: ${LABBIO_PORT:-3000}
+      APP_ENV: development
+      LABBIO_ENABLE_DEMO_LOGIN: "true"
+      MANUS_PROJECT_ID: labbio-local-demo
+      MANUS_JWT_SECRET: local-demo-session-key-change-me-0123456789
+      MANUS_API_URL: http://127.0.0.1:4599
+      MANUS_API_KEY: local-demo
+      STORAGE_STUB_HOST: 0.0.0.0
+      STORAGE_STUB_PUBLIC_URL: http://localhost:4599
+    ports:
+      - "${LABBIO_PORT:-3000}:3000"
+      - "4599:4599"
+
+volumes:
+  demo-db:

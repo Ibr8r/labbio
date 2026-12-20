@@ -2,10 +2,13 @@
 // integration suite in CI or locally without platform credentials. Never use it in production.
 //   node scripts/test-storage-stub.mjs            # listens on 127.0.0.1:4599 (STORAGE_STUB_PORT to change)
 //   MANUS_API_URL=http://127.0.0.1:4599 MANUS_API_KEY=local-test pnpm test:integration
+// Also used by the local Docker demo (docker-compose.demo.yml).
 import http from "node:http";
 
 const port = Number(process.env.STORAGE_STUB_PORT || 4599);
-const base = `http://127.0.0.1:${port}`;
+const host = process.env.STORAGE_STUB_HOST || "127.0.0.1";
+// URL handed to browsers in presigned links; the local Docker demo sets it to http://localhost:<port>.
+const base = (process.env.STORAGE_STUB_PUBLIC_URL || `http://127.0.0.1:${port}`).replace(/\/+$/, "");
 const objects = new Map();
 
 http
@@ -34,4 +37,4 @@ http
     res.statusCode = 404;
     res.end();
   })
-  .listen(port, "127.0.0.1", () => console.log(`[storage-stub] listening on ${base}`));
+  .listen(port, host, () => console.log(`[storage-stub] listening on ${host}:${port} (links: ${base})`));

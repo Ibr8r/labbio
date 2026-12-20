@@ -218,6 +218,12 @@ Seeded billing/growth/AI/integration flags start OFF. Enabling flags does not in
 
 External requirements: licensed PSP + sandbox/production keys + signed webhooks + settlement/refund/security review; email provider/verified domain/transport; authorized UAE SMS/WhatsApp/push credentials; alternate identity/2FA implementation; malware scanner; reviewed legal terms/contracts/DPA; regulated-category licensing/market review; domain/trademark clearance; qualified e-signature integration. No online checkout, ERP integration or public pre-award provider directory is implemented.
 
+## Local demo (Docker)
+
+Try the whole site on your computer with Arabic demo data and one-click demo sign-in:
+`docker compose -f docker-compose.demo.yml up --build`, then open http://localhost:3000/dev/demo.
+See [docs/local-demo.md](docs/local-demo.md). It uses its own database and never touches production.
+
 ## Docker and Manus deployment
 
 The Dockerfile installs pnpm/frozen lockfile dependencies, runs `pnpm build`, keeps fonts, uses non-root `node`, serves `dist/public`, exposes/honors 3000 and runs `node dist/index.js`. No application secrets are baked in. Runtime DB/OAuth/storage values must be injected securely.
