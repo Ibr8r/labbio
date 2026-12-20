@@ -1039,8 +1039,10 @@ function FormEditor({
           label={L("ملخص التغييرات", "Change summary")}
           required
           error={summaryError}
+          htmlFor="change-summary"
         >
           <Textarea
+            id="change-summary"
             value={changeSummary}
             onChange={e => {
               setChangeSummary(e.target.value);

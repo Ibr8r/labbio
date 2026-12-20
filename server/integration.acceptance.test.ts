@@ -2666,3 +2666,28 @@ suite("scenario 24: catalog links (one service in two places), duplicate prevent
     await adminC.admin.saveCategory({ allowSimilarName: true, parentId: parent.id, slug: `glass-facades-scope-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
   });
 });
+
+suite("scenario 25: a request that gets no offers by its deadline", () => {
+  it("closes, tells the buyer there were no offers (not 'ready to compare'), and can be re-opened with a new deadline", async () => {
+    // its own buyer: the suite's main buyer has used up its hourly publish limit by now
+    const nb = await mkUser("Buyer No Offers", "user", `buyer-no-offers-${Date.now()}@labbio.test`);
+    const nbC = caller(nb);
+    const cat = catIds["air-conditioning-installation"];
+    const input = reqInput(cat, { title: "Request that nobody quotes on", description: "This request exists to test the path where no provider sends an offer before the deadline." });
+    const r = (await publish(nbC, input)) as { id: string };
+    // the deadline passes with no offer
+    await db().update(s.serviceRequests).set({ quotesDeadline: new Date(Date.now() - 60_000) }).where(eq(s.serviceRequests.id, r.id));
+    await sweepDeadlines(new Date());
+    expect((await nbC.request.get({ id: r.id }))!.status).toBe("closed");
+    const notes = await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${nb.id} AND ${s.notifications.link} = ${`/app/requests/${r.id}`}`);
+    expect(notes.map((n) => n.type)).toContain("request.no_offers");
+    expect(notes.map((n) => n.type)).not.toContain("request.results_ready");
+    // nothing to award
+    const cmp = (await nbC.quote.compare({ requestId: r.id })) as { offers: unknown[] };
+    expect(cmp.offers).toHaveLength(0);
+    // the buyer edits it and re-opens it with a new deadline
+    const re = (await nbC.request.updatePublished({ ...input, id: r.id, quotesDeadline: inDays(5), changeSummary: "New deadline after no offers" } as never)) as { status: string };
+    expect(re.status).toBe("published");
+    expect((await nbC.request.get({ id: r.id }))!.status).toBe("published");
+  });
+});

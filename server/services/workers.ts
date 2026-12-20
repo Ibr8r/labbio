@@ -161,8 +161,12 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
     if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
     out.requestsClosed++;
     await d.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), inArray(s.auctions.status, ["scheduled", "running"])));
-    const provs = await d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
-    await notify(d, [r.buyerUserId], { type: "request.results_ready", titleAr: "العروض جاهزة للمقارنة", titleEn: "Offers are ready to compare", bodyAr: `أُغلق الطلب ${r.requestNo}. قارن العروض واختر الأفضل لك.`, bodyEn: `${r.requestNo} closed. Compare the offers and choose what suits you.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `results:${r.id}` });
+    const quotes = await d.select({ u: s.quotations.providerUserId, status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
+    const provs = quotes;
+    const live = quotes.filter((q) => ["submitted", "revised", "shortlisted"].includes(q.status)).length;
+    if (live > 0) await notify(d, [r.buyerUserId], { type: "request.results_ready", titleAr: "العروض جاهزة للمقارنة", titleEn: "Offers are ready to compare", bodyAr: `أُغلق الطلب ${r.requestNo}. قارن العروض واختر الأفضل لك.`, bodyEn: `${r.requestNo} closed. Compare the offers and choose what suits you.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `results:${r.id}` });
+    // no offer to compare: say so, and point to what the buyer can do (edit and re-open with a new deadline, or repost)
+    else await notify(d, [r.buyerUserId], { type: "request.no_offers", titleAr: "انتهت المهلة دون عروض", titleEn: "No offers by the deadline", bodyAr: `لم تصل عروض على الطلب ${r.requestNo}. يمكنك تعديله وإعادة فتحه بموعد جديد، أو توسيع المنطقة أو الخدمة.`, bodyEn: `${r.requestNo} received no offers. You can edit it and re-open it with a new deadline, or widen the area or service.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `no-offers:${r.id}` });
     await notify(d, provs.map((p) => p.u), { type: "request.closed", titleAr: "أُغلق الطلب", titleEn: "Request closed", bodyAr: `أُغلق الطلب ${r.requestNo} أمام العروض.`, bodyEn: `${r.requestNo} is now closed for offers.`, link: "/provider/quotes", dedupeKey: `req-closed:${r.id}` });
   }
 
