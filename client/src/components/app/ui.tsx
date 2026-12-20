@@ -113,11 +113,11 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        "mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between",
+        "mb-6 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between",
         className
       )}
     >
-      <div className="min-w-0">
+      <div className="min-w-0 sm:flex-[1_1_20rem]">
         {back && <div className="mb-2">{back}</div>}
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-[1.7rem]">
