@@ -668,7 +668,7 @@ export const attachments = mysqlTable("attachments", {
   scanNote: varchar("scanNote", { length: 400 }),
   visibility: mysqlEnum("visibility", ["participants", "buyer_only", "owner_only", "support"]).default("participants").notNull(),
   createdAt: created(),
-});
+}, (t) => ({ byRequest: index("att_request").on(t.requestId), byQuotation: index("att_quotation").on(t.quotationId), byMessage: index("att_message").on(t.messageId) }));
 
 /* --------------------------------------------------------------- auctions */
 export const auctions = mysqlTable(
@@ -856,7 +856,7 @@ export const quotationItems = mysqlTable("quotation_items", {
   lineTotal: money("lineTotal").notNull(),
   isAlternative: boolean("isAlternative").default(false).notNull(),
   sortOrder: int("sortOrder").default(0).notNull(),
-});
+}, (t) => ({ byQuotation: index("qi_quotation").on(t.quotationId, t.sortOrder) }));
 
 /* ------------------------------------------------------ awards & contracts */
 export const awards = mysqlTable(

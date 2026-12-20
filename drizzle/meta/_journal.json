@@ -120,6 +120,13 @@
       "when": 1797763634813,
       "tag": "0016_category_links",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1797764390020,
+      "tag": "0017_hot_path_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -87,21 +87,19 @@ const Flags = lazy(() => import("./pages/admin/Flags"));
 const AdminSettings = lazy(() => import("./pages/admin/Settings"));
 const AdminAI = lazy(() => import("./pages/admin/AI"));
 
-/* shared post-award views (both workspaces) */
-import {
-  AuctionRoom,
-  ContractDetail,
-  ContractsList,
-  DisputeDetail,
-  DisputesList,
-  InvoiceDetail,
-  InvoicesList,
-  MessagesView,
-  ProjectDetail,
-  ProjectsList,
-  SupportDetail,
-  SupportList,
-} from "./pages/shared/DealsViews";
+/* shared post-award views (both workspaces): loaded on demand, not in the first bundle */
+const AuctionRoom = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.AuctionRoom })));
+const ContractDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ContractDetail })));
+const ContractsList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ContractsList })));
+const DisputeDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.DisputeDetail })));
+const DisputesList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.DisputesList })));
+const InvoiceDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.InvoiceDetail })));
+const InvoicesList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.InvoicesList })));
+const MessagesView = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.MessagesView })));
+const ProjectDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectDetail })));
+const ProjectsList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectsList })));
+const SupportDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportDetail })));
+const SupportList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportList })));
 
 const Fallback = () => (
   <div className="p-4 lg:p-8">
