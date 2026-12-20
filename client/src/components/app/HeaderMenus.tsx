@@ -121,7 +121,9 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
   const { t, L } = useI18n();
   const { go, pending } = useSwitchAccount();
   if (!accounts.length) return null;
-  const label = cur?.title ?? t(`ws.${ws}`);
+  // an area you have no account in yet (its sign-up form or gate): say so, never look like an account you have
+  const label = cur?.title ?? L("حساب جديد", "New account");
+  const kind = cur?.kind ?? `${t(`ws.${ws}`)} · ${L("لم يُنشأ بعد", "not created yet")}`;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -137,7 +139,7 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
           {pending ? <span className="grid size-8 place-items-center"><Spinner /></span> : <AccountTile ws={ws} className={variant === "bar" ? "size-7" : undefined} />}
           <span className="min-w-0 flex-1 leading-tight">
             <span className="block truncate text-sm font-semibold">{label}</span>
-            <span className={cn("block truncate text-[11px]", variant === "sidebar" ? "text-sidebar-foreground/70" : "text-muted-foreground")}>{cur?.kind ?? t(`ws.${ws}`)}</span>
+            <span className={cn("block truncate text-[11px]", variant === "sidebar" ? "text-sidebar-foreground/70" : "text-muted-foreground")}>{kind}</span>
           </span>
           <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden />
         </button>

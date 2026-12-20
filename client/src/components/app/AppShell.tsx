@@ -51,6 +51,7 @@ import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Worksp
 import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
+import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu } from "./HeaderMenus";
 
 type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai" };
@@ -232,9 +233,12 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
         <div className="mx-auto max-w-xl py-12">
           <Note tone="info" title={t("onb.providerTitle")}>
             <p className="mb-4">{t("pv.verifiedOnly")}</p>
-            <Button asChild>
-              <Link href="/provider/profile">{t("onb.providerTitle")}</Link>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild>
+                <Link href="/provider/profile">{t("onb.providerTitle")}</Link>
+              </Button>
+              <CancelCreate variant="ghost" label={L("ليس الآن، رجوع لحسابي", "Not now, back to my account")} />
+            </div>
           </Note>
         </div>
       );
@@ -251,9 +255,12 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
       <div className="mx-auto max-w-xl py-12">
         <Note tone="info" title={t("ws.company")}>
           <p className="mb-4">{t("onb.buyerTitle")}</p>
-          <Button asChild>
-            <Link href="/company/new">{t("ws.company")}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link href="/company/new">{t("ws.company")}</Link>
+            </Button>
+            <CancelCreate variant="ghost" label={L("ليس الآن، رجوع لحسابي", "Not now, back to my account")} />
+          </div>
         </Note>
       </div>
     );
@@ -264,9 +271,12 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
       <div className="mx-auto max-w-xl py-12">
         <Note tone="info" title={t("ws.supplier")}>
           <p className="mb-4">{L("لا تملك حساب تاجر أو مورّد بعد. أنشئه بنفس بريدك وانتقل بين حساباتك في أي وقت.", "You don't have a merchant or supplier account yet. Create one with the same sign-in and switch between your accounts any time.")}</p>
-          <Button asChild>
-            <Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link>
+            </Button>
+            <CancelCreate variant="ghost" label={L("ليس الآن، رجوع لحسابي", "Not now, back to my account")} />
+          </div>
         </Note>
       </div>
     );

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation, useSearchParams } from "wouter";
 import { toast } from "sonner";
-import { ArrowLeft, Building2 } from "lucide-react";
+import { Building2 } from "lucide-react";
+import { CancelCreate } from "@/components/app/CancelCreate";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
@@ -16,7 +17,9 @@ export default function CompanyNew() {
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 5 * 60_000 });
   const [search] = useSearchParams();
   const presetType = search.get("type");
-  const [value, setValue] = useState(() => (presetType === "buyer_company" || presetType === "provider_company" ? { ...emptyOrgForm(), type: presetType } : emptyOrgForm()));
+  const [initial] = useState(() => (presetType === "buyer_company" || presetType === "provider_company" ? { ...emptyOrgForm(), type: presetType } : emptyOrgForm()));
+  const [value, setValue] = useState(initial);
+  const dirty = JSON.stringify(value) !== JSON.stringify(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = trpc.org.create.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -39,7 +42,7 @@ export default function CompanyNew() {
   }
   return <div className="mx-auto max-w-4xl">
     
-    <PageHeader title={L("أنشئ مساحة شركتك", "Create your organization workspace")} subtitle={L("مركز واحد لأعضاء فريقك وموافقات المشتريات وفروعكم. يمكنك إنشاء أكثر من شركة لاحقاً.", "One place for your team, procurement approvals and branches. You can create more organizations later.")} back={<Button variant="ghost" size="sm" asChild><Link href="/company"><ArrowLeft className="size-4 rtl:rotate-180" />{t("a.back")}</Link></Button>} />
+    <PageHeader title={L("أنشئ مساحة شركتك", "Create your organization workspace")} subtitle={L("مركز واحد لأعضاء فريقك وموافقات المشتريات وفروعكم. يمكنك إنشاء أكثر من شركة لاحقاً.", "One place for your team, procurement approvals and branches. You can create more organizations later.")} back={<CancelCreate dirty={dirty} variant="ghost" />} />
     <form onSubmit={submit} className="space-y-5">
       <Section title={L("بيانات الشركة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
         <OrgProfileForm value={value} onChange={(v) => { setValue(v); setErrors({}); }} errors={errors} regions={regions.data?.filter((r) => r.kind === "emirate").map((r) => ({ value: r.code, label: L(r.nameAr, r.nameEn) })) ?? []} regionsLoading={regions.isLoading} regionError={regions.error} retryRegions={() => void regions.refetch()} disabled={create.isPending} mode="create" />
@@ -50,7 +53,7 @@ export default function CompanyNew() {
       </Note>
       <Note>{t("m.noTaxInvoice")} {t("flags.free")}</Note>
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" asChild><Link href="/company">{t("a.cancel")}</Link></Button>
+        <CancelCreate dirty={dirty} />
         <Button type="submit" disabled={create.isPending}>{create.isPending ? <Spinner /> : <Building2 className="size-4" aria-hidden />}{L("إنشاء الشركة", "Create organization")}</Button>
       </div>
     </form>

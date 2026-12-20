@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Note, PageHeader, PageSkeleton, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
+import { CancelCreate } from "@/components/app/CancelCreate";
 
 /**
  * One sign-in, four account types. Each card says whether the user already has that account, and either switches to it
@@ -54,6 +55,7 @@ export default function AccountTypes() {
             <Field label={L("الاسم الكامل", "Full name")} htmlFor="b-name" required><Input id="b-name" value={buyerForm.fullName} onChange={(e) => setBuyerForm({ ...buyerForm, fullName: e.target.value })} maxLength={200} /></Field>
             <Field label={L("الإمارة", "Emirate")} htmlFor="b-em"><SimpleSelect id="b-em" value={buyerForm.emirateCode} onChange={(v) => setBuyerForm({ ...buyerForm, emirateCode: v })} options={[{ value: "", label: "—" }, ...cat.regionOptions()]} /></Field>
             <Button disabled={buyerForm.fullName.trim().length < 2 || onboard.isPending} onClick={async () => { await onboard.mutateAsync({ fullName: buyerForm.fullName.trim(), emirateCode: buyerForm.emirateCode || undefined }); await utils.me.bootstrap.invalidate(); await go("buyer", "/app"); }}>{onboard.isPending && <Spinner />}{L("تفعيل حساب المشتري", "Activate buyer account")}</Button>
+            <CancelCreate variant="ghost" dirty={Boolean(buyerForm.emirateCode) || buyerForm.fullName.trim() !== (d.user.name ?? "").trim()} onStop={() => setBuyerForm((st) => ({ ...st, open: false }))} />
           </div> : <Button variant={c.has ? "outline" : "default"} disabled={sw.isPending} onClick={() => void (c.has ? c.open() : c.create())}>{c.has ? L("الانتقال إليه", "Go to it") : L("إنشاء", "Create")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>}
         </article>)}
       </div>

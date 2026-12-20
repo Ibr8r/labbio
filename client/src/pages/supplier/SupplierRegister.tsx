@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { useLocation } from "wouter";
+import { CancelCreate } from "@/components/app/CancelCreate";
 import { Store } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
@@ -45,6 +46,7 @@ export default function SupplierRegister() {
     reg.mutate({ ...p, emirateCode: f.emirateCode, categoryIds: cats, emirateCodes: areas });
   }
   const hasProvider = Boolean(me.data?.provider);
+  const dirty = JSON.stringify(f) !== JSON.stringify({ ...emptyOrgForm(), type: "supplier" }) || cats.length > 0 || areas.length > 0;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   return (
@@ -62,7 +64,7 @@ export default function SupplierRegister() {
       </Section>}
       <div className="flex flex-wrap gap-2">
         <Button disabled={reg.isPending} onClick={submit}>{reg.isPending ? <Spinner /> : <Store className="size-4" aria-hidden />}{L("إنشاء حساب التاجر", "Create merchant account")}</Button>
-        <Button variant="ghost" asChild><Link href="/account/types">{L("رجوع", "Back")}</Link></Button>
+        <CancelCreate dirty={dirty} />
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import { Plus, Save, Star, Tags } from "lucide-react";
 import { toast } from "sonner";
 import { SettingsTabs } from "@/components/app/SettingsTabs";
+import { CancelCreate } from "@/components/app/CancelCreate";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
@@ -148,7 +149,7 @@ export default function Profile() {
             )}
           </Section>
           <Note tone="warn">{L("تغيير الاسم المعروض أو الاسم القانوني أو رقم الترخيص بعد التوثيق يلزم إعادة المراجعة. حفظ الملف قد يضع حالة التوثيق في «مطلوب معلومات».", "Changing your display name, legal name or licence number after verification requires re-review. Saving may move verification to “needs information”.")}</Note>
-          <div className="surface sticky bottom-20 flex flex-wrap items-center gap-3 p-4 lg:bottom-4"><p className="me-auto max-w-md text-xs text-muted-foreground">{L("حفظ الملف لا يفعّل التوثيق تلقائياً؛ ارفع المستندات للمراجعة.", "Saving a profile does not enable verification automatically; upload documents for review.")}</p><Button type="submit" disabled={!ready || save.isPending || !categoriesValid || !orgValid}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
+          <div className="surface sticky bottom-20 flex flex-wrap items-center gap-3 p-4 lg:bottom-4"><p className="me-auto max-w-md text-xs text-muted-foreground">{L("حفظ الملف لا يفعّل التوثيق تلقائياً؛ ارفع المستندات للمراجعة.", "Saving a profile does not enable verification automatically; upload documents for review.")}</p>{!profile && <CancelCreate dirty={JSON.stringify(form) !== JSON.stringify(initialForm())} />}<Button type="submit" disabled={!ready || save.isPending || !categoriesValid || !orgValid}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
         </form>
 
         <aside className="space-y-4 xl:sticky xl:top-6">
