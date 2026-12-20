@@ -64,7 +64,7 @@ export default function QuoteEditor() {
   const utils = trpc.useUtils();
   const verified = provider?.verificationStatus === "verified";
   const open = request?.status === "published" && new Date(request.quotesDeadline).getTime() > Date.now();
-  const [revising, setRevising] = useState(false);
+  const [revising, setRevising] = useState(() => new URLSearchParams(window.location.search).get("revise") === "1");
   const revisable = Boolean(detail && request?.competitionMode !== "auction" && ["submitted", "revised", "shortlisted"].includes(detail.status));
   const editable = (!quoteId || detail?.status === "draft" || (revising && revisable));
   const canEdit = Boolean(editable && open && verified && provider?.status === "active" && !quoteQ.error);
