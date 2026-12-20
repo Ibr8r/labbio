@@ -100,20 +100,20 @@ function FactsStrip({ categories }: { categories: CategoryNode[] }) {
   ];
   return (
     <div className="container relative z-10 -mt-10 sm:-mt-12">
-      <dl className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border bg-card shadow-xl shadow-navy/5 lg:grid-cols-4">
+      <ul className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border bg-card shadow-xl shadow-navy/5 lg:grid-cols-4">
         {facts.map((fact, index) => {
           const Icon = fact.icon;
           return (
-            <div key={fact.label} className={cn("flex items-center gap-3 p-4 sm:p-6", index % 2 === 1 && "border-s border-border", index >= 2 && "border-t border-border lg:border-t-0", index === 2 && "lg:border-s")}>
-              <span className="hidden size-11 shrink-0 place-items-center rounded-xl bg-accent text-teal sm:grid"><Icon className="size-5" aria-hidden /></span>
-              <div className="min-w-0">
-                <dd className="text-2xl font-bold text-foreground sm:text-3xl"><span dir="ltr"><Num>{fact.value}</Num>{fact.suffix ?? ""}</span></dd>
-                <dt className="mt-0.5 text-xs leading-snug text-muted-foreground sm:text-sm">{fact.label}</dt>
+            <li key={fact.label} className={cn("flex items-center gap-3 p-4 sm:p-6", index % 2 === 1 && "border-s border-border", index >= 2 && "border-t border-border lg:border-t-0", index === 2 && "lg:border-s")}>
+              <span aria-hidden className="hidden size-11 shrink-0 place-items-center rounded-xl bg-accent text-teal sm:grid"><Icon className="size-5" /></span>
+              <div className="flex min-w-0 flex-col">
+                <p className="order-2 mt-0.5 text-xs leading-snug text-muted-foreground sm:text-sm">{fact.label}</p>
+                <p className="order-1 text-2xl font-bold text-foreground sm:text-3xl"><span dir="ltr"><Num>{fact.value}</Num>{fact.suffix ?? ""}</span></p>
               </div>
-            </div>
+            </li>
           );
         })}
-      </dl>
+      </ul>
     </div>
   );
 }

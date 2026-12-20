@@ -43,7 +43,7 @@ export function CompanyLogo({ orgId, canManage, hasLogo }: { orgId: string; canM
             <ImageUp className="size-10 text-muted-foreground" aria-hidden />
           )}
         </div>
-        <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" id={`logo-${orgId}`} onChange={(e) => void onLogo(e.target.files?.[0])} disabled={!canManage || logoBusy} />
+        <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-label={L("ملف الشعار", "Logo file")} id={`logo-${orgId}`} onChange={(e) => void onLogo(e.target.files?.[0])} disabled={!canManage || logoBusy} />
         <Button type="button" variant="outline" disabled={!canManage || logoBusy} onClick={() => logoInput.current?.click()}>
           {logoBusy ? <Spinner /> : <ImageUp className="size-4" aria-hidden />}
           {logoOk ? L("تغيير الشعار", "Change logo") : L("رفع الشعار", "Upload logo")}

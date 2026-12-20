@@ -191,7 +191,7 @@ function WorkspaceSwitcher({ ws, compact }: { ws: Workspace; compact?: boolean }
             "flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm transition-colors",
             compact ? "text-foreground hover:bg-muted" : "bg-white/5 text-sidebar-foreground ring-1 ring-sidebar-border hover:bg-sidebar-accent",
           )}
-          aria-label={t("nav.workspaces")}
+          aria-label={`${t("nav.workspaces")}: ${cur?.label ?? ws}`}
         >
           <Icon className="size-4 shrink-0 text-teal" aria-hidden />
           <span className="min-w-0 flex-1 truncate font-semibold">{cur?.label ?? ws}</span>
@@ -240,8 +240,9 @@ function NotificationsMenu() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative" aria-label={`${t("nav.notifications")} (${unread})`}>
-          <Bell className="size-5" />
+        <Button variant="ghost" size="icon" className="relative" >
+          <Bell className="size-5" aria-hidden />
+          <span className="sr-only">{t("nav.notifications")}</span>
           {unread > 0 && <span className="num absolute -top-0.5 end-0.5 grid min-w-4.5 place-items-center rounded-full bg-teal px-1 text-[10px] font-bold leading-4 text-white">{unread > 99 ? "99+" : unread}</span>}
         </Button>
       </PopoverTrigger>
@@ -316,7 +317,8 @@ function UserMenu({ name, email }: { name: string | null; email: string | null }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" aria-label={t("nav.myAccount")}>
+        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" >
+          <span className="sr-only">{t("nav.myAccount")}</span>
           <Avatar className="size-8">
             <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(name)}</AvatarFallback>
           </Avatar>
@@ -585,7 +587,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link href="/" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-white">
             <Home className="size-4.5" aria-hidden /> {t("nav.home")}
           </Link>
-          <p className="px-3 pt-2 text-[11px] leading-snug text-sidebar-foreground/50">{t("flags.free")}</p>
+          <p className="px-3 pt-2 text-[11px] leading-snug text-sidebar-foreground/70">{t("flags.free")}</p>
         </div>
       </aside>
 

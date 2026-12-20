@@ -85,7 +85,7 @@ export function Wordmark({
           inverted ? "text-white" : "text-navy dark:text-white"
         )}
       >
-        lab<span className="text-teal">bio</span>
+        lab<span className={inverted ? "text-[#2dd4bf]" : "text-teal dark:text-[#2dd4bf]"}>bio</span>
       </span>
     </span>
   );
@@ -277,7 +277,7 @@ export function StatCard({
 }) {
   const tones = {
     default: "bg-navy/5 text-navy dark:bg-white/10 dark:text-white",
-    teal: "bg-teal/10 text-teal",
+    teal: "bg-teal/10 text-teal-600",
     gold: "bg-gold/15 text-[#8a6d12] dark:text-gold",
     danger: "bg-destructive/10 text-destructive",
   } as const;
@@ -472,7 +472,7 @@ export function Tag({
   className?: string;
   title?: string;
 }) {
-  const teal = "bg-teal/10 text-teal-700 ring-teal/30 dark:text-teal-300";
+  const teal = "bg-teal/10 text-teal-800 ring-teal/30 dark:text-teal-300";
   const gold = "bg-gold/15 text-[#7a5f0d] ring-gold/40 dark:text-gold";
   return (
     <span

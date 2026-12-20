@@ -131,10 +131,10 @@ export default function SupplierInventory() {
 
       <Section title={L("المستودعات", "Warehouses")} actions={canStock && <Button size="sm" variant="outline" onClick={() => setWhDialog({ open: true, row: null })}><Plus className="size-4" aria-hidden />{L("مستودع", "Warehouse")}</Button>}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {(warehouses.data ?? []).map((w) => <button type="button" key={w.id} onClick={() => setWhFilter(whFilter === w.id ? "" : w.id)} className={`surface flex items-start justify-between gap-3 p-4 text-start transition ${whFilter === w.id ? "ring-2 ring-teal" : ""}`}>
-            <div className="min-w-0"><p className="flex items-center gap-2 font-semibold"><Warehouse className="size-4 text-teal" aria-hidden />{w.name}</p><p className="mt-1 text-xs text-muted-foreground" dir="ltr">{w.code}{w.city ? ` · ${w.city}` : ""}</p><p className="mt-2 text-sm"><Num>{w.lines}</Num> {L("صنف", "items")} · <Num>{n4(w.units)}</Num> {L("وحدة", "units")}</p></div>
-            <div className="flex flex-col items-end gap-2">{!w.isActive && <Tag>{L("متوقف", "Inactive")}</Tag>}{canStock && <span role="button" tabIndex={0} aria-label={L("تعديل", "Edit")} className="rounded p-1 hover:bg-muted" onClick={(e) => { e.stopPropagation(); setWhDialog({ open: true, row: w }); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); setWhDialog({ open: true, row: w }); } }}><Pencil className="size-4" /></span>}</div>
-          </button>)}
+          {(warehouses.data ?? []).map((w) => <div key={w.id} className={`surface flex items-start justify-between gap-3 p-4 transition ${whFilter === w.id ? "ring-2 ring-teal" : ""}`}>
+            <button type="button" aria-pressed={whFilter === w.id} onClick={() => setWhFilter(whFilter === w.id ? "" : w.id)} className="min-w-0 flex-1 text-start"><p className="flex items-center gap-2 font-semibold"><Warehouse className="size-4 text-teal" aria-hidden />{w.name}</p><p className="mt-1 text-xs text-muted-foreground" dir="ltr">{w.code}{w.city ? ` · ${w.city}` : ""}</p><p className="mt-2 text-sm"><Num>{w.lines}</Num> {L("صنف", "items")} · <Num>{n4(w.units)}</Num> {L("وحدة", "units")}</p></button>
+            <div className="flex flex-col items-end gap-2">{!w.isActive && <Tag>{L("متوقف", "Inactive")}</Tag>}{canStock && <button type="button" aria-label={`${L("تعديل", "Edit")} ${w.name}`} className="rounded p-1 hover:bg-muted" onClick={() => setWhDialog({ open: true, row: w })}><Pencil className="size-4" aria-hidden /></button>}</div>
+          </div>)}
         </div>
         {whFilter && <p className="mt-2 text-xs text-muted-foreground">{L("التصفية حسب المستودع المحدد — اضغط عليه مجدداً لإلغائها.", "Filtered by the selected warehouse — click it again to clear.")}</p>}
       </Section>

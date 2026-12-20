@@ -69,7 +69,7 @@ export function DataTable<T>({
   className?: string;
   footer?: ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   const [page, setPage] = useState(1);
@@ -175,7 +175,7 @@ export function DataTable<T>({
           <div className="flex items-center gap-2 sm:ms-auto">
             {toolbar}
             {exportName && (
-              <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rows.length}>
+              <Button variant="outline" size="sm" onClick={exportCsv} disabled={!rows.length} aria-label={t("a.export")}>
                 <Download className="size-4" aria-hidden /> <span className="hidden sm:inline">{t("a.export")}</span>
               </Button>
             )}
@@ -184,7 +184,7 @@ export function DataTable<T>({
       )}
 
       <div className="surface overflow-hidden">
-        <div className="scroll-x">
+        <div className="scroll-x" tabIndex={0} role="region" aria-label={L("جدول البيانات", "Data table")}>
           {isLoading ? (
             <div className="p-5">
               <SkeletonRows rows={6} />

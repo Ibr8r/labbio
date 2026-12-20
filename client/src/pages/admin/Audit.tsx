@@ -33,7 +33,7 @@ function AuditContent() {
     { key: "entity", header: L("السجل", "Entity"), cell: (r: AuditRow) => <div><p dir="ltr" className="text-xs">{r.entityType}</p><Num className="text-xs text-muted-foreground">{r.entityId ?? "—"}</Num></div>, csv: (r: AuditRow) => `${r.entityType}:${r.entityId ?? ""}`, sortValue: (r: AuditRow) => r.entityType },
     { key: "request", header: L("الطلب", "Request"), cell: (r: AuditRow) => <Num>{r.requestId ?? "—"}</Num>, csv: (r: AuditRow) => r.requestId ?? "" },
     { key: "reason", header: t("ad.reason"), cell: (r: AuditRow) => <span className="block max-w-xs whitespace-pre-wrap text-xs">{r.reason ?? "—"}</span>, csv: (r: AuditRow) => r.reason ?? "", sortValue: (r: AuditRow) => r.reason ?? "" },
-    { key: "expand", header: t("a.details"), cell: (r: AuditRow) => <Button size="sm" variant="outline" aria-label={L("عرض أو إخفاء قبل وبعد JSON", "Show or hide before/after JSON")} aria-expanded={expandedId === r.id} onClick={(event) => { event.stopPropagation(); setExpandedId((current) => current === r.id ? null : r.id); }}>{expandedId === r.id ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}{expandedId === r.id ? L("إخفاء", "Hide") : L("قبل / بعد", "Before / after")}</Button> },
+    { key: "expand", header: t("a.details"), cell: (r: AuditRow) => <Button size="sm" variant="outline" aria-expanded={expandedId === r.id} onClick={(event) => { event.stopPropagation(); setExpandedId((current) => current === r.id ? null : r.id); }}>{expandedId === r.id ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}{expandedId === r.id ? L("إخفاء", "Hide") : L("قبل / بعد", "Before / after")}</Button> },
   ];
   function apply() {
     if (actorError) return;

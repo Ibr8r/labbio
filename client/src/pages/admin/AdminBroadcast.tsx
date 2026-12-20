@@ -270,7 +270,7 @@ function BroadcastContent() {
                 />
               </Field>
               <Field label={L("انتهاء تلقائي (اختياري)", "Auto-expiry (optional)")}>
-                <Input type="datetime-local" dir="ltr" value={annExpires} onChange={(e) => setAnnExpires(e.target.value)} />
+                <Input type="datetime-local" dir="ltr" aria-label={L("انتهاء تلقائي (اختياري)", "Auto-expiry (optional)")} value={annExpires} onChange={(e) => setAnnExpires(e.target.value)} />
               </Field>
             </div>
 

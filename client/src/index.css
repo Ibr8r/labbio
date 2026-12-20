@@ -46,14 +46,19 @@
   --color-navy: #10243d;
   --color-navy-700: #1a3557;
   --color-navy-900: #0b1a2d;
-  --color-teal: #0d9488;
-  --color-teal-600: #0b8378;
   --color-teal-100: #d5f5ef;
   --color-ink: #18283b;
-  --color-slate-brand: #64748b;
+  --color-slate-brand: #566375;
   --color-canvas: #f5f7fa;
   --color-sand: #f3ede2;
   --color-gold: #c9a227;
+}
+
+/* Not inline, so the .dark block below can override it.
+   Teal darkened one step from #0d9488 so teal text and white-on-teal meet WCAG AA (4.5:1). */
+@theme {
+  --color-teal: #0f766e;
+  --color-teal-600: #0b5f58;
 }
 
 :root {
@@ -69,14 +74,14 @@
   --secondary: #eef2f7;
   --secondary-foreground: #10243d;
   --muted: #eef2f7;
-  --muted-foreground: #64748b;
+  --muted-foreground: #566375;
   --accent: #e3f4f1;
   --accent-foreground: #0b5f58;
   --destructive: #c0392b;
   --destructive-foreground: #ffffff;
   --border: #e2e8f0;
   --input: #d7dfe9;
-  --ring: #0d9488;
+  --ring: #0f766e;
   --chart-1: #0d9488;
   --chart-2: #10243d;
   --chart-3: #c9a227;
@@ -84,7 +89,7 @@
   --chart-5: #5b8def;
   --sidebar: #10243d;
   --sidebar-foreground: #e7edf5;
-  --sidebar-primary: #0d9488;
+  --sidebar-primary: #0f766e;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #1a3557;
   --sidebar-accent-foreground: #ffffff;
@@ -284,3 +289,12 @@
     }
   }
 }
+
+/* Dark mode: teal stays dark as a fill (white text on it keeps 4.5:1),
+   but teal text on dark surfaces uses a lighter teal so it stays readable. */
+.dark .text-teal,
+.dark .text-teal-600,
+.dark .hover\:text-teal:hover {
+  color: #2dd4bf;
+}
+
