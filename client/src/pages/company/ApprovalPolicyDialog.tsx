@@ -84,7 +84,7 @@ export default function ApprovalPolicyDialog({ orgId, policy, members, onOpenCha
           {errors.steps ? <p role="alert" className="text-xs text-destructive">{errors.steps}</p> : null}
         </div>
         <label htmlFor="policy-self" className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm"><Switch id="policy-self" checked={preventSelf} onCheckedChange={setPreventSelf} disabled={save.isPending} /><span><span className="block font-medium">{L("منع صاحب الطلب من الموافقة عليه", "Prevent self-approval")}</span><span className="mt-1 block text-xs text-muted-foreground">{L("يمنع الموافقة على الطلب من الشخص الذي قدّمه.", "The requester cannot approve their own request.")}</span></span></label>
-        <Note>{L("تنطبق الموافقات فقط عندما يربط الطلب بمنظمة ويطابق سياسة مفعّلة. يجب إضافة اختيار المنظمة إلى معالج الطلب.", "Approvals apply only when a request is linked to an organization and matches an active policy. Organization selection must be supported by the request wizard.")}</Note>
+        <Note>{L("تنطبق الموافقات فقط عندما يربط الطلب بشركة ويطابق سياسة مفعّلة. يجب إضافة اختيار الشركة إلى معالج الطلب.", "Approvals apply only when a request is linked to an organization and matches an active policy. Organization selection must be supported by the request wizard.")}</Note>
         <DialogFooter className="gap-2"><Button type="button" variant="outline" disabled={save.isPending} onClick={() => onOpenChange(false)}>{t("a.cancel")}</Button><Button type="submit" disabled={save.isPending}>{save.isPending ? <Spinner /> : null}{t("a.save")}</Button></DialogFooter>
       </form>
     </DialogContent>

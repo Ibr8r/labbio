@@ -32,26 +32,26 @@ export default function CompanyNew() {
       });
       await utils.me.bootstrap.invalidate();
       await utils.org.get.invalidate({ orgId: org.id });
-      toast.success(L("تم إنشاء المنظمة. أضف الشعار ووثائق التوثيق لإكمال الملف.", "Organization created. Add the logo and verification documents to complete the profile."));
+      toast.success(L("تم إنشاء الشركة. أضف الشعار ووثائق التوثيق لإكمال الملف.", "Organization created. Add the logo and verification documents to complete the profile."));
       // next step: logo and verification documents (supplier organizations live in the merchant workspace)
       nav(value.type === "supplier" ? `/supplier/verification?org=${org.id}` : orgHref("/company/verification", org.id));
     } catch { /* mutation onError reports the server error */ }
   }
   return <div className="mx-auto max-w-4xl">
     <OrgSwitcher className="mb-5" />
-    <PageHeader title={L("أنشئ مساحة منظمتك", "Create your organization workspace")} subtitle={L("مركز واحد لأعضاء فريقك وموافقات المشتريات وفروعكم. يمكنك إنشاء أكثر من منظمة لاحقاً.", "One place for your team, procurement approvals and branches. You can create more organizations later.")} back={<Button variant="ghost" size="sm" asChild><Link href="/company"><ArrowLeft className="size-4 rtl:rotate-180" />{t("a.back")}</Link></Button>} />
+    <PageHeader title={L("أنشئ مساحة شركتك", "Create your organization workspace")} subtitle={L("مركز واحد لأعضاء فريقك وموافقات المشتريات وفروعكم. يمكنك إنشاء أكثر من شركة لاحقاً.", "One place for your team, procurement approvals and branches. You can create more organizations later.")} back={<Button variant="ghost" size="sm" asChild><Link href="/company"><ArrowLeft className="size-4 rtl:rotate-180" />{t("a.back")}</Link></Button>} />
     <form onSubmit={submit} className="space-y-5">
-      <Section title={L("بيانات المنظمة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
+      <Section title={L("بيانات الشركة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
         <OrgProfileForm value={value} onChange={(v) => { setValue(v); setErrors({}); }} errors={errors} regions={regions.data?.filter((r) => r.kind === "emirate").map((r) => ({ value: r.code, label: L(r.nameAr, r.nameEn) })) ?? []} regionsLoading={regions.isLoading} regionError={regions.error} retryRegions={() => void regions.refetch()} disabled={create.isPending} mode="create" />
       </Section>
-      <Note tone="info" title={L("التحقق من المنظمة يدوي", "Company verification is manual")}>
-        <div className="flex flex-wrap items-center gap-2"><StatusBadge kind="verif" status="not_submitted" />{L("تتم مراجعة التحقق من قبل فريق labbio. إنشاء المساحة لا يعني توثيق المنظمة أو منح المزود صلاحية تقديم العروض.", "labbio staff review verification manually. Creating a workspace does not verify the company or authorize a provider to quote.")}</div>
-        {value.type !== "buyer_company" ? <p className="mt-2">{L("بعد الإنشاء، أضف ملف مزود الخدمة واربطه بهذه المنظمة من مساحة المزود.", "After creation, complete the provider profile and link it to this organization in the provider workspace.")} <Link href="/provider/profile" className="font-semibold underline">{t("nav.profile")}</Link></p> : null}
+      <Note tone="info" title={L("التحقق من الشركة يدوي", "Company verification is manual")}>
+        <div className="flex flex-wrap items-center gap-2"><StatusBadge kind="verif" status="not_submitted" />{L("تتم مراجعة التحقق من قبل فريق labbio. إنشاء المساحة لا يعني توثيق الشركة أو منح المزود صلاحية تقديم العروض.", "labbio staff review verification manually. Creating a workspace does not verify the company or authorize a provider to quote.")}</div>
+        {value.type !== "buyer_company" ? <p className="mt-2">{L("بعد الإنشاء، أضف ملف مزود الخدمة واربطه بهذه الشركة من مساحة المزود.", "After creation, complete the provider profile and link it to this organization in the provider workspace.")} <Link href="/provider/profile" className="font-semibold underline">{t("nav.profile")}</Link></p> : null}
       </Note>
       <Note>{t("m.noTaxInvoice")} {t("flags.free")}</Note>
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="outline" asChild><Link href="/company">{t("a.cancel")}</Link></Button>
-        <Button type="submit" disabled={create.isPending}>{create.isPending ? <Spinner /> : <Building2 className="size-4" aria-hidden />}{L("إنشاء المنظمة", "Create organization")}</Button>
+        <Button type="submit" disabled={create.isPending}>{create.isPending ? <Spinner /> : <Building2 className="size-4" aria-hidden />}{L("إنشاء الشركة", "Create organization")}</Button>
       </div>
     </form>
   </div>;

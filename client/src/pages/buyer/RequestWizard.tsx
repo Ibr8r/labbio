@@ -329,11 +329,11 @@ function FormEditor({
   );
   const policyHint = policyApplicable
     ? L(
-        "تنطبق سياسة موافقة على المنظمة والميزانية الحالية. سيتحقق الخادم عند الإرسال.",
+        "تنطبق سياسة موافقة على الشركة والميزانية الحالية. سيتحقق الخادم عند الإرسال.",
         "An organization approval policy applies to this budget. The server checks it on submission."
       )
     : L(
-        "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة المنظمة والميزانية.",
+        "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
         "The server decides whether internal approval is required under the organization policy and budget."
       );
   const steps =
@@ -745,7 +745,7 @@ function FormEditor({
         toast.success(
           approved
             ? L(
-                "أُرسل الطلب لموافقة المنظمة، ولم يُنشر بعد.",
+                "أُرسل الطلب لموافقة الشركة، ولم يُنشر بعد.",
                 "Request submitted for organization approval; it is not published yet."
               )
             : L("تم حفظ الطلب بنجاح.", "Request saved successfully.")

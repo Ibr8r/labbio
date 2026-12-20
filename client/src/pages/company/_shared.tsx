@@ -103,7 +103,7 @@ export function OrgSwitcher({ className }: { className?: string }) {
     return <div className={`inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm ${className ?? ""}`}><Building2 className="size-4 shrink-0 text-teal" aria-hidden /><span className="truncate">{memberships[0].name}</span></div>;
   }
   return <div className={`w-full min-w-0 sm:w-72 ${className ?? ""}`}>
-    <SimpleSelect ariaLabel={L("اختيار المنظمة", "Choose organization")} value={orgId} onChange={selectOrg} options={Array.from(new Map(memberships.map((m) => [m.orgId, m])).values()).map((m) => ({ value: m.orgId, label: `${m.name} — ${roleLabel(m.role, L)}` }))} />
+    <SimpleSelect ariaLabel={L("اختيار الشركة", "Choose organization")} value={orgId} onChange={selectOrg} options={Array.from(new Map(memberships.map((m) => [m.orgId, m])).values()).map((m) => ({ value: m.orgId, label: `${m.name} — ${roleLabel(m.role, L)}` }))} />
   </div>;
 }
 
@@ -174,7 +174,7 @@ export function validateOrgForm(v: OrgFormValues, L: (ar: string, en: string) =>
   else if (!LATIN_RE.test(v.nameEn) || ARABIC_RE.test(v.nameEn)) e.nameEn = L("اكتب الاسم بحروف لاتينية", "Use Latin letters");
   if (v.nameAr.length > 200 || v.nameEn.length > 200) e.nameAr = L("الاسم أطول من الحد المسموح", "The name exceeds the allowed length");
   if (v.legalName.length > 300) e.legalName = L("الاسم القانوني أطول من الحد المسموح", "The legal name exceeds the allowed length");
-  if (!["buyer_company", "provider_company", "supplier"].includes(v.type)) e.type = L("اختر نوع المنظمة", "Choose an organization type");
+  if (!["buyer_company", "provider_company", "supplier"].includes(v.type)) e.type = L("اختر نوع الشركة", "Choose an organization type");
   if (v.emirateCode.length > 8) e.emirateCode = L("رمز الإمارة غير صالح", "Invalid emirate code");
   if (v.taxRegNo.length > 40) e.taxRegNo = L("الرقم الضريبي أطول من الحد المسموح", "The TRN exceeds the allowed length");
   else if (v.taxRegNo.trim() && !/^\d{15}$/.test(v.taxRegNo.replace(/[\s-]/g, ""))) e.taxRegNo = L("الرقم الضريبي في الإمارات 15 رقماً", "A UAE TRN has 15 digits");
@@ -198,20 +198,20 @@ export function OrgProfileForm({ value, onChange, errors, regions, regionsLoadin
   const { L } = useI18n();
   const field = (key: keyof OrgFormValues) => (e: ChangeEvent<HTMLInputElement>) => onChange({ ...value, [key]: e.target.value });
   const typeDescription = value.type === "buyer_company"
-    ? L("تشترك منظمتك في شراء الخدمات. أضف الطلبات إلى مساحة الشركة ونظّم موافقاتها وفروعها.", "Your organization buys services. Post company requests and manage approvals and branches.")
-    : L("تقدّم منظمتك الخدمات. يمكن ربط ملف المنظمة بملف المزود، مع إبقاء هويتها مخفية قبل الترسية.", "Your organization provides services. Link the organization to your provider profile; its identity stays hidden before award.");
+    ? L("تشترك شركتك في شراء الخدمات. أضف الطلبات إلى مساحة الشركة ونظّم موافقاتها وفروعها.", "Your organization buys services. Post company requests and manage approvals and branches.")
+    : L("تقدّم شركتك الخدمات. يمكن ربط ملف الشركة بملف المزود، مع إبقاء هويتها مخفية قبل الترسية.", "Your organization provides services. Link the organization to your provider profile; its identity stays hidden before award.");
   return <div className="space-y-5">
     <div className="grid gap-4 sm:grid-cols-2">
       <Field label={L("اسم المنشأة بالعربية", "Company name in Arabic")} htmlFor="org-name-ar" required error={errors.nameAr} hint={L("يظهر للمستخدمين بالواجهة العربية", "Shown in the Arabic interface")}><Input id="org-name-ar" dir="rtl" value={value.nameAr} onChange={field("nameAr")} maxLength={200} required disabled={disabled} autoComplete="organization" /></Field>
       <Field label={L("اسم المنشأة بالإنجليزية", "Company name in English")} htmlFor="org-name-en" required error={errors.nameEn} hint={L("يظهر للمستخدمين بالواجهة الإنجليزية", "Shown in the English interface")}><Input id="org-name-en" dir="ltr" className="text-start" value={value.nameEn} onChange={field("nameEn")} maxLength={200} required disabled={disabled} autoComplete="organization" /></Field>
       <Field label={L("الاسم القانوني (اختياري)", "Legal name (optional)")} htmlFor="org-legal" error={errors.legalName}><Input id="org-legal" value={value.legalName} onChange={field("legalName")} maxLength={300} disabled={disabled} /></Field>
-      {showType ? <Field label={L("نوع المنظمة", "Organization type")} htmlFor="org-type" required error={errors.type} hint={L("لا يمكن تغيير النوع بعد الإنشاء", "The type cannot be changed after creation")}><SimpleSelect id="org-type" value={value.type} onChange={(v) => onChange({ ...value, type: v })} options={[{ value: "buyer_company", label: L("منظمة مشترية", "Buyer organization") }, { value: "provider_company", label: L("منظمة مزودة", "Provider organization") }, { value: "supplier", label: L("مورد", "Supplier") }]} disabled={disabled || mode === "edit"} /></Field> : null}
+      {showType ? <Field label={L("نوع الشركة", "Organization type")} htmlFor="org-type" required error={errors.type} hint={L("لا يمكن تغيير النوع بعد الإنشاء", "The type cannot be changed after creation")}><SimpleSelect id="org-type" value={value.type} onChange={(v) => onChange({ ...value, type: v })} options={[{ value: "buyer_company", label: L("شركة مشترية", "Buyer organization") }, { value: "provider_company", label: L("شركة مزودة", "Provider organization") }, { value: "supplier", label: L("مورد", "Supplier") }]} disabled={disabled || mode === "edit"} /></Field> : null}
       <EmirateField id="org-emirate" value={value.emirateCode} onChange={(v) => onChange({ ...value, emirateCode: v })} regions={regions} loading={regionsLoading} regionError={regionError} onRetry={retryRegions} error={errors.emirateCode} />
     </div>
     {showType ? <Note>{typeDescription}</Note> : null}
     <div className="grid gap-4 sm:grid-cols-2">
-      <Field label={L("الرقم الضريبي للمنشأة — TRN (اختياري)", "Tax registration number — TRN (optional)")} htmlFor="org-trn" error={errors.taxRegNo} hint={L("للمحفوظات والفواتير التي تصدرها منظمتك. labbio لا تصدر فاتورة ضريبية.", "For your records and invoices issued by your organization. labbio issues no tax invoice.")}><Input id="org-trn" value={value.taxRegNo} onChange={field("taxRegNo")} maxLength={40} disabled={disabled} dir="ltr" className="text-start" autoComplete="off" /></Field>
-      <Field label={L("البريد الإلكتروني للمنظمة (اختياري)", "Organization email (optional)")} htmlFor="org-email" error={errors.email}><Input id="org-email" type="email" value={value.email} onChange={field("email")} maxLength={320} disabled={disabled} dir="ltr" className="text-start" autoComplete="organization" /></Field>
+      <Field label={L("الرقم الضريبي للمنشأة — TRN (اختياري)", "Tax registration number — TRN (optional)")} htmlFor="org-trn" error={errors.taxRegNo} hint={L("للمحفوظات والفواتير التي تصدرها شركتك. labbio لا تصدر فاتورة ضريبية.", "For your records and invoices issued by your organization. labbio issues no tax invoice.")}><Input id="org-trn" value={value.taxRegNo} onChange={field("taxRegNo")} maxLength={40} disabled={disabled} dir="ltr" className="text-start" autoComplete="off" /></Field>
+      <Field label={L("البريد الإلكتروني للشركة (اختياري)", "Organization email (optional)")} htmlFor="org-email" error={errors.email}><Input id="org-email" type="email" value={value.email} onChange={field("email")} maxLength={320} disabled={disabled} dir="ltr" className="text-start" autoComplete="organization" /></Field>
       <Field label={L("الهاتف (اختياري)", "Phone (optional)")} htmlFor="org-phone" error={errors.phone}><Input id="org-phone" type="tel" value={value.phone} onChange={field("phone")} maxLength={40} disabled={disabled} dir="ltr" className="text-start" autoComplete="organization" /></Field>
       <Field label={L("الموقع الإلكتروني (اختياري)", "Website (optional)")} htmlFor="org-web" error={errors.website}><Input id="org-web" type="url" value={value.website} onChange={field("website")} maxLength={300} placeholder="https://" disabled={disabled} dir="ltr" className="text-start" autoComplete="url" /></Field>
     </div>

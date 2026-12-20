@@ -8,7 +8,7 @@ export default function CompanyContracts() {
   const { L, t } = useI18n();
   const { orgId } = useOrg();
   return <>
-    <CompanyHeader title={t("nav.contractsLpo")} subtitle={L("عقود الخدمات وأوامر الشراء المحلية (LPO) الصادرة باسم المنظمة المختارة بعد الترسية.", "Service contracts and local purchase orders (LPO) issued in the selected organization’s name after award.")} />
+    <CompanyHeader title={t("nav.contractsLpo")} subtitle={L("عقود الخدمات وأوامر الشراء المحلية (LPO) الصادرة باسم الشركة المختارة بعد الترسية.", "Service contracts and local purchase orders (LPO) issued in the selected organization’s name after award.")} />
     {orgId ? <ContractsList scope="buyer" orgId={orgId} embedded key={orgId} /> : null}
     <Note className="mt-5">{t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
   </>;

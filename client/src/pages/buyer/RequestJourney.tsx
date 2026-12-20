@@ -50,7 +50,7 @@ export function RequestJourney({ request, offersCount }: Props) {
         </Tag>
       </div>
       <Stepper steps={STEPS.map((step, index) => ({ key: step.key, label: <span className="inline-flex items-center gap-1.5">{iconFor(index)}{L(step.ar, step.en)}</span> }))} current={current} />
-      {isWaitingApproval && <p className="text-xs text-amber-700 dark:text-amber-300">{L("لن يظهر الطلب للمزودين حتى تكتمل الموافقات المطلوبة من المنظمة.", "The request will not appear to providers until the required organization approvals are complete.")}</p>}
+      {isWaitingApproval && <p className="text-xs text-amber-700 dark:text-amber-300">{L("لن يظهر الطلب للمزودين حتى تكتمل الموافقات المطلوبة من الشركة.", "The request will not appear to providers until the required organization approvals are complete.")}</p>}
       {isCancelled && <p className="text-xs text-amber-700 dark:text-amber-300">{L("هذا الطلب متوقف ولا يستقبل عروضاً جديدة.", "This request is stopped and does not accept new offers.")}</p>}
     </section>
   );

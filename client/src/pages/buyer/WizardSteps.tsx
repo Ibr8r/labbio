@@ -867,7 +867,7 @@ export function TermsStep({
           </Field>
           {memberships.length > 0 && (
             <Field
-              label={L("منظمة الطلب", "Request organization")}
+              label={L("شركة الطلب", "Request organization")}
               htmlFor="terms-org"
               className="sm:col-span-2"
             >
@@ -880,7 +880,7 @@ export function TermsStep({
                   {
                     value: "",
                     label: L(
-                      "طلب فردي بدون منظمة",
+                      "طلب فردي بدون شركة",
                       "Individual request — no organization"
                     ),
                   },
@@ -2238,7 +2238,7 @@ export function CompetitionStep(props: StepProps) {
           <p className="mt-4 text-xs text-muted-foreground">
             {policyHint ??
               L(
-                "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة المنظمة والميزانية.",
+                "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
                 "The server decides whether internal approval is required under your organization's policy and budget."
               )}
           </p>
@@ -2597,7 +2597,7 @@ export function ReviewStep(props: StepProps) {
           </Field>
           {memberships.length > 0 ? (
             <Field
-              label={L("منظمة الطلب", "Request organization")}
+              label={L("شركة الطلب", "Request organization")}
               htmlFor="request-org"
               className="sm:col-span-2"
             >
@@ -2610,7 +2610,7 @@ export function ReviewStep(props: StepProps) {
                   {
                     value: "",
                     label: L(
-                      "طلب فردي بدون منظمة",
+                      "طلب فردي بدون شركة",
                       "Individual request — no organization"
                     ),
                   },
@@ -2621,7 +2621,7 @@ export function ReviewStep(props: StepProps) {
               />
               <p className="text-xs text-muted-foreground">
                 {L(
-                  "قد تتطلب المنظمة موافقة داخلية قبل النشر. تحدد السياسة والفترة عند الإرسال.",
+                  "قد تتطلب الشركة موافقة داخلية قبل النشر. تحدد السياسة والفترة عند الإرسال.",
                   "Your organization may require internal approval before publishing. Its policy is checked on submission."
                 )}
               </p>
@@ -2629,7 +2629,7 @@ export function ReviewStep(props: StepProps) {
           ) : (
             <p className="text-sm text-muted-foreground sm:col-span-2">
               {L(
-                "هذا طلب فردي. لاستخدام موافقات الشركة، انضم إلى منظمة أو افتح مساحة الشركة.",
+                "هذا طلب فردي. لاستخدام موافقات الشركة، انضم إلى شركة أو افتح مساحة الشركة.",
                 "This is an individual request. To use company approvals, join an organization or open its workspace."
               )}
             </p>

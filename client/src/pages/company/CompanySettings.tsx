@@ -18,7 +18,7 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
   const [value, setValue] = useState(() => orgFormFrom(org));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const save = trpc.org.update.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
-  const typeLabel = org.type === "buyer_company" ? L("منظمة مشترية", "Buyer organization") : org.type === "supplier" ? L("مورد", "Supplier") : L("منظمة مزودة", "Provider organization");
+  const typeLabel = org.type === "buyer_company" ? L("شركة مشترية", "Buyer organization") : org.type === "supplier" ? L("مورد", "Supplier") : L("شركة مزودة", "Provider organization");
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canManage || save.isPending) return;
@@ -29,19 +29,19 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
       const r = await save.mutateAsync({ orgId, ...orgPayload(value) });
       await Promise.all([utils.org.get.invalidate({ orgId }), utils.me.bootstrap.invalidate()]);
       if (r.reverificationRequired) toast.warning(L("حُفظت البيانات. تغيّرت بيانات قانونية فأُعيدت المنشأة للمراجعة.", "Saved. Legal details changed, so the company is back under review."));
-      else toast.success(L("تم حفظ بيانات المنظمة", "Organization profile saved"));
+      else toast.success(L("تم حفظ بيانات الشركة", "Organization profile saved"));
     } catch { /* mutation onError reports the server error */ }
   }
   const emirate = regions.regions.find((r) => r.value === org.emirateCode)?.label ?? org.emirateCode ?? "—";
   return <>
-    <Section title={L("ملف المنظمة", "Organization profile")} description={L("بيانات التواصل والهوية التجارية وقسمك الداخلي.", "Contact information, business identity and your internal departments.")}>
+    <Section title={L("ملف الشركة", "Organization profile")} description={L("بيانات التواصل والهوية التجارية وقسمك الداخلي.", "Contact information, business identity and your internal departments.")}>
       <form onSubmit={submit} className="space-y-5"><OrgProfileForm value={value} onChange={(v) => { setValue(v); setErrors({}); }} errors={errors} regions={regions.regions} regionsLoading={regions.isLoading} regionError={regions.error} retryRegions={() => void regions.refetch()} disabled={!canManage || save.isPending} showType={false} />
         {!canManage ? <Note tone="info">{L("إعدادات الملف متاحة للمالك والمدير فقط. يمكنك الاطلاع على البيانات دون تعديل.", "Only owners and managers can edit profile settings. You can view the details without editing.")}</Note> : null}
-        <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!canManage || save.isPending} onClick={() => { setValue(orgFormFrom(org)); setErrors({}); }}>{t("a.reset")}</Button><Button type="submit" disabled={!canManage || save.isPending} title={!canManage ? L("تحتاج صلاحية إدارة المنظمة", "Organization-management permission required") : undefined}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
+        <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!canManage || save.isPending} onClick={() => { setValue(orgFormFrom(org)); setErrors({}); }}>{t("a.reset")}</Button><Button type="submit" disabled={!canManage || save.isPending} title={!canManage ? L("تحتاج صلاحية إدارة الشركة", "Organization-management permission required") : undefined}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
       </form>
     </Section>
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
-      <Section title={L("حالة المنظمة", "Organization status")}><KV items={[
+      <Section title={L("حالة الشركة", "Organization status")}><KV items={[
         { k: L("دورك", "Your role"), v: roleLabel(role, L) },
         { k: L("النوع", "Type"), v: typeLabel },
         { k: L("حالة الوصول", "Access status"), v: <Tag tone={org.status === "active" ? "green" : "red"}>{org.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag> },
@@ -51,9 +51,9 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
         { k: L("تاريخ الإنشاء", "Created"), v: fmtDate(org.createdAt, locale) },
         { k: L("آخر تحديث", "Updated"), v: fmtDate(org.updatedAt, locale, true) },
       ]} />
-        <Note tone="warn" className="mt-4">{L("الإيقاف وإعادة التفعيل وإجراءات المنظمة تتطلب موظفي labbio. لا يوجد حذف للمنظمة أو زر إيقاف في هذه الصفحة. لطلب مراجعة، استخدم تذكرة الدعم.", "Suspension, reactivation and organization actions are staff-only. There is no organization-deletion or suspension button here. Use a support ticket for a review request.")} <Link href="/app/support" className="font-semibold underline">{t("nav.support")}</Link></Note>
+        <Note tone="warn" className="mt-4">{L("الإيقاف وإعادة التفعيل وإجراءات الشركة تتطلب موظفي labbio. لا يوجد حذف للشركة أو زر إيقاف في هذه الصفحة. لطلب مراجعة، استخدم تذكرة الدعم.", "Suspension, reactivation and organization actions are staff-only. There is no organization-deletion or suspension button here. Use a support ticket for a review request.")} <Link href="/app/support" className="font-semibold underline">{t("nav.support")}</Link></Note>
       </Section>
-      <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات المنظمة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل المنظمة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات المنظمة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
+      <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات الشركة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل الشركة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات الشركة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
     </div>
   </>;
 }
