@@ -17,6 +17,11 @@ type SortKey = "price_asc" | "price_desc" | "fastest" | "rating" | "warranty" | 
 const VIEW_KEY = "labbio.offers.view";
 const MAX_COMPARE = 4;
 
+/** Transport and installation are charged on top of the item lines, so the card shows them on their own line. */
+function offerFees(o: { transportFee?: string | null; installationFee?: string | null }) {
+  return Number(o.transportFee ?? 0) + Number(o.installationFee ?? 0);
+}
+
 export type OfferActions = {
   canDecide: boolean;
   openForChanges: boolean;
@@ -151,7 +156,8 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <p className="text-xs text-muted-foreground">{o.isAuctionBid ? L("آخر مزايدة", "Latest bid") : L("السعر النهائي", "Final price")} {o.taxInclusive ? L("(شامل الضريبة)", "(tax inclusive)") : ""}</p>
         <p className="mt-0.5 text-2xl font-bold tracking-tight text-foreground sm:text-3xl"><Money value={o.total} currency={o.currency} /></p>
         <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-          <span>{L("قبل الضريبة", "Before tax")}: <Money value={o.subtotal} currency={o.currency} /></span>
+          <span>{L("البنود", "Items")}: <Money value={o.subtotal} currency={o.currency} /></span>
+          {offerFees(o) > 0 && <span>{L("رسوم النقل والتركيب", "Transport & installation")}: <Money value={String(offerFees(o))} currency={o.currency} /></span>}
           <span>{L("الضريبة", "VAT")}: {Number(o.taxTotal) > 0 ? <Money value={o.taxTotal} currency={o.currency} /> : L("لا تنطبق", "n/a")}</span>
           {diff > 0 && <span>+{fmtMoney(diff, o.currency)} ({fmtNum(Math.round((diff / minT!) * 1000) / 10)}%) {L("عن الأقل", "over lowest")}</span>}
         </p>
@@ -240,7 +246,8 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
   const rows: Row[] = [
     { key: "total", label: L("السعر النهائي", "Final price"), values: offers.map((o) => ({ node: <span className="text-base font-bold"><Money value={o.total} currency={o.currency} /></span>, raw: String(o.total), best: o.total === bTotal })) },
     { key: "diff", label: L("الفرق عن الأقل", "Difference from lowest"), values: offers.map((o) => { const d = o.total - minTotal; return { node: d === 0 ? L("الأقل", "Lowest") : <>+{fmtMoney(d, o.currency)} <span className="text-muted-foreground">({fmtNum(Math.round((d / minTotal) * 1000) / 10)}%)</span></>, raw: String(d) }; }) },
-    { key: "subtotal", label: L("قبل الضريبة", "Before tax"), values: offers.map((o) => ({ node: <Money value={o.subtotal} currency={o.currency} />, raw: o.subtotal })) },
+    { key: "subtotal", label: L("البنود", "Items"), values: offers.map((o) => ({ node: <Money value={o.subtotal} currency={o.currency} />, raw: o.subtotal })) },
+    { key: "fees", label: L("رسوم النقل والتركيب", "Transport & installation"), values: offers.map((o) => ({ node: offerFees(o) > 0 ? <Money value={String(offerFees(o))} currency={o.currency} /> : "—", raw: String(offerFees(o)) })) },
     { key: "tax", label: L("الضريبة", "VAT"), values: offers.map((o) => ({ node: <Money value={o.taxTotal} currency={o.currency} />, raw: o.taxTotal, best: Number(o.taxTotal) === bTax })) },
     { key: "timeline", label: L("مدة التنفيذ", "Timeline"), values: offers.map((o) => ({ node: o.timelineDays == null ? "—" : <><Num>{o.timelineDays}</Num> {L("يوم", "days")}</>, raw: String(o.timelineDays), best: o.timelineDays === bTl })) },
     { key: "warranty", label: L("الضمان", "Warranty"), values: offers.map((o) => ({ node: o.warrantyMonths == null ? "—" : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>, raw: String(o.warrantyMonths), best: o.warrantyMonths === bWar })) },

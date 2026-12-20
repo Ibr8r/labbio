@@ -2280,7 +2280,8 @@ export function ReviewStep(props: StepProps) {
     id: i.id ?? i.key,
     requestId: form.id ?? "",
     itemNo: index + 1,
-    description: i.description,
+    // a quick request takes its single line from the title when it is published, so show that here too
+    description: i.description || (index === 0 && form.items.length === 1 ? form.title : ""),
     specs: i.specs || null,
     quantity: i.quantity,
     unit: i.unit || null,

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
-import { ArrowRight, Download, FileText, Gavel, Lock, ShieldCheck } from "lucide-react";
+import { ArrowRight, Download, FileText, Gavel, Lock, MessageSquare, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
-import { fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import { fileUrl } from "@/lib/upload";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
@@ -17,6 +18,8 @@ export default function OpportunityDetail() {
   const id = params.id ?? "";
   const { t, L, locale } = useI18n();
   const [, nav] = useLocation();
+  // private clarification thread between this provider and the buyer (other providers never see it)
+  const askBuyer = trpc.messaging.open.useMutation({ onSuccess: (res) => nav(`${providerBase()}/messages/${res.id}`), onError: (e) => toast.error(errMsg(e, t)) });
   const me = useMe();
   const provider = me.data?.provider;
   const catalog = useProviderCatalog();
@@ -47,6 +50,7 @@ export default function OpportunityDetail() {
       {!auction && r.status === "published" && ["submitted", "revised", "shortlisted"].includes(r.myQuoteStatus ?? "") && <Button asChild variant="outline"><Link href={`${providerBase()}/quote/${id}?revise=1`}>{L("تعديل العرض", "Revise offer")}</Link></Button>}
       <Button asChild variant="outline"><Link href={`${providerBase()}/quotes?quote=${r.myQuoteId}`}>{t("nav.quotes")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>
     </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} variant={canCreateOffer ? "default" : "outline"}><Link href={`${providerBase()}/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : t("pv.quoteCta")}</Link></Button>}
+    {r.status === "published" && <Button variant="outline" data-testid="ask-buyer" disabled={askBuyer.isPending} onClick={() => askBuyer.mutate({ requestId: id })}><MessageSquare className="size-4" aria-hidden />{L("اسأل المشتري", "Ask the buyer")}</Button>}
     {auction && auctionPublished && <Button variant="outline" onClick={() => { setAuctionOpen(true); window.setTimeout(() => document.getElementById("auction-room")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }}><Gavel className="size-4" aria-hidden />{L("ادخل غرفة المزاد", "Enter auction room")}</Button>}
   </>;
 

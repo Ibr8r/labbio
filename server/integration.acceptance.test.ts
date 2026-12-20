@@ -237,7 +237,7 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
       ["600", "250"], // 1450 net + 72.50 tax = 1522.50
     ];
     qIds = [];
-    for (let i = 0; i < 3; i++) qIds.push(await quoteFor(ac[i].c, reqId, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: prices[i][0], requestItemId: items[0].id }, { description: "Copper piping 5 metre run", quantity: "1", unitPrice: prices[i][1], requestItemId: items[1].id }]));
+    for (let i = 0; i < 3; i++) qIds.push(await quoteFor(ac[i].c, reqId, [{ description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: prices[i][0], requestItemId: items[0].id }, { description: "Copper piping 5 metre run", quantity: "1", unitPrice: prices[i][1], requestItemId: items[1].id }], i === 1 ? { warrantyMonths: 24, paymentTerms: "40% advance, 60% on handover" } : {}));
     const quotes = await db().select().from(s.quotations).where(inArray(s.quotations.id, qIds));
     expect(quotes.map((q) => q.status)).toEqual(["submitted", "submitted", "submitted"]);
     const byAlias = new Map(quotes.map((q) => [q.alias, q]));
@@ -300,6 +300,12 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     expect(req.status).toBe("awarded");
     const ctr = (await buyerC.contract.get({ id: r.contractId })) as Record<string, unknown>;
     expect(ctr.status).toBe("issued");
+    // the contract carries the accepted offer's commitments; the request's own values stay alongside
+    const snap = ctr.snapshot as { request: Record<string, unknown> };
+    expect(snap.request.warrantyMonths).toBe(24);
+    expect(snap.request.paymentTerms).toBe("40% advance, 60% on handover");
+    expect(snap.request.requestedWarrantyMonths).toBe(12);
+    expect(snap.request.requestedPaymentTerms).toBe("50% advance, 50% on acceptance");
     expect(ctr.type).toBe("service_contract");
     expect(String(ctr.contractNo)).toMatch(/^LAB-/);
     const reveals = await db().select().from(s.identityReveals).where(eq(s.identityReveals.requestId, reqId));
@@ -940,6 +946,11 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
     expect(mine2.id).not.toBe(opened.id);
     const buyerThread = (await buyerC.messaging.messages({ conversationId: opened.id, page: 1, pageSize: 50 })) as { items: Array<{ body: string }> };
     expect(buyerThread.items.some((m) => m.body.includes("next week"))).toBe(true);
+    // the thread's internal key names the provider's account and must not reach either side
+    const meta = (await buyerC.messaging.messages({ conversationId: opened.id, page: 1, pageSize: 50 })) as { conversation: { subject: string | null } };
+    expect(meta.conversation.subject).toBeNull();
+    const inbox = (await buyerC.messaging.list({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; subject: string | null }> };
+    expect(inbox.items.find((c) => c.id === opened.id)?.subject ?? null).toBeNull();
   });
 
   it("contact details typed in a pre-award message are removed and flagged", async () => {
