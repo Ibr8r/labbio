@@ -4,7 +4,7 @@ import { z } from "zod";
 import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
 import { rankProviders, type MatchProvider, type MatchRules, type OfferType } from "../domain/matching";
@@ -199,6 +199,28 @@ export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null, requestType: req.requestType ?? null, budget: numOrNull(req.budget), text: text || null, quantities: req.quantities, rules: data.rules }, list);
 }
 
+export const DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS = 5;
+export const OPEN_REQUEST_STATUSES = ["pending_approval", "published", "closed"] as const;
+
+/**
+ * Limits for companies that are not verified. Drafts are never limited.
+ * - rejected / expired / suspended verification: no new requests in the company's name until it is renewed;
+ * - not verified yet (not submitted, pending, needs information): at most N open requests at a time
+ *   (platform setting "unverifiedOrgOpenRequests", default 5). Verified companies have no limit.
+ */
+export async function assertOrgMayPublish(tx: DbOrTx, orgId: string, requestId?: string) {
+  const org = (await tx.select({ status: s.organizations.status, verificationStatus: s.organizations.verificationStatus }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
+  if (!org) throw notFound("Organization");
+  if (org.status === "suspended" || org.verificationStatus === "suspended") throw forbidden("This company is suspended. Contact support.");
+  if (org.verificationStatus === "verified") return;
+  if (org.verificationStatus === "rejected" || org.verificationStatus === "expired") throw forbidden(`The company's verification is ${org.verificationStatus}. Renew it on the Verification page before publishing in the company's name.`);
+  const raw = Number((await getSettings()).platform.unverifiedOrgOpenRequests);
+  const limit = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS;
+  const open = await tx.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerOrgId, orgId), inArray(s.serviceRequests.status, [...OPEN_REQUEST_STATUSES])));
+  const others = open.filter((r) => r.id !== requestId).length;
+  if (others >= limit) throw forbidden(`Unverified companies can have up to ${limit} open requests at a time. Verify the company to remove this limit.`);
+}
+
 /** Admin-tunable matching rules from system_settings ("matching.rules"); defaults when unset or malformed. */
 export async function loadMatchRules(tx: DbOrTx): Promise<Partial<MatchRules>> {
   const row = (await tx.select({ v: s.systemSettings.value }).from(s.systemSettings).where(eq(s.systemSettings.key, "matching.rules")).limit(1))[0];
@@ -282,6 +304,7 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
   if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
+  if (input.buyerOrgId && status !== "draft") await assertOrgMayPublish(tx, input.buyerOrgId, input.id);
   if (input.competitionMode === "auction") {
     if (!input.auction) throw badRequest("Auction rules are required for reverse auctions");
     if (status !== "draft") {

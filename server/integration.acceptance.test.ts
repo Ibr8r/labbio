@@ -22,7 +22,7 @@ import { FLAGS } from "./domain/constants";
 import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
-import { processOutbox, sweepDeadlines } from "./services/workers";
+import { processOutbox, sweepDeadlines, sweepVerificationExpiry } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
@@ -2409,5 +2409,57 @@ suite("scenario 20: admin category center (usage, order, enable, merge keeps spe
     expect(rent.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("it-equipment-rental"));
     const net = await anon.catalog.classify({ text: "need 10 network switches and wifi access points" });
     expect(net.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("networking-equipment"));
+  });
+});
+
+suite("scenario 21: verification expiry reminders and limits for unverified companies", () => {
+  it("reminds 30/7 days before, expires provider verification and company licences, once each", async () => {
+    const p = await newProvider("Expiring", catIds["hvac-maintenance-cleaning"], ["DXB"]);
+    await db().update(s.providerProfiles).set({ verificationExpiresAt: inDays(5) }).where(eq(s.providerProfiles.id, p.profileId));
+    await sweepVerificationExpiry();
+    await sweepVerificationExpiry();
+    const kinds = async (userId: number) => (await db().select({ type: s.notifications.type }).from(s.notifications).where(eq(s.notifications.userId, userId))).map((n) => n.type);
+    expect((await kinds(p.u.id)).filter((k) => k === "verification.expiring")).toHaveLength(1);
+    await db().update(s.providerProfiles).set({ verificationExpiresAt: agoSec(60) }).where(eq(s.providerProfiles.id, p.profileId));
+    const r = await sweepVerificationExpiry();
+    expect(r.providersExpired).toBeGreaterThanOrEqual(1);
+    expect((await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, p.profileId)))[0].verificationStatus).toBe("expired");
+    expect(await kinds(p.u.id)).toContain("verification.expired");
+
+    // company licence
+    const owner = await mkUser("Lic owner");
+    const oc = caller(owner);
+    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الرخصة", nameEn: "Licence Co", licenseNo: `L-${Date.now()}`, licenseExpiresAt: inDays(20) } as never);
+    await sweepVerificationExpiry();
+    expect(await kinds(owner.id)).toContain("org.licence_expiring");
+    await adminC.admin.setOrganizationStatus({ orgId: org.id, decision: "approve", reason: "Documents verified" });
+    await db().update(s.organizations).set({ licenseExpiresAt: agoSec(60) }).where(eq(s.organizations.id, org.id));
+    await sweepVerificationExpiry();
+    const row = (await db().select().from(s.organizations).where(eq(s.organizations.id, org.id)))[0];
+    expect(row.verificationStatus).toBe("expired");
+    expect(row.verificationNote).toMatch(/licence expired/i);
+    expect(await kinds(owner.id)).toContain("org.licence_expired");
+  });
+
+  it("an unverified company has an open-request cap, drafts are free, verification lifts it, expiry pauses publishing", async () => {
+    const owner = await mkUser("Cap owner");
+    const oc = caller(owner);
+    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الحد", nameEn: "Cap Co" } as never);
+    const cat = catIds["air-conditioning-installation"];
+    for (let i = 0; i < 5; i++) await publish(oc, reqInput(cat, { buyerOrgId: org.id, title: `Cap test request number ${i + 1}` }));
+    expect((await oc.org.get({ orgId: org.id })).publishing).toEqual({ openRequests: 5, openLimit: 5, blocked: false });
+    await expect(publish(oc, reqInput(cat, { buyerOrgId: org.id, title: "Cap test request number 6" }))).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/up to 5 open requests/) });
+    // the same request can still be saved as a draft, and personal requests are not limited
+    const draft = await oc.request.saveDraft(reqInput(cat, { buyerOrgId: org.id, title: "Cap test request draft" }));
+    expect((draft as { id: string }).id).toBeTruthy();
+    await publish(oc, reqInput(cat, { title: "Personal request outside the company" }));
+    // verification lifts the cap
+    await adminC.admin.setOrganizationStatus({ orgId: org.id, decision: "approve", reason: "Documents verified" });
+    await publish(oc, reqInput(cat, { buyerOrgId: org.id, title: "Cap test request number 6" }));
+    expect((await oc.org.get({ orgId: org.id })).publishing.openLimit).toBeNull();
+    // expired verification pauses publishing in the company's name
+    await db().update(s.organizations).set({ verificationStatus: "expired" }).where(eq(s.organizations.id, org.id));
+    await expect(publish(oc, reqInput(cat, { buyerOrgId: org.id, title: "After expiry request" }))).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/Renew it/) });
+    expect((await oc.org.get({ orgId: org.id })).publishing.blocked).toBe(true);
   });
 });

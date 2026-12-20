@@ -14,7 +14,7 @@ import { JsonBlock, formatJson, type AdminOutputs } from "./_shared";
 export type SettingsRow = AdminOutputs["admin"]["settings"][number];
 type SettingsValue = Record<string, unknown>;
 const BRAND_FIELDS = ["brandName", "arabicMarketingName", "taglineAr", "taglineEn", "supportEmail", "defaultCurrency", "defaultCountry", "defaultLocale"];
-const PLATFORM_FIELDS = ["anonymousAliasStyle", "auctionDefaultAntiSnipeWindowSec", "commissionMandatory", "countriesActive", "dataRetentionDays", "defaultLocale", "platformFeePercent", "quotationValidityDays", "requestMinQuoteWindowHours", "supportedLocales", "timezone"];
+const PLATFORM_FIELDS = ["anonymousAliasStyle", "auctionDefaultAntiSnipeWindowSec", "commissionMandatory", "countriesActive", "dataRetentionDays", "defaultLocale", "platformFeePercent", "quotationValidityDays", "requestMinQuoteWindowHours", "supportedLocales", "timezone", "unverifiedOrgOpenRequests"];
 
 function stringValue(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : String(value); }
 function integerValue(value: unknown): string { return Number.isInteger(value) ? String(value) : ""; }
@@ -46,6 +46,7 @@ export function SettingsForm({ row, allowed }: { row: SettingsRow; allowed: bool
     if (str("supportEmail") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str("supportEmail"))) errors.supportEmail = L("أدخل بريداً إلكترونياً صحيحاً أو اتركه فارغاً.", "Enter a valid email address or leave it empty.");
   } else {
     if (!validInteger(str("quotationValidityDays"), 1, 365)) errors.quotationValidityDays = L("أدخل يوماً من 1 إلى 365.", "Enter 1–365 days.");
+    if (str("unverifiedOrgOpenRequests") !== "" && !validInteger(str("unverifiedOrgOpenRequests"), 0, 100)) errors.unverifiedOrgOpenRequests = L("أدخل رقماً من 0 إلى 100.", "Enter 0–100.");
     if (!validInteger(str("requestMinQuoteWindowHours"), 1, 168)) errors.requestMinQuoteWindowHours = L("أدخل ساعات من 1 إلى 168.", "Enter 1–168 hours.");
     if (!validInteger(str("auctionDefaultAntiSnipeWindowSec"), 0, 3600)) errors.auctionAntiSnipe = L("أدخل ثواني من 0 إلى 3600.", "Enter 0–3600 seconds.");
     if (!validInteger(str("dataRetentionDays"), 1, 3650)) errors.dataRetentionDays = L("أدخل أياماً من 1 إلى 3650.", "Enter 1–3650 days.");
@@ -74,6 +75,7 @@ export function SettingsForm({ row, allowed }: { row: SettingsRow; allowed: bool
     { key: "requestMinQuoteWindowHours", label: L("أدنى نافذة عروض بالطلب بالساعات", "Minimum request quote window in hours"), min: 1, max: 168 },
     { key: "auctionDefaultAntiSnipeWindowSec", label: L("نافذة منع القنص الافتراضية بالثواني", "Default anti-snipe window in seconds"), min: 0, max: 3600 },
     { key: "dataRetentionDays", label: L("مدة الاحتفاظ بالبيانات بالأيام", "Data retention in days"), min: 1, max: 3650 },
+    { key: "unverifiedOrgOpenRequests", label: L("الطلبات المفتوحة المسموحة للمنشأة غير الموثّقة (الافتراضي 5)", "Open requests allowed for an unverified company (default 5)"), min: 0, max: 100 },
   ];
   const languages = Array.isArray(value.supportedLocales) ? value.supportedLocales.map(String) : [];
   return <div className="space-y-5">

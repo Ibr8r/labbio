@@ -134,11 +134,23 @@ const ERR_MAP: Record<string, string> = {
   INTERNAL_SERVER_ERROR: "e.server",
 };
 
+/** Server messages a user can act on, shown in the interface language ({n} is the first captured value). */
+const KNOWN_ERRORS: Array<[RegExp, string]> = [
+  [/^Unverified companies can have up to (\d+) open requests/, "e.org.openLimit"],
+  [/^The company's verification is (\w+)/, "e.org.renewFirst"],
+  [/^This company is suspended/, "e.org.suspended"],
+  [/^Your account must be verified before you can quote/, "e.verifyToQuote"],
+];
+
 /** Human error message for any thrown value. trpc error codes map to dictionary keys. */
 export function errMsg(e: unknown, t?: (k: string) => string): string {
   const tr = (k: string, fallback: string) => (t ? t(k) : fallback);
   if (e instanceof TRPCClientError) {
     const code = e.data?.code as string | undefined;
+    for (const [re, key] of KNOWN_ERRORS) {
+      const m = re.exec(e.message ?? "");
+      if (m && t) return t(key).replace("{n}", m[1] ?? "");
+    }
     if (code && ERR_MAP[code] && code !== "BAD_REQUEST") return tr(ERR_MAP[code], e.message);
     if (code === "NOT_FOUND") return e.message || tr("e.notFound", "Not found");
     return e.message || tr("e.generic", "Something went wrong");

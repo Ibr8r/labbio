@@ -2,7 +2,7 @@ import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { ErrorState, Note, PageSkeleton, StatusBadge } from "@/components/app/ui";
 import { CompanyDocs } from "./CompanyFiles";
-import { CompanyHeader, orgCan, useOrg } from "./_shared";
+import { CompanyHeader, OrgPublishingNote, orgCan, useOrg } from "./_shared";
 
 /**
  * Verification for a company (buyer or provider company) and for a supplier: one page, one document
@@ -32,6 +32,7 @@ export default function CompanyVerification() {
           {L("المستندات المرفوعة هنا تُحتسب لحسابك أيضاً.", "Documents uploaded here count for your account as well.")}
         </Note>
       )}
+      <OrgPublishingNote org={org} className="mb-5" />
       <CompanyDocs orgId={orgId} canManage={orgCan(role, "manage")} verificationStatus={org.verificationStatus} verificationNote={org.verificationNote} />
       <p className="mt-4 text-xs text-muted-foreground">{L("التوثيق لا يُشترى ولا يُمنح تلقائياً.", "Verification cannot be bought or granted automatically.")}</p>
     </>

@@ -234,3 +234,26 @@ export function OrgProfileForm({ value, onChange, errors, regions, regionsLoadin
     </fieldset>
   </div>;
 }
+
+/**
+ * What an unverified company may publish, shown before anyone hits the limit: renew-first for a
+ * rejected / expired / suspended company, an "N of M open requests" meter for one not verified yet,
+ * and a licence-expiry warning within 30 days.
+ */
+export function OrgPublishingNote({ org, className = "" }: { org: { id: string; type: string; verificationStatus: string; licenseExpiresAt?: Date | string | null; publishing?: { openRequests: number; openLimit: number | null; blocked: boolean } }; className?: string }) {
+  const { L, locale } = useI18n();
+  const p = org.publishing;
+  const verifyHref = orgHref(org.type === "supplier" ? "/supplier/verification" : "/company/verification", org.id);
+  const exp = org.licenseExpiresAt ? new Date(org.licenseExpiresAt) : null;
+  const daysLeft = exp ? Math.ceil((exp.getTime() - Date.now()) / 86_400_000) : null;
+  const notes: ReactNode[] = [];
+  if (p?.blocked) notes.push(<Note key="b" tone="warn" title={L("لا يمكن النشر باسم المنشأة حالياً", "Publishing in the company's name is paused")}>{L("توثيق المنشأة منتهٍ أو مرفوض أو موقوف. جدّده لتعود للنشر؛ يمكنك حفظ الطلبات مسودات حتى ذلك الحين.", "The company's verification has expired, was rejected or is suspended. Renew it to publish again; you can keep saving requests as drafts.")} <Link className="font-semibold underline" href={verifyHref}>{L("انتقل إلى التوثيق", "Go to verification")}</Link></Note>);
+  else if (p && p.openLimit != null) {
+    const full = p.openRequests >= p.openLimit;
+    notes.push(<Note key="l" tone={full ? "warn" : "info"} title={L(`طلبات مفتوحة: ${p.openRequests} من ${p.openLimit}`, `Open requests: ${p.openRequests} of ${p.openLimit}`)}>{full ? L("وصلت للحد المسموح للمنشآت غير الموثّقة. أغلق طلباً أو وثّق المنشأة لنشر المزيد.", "You reached the limit for unverified companies. Close a request or verify the company to publish more.") : L("المنشآت غير الموثّقة لها حد للطلبات المفتوحة في وقت واحد. التوثيق يزيل الحد ويزيد ثقة المزودين بطلباتك.", "Unverified companies have a limit on requests open at the same time. Verification removes it and makes providers trust your requests more.")} <Link className="font-semibold underline" href={verifyHref}>{L("وثّق المنشأة", "Verify the company")}</Link></Note>);
+  }
+  if (exp && daysLeft != null && daysLeft <= 30) notes.push(<Note key="x" tone="warn" title={daysLeft < 0 ? L("انتهت الرخصة التجارية", "Trade licence expired") : L(`الرخصة التجارية تنتهي خلال ${daysLeft} يوم`, `Trade licence expires in ${daysLeft} days`)}>{L("حدّث تاريخ الرخصة في ملف المنشأة وارفع الرخصة المجدّدة في التوثيق", "Update the licence date in the company profile and upload the renewed licence under Verification")} ({exp.toLocaleDateString(locale === "ar" ? "ar-AE" : "en-GB")}).</Note>);
+  if (!notes.length) return null;
+  return <div className={`space-y-3 ${className}`}>{notes}</div>;
+}
+

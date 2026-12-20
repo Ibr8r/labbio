@@ -3,10 +3,10 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
-import { invalidateMatchCache } from "./requests";
+import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 
 const localeInput = z.enum(["ar", "en"]);
@@ -341,7 +341,16 @@ export const orgRouter = router({
   get: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
     const m = orgMembership(ctx.actor, input.orgId);
     if (!m) throw notFound("Organization");
-    return { ...m.org, myRole: m.role };
+    // publishing limits for a company that is not verified (see assertOrgMayPublish)
+    let publishing: { openRequests: number; openLimit: number | null; blocked: boolean } = { openRequests: 0, openLimit: null, blocked: false };
+    if (m.org.type !== "supplier") {
+      const open = await db().select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerOrgId, m.org.id), inArray(s.serviceRequests.status, [...OPEN_REQUEST_STATUSES])));
+      const raw = Number((await getSettings()).platform.unverifiedOrgOpenRequests);
+      const limit = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS;
+      const v = m.org.verificationStatus;
+      publishing = { openRequests: Number(open[0]?.n ?? 0), openLimit: v === "verified" ? null : limit, blocked: m.org.status === "suspended" || ["rejected", "expired", "suspended"].includes(v) };
+    }
+    return { ...m.org, myRole: m.role, publishing };
   }),
 
   update: actorProcedure
