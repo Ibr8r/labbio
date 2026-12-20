@@ -59,3 +59,5 @@ LABBIO_PORT=3001 docker compose -f docker-compose.demo.yml up --build
 - `LABBIO_DEMO_DATABASE=yes` بتنحط بس على قاعدة MySQL الخاصة بالديمو، أبداً مش على قاعدة الإنتاج.
 - السكربت بيرفض يشتغل إذا `APP_ENV` أو `NODE_ENV` = `production`.
 - الملفات المرفوعة بالذاكرة وبتنمسح مع كل نشر جديد.
+- لمسح قاعدة الديمو على Railway والبدء من جديد: ضع `LABBIO_DEMO_RESET=yes` لنشر واحد فقط، ثم رجّعها `no`
+  (بتشتغل بس مع `LABBIO_DEMO_DATABASE=yes`).
