@@ -2014,3 +2014,121 @@ suite("scenario 15: a provider sources its project's materials from suppliers", 
     expect(JSON.stringify(view)).toContain("Al Quoz");
   });
 });
+
+/* ------------------------------------------------------------------------------------------ */
+suite("scenario 16: annual maintenance contract — plan, visits, call-outs, period billing, worker", () => {
+  let projectId = "", contractTotal = "", planId = "";
+  let b: User, bC: Caller;
+  const P = () => ac[2];
+  const plan = (over: Record<string, unknown> = {}) => ({ projectId, startDate: new Date(), termMonths: 12, visitFrequency: "quarterly" as const, billingCycle: "quarterly" as const, responseHours: 24, includedCallouts: 1, scopeNote: "Filter cleaning, gas pressure check, drain line flush and a written report.", ...over });
+  const visits = async () => db().select().from(s.maintenanceVisits).where(eq(s.maintenanceVisits.planId, planId)).orderBy(s.maintenanceVisits.seq);
+
+  it("a recurring service is competed, awarded, signed and started as usual", async () => {
+    b = await mkUser("Buyer Mona", "user", `buyer-amc-${Date.now()}@labbio.test`);
+    bC = caller(b);
+    const reqId = (await publish(bC, reqInput(catIds["air-conditioning-installation"], { title: "Annual maintenance for 6 split AC units", requestType: "recurring" }))).id;
+    const qid = await quoteFor(P().c, reqId, [
+      { description: "Quarterly maintenance visit, 6 units", quantity: "4", unitPrice: "600", requestItemId: (await reqItems(reqId))[0].id },
+      { description: "Consumables for the year", quantity: "1", unitPrice: "400", requestItemId: (await reqItems(reqId))[1].id },
+    ]);
+    const aw = (await bC.award.accept({ quotationId: qid, confirm: true })) as { projectId: string; contractId: string; amount: string };
+    projectId = aw.projectId;
+    contractTotal = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0].total;
+    await bC.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Buyer Mona" });
+    await P().c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Provider Charlie" });
+    await P().c.project.start({ id: projectId });
+  });
+
+  it("only the provider proposes, with sane values, one live plan at a time; outsiders see nothing", async () => {
+    await expect(bC.maintenance.propose(plan())).rejects.toThrow();
+    await expect(otherC.maintenance.forProject({ projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(P().c.maintenance.propose(plan({ termMonths: 6, visitFrequency: "annual" }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/longer than the term/i) });
+    await expect(P().c.maintenance.propose(plan({ scopeNote: "Call us on +971 50 222 3344" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const first = await P().c.maintenance.propose(plan());
+    await expect(P().c.maintenance.propose(plan())).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already/i) });
+    expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${b.id} AND ${s.notifications.type} = 'maintenance.proposed'`)).length).toBeGreaterThan(0);
+    // decline needs a reason; the provider can then propose again
+    await expect(bC.maintenance.respond({ planId: first.id, accept: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(P().c.maintenance.respond({ planId: first.id, accept: true })).rejects.toThrow();
+    await bC.maintenance.respond({ planId: first.id, accept: false, note: "Please include one call-out more" });
+    expect((await bC.maintenance.forProject({ projectId })).plan?.status).toBe("declined");
+    planId = (await P().c.maintenance.propose(plan({ includedCallouts: 1 }))).id;
+  });
+
+  it("acceptance schedules the visits across the term", async () => {
+    await bC.maintenance.respond({ planId, accept: true });
+    const v = await visits();
+    expect(v).toHaveLength(4);
+    expect(v.every((x) => x.kind === "planned" && x.status === "scheduled")).toBe(true);
+    const months = v.map((x) => x.dueDate.getUTCMonth());
+    expect(new Set(months).size).toBe(4);
+    const view = await P().c.maintenance.forProject({ projectId });
+    expect(view.billing).toHaveLength(4);
+    expect(view.billing.reduce((a, b) => a + Number(b.amount), 0).toFixed(2)).toBe(Number(contractTotal).toFixed(2));
+    await expect(bC.maintenance.respond({ planId, accept: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("billing goes one period at a time: no full invoice, no double period, no future period", async () => {
+    await expect(P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/period/i) });
+    const inv = (await P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14, maintenancePeriod: 1 })) as { id: string; total: string };
+    expect(money(inv.total)).toBe(money(Number(contractTotal) / 4));
+    const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(row.maintenancePeriod).toBe(1);
+    await expect(P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14, maintenancePeriod: 1 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already invoiced/i) });
+    await expect(P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14, maintenancePeriod: 2 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not started/i) });
+    await expect(P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14, maintenancePeriod: 9 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await bC.maintenance.forProject({ projectId })).billing[0].invoice?.id).toBe(inv.id);
+  });
+
+  it("visits: the provider records a report, the client sends it back or confirms", async () => {
+    const [v1] = await visits();
+    await expect(bC.maintenance.completeVisit({ visitId: v1.id, report: "All six units cleaned and checked." })).rejects.toThrow();
+    await expect(P().c.maintenance.completeVisit({ visitId: (await visits())[3].id, report: "Too early for this visit here." })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not due/i) });
+    await P().c.maintenance.completeVisit({ visitId: v1.id, report: "Cleaned filters of 6 units, gas pressure normal, drain lines flushed." });
+    await expect(bC.maintenance.confirmVisit({ visitId: v1.id, ok: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await bC.maintenance.confirmVisit({ visitId: v1.id, ok: false, note: "Unit 4 in the kitchen was not cleaned" });
+    expect((await visits())[0]).toMatchObject({ status: "scheduled", buyerNote: "Unit 4 in the kitchen was not cleaned" });
+    await P().c.maintenance.completeVisit({ visitId: v1.id, report: "Returned and cleaned kitchen unit 4; all six units done." });
+    await bC.maintenance.confirmVisit({ visitId: v1.id, ok: true });
+    expect((await visits())[0].status).toBe("confirmed");
+  });
+
+  it("call-outs are due within the response time and are flagged extra beyond the included ones", async () => {
+    await expect(bC.maintenance.requestCallout({ planId, description: "Leak, call me at +971 50 999 1122" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const c1 = await bC.maintenance.requestCallout({ planId, description: "Water leaking from the bedroom unit onto the floor." });
+    expect(c1.extraCharge).toBe(false);
+    expect(Math.abs(new Date(c1.dueDate).getTime() - (Date.now() + 24 * 3600_000))).toBeLessThan(60_000);
+    const c2 = await bC.maintenance.requestCallout({ planId, description: "Living room unit not cooling at all since morning." });
+    expect(c2.extraCharge).toBe(true);
+    expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${P().u.id} AND ${s.notifications.type} = 'maintenance.callout'`)).length).toBeGreaterThanOrEqual(2);
+    await expect(P().c.maintenance.requestCallout({ planId, description: "Provider cannot open call-outs." })).rejects.toThrow();
+  });
+
+  it("worker: overdue call-outs and planned visits are missed, renewal reminder before the end, then the plan ends", async () => {
+    const v = await visits();
+    const callout = v.find((x) => x.kind === "callout")!;
+    const planned2 = v.find((x) => x.kind === "planned" && x.seq === 2)!;
+    await db().update(s.maintenanceVisits).set({ dueDate: agoSec(60) }).where(eq(s.maintenanceVisits.id, callout.id));
+    await db().update(s.maintenanceVisits).set({ dueDate: new Date(Date.now() - 8 * day) }).where(eq(s.maintenanceVisits.id, planned2.id));
+    const sw = await sweepDeadlines(new Date());
+    expect(sw.visitsMissed).toBeGreaterThanOrEqual(2);
+    const after = await visits();
+    expect(after.find((x) => x.id === callout.id)?.status).toBe("missed");
+    expect(after.find((x) => x.id === planned2.id)?.status).toBe("missed");
+    // a missed visit can still be recorded late
+    await P().c.maintenance.completeVisit({ visitId: planned2.id, report: "Visit done late after the reminder; all units serviced." });
+
+    await db().update(s.maintenancePlans).set({ endDate: inDays(10) }).where(eq(s.maintenancePlans.id, planId));
+    await sweepDeadlines(new Date());
+    expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${b.id} AND ${s.notifications.type} = 'maintenance.renewal'`)).length).toBeGreaterThan(0);
+    await db().update(s.maintenancePlans).set({ endDate: agoSec(5) }).where(eq(s.maintenancePlans.id, planId));
+    const sw2 = await sweepDeadlines(new Date());
+    expect(sw2.maintenancePlansEnded).toBe(1);
+    expect((await db().select().from(s.maintenancePlans).where(eq(s.maintenancePlans.id, planId)))[0].status).toBe("ended");
+    expect((await visits()).some((x) => x.status === "scheduled")).toBe(false);
+    await expect(bC.maintenance.requestCallout({ planId, description: "After the end of the plan term." })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // with the plan ended, ordinary invoicing of the remainder works again
+    const inv = (await P().c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { total: string };
+    expect(money(inv.total)).toBe(money(Number(contractTotal) - Number(contractTotal) / 4));
+  });
+});

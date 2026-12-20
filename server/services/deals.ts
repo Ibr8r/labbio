@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
+import { activePlan, billingSchedule } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -665,7 +666,7 @@ export const projectRouter = router({
 
 export const billingRouter = router({
   /** Provider (or finance role of a provider org) issues an invoice/claim for a project. Tax comes from tax_rules (data). */
-  createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14) })).mutation(async ({ ctx, input }) => {
+  createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -680,22 +681,36 @@ export const billingRouter = router({
       const invoiced = existing.reduce((acc, x) => acc.plus(x.total), D(0));
       const remaining = contractTotal.minus(invoiced);
       if (remaining.lte(0)) throw badRequest("The full contract value has already been invoiced");
-      // split remaining into net + tax according to the contract's tax snapshot
+      // maintenance contracts are billed one period at a time (equal shares of the contract value)
+      let gross = remaining;
+      let lineDesc = `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for ${p.projectNo}`;
+      const plan = await activePlan(tx, p.id);
+      if (plan && !input.maintenancePeriod) throw badRequest("This project has a maintenance plan: invoice one billing period at a time");
+      if (input.maintenancePeriod) {
+        if (!plan) throw badRequest("This project has no active maintenance plan");
+        const row = billingSchedule(plan, c.total).find((b) => b.period === input.maintenancePeriod);
+        if (!row) throw badRequest("Unknown billing period");
+        if (row.from.getTime() > Date.now()) throw badRequest("This billing period has not started yet");
+        if (existing.some((x) => x.maintenancePeriod === input.maintenancePeriod)) throw badRequest("This billing period is already invoiced");
+        gross = D(row.amount).lt(remaining) ? D(row.amount) : remaining;
+        lineDesc = `Maintenance period ${row.period} (${row.from.toISOString().slice(0, 10)} – ${row.to.toISOString().slice(0, 10)}) for ${p.projectNo}`;
+      }
+      // split gross into net + tax according to the contract's tax snapshot
       const snap = (c.snapshot as { quotation?: { taxSnapshot?: { rate?: string } } } | null)?.quotation?.taxSnapshot;
       const rate = D(snap?.rate ?? "0");
       const tax = await standardTaxRate(tx);
       const r = rate.gt(0) ? rate : D(tax.rate);
-      const net = r.gt(0) ? D(round2(remaining.div(D(1).plus(r.div(100))))) : remaining;
-      const taxAmt = D(round2(remaining.minus(net)));
+      const net = r.gt(0) ? D(round2(gross.div(D(1).plus(r.div(100))))) : gross;
+      const taxAmt = D(round2(gross.minus(net)));
       const id = newId();
       const invoiceNo = await nextDocNo(tx, input.type === "payment_claim" ? "LAB-PAY" : "LAB-INV");
       const now = new Date();
       const due = new Date(now.getTime() + input.dueInDays * 86400_000);
-      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(remaining), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
-      await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for ${p.projectNo}`.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(remaining) });
-      await notify(tx, [p.buyerUserId], { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(remaining)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
-      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(remaining), tax: round2(taxAmt), projectId: p.id } });
-      return { id, invoiceNo, total: round2(remaining) };
+      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
+      await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
+      await notify(tx, [p.buyerUserId], { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id } });
+      return { id, invoiceNo, total: round2(gross) };
     });
   }),
 

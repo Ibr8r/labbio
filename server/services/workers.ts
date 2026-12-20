@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { sweepFinalOfferRounds } from "./finalOffer";
+import { sweepMaintenance } from "./maintenance";
 import { db, notify, notifySides, audit, newId } from "./core";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 
@@ -56,12 +57,12 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number };
 
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -117,6 +118,10 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 4b. final-offer (BAFO) rounds past their deadline
   out.finalRoundsClosed = await sweepFinalOfferRounds(now);
+  // 4c. maintenance contracts: missed visits, reminders, plan end
+  const amc = await sweepMaintenance(now);
+  out.visitsMissed = amc.visitsMissed;
+  out.maintenancePlansEnded = amc.plansEnded;
 
   // 5. provider verification expiry
   const exp = await d.execute(sql`UPDATE provider_profiles SET verificationStatus='expired' WHERE verificationStatus='verified' AND verificationExpiresAt IS NOT NULL AND verificationExpiresAt < ${now}`);

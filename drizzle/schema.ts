@@ -958,6 +958,43 @@ export const siteVisits = mysqlTable("site_visits", {
 });
 
 /* ------------------------------------------------------------ billing */
+/** Annual maintenance contract (AMC) plan on a service project: scheduled visits, call-out SLA and periodic billing. */
+export const maintenancePlans = mysqlTable("maintenance_plans", {
+  id: id(),
+  projectId: varchar("projectId", { length: 26 }).notNull(),
+  contractId: varchar("contractId", { length: 26 }).notNull(),
+  startDate: timestamp("startDate").notNull(),
+  endDate: timestamp("endDate").notNull(),
+  termMonths: int("termMonths").notNull(),
+  visitFrequency: mysqlEnum("visitFrequency", ["monthly", "quarterly", "semiannual", "annual"]).notNull(),
+  billingCycle: mysqlEnum("billingCycle", ["monthly", "quarterly", "semiannual", "annual", "upfront"]).notNull(),
+  responseHours: int("responseHours").notNull(),
+  includedCallouts: int("includedCallouts").default(0).notNull(),
+  scopeNote: varchar("scopeNote", { length: 2000 }),
+  status: mysqlEnum("status", ["proposed", "active", "declined", "ended", "cancelled"]).default("proposed").notNull(),
+  decisionNote: varchar("decisionNote", { length: 500 }),
+  proposedByUserId: int("proposedByUserId").notNull(),
+  decidedByUserId: int("decidedByUserId"),
+  activatedAt: timestamp("activatedAt"),
+  createdAt: created(),
+}, (t) => ({ proj: index("mp_project").on(t.projectId, t.status), st: index("mp_status_end").on(t.status, t.endDate) }));
+
+export const maintenanceVisits = mysqlTable("maintenance_visits", {
+  id: id(),
+  planId: varchar("planId", { length: 26 }).notNull(),
+  seq: int("seq").notNull(),
+  kind: mysqlEnum("kind", ["planned", "callout"]).default("planned").notNull(),
+  dueDate: timestamp("dueDate").notNull(),
+  status: mysqlEnum("status", ["scheduled", "done", "confirmed", "missed", "cancelled"]).default("scheduled").notNull(),
+  request: varchar("request", { length: 1000 }),
+  report: text("report"),
+  doneAt: timestamp("doneAt"),
+  confirmedAt: timestamp("confirmedAt"),
+  buyerNote: varchar("buyerNote", { length: 1000 }),
+  extraCharge: boolean("extraCharge").default(false).notNull(),
+  createdAt: created(),
+}, (t) => ({ uniq: uniqueIndex("mv_plan_seq").on(t.planId, t.seq), due: index("mv_status_due").on(t.status, t.dueDate) }));
+
 export const invoices = mysqlTable("invoices", {
   id: id(),
   invoiceNo: varchar("invoiceNo", { length: 32 }).notNull().unique(),
@@ -982,6 +1019,8 @@ export const invoices = mysqlTable("invoices", {
   taxInvoiceBy: varchar("taxInvoiceBy", { length: 20 }).default("provider").notNull(),
   taxRuleSnapshot: json("taxRuleSnapshot"),
   externalRef: varchar("externalRef", { length: 120 }),
+  /** Billing period of a maintenance plan this invoice covers (1-based), if any. */
+  maintenancePeriod: int("maintenancePeriod"),
   createdAt: created(),
   updatedAt: updated(),
 });

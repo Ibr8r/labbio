@@ -78,6 +78,13 @@
       "when": 1797723140905,
       "tag": "0010_materials_sourcing",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
+      "when": 1797740816831,
+      "tag": "0011_maintenance_contracts",
+      "breakpoints": true
     }
   ]
 }
