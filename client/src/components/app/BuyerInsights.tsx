@@ -25,7 +25,7 @@ export function SavingsCard({ orgId }: { orgId?: string }) {
 }
 
 /** Providers you have contracted with and saved: invite them directly when you post a request. */
-export function FavoritesCard({ newRequestHref = "/app/requests/new" }: { newRequestHref?: string }) {
+export function FavoritesCard({ newRequestHref = "/request" }: { newRequestHref?: string }) {
   const { L, t } = useI18n();
   const utils = trpc.useUtils();
   const q = trpc.favorites.list.useQuery(undefined, { retry: 1 });

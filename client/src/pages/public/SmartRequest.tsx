@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Building2, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,8 @@ function missingFor(d: SmartDraft, L: (ar: string, en: string) => string): Array
   return out;
 }
 
-function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, attachmentIds: string[]) {
+function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, attachmentIds: string[], publishing = false) {
+  const invited = publishing && d.invite?.userIds.length ? [...new Set(d.invite.userIds)] : [];
   const deadlineDays = Number(d.answers.deadlineDays || 7);
   const unit = d.unit || (d.requestType === "service" ? "lot" : "pcs");
   const items = d.items.length
@@ -94,11 +95,11 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     warrantyMonths: d.warrantyMonths !== "" && Number.isFinite(Number(d.warrantyMonths)) ? Number(d.warrantyMonths) : undefined,
     siteVisitRequired: false,
     allowPartialAward: d.items.length > 1,
-    visibility: "public" as const,
+    visibility: invited.length ? ("invited" as const) : ("public" as const),
     buyerOrgId: d.kind === "procurement" && d.buyerOrgId ? d.buyerOrgId : undefined,
     items,
     fieldValues: Object.entries(d.fieldValues).filter(([, v]) => v !== "" && v !== "unknown").map(([fieldId, value]) => ({ fieldId, value })),
-    invitedUserIds: [],
+    invitedUserIds: invited,
     attachmentIds,
   };
 }
@@ -211,10 +212,14 @@ export default function SmartRequest() {
   const orgParam = /^[0-9A-Z]{26}$/.test(params.get("org") ?? "") ? params.get("org")! : null;
   const kindParam = (orgParam ? "procurement" : ["service", "supply", "procurement"].includes(params.get("kind") ?? "") ? params.get("kind") : null) as SmartKind | null;
   const resume = params.get("resume") === "1";
+  // ?cat=<id> from a category page: that category is chosen from the start; ?invite=favorites: invite-only to favourite providers
+  const catParam = /^[0-9A-Za-z_-]{1,26}$/.test(params.get("cat") ?? "") ? params.get("cat")! : null;
+  const inviteParam = params.get("invite") === "favorites";
   const isMobile = useIsMobile();
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const boot = trpc.me.bootstrap.useQuery(undefined, { enabled: !!me.data, retry: false });
   const caps = trpc.intake.capabilities.useQuery(undefined, { staleTime: 300_000 });
+  const favorites = trpc.favorites.list.useQuery(undefined, { enabled: !!me.data, retry: 1, staleTime: 60_000 });
   const emirates = caps.data?.emirates ?? [];
   const utils = trpc.useUtils();
 
@@ -332,7 +337,7 @@ export default function SmartRequest() {
       }
       const attachmentIds = Object.values(draft.uploadedIds);
       if (action === "publish") {
-        const r = await publishM.mutateAsync(buildPayload(draft, L, attachmentIds) as never) as { id: string; status: string; needsApproval?: boolean };
+        const r = await publishM.mutateAsync(buildPayload(draft, L, attachmentIds, true) as never) as { id: string; status: string; needsApproval?: boolean };
         await clearDraft(draft);
         setD(null);
         void utils.request.invalidate();
@@ -397,7 +402,8 @@ export default function SmartRequest() {
         <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{orgParam ? L("طلب باسم الشركة", "Company request") : kindParam === "supply" ? L("طلب توريد", "Supply request") : kindParam === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("اطلب خدمة", "Request a service")}</h1>
         {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
-        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
+        {inviteParam && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
+        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
         <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );
@@ -412,6 +418,8 @@ export default function SmartRequest() {
   const chosenOrg = d.kind === "procurement" && d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
   // employees and project managers may draft for their company; publishing needs the owner, a manager or procurement
   const draftOnly = !!chosenOrg && !ORG_ROLES_THAT_PUBLISH.includes(chosenOrg.role);
+  const inviteOnly = !!d.invite;
+  const inviteEmpty = inviteOnly && !!me.data && !d.invite!.userIds.length;
   const unitText = (u: string) => L(UNIT_LABEL[u]?.[0] ?? u, UNIT_LABEL[u]?.[1] ?? u);
 
   /* ---- step: understand */
@@ -554,6 +562,27 @@ export default function SmartRequest() {
         </div>
         <p className="mt-2 text-[11px] text-muted-foreground">{L("المزاد العكسي والبنود المتعددة والموافقات متاحة في الطلب الاحترافي.", "Reverse auctions, multiple items and approvals are in the professional request.")}</p>
       </ReviewRow>
+      <ReviewRow icon={Users} title={L("من يرى الطلب", "Who sees the request")}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([[false, L("المزودون المطابقون", "Matching providers"), L("كل مزود موثّق يطابق التصنيف والإمارة.", "Every verified provider matching the category and emirate.")], [true, L("بالدعوة: مزودوك المفضلون", "Invite-only: your favourites"), L("يراه من تختارهم فقط من مزودين تعاملت معهم.", "Only providers you pick from those you've worked with.")]] as const).map(([inv, t, b]) => (
+            <button key={String(inv)} type="button" onClick={() => update({ invite: inv ? { userIds: d.invite?.userIds ?? [] } : null })} aria-pressed={inviteOnly === inv} className={cn("rounded-xl border p-3 text-start", inviteOnly === inv ? "border-teal bg-accent" : "border-border hover:border-teal/50")}>
+              <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">{inviteOnly === inv && <Check className="size-4 text-teal" aria-hidden />}{inv && <Star className="size-3.5" aria-hidden />}{t}</span>
+              <span className="mt-1 block text-xs text-muted-foreground">{b}</span>
+            </button>
+          ))}
+        </div>
+        {inviteOnly && (!me.data ? <p className="mt-2 text-xs text-muted-foreground">{L("تختار مزوديك المفضلين بعد تسجيل الدخول.", "You pick your favourite providers after signing in.")}</p>
+          : favorites.isLoading ? <p className="mt-2 text-xs text-muted-foreground"><Spinner /></p>
+          : !favorites.data?.length ? <p className="mt-2 text-xs text-muted-foreground">{L("لا يوجد مفضلون بعد. افتح أي عقد واضغط «أضف للمفضلة»، أو اجعل الطلب مفتوحاً للمزودين المطابقين.", "No favourites yet. Open any contract and press “Add to favourites”, or open the request to matching providers.")}</p>
+          : <div className="mt-3 grid gap-2 sm:grid-cols-2" data-testid="invite-favorites">{favorites.data.map((fav) => {
+              const on = d.invite!.userIds.includes(fav.providerUserId);
+              return <label key={fav.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-border p-2 text-sm">
+                <input type="checkbox" className="size-4 accent-teal" checked={on} onChange={(e) => update({ invite: { userIds: e.target.checked ? [...new Set([...d.invite!.userIds, fav.providerUserId])] : d.invite!.userIds.filter((x) => x !== fav.providerUserId) } })} />
+                <span className="min-w-0 flex-1 truncate">{fav.name ?? L("مزود خدمة", "Service provider")}</span>
+                {fav.verified && <span className="text-xs text-teal">{L("موثّق", "Verified")}</span>}
+              </label>;
+            })}</div>)}
+      </ReviewRow>
       {d.kind === "procurement" && (
         <ReviewRow icon={Building2} title={L("الشركة", "Company")}>
           {!me.data ? <p className="text-sm text-muted-foreground">{L("تختار مساحة الشركة بعد تسجيل الدخول. الموافقات تطبّق حسب سياسة شركتك.", "You choose the company workspace after signing in. Your company's approval policy applies.")}</p>
@@ -565,7 +594,7 @@ export default function SmartRequest() {
       <ReviewRow icon={ShieldCheck} title={L("الخصوصية", "Privacy")}>
         <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
           <li className="flex gap-1.5"><EyeOff className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{L("هويتك وبيانات التواصل مخفية عن المزودين حتى الترسية.", "Your identity and contact details are hidden from providers until award.")}</li>
-          <li className="flex gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{L("تُرسل الفرصة للمزودين المطابقين للتصنيف والإمارة فقط.", "The opportunity goes only to providers matching the category and emirate.")}</li>
+          <li className="flex gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{inviteOnly ? L("يصل الطلب للمزودين الذين تدعوهم فقط.", "Only the providers you invite receive the request.") : L("تُرسل الفرصة للمزودين المطابقين للتصنيف والإمارة فقط.", "The opportunity goes only to providers matching the category and emirate.")}</li>
           <li className="flex gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{L("لا ترسية تلقائية: أنت من يختار العرض، أو لا تختار أياً منها.", "No automatic award: you choose an offer, or none.")}</li>
         </ul>
       </ReviewRow>
@@ -574,8 +603,9 @@ export default function SmartRequest() {
 
   const actions = (
     <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:items-center">
+      {inviteEmpty && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("اختر مزوداً مفضلاً واحداً على الأقل لطلب بالدعوة، أو اجعله مفتوحاً للمزودين المطابقين.", "Pick at least one favourite provider for an invite-only request, or open it to matching providers.")}</p>}
       {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
-      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || draftOnly} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>
+      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>
       <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-1 sm:flex-wrap sm:gap-2">
         <Button variant="ghost" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => update({ step: "understand" })} disabled={!!busy}><Pencil className="hidden size-4 sm:block" aria-hidden />{L("تعديل الطلب", "Edit request")}</Button>
         <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("save")} disabled={!!busy}>{busy === "save" && <Spinner />}{L("حفظ كمسودة", "Save as draft")}</Button>

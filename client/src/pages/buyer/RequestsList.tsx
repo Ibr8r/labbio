@@ -51,7 +51,7 @@ export default function RequestsList() {
     { key: "updated", header: L("آخر تحديث", "Updated"), cell: (r) => <span className="text-xs text-muted-foreground">{fmtRel(r.updatedAt, locale)}</span>, sortValue: (r) => new Date(r.updatedAt).getTime(), searchValue: (r) => fmtRel(r.updatedAt, locale), hideOnMobile: true },
   ];
   return <>
-    <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/app/requests/new"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
+    <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
     <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <div className="sm:col-span-2 xl:col-span-1"><SimpleSelect value={validOrg} onChange={changeOrg} disabled={!memberships.length || me.isLoading} options={[{ value: "", label: L("جميع المساحات", "All workspaces") }, ...memberships.map((m) => ({ value: m.orgId, label: m.name }))]} ariaLabel={L("تصفية حسب الشركة", "Filter by organization")} /></div>
       <SimpleSelect value={status} onChange={(v) => { setStatus(v); reset(); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((s) => ({ value: s, label: t(`st.request.${s}`) }))]} ariaLabel={t("a.status")} />

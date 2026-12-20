@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { newRequestHref } from "@/lib/requestLinks";
 import { Link } from "wouter";
 import type { inferRouterOutputs } from "@trpc/server";
 import { ArrowUpRight, ChevronLeft, Search, ShieldCheck } from "lucide-react";
@@ -68,7 +69,7 @@ export function SessionLink({ next, children, className, variant = "default", si
 
 export function RequestCta({ categoryId, className, disabledReason }: { categoryId?: string; className?: string; disabledReason?: string }) {
   const { t } = useI18n();
-  const next = categoryId ? `/app/requests/new?cat=${encodeURIComponent(categoryId)}` : "/app/requests/new";
+  const next = newRequestHref({ cat: categoryId });
   if (disabledReason) {
     return (
       <div className={cn("space-y-2", className)}>

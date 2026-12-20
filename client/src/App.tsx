@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Redirect, Route, Switch, useParams } from "wouter";
+import { fromLegacyNewRequest } from "./lib/requestLinks";
 import { AppShell } from "@/components/app/AppShell";
 import { PublicLayout } from "@/components/app/PublicLayout";
 import { PageSkeleton } from "@/components/app/ui";
@@ -220,7 +221,8 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app/ai" component={() => <Assistant mode="buyer" />} />
       <Route path="/app/pending" component={Pending} />
       <Route path="/app/requests" component={RequestsList} />
-      <Route path="/app/requests/new" component={RequestWizard} />
+      {/* one way to create a request: the smart request (the full form edits a saved request) */}
+      <Route path="/app/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>
       <Route path="/app/requests/:id/edit" component={RequestWizard} />
       <Route path="/app/requests/:id" component={RequestDetail} />
       <Route path="/app/projects" component={() => <ProjectsList scope="buyer" />} />

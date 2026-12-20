@@ -20,7 +20,7 @@ const QUICK_LINKS = [
   { value: "/provider/verification", ar: "صفحة توثيق المزود", en: "Provider verification" },
   { value: "/provider/opportunities", ar: "الفرص المتاحة للمزود", en: "Provider opportunities" },
   { value: "/supplier/opportunities", ar: "الفرص التجارية للمورد", en: "Supplier opportunities" },
-  { value: "/app/requests/new", ar: "إنشاء طلب جديد", en: "Create new request" },
+  { value: "/request", ar: "إنشاء طلب جديد", en: "Create new request" },
   { value: "/categories", ar: "تصفح التصنيفات", en: "Browse categories" },
 ];
 

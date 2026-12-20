@@ -49,6 +49,8 @@ export type SmartDraft = {
   rentalPeriod: { value: number; unit: "day" | "week" | "month" | "year" } | null;
   /** items read from a BOQ file and kept by the person (replace the single item) */
   items: Array<{ description: string; quantity: string; unit: string; specs: string }>;
+  /** invite-only request: only these favourite providers (user ids) see it; absent on older drafts = open to matching providers */
+  invite?: { userIds: number[] } | null;
   /** what to do once the person is back from sign-in */
   pendingAction: "save" | "publish" | "professional" | null;
   /** the server request once saved (after sign-in) */
