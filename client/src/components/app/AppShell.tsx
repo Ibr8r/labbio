@@ -57,6 +57,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { settingsPaths } from "./SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Workspace } from "@/lib/me";
@@ -66,7 +67,7 @@ import { fmtRel } from "@/lib/format";
 import { Note, PageSkeleton, Spinner, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[] };
 
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
@@ -93,9 +94,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles },
-    { to: "/provider/verification", labelKey: "nav.verification", icon: ShieldCheck },
-    { to: "/provider/specialties", labelKey: "nav.specialties", icon: Tags },
-    { to: "/provider/profile", labelKey: "nav.profile", icon: Store },
+    { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsPaths("provider") },
   ],
   company: [
     { to: "/company", labelKey: "nav.organization", icon: Building2, end: true },
@@ -105,7 +104,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard },
-    { to: "/company/settings", labelKey: "nav.settings", icon: Settings },
+    { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsPaths("company") },
   ],
   supplier: [
     { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
@@ -119,13 +118,10 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/supplier/invoices", labelKey: "nav.invoices", icon: Wallet },
     { to: "/supplier/returns", labelKey: "nav.returns", icon: Undo2 },
     { to: "/supplier/reports", labelKey: "nav.reports", icon: BarChart3 },
-    { to: "/supplier/company", labelKey: "nav.companyProfile", icon: Building2 },
     { to: "/supplier/staff", labelKey: "nav.staff", icon: Users },
     { to: "/supplier/branches", labelKey: "nav.branches", icon: Network },
     { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/supplier/verification", labelKey: "nav.verification", icon: ShieldCheck },
-    { to: "/supplier/specialties", labelKey: "nav.specialties", icon: Tags },
-    { to: "/supplier/profile", labelKey: "nav.profile", icon: Store },
+    { to: "/supplier/company", labelKey: "nav.accountSettings", icon: Building2, also: settingsPaths("supplier") },
   ],
   admin: [
     { to: "/admin", labelKey: "nav.dashboard", icon: Gauge, end: true },
@@ -151,6 +147,7 @@ const WS_ICON: Record<Workspace, LucideIcon> = { buyer: Inbox, provider: Store, 
 const WS_HOME: Record<Workspace, string> = { buyer: "/app", provider: "/provider", company: "/company", supplier: "/supplier", admin: "/admin" };
 
 function isActive(loc: string, item: NavItem) {
+  if (item.also?.some((p) => loc === p || loc.startsWith(p + "/"))) return true;
   if (item.end) return loc === item.to || loc === item.to + "/";
   return loc === item.to || loc.startsWith(item.to + "/");
 }

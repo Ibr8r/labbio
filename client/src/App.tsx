@@ -54,6 +54,7 @@ const Branches = lazy(() => import("./pages/company/Branches"));
 const CompanyRequests = lazy(() => import("./pages/company/CompanyRequests"));
 const CompanyInvoices = lazy(() => import("./pages/company/CompanyInvoices"));
 const CompanySettings = lazy(() => import("./pages/company/CompanySettings"));
+const CompanyVerification = lazy(() => import("./pages/company/CompanyVerification"));
 const InviteAccept = lazy(() => import("./pages/company/InviteAccept"));
 
 /* supplier / merchant */
@@ -284,6 +285,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/requests" component={CompanyRequests} />
       <Route path="/company/invoices" component={CompanyInvoices} />
       <Route path="/company/settings" component={CompanySettings} />
+      <Route path="/company/verification" component={CompanyVerification} />
       <Route>
         <Redirect to="/company" />
       </Route>
@@ -320,7 +322,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/messages/:id" component={MessagesRoute} />
       <Route path="/supplier/disputes" component={DisputesList} />
       <Route path="/supplier/disputes/:id" component={DisputeDetailRoute} />
-      <Route path="/supplier/verification" component={Verification} />
+      <Route path="/supplier/verification" component={CompanyVerification} />
       <Route path="/supplier/profile" component={Profile} />
       <Route path="/supplier/specialties" component={Specialties} />
       <Route>

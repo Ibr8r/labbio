@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ErrorState, KV, Note, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
-import { CompanyFiles } from "./CompanyFiles";
+import { CompanyLogo } from "./CompanyFiles";
 import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, orgPayload, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
 
 function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean }) {
@@ -40,7 +40,6 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
         <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!canManage || save.isPending} onClick={() => { setValue(orgFormFrom(org)); setErrors({}); }}>{t("a.reset")}</Button><Button type="submit" disabled={!canManage || save.isPending} title={!canManage ? L("تحتاج صلاحية إدارة المنظمة", "Organization-management permission required") : undefined}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{t("a.save")}</Button></div>
       </form>
     </Section>
-    <div className="mt-5"><CompanyFiles orgId={orgId} canManage={canManage} verificationStatus={org.verificationStatus} verificationNote={org.verificationNote} hasLogo={Boolean(org.logoKey)} /></div>
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
       <Section title={L("حالة المنظمة", "Organization status")}><KV items={[
         { k: L("دورك", "Your role"), v: roleLabel(role, L) },
@@ -54,7 +53,7 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
       ]} />
         <Note tone="warn" className="mt-4">{L("الإيقاف وإعادة التفعيل وإجراءات المنظمة تتطلب موظفي labbio. لا يوجد حذف للمنظمة أو زر إيقاف في هذه الصفحة. لطلب مراجعة، استخدم تذكرة الدعم.", "Suspension, reactivation and organization actions are staff-only. There is no organization-deletion or suspension button here. Use a support ticket for a review request.")} <Link href="/app/support" className="font-semibold underline">{t("nav.support")}</Link></Note>
       </Section>
-      <div className="space-y-5"><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات المنظمة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل المنظمة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات المنظمة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
+      <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات المنظمة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل المنظمة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات المنظمة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
     </div>
   </>;
 }
@@ -66,5 +65,5 @@ export default function CompanySettings() {
   if (me.isLoading || query.isLoading) return <PageSkeleton />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
-  return <><CompanyHeader title={L("إعدادات المنظمة", "Organization settings")} subtitle={L("أبقِ ملف منظمتك محدثاً وتعرّف على نطاق الوصول والتدقيق.", "Keep your organization profile current and review access and audit policies.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /></>;
+  return <><CompanyHeader tabs title={L("ملف المنشأة", "Company profile")} subtitle={L("بيانات المنشأة بالعربية والإنجليزية والرخصة والشعار. المستندات في تبويب «التوثيق».", "Company details in Arabic and English, licence and logo. Documents are in the “Verification” tab.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /></>;
 }

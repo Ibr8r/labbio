@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { Download, FileCheck2, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
@@ -53,6 +54,7 @@ export default function Verification() {
 
   return (
     <div className="space-y-6">
+      <SettingsTabs className="!mb-0" />
       <PageHeader title={t("nav.verification")} badge={<StatusBadge kind="verif" status={currentStatus} />} subtitle={L("أكمل بيانات النشاط وارفع المستندات الخاصة. يتولى فريق labbio المراجعة، ولا تُفعل الأهلية إلا بعد الاعتماد.", "Complete your business details and upload private documents. labbio staff review verification; quoting eligibility is enabled only after approval.")} actions={<Button asChild variant="outline"><Link href={`${providerBase()}/profile`}>{L("تعديل ملف النشاط", "Edit business profile")}</Link></Button>} />
       <PrivacyNote>{L("المستندات خاصة ولا تظهر للمشترين. تُخزَّن بإعدادات تخزين خاصة، ويمكن للمالك وفريق المراجعة المخوّل فقط الوصول إليها وفق صلاحيات الخادم.", "Documents are private and are not shown to buyers. Private storage and server-side permissions restrict access to the owner and authorized review staff.")}</PrivacyNote>
       <Note tone="warn" title={t("pv.verifiedOnly")}>{L("التوثيق شرط لتقديم العروض، وليس ضماناً للترسية. لا ترفع كلمة مرور أو بيانات دفع؛ ارفع الأدلة الخاصة بالتوثيق فقط.", "Verification is required to quote, but it does not guarantee an award. Do not upload passwords or payment credentials; upload verification evidence only.")}</Note>

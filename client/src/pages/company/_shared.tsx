@@ -5,6 +5,7 @@ import { Building2 } from "lucide-react";
 import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useMe } from "@/lib/me";
+import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { useI18n } from "@/i18n";
 import { ErrorState, Field, Note, PageHeader, SimpleSelect } from "@/components/app/ui";
 import { Input } from "@/components/ui/input";
@@ -106,8 +107,8 @@ export function OrgSwitcher({ className }: { className?: string }) {
   </div>;
 }
 
-export function CompanyHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
-  return <><OrgSwitcher className="mb-5" /><PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
+export function CompanyHeader({ title, subtitle, actions, tabs = false }: { title: string; subtitle?: string; actions?: ReactNode; tabs?: boolean }) {
+  return <><OrgSwitcher className="mb-5" />{tabs && <SettingsTabs />}<PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
 }
 
 export function CompanyLink({ href, children, orgId, className }: { href: string; children: ReactNode; orgId: string; className?: string }) {

@@ -34,7 +34,7 @@ export default function CompanyNew() {
       await utils.org.get.invalidate({ orgId: org.id });
       toast.success(L("تم إنشاء المنظمة. أضف الشعار ووثائق التوثيق لإكمال الملف.", "Organization created. Add the logo and verification documents to complete the profile."));
       // next step: logo and verification documents (supplier organizations live in the merchant workspace)
-      nav(value.type === "supplier" ? `/supplier?org=${org.id}` : `${orgHref("/company/settings", org.id)}#documents`);
+      nav(value.type === "supplier" ? `/supplier/verification?org=${org.id}` : orgHref("/company/verification", org.id));
     } catch { /* mutation onError reports the server error */ }
   }
   return <div className="mx-auto max-w-4xl">

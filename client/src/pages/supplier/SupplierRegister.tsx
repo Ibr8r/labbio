@@ -32,7 +32,7 @@ export default function SupplierRegister() {
       try { await utils.client.me.switchWorkspace.mutate({ workspace: "supplier" }); } catch { /* the gate shows the workspace anyway */ }
       toast.success(r.providerProfileCreated ? L("تم إنشاء حساب التاجر وملف المنافسة", "Merchant account and competition profile created") : L("تم إنشاء حساب التاجر", "Merchant account created"));
       // next: logo and verification documents
-      nav(`/supplier/company?org=${r.orgId}#documents`);
+      nav(`/supplier/verification?org=${r.orgId}`);
     },
     onError: (e) => toast.error(errMsg(e)),
   });
