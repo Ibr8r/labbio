@@ -63,6 +63,8 @@ export const finalOfferRouter = router({
     assertBuyerAccess(ctx.actor, req, "quote.view");
     const rounds = await d.select().from(s.finalOfferRounds).where(eq(s.finalOfferRounds.requestId, input.requestId)).orderBy(asc(s.finalOfferRounds.roundNo));
     const responses = rounds.length ? await d.select().from(s.finalOfferResponses).where(inArray(s.finalOfferResponses.roundId, rounds.map((r) => r.id))) : [];
+    const allIds = [...new Set(rounds.flatMap((r) => idsOf(r)))];
+    const aliases = allIds.length ? await d.select({ id: s.quotations.id, alias: s.quotations.alias }).from(s.quotations).where(inArray(s.quotations.id, allIds)) : [];
     const now = new Date();
     return {
       canOpen: req!.competitionMode !== "auction" && rounds.length < MAX_ROUNDS && !rounds.some((r) => isLive(r, now)),
@@ -73,7 +75,7 @@ export const finalOfferRouter = router({
         live: isLive(r, now),
         invited: idsOf(r).map((qid) => {
           const resp = responses.find((x) => x.roundId === r.id && x.quotationId === qid);
-          return { quotationId: qid, responded: Boolean(resp), previousTotal: resp ? round2(resp.previousTotal) : null, finalTotal: resp ? round2(resp.finalTotal) : null, respondedAt: resp?.createdAt ?? null };
+          return { quotationId: qid, alias: aliases.find((x) => x.id === qid)?.alias ?? null, responded: Boolean(resp), previousTotal: resp ? round2(resp.previousTotal) : null, finalTotal: resp ? round2(resp.finalTotal) : null, respondedAt: resp?.createdAt ?? null };
         }),
       })),
     };

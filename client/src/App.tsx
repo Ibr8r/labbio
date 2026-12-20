@@ -38,6 +38,7 @@ const OpportunityDetail = lazy(() => import("./pages/provider/OpportunityDetail"
 const Auctions = lazy(() => import("./pages/provider/Auctions"));
 const Quotes = lazy(() => import("./pages/provider/Quotes"));
 const Sourcing = lazy(() => import("./pages/provider/Sourcing"));
+const Pending = lazy(() => import("./pages/shared/Pending"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
 const Verification = lazy(() => import("./pages/provider/Verification"));
 const Profile = lazy(() => import("./pages/provider/Profile"));
@@ -210,6 +211,7 @@ const BuyerArea = area(function BuyerRoutes() {
     <Switch>
       <Route path="/app" component={BuyerDashboard} />
       <Route path="/app/ai" component={() => <Assistant mode="buyer" />} />
+      <Route path="/app/pending" component={Pending} />
       <Route path="/app/requests" component={RequestsList} />
       <Route path="/app/requests/new" component={RequestWizard} />
       <Route path="/app/requests/:id/edit" component={RequestWizard} />
@@ -242,6 +244,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/opportunities/:id" component={OpportunityDetail} />
       <Route path="/provider/auctions" component={Auctions} />
       <Route path="/provider/quote/:requestId" component={QuoteEditor} />
+      <Route path="/provider/pending" component={Pending} />
       <Route path="/provider/quotes" component={Quotes} />
       <Route path="/provider/sourcing" component={Sourcing} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
@@ -293,6 +296,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/opportunities/:id" component={OpportunityDetail} />
       <Route path="/supplier/auctions" component={Auctions} />
       <Route path="/supplier/quote/:requestId" component={QuoteEditor} />
+      <Route path="/supplier/pending" component={Pending} />
       <Route path="/supplier/quotes" component={Quotes} />
       <Route path="/supplier/catalog" component={SupplierCatalog} />
       <Route path="/supplier/inventory" component={SupplierInventory} />

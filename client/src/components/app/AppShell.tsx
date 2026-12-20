@@ -48,6 +48,7 @@ import {
   BarChart3,
   UserPlus,
   type LucideIcon,
+  BellRing,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -64,11 +65,12 @@ import { fmtRel } from "@/lib/format";
 import { Note, PageSkeleton, Spinner, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string };
 
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
-    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true },
+    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
+    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
     { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList },
     { to: "/app/projects", labelKey: "nav.projects", icon: Package },
     { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText },
@@ -79,8 +81,9 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/support", labelKey: "nav.support", icon: HelpCircle },
   ],
   provider: [
-    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true },
-    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search },
+    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
+    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
+    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort" },
     { to: "/provider/auctions", labelKey: "nav.auctions", icon: Gavel },
     { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine },
     { to: "/provider/projects", labelKey: "nav.projects", icon: Package },
@@ -103,8 +106,9 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/settings", labelKey: "nav.settings", icon: Settings },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true },
-    { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
+    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
+    { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort" },
     { to: "/supplier/auctions", labelKey: "nav.auctions", icon: Gavel },
     { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine },
     { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library },
@@ -394,8 +398,16 @@ function ThemeToggle() {
   );
 }
 
+/** Count of "waiting for you" items for the workspace's side (buyer or provider). */
+function usePendingCount(ws: Workspace, signedIn = true) {
+  const side = ws === "buyer" ? "buyer" : ws === "provider" || ws === "supplier" ? "provider" : null;
+  const q = trpc.pending.list.useQuery(undefined, { enabled: signedIn && side !== null, refetchInterval: 60_000, staleTime: 30_000 });
+  return side && q.data ? q.data.counts[side] : 0;
+}
+
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
   const { t } = useI18n();
+  const pending = usePendingCount(ws);
   return (
     <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")}>
       {NAV[ws].map((item) => {
@@ -414,6 +426,7 @@ function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: str
           >
             <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
             <span className="truncate">{t(item.labelKey)}</span>
+            {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
           </Link>
         );
       })}
@@ -514,6 +527,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { t, L, dir } = useI18n();
   const ws = workspaceOf(path);
   const [sheet, setSheet] = useState(false);
+  const pending = usePendingCount(ws, Boolean(me.data));
   useNoIndex(true);
   useUserPrefs();
   useScrollTop();
@@ -599,8 +613,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           const active = isActive(path, item);
           return (
             <Link key={item.to} href={item.to} className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", active ? "text-teal" : "text-muted-foreground")} aria-current={active ? "page" : undefined}>
-              <I className="size-5" aria-hidden />
-              <span className="max-w-full truncate px-1">{t(item.labelKey)}</span>
+              <span className="relative"><I className="size-5" aria-hidden />{item.badge && pending > 0 && <span className="num absolute -end-2.5 -top-1.5 min-w-4 rounded-full bg-amber-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950">{pending > 99 ? "99+" : pending}</span>}</span>
+              <span className="max-w-full truncate px-1">{t(item.shortKey ?? item.labelKey)}</span>
             </Link>
           );
         })}

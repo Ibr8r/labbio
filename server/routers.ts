@@ -15,6 +15,7 @@ import { supplierRouter } from "./services/supplier";
 import { finalOfferRouter } from "./services/finalOffer";
 import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
+import { pendingRouter } from "./services/pending";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 
 export const appRouter = router({
@@ -52,6 +53,7 @@ export const appRouter = router({
   finalOffer: finalOfferRouter,
   sourcing: sourcingRouter,
   maintenance: maintenanceRouter,
+  pending: pendingRouter,
 });
 
 export type AppRouter = typeof appRouter;

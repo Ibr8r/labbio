@@ -2132,3 +2132,75 @@ suite("scenario 16: annual maintenance contract — plan, visits, call-outs, per
     expect(money(inv.total)).toBe(money(Number(contractTotal) - Number(contractTotal) / 4));
   });
 });
+
+/* ------------------------------------------------------------------------------------------ */
+suite("scenario 17: 'waiting for you' gathers each side's next actions and clears them as they are done", () => {
+  let b: User, bC: Caller, p1: Awaited<ReturnType<typeof newProvider>>, p2: Awaited<ReturnType<typeof newProvider>>;
+  let reqId = "", q1id = "", q2id = "", projectId = "", contractId = "";
+  const kinds = async (c: Caller) => (await c.pending.list()).items.map((i) => `${i.side}:${i.kind}`);
+
+  it("closed offers ask the buyer to decide; a final round moves the action to the invited providers", async () => {
+    b = await mkUser("Buyer Layla", "user", `buyer-pend-${Date.now()}@labbio.test`);
+    bC = caller(b);
+    p1 = await newProvider("Pend1", catIds["air-conditioning-installation"]);
+    p2 = await newProvider("Pend2", catIds["air-conditioning-installation"]);
+    expect((await bC.pending.list()).items).toEqual([]);
+    reqId = (await publish(bC, reqInput(catIds["air-conditioning-installation"], { title: "Pending check: AC service for a flat" }))).id;
+    const it0 = await reqItems(reqId);
+    q1id = await quoteFor(p1.c, reqId, [{ description: "AC unit", quantity: "2", unitPrice: "1000", requestItemId: it0[0].id }, { description: "Piping", quantity: "1", unitPrice: "100", requestItemId: it0[1].id }]);
+    q2id = await quoteFor(p2.c, reqId, [{ description: "AC unit", quantity: "2", unitPrice: "1100", requestItemId: it0[0].id }, { description: "Piping", quantity: "1", unitPrice: "90", requestItemId: it0[1].id }]);
+    await bC.quote.close({ requestId: reqId });
+    const list = await bC.pending.list();
+    expect(list.items.find((i) => i.kind === "decide_offers")).toMatchObject({ side: "buyer", path: `requests/${reqId}`, meta: { offers: 2 } });
+    expect(list.counts.buyer).toBe(1);
+
+    const round = await bC.finalOffer.open({ requestId: reqId, quotationIds: [q1id, q2id], deadline: inDays(1) });
+    expect(await kinds(bC)).not.toContain("buyer:decide_offers");
+    expect((await p1.c.pending.list()).items.find((i) => i.kind === "final_offer")).toMatchObject({ priority: "high", path: `quotes?quote=${q1id}` });
+    const mine = await p1.c.finalOffer.forMyQuote({ quotationId: q1id });
+    await p1.c.finalOffer.submit({ quotationId: q1id, lines: [{ itemId: mine.items[0].id, unitPrice: "950" }], confirmFinal: true });
+    expect(await kinds(p1.c)).not.toContain("provider:final_offer");
+    expect(await kinds(p2.c)).toContain("provider:final_offer");
+    // a provider's list never carries the buyer's items, and the other way round
+    expect((await p2.c.pending.list()).items.every((i) => i.side === "provider")).toBe(true);
+    await bC.finalOffer.cancel({ roundId: round.id, reason: "Ready to decide" });
+    expect(await kinds(bC)).toContain("buyer:decide_offers");
+  });
+
+  it("award → both sign → start → maintenance: approve plan, visit due, period to invoice, visit to confirm", async () => {
+    const aw = (await bC.award.accept({ quotationId: q1id, confirm: true })) as { projectId: string; contractId: string };
+    projectId = aw.projectId; contractId = aw.contractId;
+    expect(await kinds(bC)).toEqual(expect.arrayContaining(["buyer:sign_contract"]));
+    expect(await kinds(bC)).not.toContain("buyer:decide_offers");
+    expect(await kinds(p1.c)).toContain("provider:sign_contract");
+    await bC.contract.sign({ id: contractId, confirmRead: true, typedName: "Buyer Layla" });
+    await p1.c.contract.sign({ id: contractId, confirmRead: true, typedName: "Provider One" });
+    expect(await kinds(bC)).not.toContain("buyer:sign_contract");
+    expect((await p1.c.pending.list()).items.find((i) => i.kind === "start_work")?.path).toBe(`projects/${projectId}`);
+    await p1.c.project.start({ id: projectId });
+    expect(await kinds(p1.c)).not.toContain("provider:start_work");
+
+    const plan = await p1.c.maintenance.propose({ projectId, startDate: new Date(Date.now() + 2000), termMonths: 12, visitFrequency: "quarterly", billingCycle: "quarterly", responseHours: 24, includedCallouts: 1 });
+    expect((await bC.pending.list()).items.find((i) => i.kind === "approve_plan")).toMatchObject({ priority: "high", path: `projects/${projectId}?tab=maintenance` });
+    await bC.maintenance.respond({ planId: plan.id, accept: true });
+    expect(await kinds(bC)).not.toContain("buyer:approve_plan");
+    const pk = await kinds(p1.c);
+    expect(pk).toContain("provider:visit_due");
+    expect(pk).toContain("provider:invoice_period");
+    await p1.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14, maintenancePeriod: 1 });
+    expect(await kinds(p1.c)).not.toContain("provider:invoice_period");
+    expect((await bC.pending.list()).items.find((i) => i.kind === "pay_invoice")?.meta?.amount).toBeTruthy();
+    const v1 = (await db().select().from(s.maintenanceVisits).where(eq(s.maintenanceVisits.planId, plan.id)).orderBy(s.maintenanceVisits.seq))[0];
+    await p1.c.maintenance.completeVisit({ visitId: v1.id, report: "All units serviced and checked, report attached." });
+    expect(await kinds(p1.c)).not.toContain("provider:visit_due");
+    expect(await kinds(bC)).toContain("buyer:confirm_visit");
+    await bC.maintenance.confirmVisit({ visitId: v1.id, ok: true });
+    expect(await kinds(bC)).not.toContain("buyer:confirm_visit");
+    // high-priority items come first
+    const list = (await bC.pending.list()).items;
+    const firstNormal = list.findIndex((i) => i.priority === "normal");
+    expect(firstNormal === -1 || list.slice(firstNormal).every((i) => i.priority === "normal")).toBe(true);
+    // outsiders' lists stay empty of this deal
+    expect(JSON.stringify(await otherC.pending.list())).not.toContain(projectId);
+  });
+});

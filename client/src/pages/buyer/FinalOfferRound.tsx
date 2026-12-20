@@ -70,7 +70,7 @@ export function FinalOfferRoundSection({ request, offers, canDecide, onChanged }
         </div>
         {r.message && <p className="mb-2 text-sm text-muted-foreground">{r.message}</p>}
         <ul className="divide-y divide-border text-sm">
-          {r.invited.map((i) => { const al = aliasOf(i.quotationId); return <li key={i.quotationId} className="flex flex-wrap items-center gap-2 py-2">
+          {r.invited.map((i) => { const al = i.alias ?? aliasOf(i.quotationId); return <li key={i.quotationId} className="flex flex-wrap items-center gap-2 py-2">
             <span className="font-medium">{al ? aliasText(al, L) : L("عرض", "Offer")}</span>
             {i.responded ? <span className="ms-auto flex items-center gap-2"><span className="text-muted-foreground line-through"><Money value={i.previousTotal} currency={cur} /></span><ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden /><Money value={i.finalTotal} currency={cur} className="font-semibold text-emerald-700 dark:text-emerald-300" />
               {Number(i.previousTotal) > 0 && Number(i.finalTotal) < Number(i.previousTotal) && <Tag tone="green"><span dir="ltr">-{(100 - (Number(i.finalTotal) / Number(i.previousTotal)) * 100).toFixed(1)}%</span></Tag>}</span>
