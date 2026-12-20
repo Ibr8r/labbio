@@ -20,7 +20,9 @@ export type Classification = {
 
 // common words that carry no category meaning
 const STOP = new Set(
-  "احتاج نحتاج اريد نريد مطلوب طلب عرض سعر اسعار في من الى على عن مع او و لمدة مده خلال فوري سريع the a an for of in to with and or need needed want looking quote price please i we my our".split(" "),
+  ("احتاج نحتاج اريد نريد مطلوب طلب عرض سعر اسعار في من الى على عن مع او و لمدة مده خلال فوري سريع the a an for of in to with and or need needed want looking quote price please i we my our " +
+    // everyday Gulf / Levantine / Egyptian wording ("I want", "we need", "please", "urgent", "for", "at")
+    "بدي بدنا بدك ابغى ابغي ابي نبي نبغى ودي حابب حابه عايز عاوز عايزين محتاج محتاجين لو سمحت رجاء ضروري مستعجل بسرعه عندي عندنا لي لنا الي يلي اللي هيك شي حدا واحد بالمرة ممكن").split(" "),
 );
 
 /** Light Arabic stemming: definite article, attached prepositions and common plural/feminine endings. */
@@ -43,6 +45,17 @@ const SYNONYMS: Record<string, string[]> = {
   scaffolding: ["سقال"], scaffold: ["سقال"], cement: ["اسمنت"], steel: ["حديد"], rebar: ["حديد"],
   car: ["سيار"], cars: ["سيار"], auto: ["سيار"], furniture: ["اثاث"], cleaning: ["تنظيف"], painting: ["دهان"],
   plumbing: ["سباك"], electrical: ["كهرباء"], moving: ["نقل"], movers: ["نقل"], pest: ["حشر"],
+  // dialect and everyday wording
+  صبغ: ["دهان"], اصبغ: ["دهان"], نصبغ: ["دهان"], صباغ: ["دهان"], صباغه: ["دهان"], صبغه: ["دهان"], طلاء: ["دهان"], بويه: ["دهان"], paint: ["دهان"],
+  فيلا: ["منازل", "فلل"], فله: ["منازل", "فلل"], شقه: ["منازل", "شقق"], بيت: ["منازل"], منزل: ["منازل"], بيتي: ["منازل"], house: ["منازل"], villa: ["فلل", "منازل"], apartment: ["شقق", "منازل"], flat: ["شقق", "منازل"],
+  تسريب: ["سباك"], تسرب: ["سباك"], تهريب: ["سباك"], مويه: ["سباك"], مي: ["سباك"], ماي: ["سباك"], حنفيه: ["سباك"], مغسله: ["سباك"], مجاري: ["سباك"], leak: ["سباك"], leaking: ["سباك"], pipe: ["سباك"],
+  كهربائي: ["كهرباء"], كهربجي: ["كهرباء"], فيش: ["كهرباء"], electrician: ["كهرباء"],
+  كاميرا: ["كاميرات"], كاميره: ["كاميرات"], cctv: ["كاميرات", "مراقبه"], camera: ["كاميرات"], cameras: ["كاميرات"],
+  مقاول: ["مقاولات"], contractor: ["مقاولات"], warehouse: ["مستودع"], هنجر: ["مستودع"],
+  ركب: ["تركيب"], نركب: ["تركيب"], تركب: ["تركيب"], install: ["تركيب"], installation: ["تركيب"], fix: ["صيان", "اصلاح"], repair: ["صيان", "اصلاح"], maintenance: ["صيان"], servicing: ["صيان"], تصليح: ["صيان", "اصلاح"], صلح: ["صيان", "اصلاح"],
+  حمام: ["سباك"], الحمام: ["سباك"], بالحمام: ["سباك"], مطبخ: ["سباك"], bathroom: ["سباك"],
+  نظافه: ["تنظيف"], تنضيف: ["تنظيف"], clean: ["تنظيف"],
+  chairs: ["كراسي", "اثاث"], chair: ["كراسي", "اثاث"], desks: ["مكاتب", "اثاث"], كراسي: ["اثاث"], طاولات: ["اثاث"],
 };
 const UNIT_WORDS = new Set(["قطعه", "قطع", "طن", "متر", "مكعب", "مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "kg", "كغ", "كيلو", "ton", "tons", "pcs", "piece", "pieces"]);
 
@@ -56,6 +69,9 @@ export function tokens(s: string): string[] {
 }
 
 const RENT = /(ايجار|تاجير|استئجار|للايجار|rent|rental|hire|lease|leasing)/;
+const GENERIC_ACTIONS = new Set(["صيان", "تركيب", "تنظيف", "اصلاح", "توريد", "تاجير", "نقل", "فحص", "repair", "install", "maintenance", "supply", "clean"].map((w) => stem(normalizeText(w))));
+// wording that asks for work to be done (painting, fixing, installing, cleaning, building)
+const SERVICE_VERBS = /(صيان|تصليح|اصلاح|صلح|تركيب|ركب|نركب|اصبغ|نصبغ|صبغ|دهان|تنظيف|تنضيف|نظف|تشطيب|ترميم|بناء|تنفيذ|مقاول|نقل|فحص|install|repair|fix|paint|clean|maintain|maintenance|build|renovat|move|moving)/;
 const SALE = /(شراء|توريد|بيع|للبيع|اشتري|نشتري|supply|purchase|buy|procure|sale)/;
 
 const DURATION_UNITS: Array<[RegExp, "day" | "week" | "month" | "year"]> = [
@@ -73,23 +89,29 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
   const words = new Set(tokens(norm));
   for (const raw of normalizeText(norm).split(/\s+/)) for (const syn of [...(SYNONYMS[raw] ?? []), ...(SYNONYMS[stem(raw)] ?? [])]) words.add(stem(syn));
 
+  const saleEarly = norm.match(SALE);
+  const serviceIntent = SERVICE_VERBS.test(norm);
   // categories: each word of a name/alias that appears in the text counts; whole-name hits count more
   const active = new Set(cats.filter((c) => c.isActive).map((c) => c.id));
-  const own = new Map<string, { score: number; matched: Set<string> }>();
+  const own = new Map<string, { score: number; matched: Set<string>; coverage: number; contradicts: boolean }>();
   for (const c of cats) {
     if (!active.has(c.id)) continue;
     const aliases = Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string") : [];
     const matched = new Set<string>();
     let score = 0;
+    let coverage = 0;
+    let contradicts = false; // the name asks for a different action ("تركيب مكيفات" when the text says "صيانة") // the best share of one label's words found in the text ("حمامات سباحة" for "تسريب بالحمام": 1/2)
     for (const label of [c.nameAr, c.nameEn, ...aliases]) {
       const lt = tokens(label);
       if (!lt.length) continue;
       const hit = lt.filter((t) => words.has(t));
+      coverage = Math.max(coverage, hit.length / lt.length);
+      if (hit.length && lt.some((t) => GENERIC_ACTIONS.has(t) && !words.has(t)) && [...words].some((w) => GENERIC_ACTIONS.has(w))) contradicts = true;
       hit.forEach((h) => matched.add(h));
       if (hit.length === lt.length) score += 2 + lt.length; // the whole label is present
       else score += hit.length / lt.length;
     }
-    if (matched.size) own.set(c.id, { score, matched });
+    if (matched.size) own.set(c.id, { score, matched, coverage, contradicts });
   }
   // a category also earns (at a discount) the words its parents matched: "AC maintenance" → maintenance under HVAC
   const byId = new Map(cats.map((c) => [c.id, c]));
@@ -107,12 +129,20 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
       score += fresh.length * (depth === 0 ? 2 : 0.75) + po.score * 0.1;
     }
     if (!mine) continue; // only categories whose own name matched are suggested
-    scored.push({ id: c.id, score: Math.round((score + union.size * 2 + c.level * 0.25) * 100) / 100, matched: [...union] });
+    let total = (score + union.size * 2 + c.level * 0.25) * (0.3 + 0.7 * mine.coverage);
+    // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, supply categories (15.*) step back
+    // a category that matched only an action word ("صيانة", "تركيب") loses to one that also matched the thing itself
+    if ([...union].every((w) => GENERIC_ACTIONS.has(w))) total *= 0.6;
+    if (mine.contradicts) total *= 0.8;
+    const isSupplyCat = c.path === "15" || c.path.startsWith("15.");
+    if (isSupplyCat && serviceIntent && !saleEarly) total *= 0.6;
+    if (!isSupplyCat && saleEarly && !serviceIntent) total *= 0.85;
+    scored.push({ id: c.id, score: Math.round(total * 100) / 100, matched: [...union] });
   }
   scored.sort((a, b) => b.score - a.score);
 
   const rent = norm.match(RENT);
-  const sale = norm.match(SALE);
+  const sale = saleEarly;
   // a hire period with no purchase wording ("for 3 months") means rental
   const periodWord = /(لمده|مده|for)\s*\d+\s*(يوم|ايام|اسبوع|اسابيع|شهر|اشهر|شهور|days?|weeks?|months?)/.test(norm);
 

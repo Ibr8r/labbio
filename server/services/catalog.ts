@@ -8,10 +8,10 @@ import { classifyText } from "../domain/classify";
 import { normalizeSearch } from "./catalogLinks";
 
 type Cat = typeof s.categories.$inferSelect;
-type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null };
+export type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null };
 
 let treeCache: { at: number; all: CatLite[] } | null = null;
-async function allCategories(): Promise<CatLite[]> {
+export async function allCategories(): Promise<CatLite[]> {
   if (treeCache && Date.now() - treeCache.at < 60_000) return treeCache.all;
   const rows = await db().select({
     id: s.categories.id, parentId: s.categories.parentId, level: s.categories.level, path: s.categories.path, slug: s.categories.slug,
@@ -27,7 +27,7 @@ export function invalidateCatalog() {
 }
 
 let aliasCache: { at: number; map: Map<string, unknown> } | null = null;
-async function categoryAliases(): Promise<Map<string, unknown>> {
+export async function categoryAliases(): Promise<Map<string, unknown>> {
   if (aliasCache && Date.now() - aliasCache.at < 60_000) return aliasCache.map;
   const rows = await db().select({ id: s.categories.id, aliases: s.categories.aliases }).from(s.categories).where(sql`${s.categories.aliases} IS NOT NULL`);
   aliasCache = { at: Date.now(), map: new Map(rows.map((r) => [r.id, r.aliases])) };

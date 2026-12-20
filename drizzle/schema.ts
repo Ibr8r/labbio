@@ -569,6 +569,8 @@ export const serviceRequests = mysqlTable(
     sourceTemplateId: varchar("sourceTemplateId", { length: 26 }),
     /** Set when a service provider sources materials for one of its own projects: only suppliers compete. */
     sourcingProjectId: varchar("sourcingProjectId", { length: 26 }),
+    /** Set by the client for one request it is creating (smart request box): a retry or double click returns the same request. */
+    clientRef: varchar("clientRef", { length: 64 }),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -578,6 +580,7 @@ export const serviceRequests = mysqlTable(
     org: index("sr_org").on(t.buyerOrgId, t.status),
     statusDeadline: index("sr_status_deadline").on(t.status, t.quotesDeadline),
     category: index("sr_category").on(t.categoryId),
+    clientRef: uniqueIndex("sr_buyer_client_ref").on(t.buyerUserId, t.clientRef),
   }),
 );
 

@@ -81,6 +81,8 @@ const saveInput = z.object({
   sourceTemplateId: z.string().max(26).optional(),
   /** Provider sourcing materials for one of its projects (suppliers only). Fixed at creation. */
   sourcingProjectId: z.string().max(26).optional(),
+  /** One id per request the client is creating (smart request box): retries and double clicks return the same request. */
+  clientRef: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
 });
 export type SaveRequestInput = z.infer<typeof saveInput>;
 
@@ -300,6 +302,23 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
   };
 }
 
+/** The request this buyer already created under the same clientRef (smart request box), if any. */
+async function byClientRef(actor: Actor, input: { id?: string; clientRef?: string }) {
+  if (!input.clientRef || input.id) return null;
+  return (await db().select({ id: s.serviceRequests.id, status: s.serviceRequests.status }).from(s.serviceRequests)
+    .where(and(eq(s.serviceRequests.buyerUserId, actor.user.id), eq(s.serviceRequests.clientRef, input.clientRef))).limit(1))[0] ?? null;
+}
+/** Inside a transaction: the request created under this clientRef has meanwhile left draft (the other click won). */
+async function clientRefSettled(tx: DbOrTx, id: string | undefined, clientRef: string | undefined) {
+  if (!id || !clientRef) return null;
+  const row = (await tx.select({ id: s.serviceRequests.id, status: s.serviceRequests.status, clientRef: s.serviceRequests.clientRef }).from(s.serviceRequests).where(eq(s.serviceRequests.id, id)).for("update"))[0];
+  return row && row.clientRef === clientRef && row.status !== "draft" ? row : null;
+}
+function isDuplicateKey(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x && i < 4; x = (x as { cause?: unknown }).cause, i++) if ((x as { code?: string; errno?: number }).code === "ER_DUP_ENTRY" || (x as { errno?: number }).errno === 1062) return true;
+  return false;
+}
+
 async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
   // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
   input = { ...input, categoryId: await canonicalId(tx, input.categoryId) };
@@ -356,10 +375,11 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility,
       contactName: input.contact?.name ?? actor.buyerProfile?.fullName ?? actor.user.name ?? null, contactPhone: input.contact?.phone ?? actor.buyerProfile?.phone ?? null, contactEmail: input.contact?.email ?? actor.user.email ?? null,
       searchText, createdByUserId: actor.user.id, publishedAt: null, sourceTemplateId: input.sourceTemplateId ?? null,
-      sourcingProjectId: input.sourcingProjectId ?? null,
+      sourcingProjectId: input.sourcingProjectId ?? null, clientRef: input.clientRef ?? null,
     });
   } else {
-    const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)))[0];
+    // row lock: two saves of the same request (double click, retry) run one after the other, never interleaved
+    const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)).for("update"))[0];
     if (!existing) throw notFound("Request");
     assertOwnerOrOrg(actor, existing, "request.publish");
     if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
@@ -440,16 +460,35 @@ function assertOwnerOrOrg(actor: Actor, r: typeof s.serviceRequests.$inferSelect
 export const requestRouter = router({
   saveDraft: actorProcedure.input(saveInput.omit({ id: true }).extend({ id: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
     rateLimit(`req-save:${ctx.actor.user.id}`, 120, 60_000);
-    const r = await db().transaction((tx) => saveInto(tx, ctx.actor, input, "draft", input.id ? "update" : "create"));
-    return r;
+    const prior = await byClientRef(ctx.actor, input);
+    if (prior && prior.status !== "draft") return { id: prior.id, status: prior.status }; // already sent on: never reverted to a draft
+    const withId = prior ? { ...input, id: prior.id } : input;
+    try {
+      return await db().transaction(async (tx) => {
+        const settled = prior ? await clientRefSettled(tx, prior.id, input.clientRef) : null;
+        if (settled) return { id: settled.id, status: settled.status };
+        return saveInto(tx, ctx.actor, withId, "draft", withId.id ? "update" : "create");
+      });
+    } catch (e) {
+      const raced = isDuplicateKey(e) ? await byClientRef(ctx.actor, { clientRef: input.clientRef }) : null;
+      if (raced) return { id: raced.id, status: raced.status };
+      throw e;
+    }
   }),
 
   publish: actorProcedure.input(saveInput.omit({ id: true }).extend({ id: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     rateLimit(`req-publish:${a.user.id}`, 20, 3600_000);
     if (a.user.status !== "active") throw forbidden("Account is not active");
+    const prior = await byClientRef(a, input);
+    // a second click or a retry after the first publish went through: the same request, nothing published twice
+    if (prior && prior.status !== "draft") return { id: prior.id, status: prior.status, needsApproval: prior.status === "pending_approval", duplicate: true };
+    const ref = { clientRef: input.clientRef };
+    if (prior) input = { ...input, id: prior.id };
     const d = db();
     const result = await d.transaction(async (tx) => {
+      const settled = prior ? await clientRefSettled(tx, prior.id, ref.clientRef) : null;
+      if (settled) return { id: settled.id, status: settled.status, needsApproval: settled.status === "pending_approval", duplicate: true };
       // decide approval requirement first (draft is saved as pending_approval if needed)
       const needsApproval = input.buyerOrgId ? await findApprovalPolicy(tx, input.buyerOrgId, input.budget ?? null) : null;
       const targetStatus = needsApproval ? "pending_approval" : "published";
@@ -470,6 +509,10 @@ export const requestRouter = router({
         await finalizePublish(tx, a, rid, existing.visibility === "public" ? "public" : existing.visibility);
       }
       return { id: rid, status: targetStatus, needsApproval: Boolean(needsApproval) };
+    }).catch(async (e) => {
+      const raced = isDuplicateKey(e) ? await byClientRef(a, ref) : null; // two clicks raced: the other one created it
+      if (raced) return { id: raced.id, status: raced.status, needsApproval: raced.status === "pending_approval", duplicate: true };
+      throw e;
     });
     return result;
   }),

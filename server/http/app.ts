@@ -168,7 +168,54 @@ async function uploadOrgLogo(req: Request, res: Response, actor: Actor, files: E
   return res.json({ files: [{ id: orgId, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
 }
 
+/** Browser recordings: WebM/Ogg (Opus), MP4/M4A (Safari) or WAV, checked by their first bytes. */
+export function sniffAudio(b: Buffer): string | null {
+  if (b.length < 12) return null;
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "audio/webm";
+  if (b.subarray(0, 4).toString("latin1") === "OggS") return "audio/ogg";
+  if (b.subarray(4, 8).toString("latin1") === "ftyp") return "audio/mp4";
+  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WAVE") return "audio/wav";
+  return null;
+}
+const transcribeBuckets = new Map<number, { n: number; reset: number }>();
+
 export function registerAppRoutes(app: Express) {
+  /**
+   * Smart request voice note → text. Signed-in people only, only when a transcription service is configured, and only
+   * with the person's consent (sent by the client when they press "convert to text"). The audio is sent to the
+   * transcription service in memory and is not stored by Labbio.
+   */
+  app.post("/api/intake/transcribe", (req, res) => {
+    multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 4 } }).single("audio")(req, res, async (err) => {
+      if (err) return res.status(400).json({ error: err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE" ? "Recording exceeds 8 MB" : "Upload failed" });
+      try {
+        const actor = await reqActor(req);
+        if (!actor) return deny(res);
+        const { capabilities } = await import("../services/intake");
+        if (!capabilities().transcription) return res.status(503).json({ error: "Voice transcription is not configured", code: "NOT_CONFIGURED" });
+        if (String(req.body?.consent ?? "") !== "yes") return res.status(400).json({ error: "Consent is required to send the recording for transcription" });
+        const now = Date.now();
+        const b = transcribeBuckets.get(actor.user.id);
+        if (!b || b.reset < now) transcribeBuckets.set(actor.user.id, { n: 1, reset: now + 3600_000 });
+        else if (++b.n > 30) return res.status(429).json({ error: "Too many recordings, try again later" });
+        const f = req.file;
+        const mime = f ? sniffAudio(f.buffer) : null;
+        if (!f || !mime) return res.status(400).json({ error: "Unsupported recording format" });
+        const lang = String(req.body?.locale ?? "") === "en" ? "en" : "ar";
+        const { transcribeAudio } = await import("../_core/voiceTranscription");
+        const r = await transcribeAudio({ audio: { buffer: f.buffer, mime }, language: lang });
+        if ("error" in r) {
+          console.warn("[transcribe] failed:", r.code);
+          return res.status(502).json({ error: "Transcription failed. You can type your request instead.", code: r.code });
+        }
+        return res.json({ text: r.text.trim(), language: r.language });
+      } catch (e) {
+        console.error("[transcribe] error", (e as Error).message);
+        return res.status(500).json({ error: "Transcription failed" });
+      }
+    });
+  });
+
   /** A company's logo: its members and platform staff only (identity stays hidden from counterparties before award). */
   app.get("/api/orgs/:id/logo", async (req, res) => {
     try {

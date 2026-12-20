@@ -28,7 +28,9 @@
 import { ENV } from "./env";
 
 export type TranscribeOptions = {
-  audioUrl: string; // URL to the audio file (e.g., S3 URL)
+  audioUrl?: string; // URL to the audio file (e.g., S3 URL)
+  /** Audio already in memory (a recording sent by the browser): sent as-is, never stored. */
+  audio?: { buffer: Buffer; mime: string };
   language?: string; // Optional: specify language code (e.g., "en", "es", "zh")
   prompt?: string; // Optional: custom prompt for the transcription
 };
@@ -94,6 +96,11 @@ export async function transcribeAudio(
     let audioBuffer: Buffer;
     let mimeType: string;
     try {
+      if (options.audio) {
+        audioBuffer = options.audio.buffer;
+        mimeType = options.audio.mime;
+      } else {
+      if (!options.audioUrl) return { error: "No audio given", code: "INVALID_FORMAT" };
       const response = await fetch(options.audioUrl);
       if (!response.ok) {
         return {
@@ -105,6 +112,7 @@ export async function transcribeAudio(
 
       audioBuffer = Buffer.from(await response.arrayBuffer());
       mimeType = response.headers.get('content-type') || 'audio/mpeg';
+      }
 
       // Check file size (16MB limit)
       const sizeMB = audioBuffer.length / (1024 * 1024);

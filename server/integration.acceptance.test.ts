@@ -23,6 +23,7 @@ import { FLAGS } from "./domain/constants";
 import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
+import { setIntakeAiForTests } from "./services/intake";
 import { processOutbox, sweepDeadlines, sweepVerificationExpiry } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { setEmailSenderForTests } from "./services/email/send";
@@ -2825,5 +2826,92 @@ suite("scenario 26: email sign-in with one-time codes (hosting without Manus)", 
     const plain = `plain-${Date.now()}@labbio.test`;
     await signIn(plain);
     expect((await userByEmail(plain))[0].role).toBe("user");
+  });
+});
+
+suite("scenario 27: smart request box (understand without AI, AI checked against real categories, no duplicate requests)", () => {
+  afterAll(async () => {
+    setIntakeAiForTests(null);
+    await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiAssistant));
+    invalidateFlags();
+  });
+
+  it("a guest gets categories from the real catalog, the emirate and only the missing questions (AI off)", async () => {
+    await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiAssistant));
+    invalidateFlags();
+    const r = await anon.intake.understand({ text: "أحتاج صيانة 5 مكيفات في دبي بكرة", locale: "ar" });
+    expect(r.source).toBe("rules");
+    const ids = new Set((await db().select({ id: s.categories.id }).from(s.categories)).map((x) => x.id));
+    expect(r.candidates.length).toBeGreaterThan(0);
+    for (const c of r.candidates) expect(ids.has(c.id)).toBe(true);
+    expect(r.candidates[0].breadcrumb.map((b) => b.nameEn).join(" > ")).toMatch(/air|hvac|cool/i);
+    expect(r.facts).toMatchObject({ emirateCode: "DXB", requestType: "service", budget: null });
+    expect(r.facts.quantities[0]).toMatchObject({ qty: 5 });
+    expect(r.questions.map((q) => q.key)).not.toContain("emirate");
+    expect(r.capabilities).toHaveProperty("transcription");
+    // the person's own choice wins
+    const chosen = await anon.intake.understand({ text: "أحتاج صيانة 5 مكيفات في دبي", categoryId: catIds["scaffolding-rental"] });
+    expect(chosen.categoryId).toBe(catIds["scaffolding-rental"]);
+    // nothing was written
+    expect(await anon.intake.understand({ text: "abc" })).toMatchObject({ candidates: [], categoryId: null, missing: expect.arrayContaining(["category", "emirate"]) });
+  });
+
+  it("uses the AI answer only when it names a listed category and a real emirate; an AI failure falls back to rules", async () => {
+    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiAssistant));
+    invalidateFlags();
+    const text = "بدنا حدا يصلح المكيف بالبيت";
+    setIntakeAiForTests(async (_t, cands) => ({ categoryId: cands[cands.length - 1].id, requestType: "service", emirateCode: "RAK", title: "تصليح مكيف في البيت" }));
+    const ok = await anon.intake.understand({ text });
+    expect(ok.source).toBe("ai");
+    expect(ok.categoryId).toBe(ok.candidates[0].id);
+    expect(ok.facts).toMatchObject({ emirateCode: "RAK", title: "تصليح مكيف في البيت" });
+    setIntakeAiForTests(async () => ({ categoryId: "01INVENTEDCATEGORY0000000", requestType: "service", emirateCode: "XXX", title: "x" }));
+    const invented = await anon.intake.understand({ text });
+    expect(invented.categoryId === null || invented.candidates.some((c) => c.id === invented.categoryId)).toBe(true);
+    expect(invented.facts.emirateCode).toBeNull();
+    setIntakeAiForTests(async () => { throw new Error("provider down"); });
+    const down = await anon.intake.understand({ text });
+    expect(down.source).toBe("rules");
+    expect(down.candidates.length).toBeGreaterThan(0);
+    setIntakeAiForTests(null);
+  });
+
+  it("clientRef: repeated saves and double-clicked publish create one request, which reaches the matched provider", async () => {
+    const u = await mkUser("Smart Box Buyer");
+    const c = caller(u);
+    const ref = `sb-${Date.now()}-abcdef`;
+    const input = reqInput(catIds["air-conditioning-installation"], { clientRef: ref, title: "صيانة 5 مكيفات في دبي", description: "أحتاج صيانة 5 مكيفات في دبي بكرة، وحدات سبليت في فيلا." });
+    const d1 = await c.request.saveDraft(input);
+    const d2 = await c.request.saveDraft(input);
+    expect(d2.id).toBe(d1.id);
+    const [p1, p2] = await Promise.all([c.request.publish(input), c.request.publish(input)]);
+    expect(p1.id).toBe(d1.id);
+    expect(p2.id).toBe(d1.id);
+    const again = await c.request.publish(input);
+    expect(again).toMatchObject({ id: d1.id, status: "published", duplicate: true });
+    // a later "save draft" never turns the published request back into a draft
+    expect(await c.request.saveDraft(input)).toMatchObject({ id: d1.id, status: "published" });
+    const rows = await db().select().from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, u.id), eq(s.serviceRequests.clientRef, ref)));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("published");
+    expect((await db().select().from(s.requestVersions).where(eq(s.requestVersions.requestId, d1.id))).length).toBe(1);
+    // another buyer can use the same ref without touching this request
+    const other = await caller(await mkUser("Other Smart Buyer")).request.saveDraft(input);
+    expect(other.id).not.toBe(d1.id);
+    // the matched provider sees it
+    invalidateMatchCache();
+    const opps = (await ac[0].c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string }> };
+    expect(opps.items.map((o) => o.id)).toContain(d1.id);
+  });
+
+  it("voice transcription refuses guests and says plainly when it is not configured", async () => {
+    const form = () => { const f = new FormData(); f.append("audio", new Blob([Buffer.from("OggS\0\0\0\0\0\0\0\0\0\0\0\0")], { type: "audio/ogg" }), "a.ogg"); f.append("consent", "yes"); return f; };
+    expect((await http(null, "/api/intake/transcribe", { method: "POST", body: form() })).status).toBe(401);
+    const saved = { url: process.env.MANUS_API_URL, key: process.env.MANUS_API_KEY };
+    process.env.MANUS_API_URL = "";
+    const res = await http(buyer, "/api/intake/transcribe", { method: "POST", body: form() });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: "NOT_CONFIGURED" });
+    process.env.MANUS_API_URL = saved.url ?? "";
   });
 });
