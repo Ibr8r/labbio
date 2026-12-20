@@ -525,7 +525,7 @@ async function registerSeoRoutes(app: Express) {
       const cats = await db().select({ slug: s.categories.slug, level: s.categories.level, updatedAt: s.categories.updatedAt }).from(s.categories).where(and(eq(s.categories.isActive, true), eq(s.categories.level, 1)));
       const pages = await db().select({ slug: s.cmsPages.slug, kind: s.cmsPages.kind, updatedAt: s.cmsPages.updatedAt }).from(s.cmsPages).where(eq(s.cmsPages.isPublished, true));
       const urls = [
-        "/", "/categories", "/how-it-works", "/business", "/providers", "/providers/join", "/help", "/faq", "/privacy", "/terms",
+        "/", "/categories", "/how-it-works", "/business", "/providers", "/providers/join", "/suppliers/join", "/help", "/faq", "/privacy", "/terms",
         ...cats.map((c) => `/categories/${c.slug}`),
         ...pages.filter((p) => p.kind !== "faq").map((p) => `/page/${p.slug}`),
       ];

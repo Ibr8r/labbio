@@ -30,7 +30,7 @@ function MegaMenu({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" className="inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium text-foreground/85 hover:bg-muted hover:text-foreground">
+        <button type="button" className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium text-foreground/85 hover:bg-muted hover:text-foreground xl:px-3">
           {t("nav.categories")} <ChevronDown className="size-3.5 opacity-70" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -181,6 +181,11 @@ function Footer() {
               </Link>
             </li>
             <li>
+              <Link href="/suppliers/join" className="hover:text-white">
+                {t("nav.forSuppliers")}
+              </Link>
+            </li>
+            <li>
               <Link href="/help" className="hover:text-white">
                 {t("nav.help")}
               </Link>
@@ -241,6 +246,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       { to: "/how-it-works", label: t("nav.howItWorks") },
       { to: "/business", label: t("nav.forBusiness") },
       { to: "/providers/join", label: t("nav.forProviders") },
+      { to: "/suppliers/join", label: t("nav.forSuppliers") },
       { to: "/help", label: t("nav.help") },
     ],
     [t],
@@ -259,18 +265,18 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           <Link href="/" aria-label="labbio">
             <Wordmark />
           </Link>
-          <nav className="ms-4 hidden items-center gap-1 lg:flex" aria-label="main">
+          <nav className="ms-2 hidden items-center gap-0.5 lg:flex xl:ms-4 xl:gap-1" aria-label="main">
             <MegaMenu />
             {links.map((l) => (
-              <Link key={l.to} href={l.to} className={cn("rounded-md px-3 py-2 text-sm font-medium hover:bg-muted", loc === l.to ? "text-teal" : "text-foreground/85")}>
+              <Link key={l.to} href={l.to} className={cn("whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium hover:bg-muted xl:px-3", loc === l.to ? "text-teal" : "text-foreground/85")}>
                 {l.label}
               </Link>
             ))}
           </nav>
-          <div className="ms-auto hidden lg:block">
+          <div className="ms-auto hidden xl:block">
             <SearchBox />
           </div>
-          <div className="ms-auto flex items-center gap-1 lg:ms-2">
+          <div className="ms-auto flex items-center gap-1 xl:ms-2">
             <Button variant="ghost" size="icon" onClick={toggleLocale} aria-label="language">
               <Languages className="size-5" />
             </Button>

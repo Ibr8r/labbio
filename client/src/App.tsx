@@ -18,6 +18,7 @@ const CategoryDetail = lazy(() => import("./pages/public/CategoryDetail"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Business = lazy(() => import("./pages/public/Business"));
 const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
+const SupplierJoin = lazy(() => import("./pages/public/SupplierJoin"));
 const Help = lazy(() => import("./pages/public/Help"));
 const CmsPage = lazy(() => import("./pages/public/CmsPage"));
 const Login = lazy(() => import("./pages/public/Login"));
@@ -184,6 +185,7 @@ const CategoryDetailPage = pub(CategoryDetail);
 const HowItWorksPage = pub(HowItWorks);
 const BusinessPage = pub(Business);
 const ProviderJoinPage = pub(ProviderJoin);
+const SupplierJoinPage = pub(SupplierJoin);
 const HelpPage = pub(Help);
 const CmsPagePage = pub(CmsPage);
 const LoginPage = pub(Login);
@@ -396,6 +398,8 @@ export default function App() {
       <Route path="/how-it-works" component={HowItWorksPage} />
       <Route path="/business" component={BusinessPage} />
       <Route path="/providers/join" component={ProviderJoinPage} />
+      <Route path="/suppliers/join" component={SupplierJoinPage} />
+      <Route path="/suppliers">{() => <Redirect to="/suppliers/join" />}</Route>
       <Route path="/help" component={HelpPage} />
       <Route path="/faq" component={HelpPage} />
       <Route path="/page/:slug" component={CmsPagePage} />

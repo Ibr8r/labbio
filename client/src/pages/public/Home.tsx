@@ -229,14 +229,15 @@ function AudienceCards() {
   const cards = [
     { kicker: t("nav.forBusiness"), title: L("مشتريات أوضح. قرارات قابلة للتتبع.", "Clearer procurement. Traceable decisions."), points: [L("صلاحيات للفريق وسياسات موافقة بحسب المبلغ", "Team roles and amount-based approvals"), L("فروع ومراكز تكلفة", "Branches and cost centers"), L("عقود وأوامر شراء LPO وعقود صيانة سنوية", "Contracts, LPOs and annual maintenance contracts")], href: "/business", cta: t("nav.forBusiness"), className: "border-border bg-card" },
     { kicker: t("nav.forProviders"), title: L("فرص تناسب تخصصك", "Opportunities that fit your expertise"), points: [L("طلبات مطابقة لتخصصك ومناطق خدمتك", "Requests matched to your expertise and areas"), L("نافس بعرضك وجودتك، لا بالاتصالات", "Compete on your offer and quality, not cold calls"), L("وفّر المواد من الموردين داخل المنصة", "Source materials from suppliers on the platform")], href: "/providers/join", cta: t("nav.forProviders"), className: "border-teal/25 bg-accent/40" },
+    { kicker: t("nav.forSuppliers"), title: L("بضاعتك أمام من يحتاجها", "Your goods in front of real demand"), points: [L("طلبات توريد من الأفراد والشركات ومقدمي الخدمات", "Supply requests from individuals, companies and providers"), L("كتالوج وأسعار كميات ومخازن ومخزون", "Catalog, quantity pricing, warehouses and stock"), L("أوامر وشحن جزئي وفواتير ومرتجعات", "Orders, partial dispatch, invoices and returns")], href: "/suppliers/join", cta: t("nav.forSuppliers"), className: "border-gold/30 bg-gold/5" },
   ];
   return (
     <section className="container py-14 sm:py-20">
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid gap-5 lg:grid-cols-3">
         {cards.map((card) => (
           <div key={card.href} className={cn("flex flex-col rounded-2xl border p-6 sm:p-8", card.className)}>
             <p className="kicker mb-3 text-teal">{card.kicker}</p>
-            <h2 className="text-2xl font-bold text-foreground">{card.title}</h2>
+            <h2 className="text-xl font-bold text-foreground sm:text-2xl">{card.title}</h2>
             <ul className="my-5 space-y-2.5">{card.points.map((point) => <li key={point} className="flex items-start gap-2.5 text-sm text-muted-foreground"><span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-teal/15 text-teal"><Check className="size-3" aria-hidden /></span>{point}</li>)}</ul>
             <div className="mt-auto"><CtaLink href={card.href} className="border-teal/30 bg-card text-teal hover:bg-card/80">{card.cta}</CtaLink></div>
           </div>
@@ -275,8 +276,8 @@ function FinalCta() {
       <div className="hero-gradient relative overflow-hidden rounded-3xl px-6 py-12 text-center text-white sm:px-12 sm:py-16">
         <div className="relative mx-auto max-w-2xl">
           <h2 className="text-2xl font-bold leading-snug sm:text-4xl sm:leading-snug">{L("جاهز تبدأ؟ انشر طلبك ودع العروض تأتيك", "Ready? Post your request and let the offers come to you")}</h2>
-          <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-base">{L("دقائق لنشر الطلب، بدون رسوم، وبهوية مخفية حتى تقرر.", "Minutes to post, no fees, and your identity stays hidden until you decide.")}</p>
-          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row"><RequestCta className="bg-teal text-white hover:bg-teal-600 dark:bg-teal dark:text-white dark:hover:bg-teal-600" /><CtaLink href="/providers/join" className="border-white/25 text-white hover:bg-white/10 hover:text-white">{t("nav.forProviders")}</CtaLink></div>
+          <p className="mt-4 text-sm leading-relaxed text-slate-300 sm:text-base">{L("دقائق لنشر الطلب، بدون رسوم، وبهوية مخفية حتى تقرر. وإن كنت تقدم خدمات أو تورّد بضائع، انضم لتنافس على الطلبات.", "Minutes to post, no fees, and your identity stays hidden until you decide. If you provide services or supply goods, join to compete for requests.")}</p>
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row"><RequestCta className="bg-teal text-white hover:bg-teal-600 dark:bg-teal dark:text-white dark:hover:bg-teal-600" /><CtaLink href="/providers/join" className="border-white/25 text-white hover:bg-white/10 hover:text-white">{t("nav.forProviders")}</CtaLink><CtaLink href="/suppliers/join" className="border-white/25 text-white hover:bg-white/10 hover:text-white">{t("nav.forSuppliers")}</CtaLink></div>
         </div>
       </div>
     </section>
@@ -303,7 +304,7 @@ export default function Home() {
             <div className="min-w-0">
               <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200"><span className="size-1.5 rounded-full bg-teal-300" aria-hidden />{L("منصة المناقصات العكسية للخدمات في الإمارات", "The reverse-tender marketplace for UAE services")}</div>
               <h1 className="max-w-3xl text-[2rem] font-bold leading-[1.5] tracking-normal sm:text-5xl lg:text-[3.4rem] lg:leading-[1.25] lg:rtl:leading-[1.45]">{t("app.tagline")}</h1>
-              <p className="mt-6 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">{L("من إصلاحات المنزل إلى مشتريات شركتك: انشر احتياجك، واستقبل عروضاً قابلة للمقارنة من مزودين مؤهلين، بخصوصية تامة حتى تقرر.", "From home repairs to company procurement: post your need and receive comparable offers from qualified providers, with full privacy until you decide.")}</p>
+              <p className="mt-6 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">{L("من إصلاحات المنزل إلى مشتريات شركتك وتوريد المواد: انشر احتياجك، واستقبل عروضاً قابلة للمقارنة من مزودين وموردين مؤهلين، بخصوصية تامة حتى تقرر.", "From home repairs to company procurement and material supply: post your need and receive comparable offers from qualified providers and suppliers, with full privacy until you decide.")}</p>
               <HeroSearch categories={categories} />
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center"><RequestCta className="bg-white text-navy hover:bg-slate-100 dark:bg-white dark:text-navy dark:hover:bg-slate-100" /><CtaLink href="/how-it-works" className="border-white/25 text-white hover:bg-white/10 hover:text-white">{t("nav.howItWorks")}</CtaLink></div>
             </div>
