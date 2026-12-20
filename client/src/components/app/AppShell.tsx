@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import {
   Building2,
@@ -54,62 +54,79 @@ import { AnnouncementBanner } from "./AnnouncementBanner";
 import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu } from "./HeaderMenus";
 
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai" };
+/** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
+type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai"; group?: NavGroup };
+const GROUP_LABEL: Record<NavGroup, [string, string]> = {
+  work: ["العمل", "Work"], store: ["المتجر والمخزون", "Store & stock"], team: ["الفريق", "Team"],
+  deals: ["العقود والمال", "Contracts & money"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
+};
+/** Settings pages that the settings item stands for: verification has its own item, so it isn't counted twice. */
+const settingsOnly = (w: "provider" | "supplier" | "company") => settingsPaths(w).filter((p) => !p.endsWith("/verification"));
 
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
-    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
-    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
-    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList },
-    { to: "/app/projects", labelKey: "nav.projects", icon: Package },
-    { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText },
-    { to: "/app/invoices", labelKey: "nav.invoices", icon: FileText },
-    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/app/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
-    { to: "/app/disputes", labelKey: "nav.disputes", icon: Scale },
-    { to: "/app/support", labelKey: "nav.support", icon: HelpCircle },
+    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
+    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
+    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, group: "work" },
+    { to: "/app/projects", labelKey: "nav.projects", icon: Package, group: "work" },
+    { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
+    { to: "/app/invoices", labelKey: "nav.invoices", icon: FileText, group: "deals" },
+    { to: "/app/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
+    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
+    { to: "/app/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "help" },
+    { to: "/app/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
   ],
   provider: [
-    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
-    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
-    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort" },
-    { to: "/provider/auctions", labelKey: "nav.auctions", icon: Gavel },
-    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine },
-    { to: "/provider/projects", labelKey: "nav.projects", icon: Package },
-    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck },
-    { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText },
-    { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet },
-    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
-    { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsPaths("provider") },
+    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
+    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
+    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
+    { to: "/provider/auctions", labelKey: "nav.auctions", icon: Gavel, group: "work" },
+    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, group: "work" },
+    { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
+    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
+    { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
+    { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet, group: "deals" },
+    { to: "/provider/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
+    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
+    { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "help" },
+    { to: "/provider/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
+    { to: "/provider/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
+    { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsOnly("provider"), group: "account" },
   ],
   company: [
-    { to: "/company", labelKey: "nav.organization", icon: Building2, end: true },
-    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList },
-    { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai" },
-    { to: "/company/members", labelKey: "nav.members", icon: Users },
-    { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow },
-    { to: "/company/branches", labelKey: "nav.branches", icon: Network },
-    { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature },
-    { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard },
-    { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsPaths("company") },
+    { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, group: "work" },
+    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, group: "work" },
+    { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "work" },
+    { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
+    { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, group: "team" },
+    { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
+    { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature, group: "deals" },
+    { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard, group: "deals" },
+    { to: "/company/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
+    { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsOnly("company"), group: "account" },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort" },
-    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort" },
-    { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort" },
-    { to: "/supplier/auctions", labelKey: "nav.auctions", icon: Gavel },
-    { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine },
-    { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library },
-    { to: "/supplier/inventory", labelKey: "nav.inventory", icon: Warehouse },
-    { to: "/supplier/orders", labelKey: "nav.orders", icon: Truck },
-    { to: "/supplier/invoices", labelKey: "nav.invoices", icon: Wallet },
-    { to: "/supplier/returns", labelKey: "nav.returns", icon: Undo2 },
-    { to: "/supplier/reports", labelKey: "nav.reports", icon: BarChart3 },
-    { to: "/supplier/staff", labelKey: "nav.staff", icon: Users },
-    { to: "/supplier/branches", labelKey: "nav.branches", icon: Network },
-    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
-    { to: "/supplier/company", labelKey: "nav.accountSettings", icon: Building2, also: settingsPaths("supplier") },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
+    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
+    { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
+    { to: "/supplier/auctions", labelKey: "nav.auctions", icon: Gavel, group: "work" },
+    { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine, group: "work" },
+    { to: "/supplier/projects", labelKey: "nav.projects", icon: Package, group: "work" },
+    { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library, group: "store" },
+    { to: "/supplier/inventory", labelKey: "nav.inventory", icon: Warehouse, group: "store" },
+    { to: "/supplier/orders", labelKey: "nav.orders", icon: Truck, group: "store" },
+    { to: "/supplier/returns", labelKey: "nav.returns", icon: Undo2, group: "store" },
+    { to: "/supplier/reports", labelKey: "nav.reports", icon: BarChart3, group: "store" },
+    { to: "/supplier/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
+    { to: "/supplier/invoices", labelKey: "nav.invoices", icon: Wallet, group: "deals" },
+    { to: "/supplier/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
+    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
+    { to: "/supplier/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
+    { to: "/supplier/staff", labelKey: "nav.staff", icon: Users, group: "account" },
+    { to: "/supplier/branches", labelKey: "nav.branches", icon: Network, group: "account" },
+    { to: "/supplier/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
+    { to: "/supplier/company", labelKey: "nav.accountSettings", icon: Building2, also: settingsOnly("supplier"), group: "account" },
   ],
   admin: [
     { to: "/admin", labelKey: "nav.dashboard", icon: Gauge, end: true },
@@ -171,15 +188,18 @@ function useNavItems(ws: Workspace): NavItem[] {
 }
 
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const pending = usePendingCount(ws);
   const items = useNavItems(ws);
   return (
     <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")}>
-      {items.map((item) => {
+      {items.map((item, i) => {
         const active = isActive(loc, item);
         const I = item.icon;
+        const heading = item.group && item.group !== items[i - 1]?.group ? GROUP_LABEL[item.group] : null;
         return (
+          <Fragment key={item.to}>
+          {heading && <p className={cn("px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide", i > 0 && "mt-3", dark ? "text-sidebar-foreground/50" : "text-muted-foreground")}>{L(heading[0], heading[1])}</p>}
           <Link
             key={item.to}
             href={item.to}
@@ -194,6 +214,7 @@ function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: str
             <span className="truncate">{t(item.labelKey)}</span>
             {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
           </Link>
+          </Fragment>
         );
       })}
     </nav>

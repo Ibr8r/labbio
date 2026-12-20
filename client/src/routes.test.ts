@@ -61,3 +61,22 @@ describe("client links", () => {
     expect(bad).toEqual([]);
   });
 });
+
+// Every list page of a workspace must be reachable from that workspace's control panel: its sidebar
+// (AppShell NAV) or its settings tabs. Detail pages (":id") and step pages opened from a list or button
+// are listed below on purpose; a new page that is in neither place fails here instead of being lost.
+describe("workspace pages are linked from the control panel", () => {
+  const shell = readFileSync(path.join(SRC, "components/app/AppShell.tsx"), "utf8");
+  const tabs = readFileSync(path.join(SRC, "components/app/SettingsTabs.tsx"), "utf8");
+  const linked = new Set([...`${shell}\n${tabs}`.matchAll(/\bto:\s*"(\/[^"]+)"/g)].map((m) => m[1]));
+  const OPENED_FROM_A_PAGE = new Set([
+    "/app/requests/new", // "new request" buttons
+    "/company/new", "/supplier/register", // account sign-up (account types page, gates)
+  ]);
+  const pages = [...app.matchAll(/<Route path="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((p) => /^\/(app|provider|company|supplier|admin)(\/|$)/.test(p) && !p.includes(":") && !p.includes("*"));
+  it.each([...new Set(pages)])("%s", (p) => {
+    expect(linked.has(p) || OPENED_FROM_A_PAGE.has(p), `${p} has no link in the sidebar or settings tabs`).toBe(true);
+  });
+});
