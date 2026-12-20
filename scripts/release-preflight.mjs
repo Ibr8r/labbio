@@ -6,6 +6,8 @@
  *   node scripts/release-preflight.mjs snapshot <file.json>     row count and a checksum of every column, per table
  *   node scripts/release-preflight.mjs compare <before.json>    after migrating: every row and every column that
  *                                                              existed before is unchanged (new columns are ignored)
+ *        [--allow t1,t2]   tables the base seed is expected to touch (catalog, audit log): reported, not failed,
+ *                          as long as no row disappears
  *
  * Use it around `pnpm db:backup` and `pnpm db:migrate` (see docs/release-runbook-ar.md). It never prints the URL.
  */
@@ -97,6 +99,8 @@ if (cmd === "snapshot") {
 
 if (cmd === "compare") {
   const before = JSON.parse(readFileSync(file, "utf8"));
+  const ai = process.argv.indexOf("--allow");
+  const allow = new Set(ai > 0 ? (process.argv[ai + 1] ?? "").split(",").filter(Boolean) : []);
   const now = await tables();
   let problems = 0, checked = 0;
   for (const [t, b] of Object.entries(before.tables)) {
@@ -108,8 +112,9 @@ if (cmd === "compare") {
     const f = await fingerprint(t, b.columns);
     checked += f.rows;
     if (f.rows !== b.rows || f.sum !== b.sum || f.xor !== b.xor) {
-      console.log(`CHANGED ${t}: rows ${b.rows} -> ${f.rows}${f.sum !== b.sum || f.xor !== b.xor ? ", values differ" : ""}`);
-      problems++;
+      const expected = allow.has(t) && f.rows >= b.rows;
+      console.log(`${expected ? "EXPECTED" : "CHANGED"} ${t}: rows ${b.rows} -> ${f.rows}${f.sum !== b.sum || f.xor !== b.xor ? ", values differ" : ""}`);
+      if (!expected) problems++;
     }
   }
   const added = now.filter((t) => !(t in before.tables));
