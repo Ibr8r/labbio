@@ -773,6 +773,10 @@ export const quotations = mysqlTable(
     withdrawnReason: varchar("withdrawnReason", { length: 500 }),
     shortlisted: boolean("shortlisted").default(false).notNull(),
     needsReconfirmation: boolean("needsReconfirmation").default(false).notNull(),
+    /** Buyer's internal evaluation: set aside (reversible, not a rejection; the provider is not told). */
+    excludedAt: timestamp("excludedAt"),
+    excludedReason: varchar("excludedReason", { length: 300 }),
+    excludedBy: int("excludedBy"),
     forRequestVersion: int("forRequestVersion").notNull(),
     currentVersionId: varchar("currentVersionId", { length: 26 }),
     createdAt: created(),

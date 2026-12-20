@@ -141,6 +141,7 @@ export const awardRouter = router({
         if (q.providerUserId === a.user.id) throw badRequest("You cannot award your own offer");
         if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Offer is ${q.status} and cannot be accepted`);
         if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
+        if (q.excludedAt) throw badRequest("This offer is excluded from your evaluation. Reconsider it before awarding");
         if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
         if (r.competitionMode === "sealed") {
           if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");

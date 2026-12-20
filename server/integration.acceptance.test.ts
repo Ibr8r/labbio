@@ -11,7 +11,7 @@
 import { execSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import express from "express";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as s from "../drizzle/schema";
 import type { User } from "../drizzle/schema";
@@ -2533,5 +2533,86 @@ suite("scenario 22: buyer dashboards (favourite providers, invite-only requests,
 
     await bc.favorites.remove({ providerUserId: p1.u.id });
     expect(await bc.favorites.list()).toEqual([]);
+  });
+});
+
+suite("scenario 23: offers board (coverage, comparison facts, revisions, private exclusion)", () => {
+  it("compares complete vs partial offers fairly, revises atomically, and keeps exclusions private to the buyer", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const b = await mkUser("Board buyer", "user", `board-buyer-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const ps = [await newProvider("BoardA", cat), await newProvider("BoardB", cat), await newProvider("BoardC", cat), await newProvider("BoardD", cat)];
+    const reqId = (await publish(bc, reqInput(cat, { title: "Offers board test: AC units", budget: "5000" }))).id;
+    const [unit, pipe] = await reqItems(reqId);
+    const L = (it: typeof unit, price: string, over: Record<string, unknown> = {}) => ({ description: it.description, quantity: it.quantity, unitPrice: price, requestItemId: it.id, ...over });
+    // A complete; B cheapest but misses the piping; C offers an alternative for the units; D complete, later revised
+    const qA = await quoteFor(ps[0].c, reqId, [L(unit, "1000"), L(pipe, "300")], { timelineDays: 7, warrantyMonths: 12 });
+    const qB = await quoteFor(ps[1].c, reqId, [L(unit, "800")], { timelineDays: 5, warrantyMonths: 12 });
+    const qC = await quoteFor(ps[2].c, reqId, [L(unit, "950", { isAlternative: true, description: "Alternative brand 1.5 ton split unit" }), L(pipe, "250")], { timelineDays: 9, warrantyMonths: 24 });
+    const qD = await quoteFor(ps[3].c, reqId, [L(unit, "1100"), L(pipe, "300")], { timelineDays: 4, warrantyMonths: 18 });
+
+    type Cmp = { sealed: false; summary: { count: number; active: number; excluded: number; min: number | null; complete: number; budget: string | null }; offers: Array<{ id: string; total: number; flags: { cheapest: boolean; incomplete: boolean; updated: boolean }; coverage: { pct: number; complete: boolean; missingItemIds: string[]; partialItemIds: string[] }; excluded: { reason: string | null } | null; version: number; revised: boolean; lines: unknown[] }> };
+    let cmp = (await bc.quote.compare({ requestId: reqId })) as unknown as Cmp;
+    const by = (id: string) => cmp.offers.find((o) => o.id === id)!;
+    expect(cmp.summary).toMatchObject({ count: 4, active: 4, excluded: 0, complete: 2 });
+    expect(Number(cmp.summary.budget)).toBe(5000);
+    expect(by(qB).coverage.complete).toBe(false);
+    expect(by(qB).coverage.missingItemIds).toEqual([pipe.id]);
+    expect(by(qB).coverage.pct).toBe(50);
+    expect(by(qC).coverage.partialItemIds).toEqual([unit.id]);
+    expect(by(qC).coverage.pct).toBe(75);
+    // the partial offer B is the lowest total but is not labelled cheapest; prices compare complete offers only
+    expect(by(qB).total).toBeLessThan(by(qA).total);
+    expect(by(qB).flags.cheapest).toBe(false);
+    expect(by(qA).flags.cheapest).toBe(true);
+    expect(cmp.summary.min).toBe(by(qA).total);
+    expect(by(qA).lines).toHaveLength(2);
+
+    // buyer asks D to revise; a submitted offer cannot be overwritten as a draft, only revised as a new version
+    await bc.quote.requestRevision({ quotationId: qD, message: "Please review your unit price" });
+    expect((await q1(reqId, ps[3].u.id)).needsReconfirmation).toBe(true);
+    await expect(ps[3].c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [L(unit, "900"), L(pipe, "300")] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/revision/) });
+    const before = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, ps[3].profileId)))[0];
+    const rv = await ps[3].c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, timelineDays: 4, warrantyMonths: 18, items: [L(unit, "900"), L(pipe, "300")], confirmAccuracy: true } as never);
+    expect(rv).toMatchObject({ status: "revised", version: 2 });
+    const rv2 = await ps[3].c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, timelineDays: 4, warrantyMonths: 18, items: [L(unit, "880"), L(pipe, "300")], confirmAccuracy: true } as never);
+    expect(rv2).toMatchObject({ status: "revised", version: 3 });
+    const d = await q1(reqId, ps[3].u.id);
+    expect(d.needsReconfirmation).toBe(false);
+    expect(money(d.subtotal)).toBe("2060.00");
+    expect((await db().select().from(s.quotationVersions).where(eq(s.quotationVersions.quotationId, qD))).map((v) => v.version).sort()).toEqual([1, 2, 3]);
+    const after = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, ps[3].profileId)))[0];
+    expect(after.quotesSubmitted).toBe(before.quotesSubmitted); // revisions are not new submissions
+    const notes = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, b.id), eq(s.notifications.type, "quote.revised")));
+    expect(notes.length).toBe(2);
+    // nobody else can revise D, and a provider with no offer cannot "revise"
+    await expect(ps[0].c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [L(unit, "1"), L(pipe, "1")], confirmAccuracy: true } as never)).resolves.toMatchObject({ id: qA }); // A revises its own offer only
+    expect((await q1(reqId, ps[3].u.id)).version).toBe(3);
+    const outsider = await newProvider("BoardE", cat);
+    await expect(outsider.c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [L(unit, "1"), L(pipe, "1")], confirmAccuracy: true } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/no submitted offer/) });
+
+    // exclusion: buyer only, needs a reason, blocks award, is invisible to the provider, and can be reversed
+    await expect(ps[1].c.quote.exclude({ quotationId: qB, excluded: true, reason: "not mine" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(bc.quote.exclude({ quotationId: qC, excluded: true, reason: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await bc.quote.shortlist({ quotationId: qC, shortlisted: true });
+    await bc.quote.exclude({ quotationId: qC, excluded: true, reason: "Alternative brand not acceptable" });
+    expect((await q1(reqId, ps[2].u.id)).shortlisted).toBe(false);
+    await expect(bc.quote.shortlist({ quotationId: qC, shortlisted: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.award.accept({ quotationId: qC, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/excluded/) });
+    cmp = (await bc.quote.compare({ requestId: reqId })) as unknown as Cmp;
+    expect(cmp.summary).toMatchObject({ excluded: 1, active: 3 });
+    expect(by(qC).excluded?.reason).toBe("Alternative brand not acceptable");
+    const provJson = JSON.stringify([await ps[2].c.quote.mine({ page: 1, pageSize: 20 }), await ps[2].c.quote.detail({ quotationId: qC })]);
+    expect(provJson).not.toContain("Alternative brand not acceptable");
+    expect(provJson).not.toContain("excludedAt");
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ps[2].u.id), sql`${s.notifications.type} LIKE '%exclu%'`))).length).toBe(0);
+    await bc.quote.exclude({ quotationId: qC, excluded: false });
+    cmp = (await bc.quote.compare({ requestId: reqId })) as unknown as Cmp;
+    expect(by(qC).excluded).toBeNull();
+
+    // award once; a second award on the same items is refused
+    await bc.award.accept({ quotationId: qD, confirm: true, reason: "Best balance after revision" });
+    await expect(bc.award.accept({ quotationId: qA, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(ps[3].c.quote.submitRevision({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [L(unit, "1"), L(pipe, "1")], confirmAccuracy: true } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

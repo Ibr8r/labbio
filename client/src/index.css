@@ -264,6 +264,7 @@
   }
   .scroll-x {
     overflow-x: auto;
+    position: relative; /* contain absolutely-positioned descendants (e.g. hidden checkbox inputs) so they cannot widen the page */
     scrollbar-width: thin;
   }
   .no-scrollbar::-webkit-scrollbar {

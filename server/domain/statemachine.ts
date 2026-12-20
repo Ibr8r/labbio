@@ -26,7 +26,7 @@ export const REQUEST_SM: SM<RequestStatus> = {
 export const QUOTE_SM: SM<QuoteStatus> = {
   draft: { to: ["submitted", "withdrawn"], by: ["provider"] },
   submitted: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
-  revised: { to: ["withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
+  revised: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
   withdrawn: { to: [], by: [] },
   accepted: { to: [], by: [] },

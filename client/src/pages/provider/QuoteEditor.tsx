@@ -64,7 +64,9 @@ export default function QuoteEditor() {
   const utils = trpc.useUtils();
   const verified = provider?.verificationStatus === "verified";
   const open = request?.status === "published" && new Date(request.quotesDeadline).getTime() > Date.now();
-  const editable = (!quoteId || detail?.status === "draft");
+  const [revising, setRevising] = useState(false);
+  const revisable = Boolean(detail && request?.competitionMode !== "auction" && ["submitted", "revised", "shortlisted"].includes(detail.status));
+  const editable = (!quoteId || detail?.status === "draft" || (revising && revisable));
   const canEdit = Boolean(editable && open && verified && provider?.status === "active" && !quoteQ.error);
   const pendingTax = !detail && taxRules.isLoading;
   const taxReady = Boolean(selectedTax || snapshot?.defaultRatePct || snapshot?.rate);
@@ -97,13 +99,19 @@ export default function QuoteEditor() {
       nav(`${providerBase()}/quotes`);
     },
   });
-  const busy = save.isPending || submit.isPending || withdraw.isPending;
+  const revise = trpc.quote.submitRevision.useMutation({
+    onError: (error) => toast.error(errMsg(error, t)),
+    onSuccess: async () => {
+      await Promise.all([utils.request.providerView.invalidate(), utils.quote.detail.invalidate(), utils.quote.mine.invalidate(), utils.provider.dashboard.invalidate()]);
+    },
+  });
+  const busy = save.isPending || submit.isPending || withdraw.isPending || revise.isPending;
 
   useEffect(() => {
     if (!request || quoteQ.isLoading || quoteQ.error || taxRules.isLoading) return;
     const saved = quoteQ.data;
-    if (saved && saved.status !== "draft") return;
-    const key = saved?.id ?? request.id;
+    if (saved && saved.status !== "draft" && !revising) return;
+    const key = `${saved?.id ?? request.id}:${revising}`;
     if (initialized.current === key) return;
     initialized.current = key;
     const tax = snapshot?.defaultRatePct ?? selectedTax?.rate ?? "0";
@@ -120,7 +128,7 @@ export default function QuoteEditor() {
       }),
     });
     setAttempted(false);
-  }, [request?.id, quoteId, quoteQ.isLoading, quoteQ.error, quoteQ.data, taxRules.isLoading, selectedTax?.rate]);
+  }, [request?.id, quoteId, quoteQ.isLoading, quoteQ.error, quoteQ.data, taxRules.isLoading, selectedTax?.rate, revising]);
 
   // Merchants can link each priced line to one of their catalog products: price and tax come from the catalog (quantity breaks included).
   const myProducts = trpc.supplier.catalogForQuote.useQuery(undefined, { enabled: Boolean(me.data?.capabilities?.canSupply), retry: false });
@@ -179,6 +187,13 @@ export default function QuoteEditor() {
     setAttempted(true);
     if (!canEdit || !taxReady || !validateForm()) { setConfirmOpen(false); return; }
     try {
+      if (revising) {
+        const result = await revise.mutateAsync({ ...payload(), confirmAccuracy: true });
+        setConfirmOpen(false);
+        setRevising(false);
+        toast.success(L(`أُرسل التعديل للعميل كإصدار رقم ${result.version}.`, `Your revision was sent to the buyer as version ${result.version}.`));
+        return;
+      }
       const saved = await save.mutateAsync(payload());
       await submit.mutateAsync({ quotationId: saved.id, confirmAccuracy: true });
       setConfirmOpen(false);
@@ -203,7 +218,7 @@ export default function QuoteEditor() {
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={revising ? L("تعديل عرضك المُقدَّم", "Revise your submitted offer") : detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
       <Section title={L("نطاق الطلب", "Request scope")}><KV items={[
         { k: L("رقم الطلب", "Request no."), v: <Num>{request.requestNo}</Num> },
         { k: L("آخر موعد للعروض", "Offer deadline"), v: <DeadlineCountdown to={request.quotesDeadline} active={request.status === "published"} /> },
@@ -246,7 +261,7 @@ export default function QuoteEditor() {
           )}
         </Section> : <EmptyState title={L("إعداد العرض غير متاح حالياً", "Offer preparation is not currently available")} hint={blockedReason} action={<Button asChild variant="outline"><Link href={`${providerBase()}/opportunities`}>{t("nav.opportunities")}</Link></Button>} />}
         {detail?.needsReconfirmation && <Note tone="warn">{L("تغيّر الطلب بعد تقديم عرضك؛ يلزم إعادة تأكيد الشروط قبل الاعتماد.", "The request changed after your submission; re-confirm the terms before acceptance.")}</Note>}
-        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={detail ? `${providerBase()}/quotes?quote=${detail.id}` : `${providerBase()}/quotes`}>{t("nav.quotes")}</Link></Button>{auction && <Button asChild><Link href={`${providerBase()}/auctions?request=${requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}{detail && !auction && ["submitted", "revised", "shortlisted"].includes(detail.status) && <Button variant="outline" className="text-destructive" onClick={() => { setReason(""); setReasonTouched(false); setWithdrawOpen(true); }} disabled={busy}>{L("سحب العرض", "Withdraw offer")}</Button>}</div>
+        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={detail ? `${providerBase()}/quotes?quote=${detail.id}` : `${providerBase()}/quotes`}>{t("nav.quotes")}</Link></Button>{auction && <Button asChild><Link href={`${providerBase()}/auctions?request=${requestId}`}>{L("غرفة المزاد", "Auction room")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}{revisable && open && verified && <Button onClick={() => setRevising(true)} disabled={busy} data-testid="revise-offer"><Save className="size-4" aria-hidden />{L("تعديل العرض وإعادة إرساله", "Revise and resend offer")}</Button>}{detail && !auction && ["submitted", "revised", "shortlisted"].includes(detail.status) && <Button variant="outline" className="text-destructive" onClick={() => { setReason(""); setReasonTouched(false); setWithdrawOpen(true); }} disabled={busy}>{L("سحب العرض", "Withdraw offer")}</Button>}</div>
       </> : <form onSubmit={(event) => { event.preventDefault(); void saveOnly(); }} className="space-y-5">
         <Section title={L("نموذج العرض ومعاملة الضريبة", "Offer model and tax treatment")} description={L("الضريبة والخصومات تُحسب على مستوى كل بند؛ لا يوجد خصم إجمالي منفصل في واجهة الخادم الحالية.", "Taxes and discounts are calculated per line; the current server interface has no separate global discount field.")}>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -347,7 +362,7 @@ export default function QuoteEditor() {
             </Note>
           )}
         </Section>
-        <div className="surface sticky bottom-20 flex flex-wrap items-center gap-3 p-4 lg:bottom-4"><div className="me-auto flex items-center gap-2 text-sm text-muted-foreground"><FileText className="size-4" aria-hidden /><span>{L("المسودة غير مُقدَّمة ولا يراها العميل كعرض نشط.", "A draft is not submitted or treated as an active buyer offer.")}</span></div><Button type="button" variant="outline" onClick={() => void saveOnly()} disabled={busy || !canEdit || !taxReady}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{L("حفظ المسودة", "Save draft")}</Button><Button type="button" onClick={() => { setAttempted(true); if (canEdit && taxReady && validateForm()) setConfirmOpen(true); }} disabled={busy || !canEdit || !taxReady}>{submit.isPending ? <Spinner /> : <Send className="size-4" aria-hidden />}{t("pv.quoteCta")}</Button>{blockedReason && <p className="basis-full text-xs text-muted-foreground">{blockedReason}</p>}</div>
+        <div className="surface sticky bottom-20 flex flex-wrap items-center gap-3 p-4 lg:bottom-4"><div className="me-auto flex items-center gap-2 text-sm text-muted-foreground"><FileText className="size-4" aria-hidden /><span>{revising ? L("يبقى عرضك الحالي ظاهراً للعميل حتى ترسل التعديل؛ عندها يصله كإصدار جديد.", "The buyer keeps seeing your current offer until you send the revision; it then arrives as a new version.") : L("المسودة غير مُقدَّمة ولا يراها العميل كعرض نشط.", "A draft is not submitted or treated as an active buyer offer.")}</span></div>{revising ? <Button type="button" variant="outline" onClick={() => setRevising(false)} disabled={busy}>{L("إلغاء التعديل", "Cancel revision")}</Button> : <Button type="button" variant="outline" onClick={() => void saveOnly()} disabled={busy || !canEdit || !taxReady}>{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{L("حفظ المسودة", "Save draft")}</Button>}<Button type="button" onClick={() => { setAttempted(true); if (canEdit && taxReady && validateForm()) setConfirmOpen(true); }} disabled={busy || !canEdit || !taxReady}>{submit.isPending || revise.isPending ? <Spinner /> : <Send className="size-4" aria-hidden />}{revising ? L("إرسال التعديل", "Send revision") : t("pv.quoteCta")}</Button>{blockedReason && <p className="basis-full text-xs text-muted-foreground">{blockedReason}</p>}</div>
       </form>}
       <Note tone="legal">{t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
       <ConfirmDialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }} title={L("تأكيد إرسال العرض؟", "Confirm offer submission")} description={L("عرضك مجهول الهوية حتى الترسية. راجع السعر والكميات والشروط؛ يتحقق الخادم من الموعد النهائي والأهلية وقواعد الضريبة عند الإرسال.", "Your offer remains anonymous until award. Review prices, quantities and terms; the server checks the deadline, eligibility and tax rules when you submit.")} confirmLabel={t("a.submit")} pending={busy} confirmDisabled={!canEdit || !taxReady} onConfirm={submitOffer}><Note tone="privacy">{auction ? L("بعد التقديم، ادخل غرفة المزاد لمتابعة المنافسة وتقديم مزايداتك.", "After submission, enter the auction room to follow the competition and place bids.") : L("لا تدرج اسم نشاطك أو بيانات تواصلك في نصوص العرض.", "Do not include your business name or contact details in offer text.")}</Note></ConfirmDialog>

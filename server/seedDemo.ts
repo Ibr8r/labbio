@@ -8,6 +8,7 @@ import * as s from "../drizzle/schema";
 import { db, newId } from "./services/core";
 import { appRouter } from "./routers";
 import { sweepDeadlines } from "./services/workers";
+import { invalidateMatchCache } from "./services/requests";
 import type { User } from "../drizzle/schema";
 
 const DAY = 86400_000;
@@ -82,6 +83,89 @@ async function seedCompanyProfiles() {
   if (n) log(`bilingual company profiles filled for ${n} demo companies`);
 }
 
+/**
+ * Offers showcase (demo only, idempotent): one villa AC request with five different offers so the buyer's
+ * offers page, filters and side-by-side comparison show real differences — a complete mid-price offer, a
+ * cheap partial one, a fast premium one, one with an alternative brand and a revised one. Fictional data.
+ */
+async function seedOffersShowcase() {
+  const d = db();
+  const KEY = "demo_offers_showcase";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY)).limit(1))[0]) return;
+  const cat = await findCat(["air-conditioning-installation"]).catch(() => null);
+  const catId = cat?.get("air-conditioning-installation");
+  if (!catId) { log("offers showcase skipped: category missing"); return; }
+  const maryam = await upsertUser("مريم الحمادي", "maryam.buyer@demo.labbio.test");
+  const provs = [
+    ["Frost Line AC Contracting", "owner.frostline@demo.labbio.test", "CN-DEMO-0101", 9],
+    ["Desert Breeze Cooling", "owner.desertbreeze@demo.labbio.test", "CN-DEMO-0102", 4],
+    ["Arctic Pro Technical Services", "owner.arcticpro@demo.labbio.test", "CN-DEMO-0103", 12],
+    ["Oasis Air Systems", "owner.oasisair@demo.labbio.test", "CN-DEMO-0104", 6],
+    ["Coastal HVAC Solutions", "owner.coastalhvac@demo.labbio.test", "CN-DEMO-0105", 8],
+  ] as const;
+  const users: User[] = [];
+  for (const [name, email, license, years] of provs) {
+    const u = await upsertUser(`${name} Owner`, email);
+    await caller(u).provider.saveProfile({ displayName: name, legalName: `${name} LLC`, businessType: "independent", licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", experienceYears: years, bio: "Demo provider account (fictional).", headline: "AC supply and installation", categoryIds: [catId], emirateCodes: ["AUH", "DXB"] } as never).catch((e) => log("showcase provider skip", name, (e as Error).message));
+    await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 365 * DAY) }).where(eq(s.providerProfiles.userId, u.id));
+    users.push(u);
+  }
+  invalidateMatchCache();
+  const soon = (days: number) => new Date(Date.now() + days * DAY);
+  const TITLE = "توريد وتركيب 6 مكيفات سبليت لفيلا في مدينة خليفة";
+  // a previous partial run may have created the request already: reuse it instead of a duplicate
+  const existing = (await d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, maryam.id), eq(s.serviceRequests.title, TITLE))).limit(1))[0];
+  const req = existing ?? await caller(maryam).request.publish({
+    emirateCode: "AUH", city: "Abu Dhabi", area: "Khalifa City", executionMode: "onsite", currency: "AED", budget: "42000", budgetVisible: false,
+    title: TITLE,
+    description: "فيلا من طابقين: توريد وتركيب 6 وحدات سبليت 2 طن إنفرتر مع التمديدات النحاسية والعزل، وتشغيل تجريبي، وصيانة دورية لمدة سنة بعد التركيب.",
+    categoryId: catId, requestType: "service", competitionMode: "rfq", quotesDeadline: soon(6), startDate: soon(14), warrantyMonths: 24, paymentTerms: "30% مقدم، 70% بعد الاستلام",
+    privateAddress: { line1: "Villa 7, Khalifa City A", notes: "Gate code on request" },
+    evaluationCriteria: [{ key: "price", weight: 40 }, { key: "timeline", weight: 15 }, { key: "warranty", weight: 20 }, { key: "rating", weight: 15 }, { key: "verification", weight: 10 }],
+    items: [
+      { description: "مكيف سبليت 2 طن إنفرتر — توريد وتركيب", quantity: "6", unit: "unit", alternativesAllowed: true, isMandatory: true, sortOrder: 0 },
+      { description: "تمديدات نحاسية وعزل حتى 5 م لكل وحدة", quantity: "6", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+      { description: "صيانة دورية لمدة سنة بعد التركيب (4 زيارات)", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 2 },
+    ],
+    fieldValues: [], invitedUserIds: [], attachmentIds: [],
+  } as never).catch((e) => { log("showcase request skip", (e as Error).message); return null; });
+  if (!req?.id) return;
+  const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, req.id)).orderBy(s.requestItems.itemNo);
+  const [unit, pipe, amc] = items;
+  const L = (it: typeof unit, unitPrice: string, extra: Record<string, unknown> = {}) => ({ requestItemId: it.id, description: it.description, quantity: it.quantity, unit: it.unit ?? undefined, unitPrice, ...extra });
+  const offers: Array<[User, Record<string, unknown>]> = [
+    // complete, balanced
+    [users[0], { pricingModel: "unit_price", items: [L(unit, "4650"), L(pipe, "600"), L(amc, "2400")], timelineDays: 7, warrantyMonths: 24, validUntil: soon(30), paymentTerms: "30% مقدم، 70% بعد الاستلام", inclusions: "التوريد والتركيب والتمديدات والتشغيل التجريبي وإزالة المخلفات", exclusions: "أعمال الكهرباء خارج نقاط التوصيل الحالية" }],
+    // cheapest but partial: no maintenance line, short warranty
+    [users[1], { pricingModel: "unit_price", items: [L(unit, "4200"), L(pipe, "450")], timelineDays: 10, warrantyMonths: 12, validUntil: soon(15), paymentTerms: "50% مقدم، 50% بعد التركيب", inclusions: "التوريد والتركيب والتمديدات", exclusions: "الصيانة الدورية غير مشمولة\nالسقالات إن لزمت" }],
+    // fastest, premium, long warranty
+    [users[2], { pricingModel: "unit_price", items: [L(unit, "5300"), L(pipe, "700"), L(amc, "1800")], timelineDays: 3, warrantyMonths: 36, validUntil: soon(25), paymentTerms: "20% مقدم، 80% بعد الاستلام", inclusions: "فريقان للتركيب لإنهاء العمل في 3 أيام، ضمان 3 سنوات على الضاغط", exclusions: "—" }],
+    // alternative brand on the main item + listed alternative
+    [users[3], { pricingModel: "unit_price", items: [L(unit, "4400", { isAlternative: true, description: "بديل: مكيف سبليت 2 طن (علامة بديلة) — توريد وتركيب" }), L(pipe, "520"), L(amc, "2000")], timelineDays: 8, warrantyMonths: 24, validUntil: soon(20), paymentTerms: "40% مقدم، 60% بعد الاستلام", alternatives: "نقترح علامة بديلة بنفس السعة وكفاءة الطاقة مع توفير في السعر.", inclusions: "التوريد والتركيب والتمديدات والصيانة السنوية" }],
+    // complete, later revised (lower price)
+    [users[4], { pricingModel: "unit_price", items: [L(unit, "4900"), L(pipe, "580"), L(amc, "2200")], timelineDays: 6, warrantyMonths: 18, validUntil: soon(10), paymentTerms: "30% مقدم، 70% بعد الاستلام", inclusions: "التوريد والتركيب والتمديدات والصيانة السنوية" }],
+  ];
+  let i = 0, submitted = 0;
+  for (const [u, body] of offers) {
+    const c = caller(u);
+    const have = (await d.select({ id: s.quotations.id, status: s.quotations.status, version: s.quotations.version }).from(s.quotations).where(and(eq(s.quotations.requestId, req.id), eq(s.quotations.providerUserId, u.id))))[0];
+    let ok = Boolean(have && have.status !== "draft");
+    if (!ok) {
+      const draft = await c.quote.saveDraft({ requestId: req.id, ...body } as never).catch((e) => { log("showcase quote skip", (e as Error).message); return null; });
+      if (draft) ok = await c.quote.submit({ quotationId: draft.id, confirmAccuracy: true }).then(() => true).catch((e) => { log("showcase submit skip", (e as Error).message); return false; });
+    }
+    if (ok) submitted++;
+    if (ok && i === 4 && (!have || have.version < 2)) {
+      // the provider revises its offer through the revision path: same lines, a better price on the units
+      await c.quote.submitRevision({ requestId: req.id, ...body, items: [L(unit, "4700"), L(pipe, "580"), L(amc, "2200")], confirmAccuracy: true } as never).catch((e) => log("showcase revise skip", (e as Error).message));
+    }
+    i++;
+  }
+  if (submitted < offers.length) { log(`offers showcase incomplete (${submitted}/${offers.length}); will retry on the next run`); return; }
+  await d.execute(sql`INSERT INTO system_settings (\`key\`, value) VALUES (${KEY}, ${JSON.stringify({ at: new Date().toISOString(), requestId: req.id })}) ON DUPLICATE KEY UPDATE \`key\`=\`key\``);
+  log("offers showcase: request with five offers created");
+}
+
 export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
@@ -95,6 +179,7 @@ export async function seedDemo() {
     log("already seeded — skipping");
     await seedSpecialtyDetails();
     await seedCompanyProfiles();
+    await seedOffersShowcase();
     return;
   }
   const cat = await findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "waterproofing"]).catch(async () => findCat(["hvac-maintenance-cleaning", "office-commercial-cleaning", "it-support-and-hardware-maintenance", "scaffolding-rental", "roof-bathroom-waterproofing"]));
@@ -224,6 +309,7 @@ export async function seedDemo() {
   if (Number(((provCount as unknown as [Array<{ c: number }>])[0][0]?.c) ?? 0) < 3) throw new Error("Demo seed failed: providers were not created (see logs)");
   await seedSpecialtyDetails();
   await seedCompanyProfiles();
+  await seedOffersShowcase();
   await d.execute(sql`INSERT INTO system_settings (\`key\`, value) VALUES ('demo_seeded', ${JSON.stringify({ at: new Date().toISOString() })}) ON DUPLICATE KEY UPDATE \`key\`=\`key\``);
   log("done. demo users: maryam.buyer@demo.labbio.test (buyer), owner.gulfcool@demo.labbio.test (provider)");
   log("To sign in as a demo user, use the developer session switcher on /dev/demo (only available when APP_ENV is not production).");
