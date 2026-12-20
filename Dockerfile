@@ -20,6 +20,10 @@ RUN CI=1 pnpm install --frozen-lockfile --prod && corepack disable
 # The loader requires Cairo-Regular.ttf plus all six Cairo/Inter static TTF files.
 COPY --from=build /app/server/assets/fonts ./assets/fonts
 COPY --from=build /app/dist ./dist
+# Migrations, base catalog and the release checks used by the pre-deploy step (node scripts/migrate.mjs).
+COPY --from=build /app/drizzle ./drizzle
+COPY --from=build /app/seed ./seed
+COPY --from=build /app/scripts/migrate.mjs /app/scripts/release-preflight.mjs ./scripts/
 # Express serves this path with a SPA fallback; ensure it exists even if no pages exist.
 RUN mkdir -p /app/dist/public && chown -R node:node /app
 # No database/OAuth/API secrets are copied or supplied as build arguments.
