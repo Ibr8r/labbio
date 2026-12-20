@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -8,7 +8,8 @@ import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
 import { normalizeUaeMobile } from "./auth/phoneNumber";
 import { invalidateCatalog } from "./catalog";
-import { evaluateMatches, invalidateMatchCache, loadMatchData } from "./requests";
+import { evaluateMatches, invalidateMatchCache, loadMatchData, loadMatchRules } from "./requests";
+import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
 import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
@@ -239,7 +240,17 @@ export const adminRouter = router({
     const rows = await d.select().from(s.categories).where(conds.length ? and(...conds) : undefined).orderBy(s.categories.level, s.categories.sortOrder).limit(500);
     const counts = await d.execute(sql`SELECT parentId, COUNT(*) c FROM categories GROUP BY parentId`);
     const cm = new Map(((counts as unknown as [Array<{ parentId: string; c: number }>])[0]).map((r) => [r.parentId, Number(r.c)]));
-    return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0 }));
+    // usage per category, including its sub-categories (who works in it and what was asked in it),
+    // so staff see the impact of a change before disabling or merging
+    const grab = async (q: ReturnType<typeof sql>) => ((await d.execute(q)) as unknown as [Array<{ path: string; c: number }>])[0];
+    const [prov, reqAll, reqOpen, prod] = rows.length ? await Promise.all([
+      grab(sql`SELECT c.path, COUNT(*) c FROM provider_categories x JOIN categories c ON c.id = x.categoryId GROUP BY c.path`),
+      grab(sql`SELECT c.path, COUNT(*) c FROM service_requests x JOIN categories c ON c.id = x.categoryId GROUP BY c.path`),
+      grab(sql`SELECT c.path, COUNT(*) c FROM service_requests x JOIN categories c ON c.id = x.categoryId WHERE x.status IN ('pending_approval','published','closed','in_progress') GROUP BY c.path`),
+      grab(sql`SELECT c.path, COUNT(*) c FROM supplier_products x JOIN categories c ON c.id = x.categoryId GROUP BY c.path`),
+    ]) : [[], [], [], []];
+    const under = (list: Array<{ path: string; c: number }>, path: string) => list.reduce((n, r) => (r.path === path || r.path.startsWith(`${path}/`) ? n + Number(r.c) : n), 0);
+    return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0, providerCount: under(prov, c.path), requestCount: under(reqAll, c.path), openRequestCount: under(reqOpen, c.path), productCount: under(prod, c.path) }));
   }),
 
   saveCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
@@ -282,6 +293,48 @@ export const adminRouter = router({
     });
   }),
 
+  /** Move a category one place up or down among its siblings (sortOrder is renumbered 10, 20, 30…). */
+  reorderCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), direction: z.enum(["up", "down"]) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    return d.transaction(async (tx) => {
+      const cat = (await tx.select().from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+      if (!cat) throw notFound("Category");
+      const sibs = await tx.select({ id: s.categories.id }).from(s.categories).where(cat.parentId ? eq(s.categories.parentId, cat.parentId) : isNull(s.categories.parentId)).orderBy(asc(s.categories.sortOrder), asc(s.categories.nameEn));
+      const i = sibs.findIndex((x) => x.id === cat.id);
+      const j = input.direction === "up" ? i - 1 : i + 1;
+      if (i < 0 || j < 0 || j >= sibs.length) return { ok: true, moved: false };
+      [sibs[i], sibs[j]] = [sibs[j], sibs[i]];
+      for (let k = 0; k < sibs.length; k++) await tx.update(s.categories).set({ sortOrder: (k + 1) * 10 }).where(eq(s.categories.id, sibs[k].id));
+      await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.reorder", entityType: "category", entityId: cat.id, after: { direction: input.direction } });
+      invalidateCatalog();
+      return { ok: true, moved: true };
+    });
+  }),
+
+  /** Enable or disable a category. Nothing is deleted: requests and specialists keep their category. */
+  setCategoryActive: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), isActive: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const cat = (await d.select().from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+    if (!cat) throw notFound("Category");
+    await d.update(s.categories).set({ isActive: input.isActive }).where(eq(s.categories.id, cat.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.isActive ? "catalog.enable" : "catalog.disable", entityType: "category", entityId: cat.id, before: { isActive: cat.isActive }, after: { isActive: input.isActive } });
+    invalidateCatalog();
+    invalidateMatchCache();
+    return { ok: true };
+  }),
+
+  /** Smart-matching rules (system_settings "matching.rules"). */
+  matchingRules: staffProcedure("catalog.manage").query(async () => ({ ...DEFAULT_MATCH_RULES, ...(await loadMatchRules(db())) })),
+  saveMatchingRules: staffProcedure("catalog.manage").input(z.object({ requireVerified: z.boolean(), keywordWeight: z.number().int().min(0).max(50), primaryWeight: z.number().int().min(0).max(50), capacityPenalty: z.number().int().min(0).max(50) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const before = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "matching.rules")).limit(1))[0];
+    if (before) await d.update(s.systemSettings).set({ value: input, updatedByUserId: ctx.actor.user.id }).where(eq(s.systemSettings.key, "matching.rules"));
+    else await d.insert(s.systemSettings).values({ key: "matching.rules", value: input, updatedByUserId: ctx.actor.user.id });
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "matching.rules_update", entityType: "system_setting", entityId: "matching.rules", before: before?.value ?? null, after: input });
+    invalidateMatchCache();
+    return { ok: true };
+  }),
+
   /** Merge: move all children of `fromId` under `intoId` and deactivate the source. Leaves become children of the target. */
   mergeCategory: staffProcedure("catalog.manage").input(z.object({ fromId: z.string().max(26), intoId: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
     if (input.fromId === input.intoId) throw badRequest("Choose a different target");
@@ -291,9 +344,22 @@ export const adminRouter = router({
       const from = (await tx.select().from(s.categories).where(eq(s.categories.id, input.fromId)).limit(1))[0];
       const into = (await tx.select().from(s.categories).where(eq(s.categories.id, input.intoId)).limit(1))[0];
       if (!from || !into) throw notFound("Category");
+      if (into.path === from.path || into.path.startsWith(`${from.path}/`)) throw badRequest("A category cannot be merged into its own descendant");
       const kids = await tx.select().from(s.categories).where(eq(s.categories.parentId, from.id));
-      for (const k of kids) await tx.update(s.categories).set({ parentId: into.id, level: into.level + 1, path: `${into.path}/${k.slug}` }).where(eq(s.categories.id, k.id));
+      if (kids.length && into.level >= 3) throw badRequest("Maximum depth is 3");
+      for (const k of kids) {
+        const newPath = `${into.path}/${k.slug}`;
+        await tx.update(s.categories).set({ parentId: into.id, level: into.level + 1, path: newPath }).where(eq(s.categories.id, k.id));
+        // grandchildren keep their place under the moved child
+        const desc = await tx.execute(sql`SELECT id, path FROM categories WHERE path LIKE ${k.path + "/%"}`);
+        for (const r of (desc as unknown as [Array<{ id: string; path: string }>])[0]) await tx.update(s.categories).set({ path: newPath + r.path.slice(k.path.length), level: into.level + 2 }).where(eq(s.categories.id, r.id));
+      }
       await tx.update(s.serviceRequests).set({ categoryId: into.id }).where(eq(s.serviceRequests.categoryId, from.id));
+      await tx.update(s.supplierProducts).set({ categoryId: into.id }).where(eq(s.supplierProducts.categoryId, from.id));
+      // specialists follow the merge (keeping their attributes); a provider already in the target keeps its own row
+      await tx.execute(sql`UPDATE provider_categories pc LEFT JOIN provider_categories t ON t.providerProfileId = pc.providerProfileId AND t.categoryId = ${into.id} SET pc.categoryId = ${into.id} WHERE pc.categoryId = ${from.id} AND t.id IS NULL`);
+      await tx.execute(sql`DELETE FROM provider_categories WHERE categoryId = ${from.id}`);
+      invalidateMatchCache();
       await tx.update(s.categories).set({ isActive: false }).where(eq(s.categories.id, from.id));
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "catalog.merge", entityType: "category", entityId: from.id, reason: input.reason, after: { into: into.id, moved: kids.length } });
       invalidateCatalog();

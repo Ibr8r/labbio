@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useLocation, useParams } from "wouter";
-import { Library, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Library, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { Switch } from "@/components/ui/switch";
+import { errMsg } from "@/lib/format";
+import { MatchingRules } from "./CatalogMatchingRules";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { DataTable, type Column } from "@/components/app/DataTable";
@@ -33,6 +37,10 @@ function CatalogContent() {
     regulatedReason: detailCategory.regulatedReason, isActive: detailCategory.isActive,
     sortOrder: detailCategory.sortOrder, childCount: detailCategory.children.length,
   } : undefined)) as CategoryRow | undefined;
+  const utils = trpc.useUtils();
+  const refresh = () => Promise.all([utils.admin.catalog.invalidate(), utils.catalog.invalidate()]);
+  const reorder = trpc.admin.reorderCategory.useMutation({ onSuccess: () => void refresh(), onError: (e) => toast.error(errMsg(e, t)) });
+  const toggle = trpc.admin.setCategoryActive.useMutation({ onSuccess: (_r, v) => { void refresh(); toast.success(v.isActive ? L("فُعّل التصنيف", "Category enabled") : L("عُطّل التصنيف. الطلبات والمختصون المرتبطون به محفوظون.", "Category disabled. Linked requests and specialists are kept.")); }, onError: (e) => toast.error(errMsg(e, t)) });
   const closeEditor = () => nav("/admin/catalog");
   const columns : Column<CategoryRow>[] = [
     { key: "nameAr", header: L("الاسم بالعربية", "Arabic name"), cell: (r: CategoryRow) => <span>{r.nameAr}</span>, csv: (r: CategoryRow) => r.nameAr, sortValue: (r: CategoryRow) => r.nameAr },
@@ -40,10 +48,11 @@ function CatalogContent() {
     { key: "path", header: L("المسار", "Path"), cell: (r: CategoryRow) => <Num className="text-xs text-teal">{r.path}</Num>, csv: (r: CategoryRow) => r.path, sortValue: (r: CategoryRow) => r.path },
     { key: "slug", header: L("معرّف الرابط", "URL slug"), cell: (r: CategoryRow) => <code dir="ltr" className="text-xs">{r.slug}</code>, csv: (r: CategoryRow) => r.slug, sortValue: (r: CategoryRow) => r.slug },
     { key: "level", header: L("المستوى", "Level"), cell: (r: CategoryRow) => <Num>{r.level}</Num>, csv: (r: CategoryRow) => r.level, sortValue: (r: CategoryRow) => r.level },
-    { key: "active", header: L("مفعّل", "Active"), cell: (r: CategoryRow) => <BooleanTag value={r.isActive} />, csv: (r: CategoryRow) => r.isActive, sortValue: (r: CategoryRow) => r.isActive ? 1 : 0 },
+    { key: "active", header: L("مفعّل", "Active"), cell: (r: CategoryRow) => <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-2"><Switch checked={r.isActive} disabled={toggle.isPending} aria-label={`${L("تفعيل", "Enable")}: ${L(r.nameAr, r.nameEn)}`} onCheckedChange={(v) => toggle.mutate({ id: r.id, isActive: v })} /><BooleanTag value={r.isActive} /></span>, csv: (r: CategoryRow) => r.isActive, sortValue: (r: CategoryRow) => r.isActive ? 1 : 0 },
+    { key: "usage", header: L("الاستخدام", "Usage"), cell: (r: CategoryRow) => <div className="min-w-36 space-y-0.5 text-xs"><p><Num>{r.providerCount}</Num> {L("مختص", "specialists")}{r.productCount ? <> · <Num>{r.productCount}</Num> {L("منتج", "products")}</> : null}</p><p className={r.openRequestCount ? "font-semibold text-teal-700 dark:text-teal-300" : "text-muted-foreground"}><Num>{r.requestCount}</Num> {L("طلب", "requests")}{r.openRequestCount ? <> (<Num>{r.openRequestCount}</Num> {L("جارٍ", "open")})</> : null}</p>{r.childCount ? <p className="text-muted-foreground"><Num>{r.childCount}</Num> {L("فرعي", "sub-categories")}</p> : null}</div>, csv: (r: CategoryRow) => `${r.providerCount}/${r.requestCount}/${r.productCount}`, sortValue: (r: CategoryRow) => r.providerCount + r.requestCount },
     { key: "license", header: L("يحتاج ترخيصاً", "Requires licence"), cell: (r: CategoryRow) => <BooleanTag value={r.requiresLicense} />, csv: (r: CategoryRow) => r.requiresLicense },
     { key: "regulated", header: L("منظّم", "Regulated"), cell: (r: CategoryRow) => <BooleanTag value={r.isRegulated} />, csv: (r: CategoryRow) => r.isRegulated },
-    { key: "sort", header: L("الترتيب", "Order"), cell: (r: CategoryRow) => <Num>{r.sortOrder}</Num>, csv: (r: CategoryRow) => r.sortOrder, sortValue: (r: CategoryRow) => r.sortOrder },
+    { key: "sort", header: L("الترتيب", "Order"), cell: (r: CategoryRow) => <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1"><Button size="icon" variant="ghost" className="size-7" disabled={reorder.isPending} aria-label={`${L("تحريك للأعلى", "Move up")}: ${L(r.nameAr, r.nameEn)}`} onClick={() => reorder.mutate({ id: r.id, direction: "up" })}><ArrowUp className="size-3.5" aria-hidden /></Button><Num className="w-6 text-center text-xs">{r.sortOrder}</Num><Button size="icon" variant="ghost" className="size-7" disabled={reorder.isPending} aria-label={`${L("تحريك للأسفل", "Move down")}: ${L(r.nameAr, r.nameEn)}`} onClick={() => reorder.mutate({ id: r.id, direction: "down" })}><ArrowDown className="size-3.5" aria-hidden /></Button></span>, csv: (r: CategoryRow) => r.sortOrder, sortValue: (r: CategoryRow) => r.sortOrder },
     { key: "icon", header: L("الأيقونة", "Icon"), cell: (r: CategoryRow) => <span className="flex items-center gap-2"><CatIcon name={r.icon} className="size-4 text-teal" /><span className="text-xs" dir="ltr">{r.icon ?? "—"}</span></span>, csv: (r: CategoryRow) => r.icon ?? "" },
     { key: "actions", header: t("a.actions"), cell: (r: CategoryRow) => <div className="flex min-w-max flex-wrap gap-1"><Button size="sm" variant="outline" onClick={(event) => { event.stopPropagation(); nav(`/admin/catalog/${r.id}`); }}>{t("a.edit")}</Button><Button size="sm" variant="destructive" disabled={!r.isActive} title={!r.isActive ? L("المصدر موقوف بالفعل؛ اختر مصدراً نشطاً.","The source is already inactive; choose an active source.") : undefined} onClick={(event) => { event.stopPropagation(); if (r.isActive) setMergeCategory(r); }}>{L("دمج","Merge")}</Button></div> },
   ];
@@ -64,6 +73,7 @@ function CatalogContent() {
     <DataTable data={query.data} columns={columns} rowKey={(row) => row.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} filters={filters} onRowClick={(row) => nav(`/admin/catalog/${row.id}`)} exportName="catalog-returned-rows" initialPageSize={20} empty={L("لا توجد تصنيفات مطابقة. جرّب مسح البحث أو تغيير الأصل والمرشحات.","No matching categories. Try clearing search or changing the parent and filters.")} toolbar={<span className="text-xs text-muted-foreground">{L("اضغط صفاً للتعديل. التصدير للنتائج المعروضة.","Select a row to edit. Export covers the returned rows.")}</span>} footer={<p className="mt-3 text-xs text-muted-foreground">{L("admin.catalog يعيد حتى 500 تصنيف. لا توجد إجمالات أو صفحات خادم إضافية.","admin.catalog returns at most 500 categories. There are no separate totals or server-side pagination.")} {query.data && <>{L("الصفوف المعروضة:","Returned rows:")} <Num>{query.data.length}</Num></>}</p>} />
     {createOpen && <CategoryEditor key={`new-${parent}`} category={null} parentId={parent || null} onClose={() => setCreateOpen(false)} allowed />}
     {mergeCategory && <CategoryMergeDialog key={mergeCategory.id} category={mergeCategory} onClose={() => setMergeCategory(null)} allowed />}
+    <MatchingRules />
     <Note tone="info"><p>{L("تعديل تصنيف موجود يحافظ على أصله الحالي لمنع انتقال غير متوقع للشجرة. لإعادة التنظيم استخدم الدمج أو أصل خادم مخصصاً بعد المراجعة.","Editing an existing category preserves its current parent to prevent an unexpected tree move. For restructuring, use merge or a reviewed server-side migration.")}</p></Note>
   </div>;
 }

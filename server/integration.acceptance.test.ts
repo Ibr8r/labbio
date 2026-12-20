@@ -2354,3 +2354,45 @@ suite("scenario 19: bilingual company profile, duplicate prevention and organiza
     expect((await http(await mkUser("Logo outsider"), `/api/orgs/${coId}/logo`)).status).toBe(404);
   });
 });
+
+suite("scenario 20: admin category center (usage, order, enable, merge keeps specialists, matching rules)", () => {
+  it("shows usage, reorders siblings, disables without losing links, merges specialists and requests, and saves matching rules", async () => {
+    const slug = `cc-${Date.now() % 1_000_000}`;
+    const root = await adminC.admin.saveCategory({ slug: `${slug}-root`, nameAr: "مركز اختبار", nameEn: "Center test", isActive: true, sortOrder: 0, requiresLicense: false, isRegulated: false } as never);
+    const a = await adminC.admin.saveCategory({ parentId: root.id, slug: `${slug}-a`, nameAr: "فرع أ", nameEn: "Branch A", sortOrder: 0, isActive: true, requiresLicense: false, isRegulated: false } as never);
+    const b = await adminC.admin.saveCategory({ parentId: root.id, slug: `${slug}-b`, nameAr: "فرع ب", nameEn: "Branch B", sortOrder: 0, isActive: true, requiresLicense: false, isRegulated: false } as never);
+    const leafA = await adminC.admin.saveCategory({ parentId: a.id, slug: `${slug}-a1`, nameAr: "دقيق أ١", nameEn: "Leaf A1", sortOrder: 0, isActive: true, requiresLicense: false, isRegulated: false } as never);
+    const leafB = await adminC.admin.saveCategory({ parentId: b.id, slug: `${slug}-b1`, nameAr: "دقيق ب١", nameEn: "Leaf B1", sortOrder: 0, isActive: true, requiresLicense: false, isRegulated: false } as never);
+    const prov = await newProvider("CatCenter", leafA.id, ["DXB"]);
+    await prov.c.provider.saveSpecialties({ items: [{ categoryId: leafA.id, isPrimary: true, offerTypes: ["service"], keywords: ["اختبار"] }] });
+    // usage
+    const rows = await adminC.admin.catalog({ parentId: a.id });
+    expect(rows.find((r) => r.id === leafA.id)).toMatchObject({ providerCount: 1, requestCount: 0 });
+    // a parent counts the specialists of its sub-categories
+    expect((await adminC.admin.catalog({ q: `${slug}-root` })).find((r) => r.id === root.id)).toMatchObject({ providerCount: 1 });
+    // reorder: B moves above A
+    await adminC.admin.reorderCategory({ id: b.id, direction: "up" });
+    const sibs = (await adminC.admin.catalog({ parentId: root.id })).sort((x, y) => x.sortOrder - y.sortOrder).map((r) => r.id);
+    expect(sibs).toEqual([b.id, a.id]);
+    // disable / enable keeps the specialist row
+    await adminC.admin.setCategoryActive({ id: leafA.id, isActive: false });
+    expect((await db().select().from(s.categories).where(eq(s.categories.id, leafA.id)))[0].isActive).toBe(false);
+    expect((await prov.c.provider.specialties()).items.map((i) => i.categoryId)).toContain(leafA.id);
+    await adminC.admin.setCategoryActive({ id: leafA.id, isActive: true });
+    // merge A into B: leaf A1 moves with its path; specialists follow merges of leaves
+    await adminC.admin.mergeCategory({ fromId: a.id, intoId: b.id, reason: "Consolidate test branches" });
+    const moved = (await db().select().from(s.categories).where(eq(s.categories.id, leafA.id)))[0];
+    expect(moved.path).toBe(`${slug}-root/${slug}-b/${slug}-a1`);
+    await adminC.admin.mergeCategory({ fromId: leafA.id, intoId: leafB.id, reason: "Same specialty" });
+    const after = await prov.c.provider.specialties();
+    expect(after.items.find((i) => i.categoryId === leafB.id)).toMatchObject({ isPrimary: true, keywords: ["اختبار"] });
+    expect(after.items.some((i) => i.categoryId === leafA.id)).toBe(false);
+    await expect(adminC.admin.mergeCategory({ fromId: root.id, intoId: b.id, reason: "loop check" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // matching rules round-trip; outsiders cannot change them
+    const rules = await adminC.admin.matchingRules();
+    await adminC.admin.saveMatchingRules({ ...rules, keywordWeight: 20 });
+    expect((await adminC.admin.matchingRules()).keywordWeight).toBe(20);
+    await adminC.admin.saveMatchingRules({ ...rules });
+    await expect(buyerC.admin.saveMatchingRules({ ...rules })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
