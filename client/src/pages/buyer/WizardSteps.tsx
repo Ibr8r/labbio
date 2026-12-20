@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { normalizeSearch } from "@shared/search";
 import {
   ArrowDown,
@@ -387,16 +387,23 @@ function DescribeNeed({
   busy,
   eligibleIds,
   simple,
+  text,
 }: {
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
   busy?: boolean;
   eligibleIds: Set<string>;
   simple: boolean;
+  /** what the buyer typed in the one category box: a word or a whole sentence */
+  text: string;
 }) {
   const { t, L, bi } = useI18n();
-  const [text, setText] = useState("");
   const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const v = text.trim();
+    const id = setTimeout(() => setAsked(v.length >= 3 ? v : ""), 400);
+    return () => clearTimeout(id);
+  }, [text]);
   const q = trpc.catalog.classify.useQuery(
     { text: asked },
     { enabled: asked.length >= 3, staleTime: 300_000 }
@@ -435,40 +442,15 @@ function DescribeNeed({
     });
     toast.success(L("طُبّقت الاقتراحات — راجعها في الخطوات التالية.", "Suggestions applied — review them in the next steps."));
   }
+  if (!asked || !r || !cats.length) return null;
   return (
-    <Section
-      title={
-        <span className="inline-flex items-center gap-2">
-          <Sparkles className="size-4 text-gold" aria-hidden />
-          {L("صف ما تحتاجه بجملة واحدة", "Describe what you need in one sentence")}
-        </span>
-      }
-      description={L(
-        "مثال: «أحتاج 5000 متر مكعب سقالات في أبوظبي لمدة 3 أشهر». نقترح الفئة ونوع الطلب والكمية والإمارة، وأنت تؤكد.",
-        "Example: “I need 5,000 m³ of scaffolding in Abu Dhabi for 3 months”. We suggest the category, request type, quantity and emirate — you confirm."
-      )}
-    >
-      <form
-        className="flex flex-col gap-2 sm:flex-row"
-        onSubmit={e => {
-          e.preventDefault();
-          setAsked(text.trim());
-        }}
-      >
-        <Input
-          value={text}
-          onChange={e => setText(e.target.value)}
-          maxLength={1000}
-          disabled={busy}
-          placeholder={L("اكتب طلبك هنا…", "Type your need here…")}
-          aria-label={L("وصف الطلب", "Describe your need")}
-        />
-        <Button type="submit" variant="outline" disabled={busy || text.trim().length < 3 || q.isFetching}>
-          {L("اقترح", "Suggest")}
-        </Button>
-      </form>
-      {asked && r && (
-        <div className="mt-4 space-y-3" aria-live="polite">
+    <div className="rounded-lg border border-gold/40 bg-gold/5 p-3" data-testid="category-suggestions">
+      <p className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
+        <Sparkles className="size-4 text-gold" aria-hidden />
+        {L("مقترح من وصفك", "Suggested from your description")}
+      </p>
+      {(
+        <div className="space-y-3" aria-live="polite">
           <div className="flex flex-wrap gap-2 text-xs">
             {!simple && <Tag tone="blue">{t(`type.${r.requestType}`)}</Tag>}
             {r.quantity && (
@@ -483,7 +465,7 @@ function DescribeNeed({
             )}
             {r.emirateCode && <Tag tone="teal">{emirateName(r.emirateCode)}</Tag>}
           </div>
-          {cats.length ? (
+          {(
             <ul className="grid gap-2 sm:grid-cols-2">
               {cats.map((c, i) => (
                 <li key={c.id}>
@@ -509,14 +491,10 @@ function DescribeNeed({
                 </li>
               ))}
             </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {L("لم نجد فئة مطابقة — اختر من القائمة أدناه.", "No matching category — pick from the list below.")}
-            </p>
           )}
         </div>
       )}
-    </Section>
+    </div>
   );
 }
 
@@ -581,18 +559,11 @@ export function CategoryStep({
   const eligibleIds = new Set(eligible.map(c => c.id));
   return (
     <div className="space-y-6">
-      <DescribeNeed
-        form={form}
-        setForm={setForm}
-        busy={busy}
-        eligibleIds={eligibleIds}
-        simple={simple}
-      />
       <Section
         title={L("ما الذي تحتاجه؟", "What do you need?")}
         description={L(
-          "اختر الخدمة أو القسم الفرعي. نطابق مزودين موثقين مؤهلين لهذه الفئة والمنطقة.",
-          "Choose a service or subcategory. We match verified providers eligible for this category and area."
+          "ابحث باسم الخدمة، أو صف حاجتك بجملة مثل «أحتاج سقالات في أبوظبي لمدة 3 أشهر» فنقترح الفئة ونوع الطلب والكمية والإمارة، وأنت تؤكد.",
+          "Search by service name, or describe your need in a sentence like “I need scaffolding in Abu Dhabi for 3 months” — we suggest the category, request type, quantity and emirate, and you confirm."
         )}
       >
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -606,14 +577,23 @@ export function CategoryStep({
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder={L(
-                  "ابحث بالاسم العربي أو الإنجليزي…",
-                  "Search in Arabic or English…"
+                  "ابحث عن خدمة أو صف ما تحتاجه…",
+                  "Search a service or describe your need…"
                 )}
                 className="ps-9"
-                aria-label={L("البحث عن فئة", "Search categories")}
-                maxLength={80}
+                aria-label={L("البحث عن فئة أو وصف الطلب", "Search categories or describe your need")}
+                maxLength={300}
               />
             </div>
+            <DescribeNeed
+              form={form}
+              setForm={setForm}
+              busy={busy}
+              eligibleIds={eligibleIds}
+              simple={simple}
+              // a sentence, or a word the list can't match, goes to the suggestions; a matching word just filters
+              text={terms.length >= 3 || (terms.length && !filtered.length) ? search : ""}
+            />
             <p className="text-xs text-muted-foreground">
               <Num>{filtered.length}</Num>{" "}
               {L(
@@ -662,10 +642,10 @@ export function CategoryStep({
               ))}
             </div>
             {!filtered.length && (
-              <p className="py-6 text-center text-sm text-muted-foreground">
+              <p className="py-6 text-center text-sm text-muted-foreground" data-testid="no-category-match">
                 {L(
-                  "لا توجد فئة مطابقة. جرّب كلمة أخرى.",
-                  "No matching category. Try another word."
+                  "لا توجد خدمة بهذا الاسم. اختر من الاقتراحات أعلاه إن ظهرت، أو جرّب كلمة أخرى.",
+                  "No service by that name. Pick from the suggestions above if any, or try another word."
                 )}
               </p>
             )}
