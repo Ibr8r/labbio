@@ -396,7 +396,6 @@ export default function SmartRequest() {
   const missing = missingFor(d, L);
   const requiredOpen = questions.filter((q) => q.required && !(q.target.kind === "form" && q.target.field === "emirateCode" ? d.emirateCode : q.target.kind === "form" && q.target.field === "quantity" ? Number(d.quantity) > 0 || d.items.length : q.target.kind === "field" ? d.fieldValues[q.target.fieldId] !== undefined && d.fieldValues[q.target.fieldId] !== "" : d.answers[q.key]));
   const orgs = (boot.data?.memberships ?? []).filter((m) => m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
-  const emirateName = (code: string) => { const e = emirates.find((x) => x.code === code); return e ? bi(e) : code; };
   const unitText = (u: string) => L(UNIT_LABEL[u]?.[0] ?? u, UNIT_LABEL[u]?.[1] ?? u);
 
   /* ---- step: understand */

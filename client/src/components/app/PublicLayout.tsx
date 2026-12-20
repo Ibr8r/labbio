@@ -1,18 +1,18 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { ChevronDown, LayoutDashboard, LogIn, Menu, Moon, Search, Sun, Languages, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, LayoutDashboard, LogIn, Menu, Moon, Plus, Sun, Languages, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { useScrollTop, useUserPrefs } from "@/lib/me";
+import { useMe, useScrollTop, useUserPrefs, type Workspace } from "@/lib/me";
 import { useTheme } from "@/lib/theme";
 import { CatIcon } from "./CatIcon";
 import { Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
+import { NotificationsMenu, UserMenu, WorkspaceSwitcher } from "./HeaderMenus";
 
 type TreeNode = { id: string; slug: string; nameAr: string; nameEn: string; icon: string | null; children: TreeNode[] };
 
@@ -108,25 +108,6 @@ function MegaMenu({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-function SearchBox() {
-  const { t } = useI18n();
-  const [q, setQ] = useState("");
-  const [, nav] = useLocation();
-  return (
-    <form
-      role="search"
-      className="relative"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (q.trim().length >= 2) nav(`/categories?q=${encodeURIComponent(q.trim())}`);
-      }}
-    >
-      <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground" aria-hidden />
-      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("dt.searchPlaceholder")} className="h-9 w-56 bg-card ps-9" aria-label={t("a.search")} />
-    </form>
   );
 }
 
@@ -241,6 +222,14 @@ export function PublicLayout({ children }: { children: ReactNode }) {
   useUserPrefs();
   useScrollTop();
   const [loc] = useLocation();
+  const boot = useMe();
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 8);
+    on();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
   const links = useMemo(
     () => [
       { to: "/how-it-works", label: t("nav.howItWorks") },
@@ -257,42 +246,49 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         {locale === "ar" ? "تخطَّ إلى المحتوى" : "Skip to content"}
       </a>
       <AnnouncementBanner />
-      <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
-        <div className="container flex h-16 items-center gap-3">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">
+      <header className={cn("sticky top-0 z-40 border-b bg-white/95 backdrop-blur transition-shadow dark:bg-card/95", scrolled ? "border-border shadow-[0_6px_24px_-16px_rgba(11,30,53,0.35)]" : "border-transparent")}>
+        <div className="container flex h-16 items-center gap-2 sm:gap-3">
+          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label={locale === "ar" ? "القائمة" : "Menu"}>
             <Menu className="size-5" />
           </Button>
           <Link href="/" aria-label="labbio">
             <Wordmark />
           </Link>
-          <nav className="ms-2 hidden items-center gap-0.5 lg:flex xl:ms-4 xl:gap-1" aria-label="main">
+          <nav className="ms-2 hidden items-center gap-0.5 lg:flex xl:ms-4 xl:gap-1" aria-label={locale === "ar" ? "الرئيسية" : "Main"}>
             <MegaMenu />
             {links.map((l) => (
-              <Link key={l.to} href={l.to} className={cn("whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium hover:bg-muted xl:px-3", loc === l.to ? "text-teal" : "text-foreground/85")}>
+              <Link key={l.to} href={l.to} className={cn("whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium hover:bg-muted xl:px-2.5", loc === l.to ? "text-teal" : "text-foreground/85")}>
                 {l.label}
               </Link>
             ))}
           </nav>
-          <div className="ms-auto hidden xl:block">
-            <SearchBox />
-          </div>
-          <div className="ms-auto flex items-center gap-1 xl:ms-2">
-            <Button variant="ghost" size="icon" onClick={toggleLocale} aria-label="language">
+          <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <Button variant="ghost" size="icon" onClick={toggleLocale} aria-label={locale === "ar" ? "English" : "العربية"}>
               <Languages className="size-5" />
             </Button>
-            <Button variant="ghost" size="icon" className="hidden sm:inline-flex" onClick={toggle} aria-label="theme">
+            <Button variant="ghost" size="icon" className="hidden sm:inline-flex" onClick={toggle} aria-label={theme === "dark" ? (locale === "ar" ? "الوضع الفاتح" : "Light mode") : (locale === "ar" ? "الوضع الداكن" : "Dark mode")}>
               {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
             </Button>
             {me.data ? (
-              <Button asChild size="sm" className="ms-1">
-                <Link href="/app">
-                  <LayoutDashboard className="size-4" aria-hidden /> <span className="max-[359px]:sr-only">{t("nav.dashboard")}</span>
+              <>
+                <NotificationsMenu />
+                {boot.data && <div className="hidden w-40 md:block"><WorkspaceSwitcher ws={(boot.data.settings?.activeWorkspace as Workspace) ?? "buyer"} compact /></div>}
+                <Button asChild variant="ghost" size="icon" className="md:hidden" aria-label={t("nav.dashboard")}><Link href="/app"><LayoutDashboard className="size-5" aria-hidden /></Link></Button>
+                <UserMenu name={boot.data?.user.name ?? me.data.name ?? null} email={boot.data?.user.email ?? null} />
+              </>
+            ) : (
+              <Button asChild variant="ghost" size="sm" className="hidden px-2.5 sm:inline-flex">
+                <Link href="/login">
+                  <LogIn className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.login")}
                 </Link>
               </Button>
-            ) : (
-              <Button asChild variant="outline" size="sm" className="ms-1">
-                <Link href="/login">
-                  <LogIn className="size-4 rtl:rotate-180" aria-hidden /> <span className="max-[359px]:sr-only">{t("nav.login")}</span>
+            )}
+            {loc !== "/request" && (
+              <Button asChild size="sm" className={cn("ms-1 h-9 shrink-0 rounded-lg bg-teal text-white hover:bg-teal-600 sm:px-4", me.data ? "w-9 px-0 sm:w-auto" : "px-3")}>
+                <Link href="/request" aria-label={locale === "ar" ? "اطلب خدمة" : "Request a service"}>
+                  {me.data && <Plus className="size-5 sm:hidden" aria-hidden />}
+                  <span className={cn(me.data && "hidden sm:inline")}>{locale === "ar" ? "اطلب خدمة" : "Request a service"}</span>
+                  <ArrowUpRight className="hidden size-4 rtl:-scale-x-100 sm:block" aria-hidden />
                 </Link>
               </Button>
             )}
@@ -316,6 +312,14 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             </SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
+            {!me.data && (
+              <Link href="/login" className="flex items-center gap-2 text-base font-semibold text-teal" onClick={() => setSheet(false)}>
+                <LogIn className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.login")}
+              </Link>
+            )}
+            <button type="button" className="flex items-center gap-2 text-base font-medium sm:hidden" onClick={toggle}>
+              {theme === "dark" ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />} {theme === "dark" ? (locale === "ar" ? "الوضع الفاتح" : "Light mode") : (locale === "ar" ? "الوضع الداكن" : "Dark mode")}
+            </button>
             {links.map((l) => (
               <Link key={l.to} href={l.to} className="block text-base font-medium" onClick={() => setSheet(false)}>
                 {l.label}
