@@ -8,6 +8,7 @@ import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettin
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
+import { setupChecklistProcedure } from "./setupChecklist";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 
 const localeInput = z.enum(["ar", "en"]);
@@ -64,6 +65,9 @@ export const meRouter = router({
       }
       return { ok: true };
     }),
+
+  /** "Complete your account": what a provider, company or merchant workspace still needs. */
+  setupChecklist: setupChecklistProcedure,
 
   /** Workspace switch: only allowed to a workspace the actor actually has. */
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {

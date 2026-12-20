@@ -6,6 +6,7 @@ import { fmtDate } from "@/lib/format";
 import { orgName } from "@/lib/orgName";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, KV, Note, Num, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { SetupChecklist } from "@/components/app/SetupChecklist";
 import { SavingsCard } from "@/components/app/BuyerInsights";
 import { CompanyHeader, CompanyLink, OrgPublishingNote, orgCan, orgHref, roleLabel, useOrg, useRegions } from "./_shared";
 
@@ -40,6 +41,7 @@ export default function CompanyHome() {
     <CompanyHeader title={orgName(o, locale)} subtitle={L("مساحة شركتك للمشتريات والتعاون الداخلي", "Your organization’s procurement and internal collaboration workspace")} actions={<Button disabled={!canCreate} title={!canCreate ? L("تحتاج صلاحية إنشاء الطلبات في هذه الشركة", "Request-creation permission required in this organization") : undefined} asChild={canCreate}>{canCreate ? <Link href={`/request?kind=procurement&org=${encodeURIComponent(orgId)}`}><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</Link> : <span><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</span>}</Button>} />
     <div className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Building2 className="size-4 text-teal" aria-hidden /><span>{L("دورك", "Your role")}: <strong className="text-foreground">{roleLabel(role, L)}</strong></span><Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag></div>
     <OrgPublishingNote org={o} className="mb-5" />
+    <div className="mb-6"><SetupChecklist workspace="company" orgId={orgId} /></div>
     <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
       <StatCard label={t("nav.members")} icon={<Users className="size-4" />} value={members.data ? <Num>{members.data.length}</Num> : "—"} hint={L("الأعضاء والدعوات المعلّقة", "Members and pending invitations")} />
       <StatCard label={t("nav.branches")} icon={<Network className="size-4" />} value={branches.data ? <Num>{branches.data.filter((b) => b.isActive).length}</Num> : "—"} hint={L("الفروع المفعّلة", "Active branches")} />

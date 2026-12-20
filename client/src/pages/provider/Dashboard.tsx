@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { ArrowRight, ClipboardList, FileCheck2, Gavel, Package, PenLine, Search, ShieldCheck, Star, Target, Timer, UserRoundCheck, FileSearch } from "lucide-react";
+import { ArrowRight, ClipboardList, FileCheck2, Gavel, Package, PenLine, Search, ShieldCheck, Star, Target, Timer, FileSearch } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge } from "@/components/app/ui";
 import { NextActions } from "@/components/app/NextActions";
+import { SetupChecklist } from "@/components/app/SetupChecklist";
 import { DeadlineCountdown, ModeBadge, MyQuoteStatus, useProviderCatalog, type QuoteRow, type RequestRow } from "./_shared";
 
 export default function Dashboard() {
@@ -22,7 +23,6 @@ export default function Dashboard() {
   const quotes = trpc.quote.mine.useQuery({ page: 1, pageSize: 5 }, { enabled: Boolean(provider) });
   const s = stats.data;
   const verified = provider?.verificationStatus === "verified";
-  const emptyNewProvider = Boolean(provider) && s?.activeQuotes === 0 && (s?.won ?? 0) === 0;
 
   const opportunityColumns: Column<RequestRow>[] = [
     {
@@ -52,10 +52,10 @@ export default function Dashboard() {
     <div className="space-y-6">
       <PageHeader title={t("nav.dashboard")} subtitle={L("فرص مناسبة لتخصصك ومناطق خدمتك، مع سجل واضح للعروض والمشاريع.", "Opportunities matched to your specialization and service areas, with a clear record of offers and projects.")} actions={<Button asChild><Link href={`${providerBase()}/opportunities`}><Search className="size-4" aria-hidden />{t("nav.opportunities")}</Link></Button>} />
 
+      <SetupChecklist workspace="provider" />
+
       <NextActions title={L("الخطوات التالية", "Next steps")} description={L("أكمل ما يساعدك على استقبال فرص مناسبة وتقديم عروض قابلة للمقارنة.", "Complete the actions that help you receive suitable opportunities and submit comparable offers.")} items={[
-        ...(!verified ? [{ key: "verification", title: L("أكمل التوثيق", "Complete verification"), hint: L("التوثيق شرط للمطابقة وتقديم العروض، ولا يتم اعتماد الحساب تلقائياً.", "Verification is required for matching and quoting; approval is not automatic."), href: `${providerBase()}/verification`, icon: <UserRoundCheck className="size-5" aria-hidden /> }] : []),
         ...(verified && (opportunities.data?.items?.length ?? 0) > 0 ? [{ key: "opportunities", title: L("راجع الفرص المطابقة", "Review matching opportunities"), hint: L("افتح تفاصيل الطلب وقدّم عرضاً دون تضمين بيانات اتصال خارجية.", "Open the request details and submit an offer without external contact details."), href: `${providerBase()}/opportunities`, icon: <FileSearch className="size-5" aria-hidden /> }] : []),
-        { key: "profile", title: L("حدّث ملف النشاط", "Update business profile"), hint: L("أضف تخصصات ومناطق خدمة دقيقة لتحسين المطابقة دون كشف هويتك قبل الترسية.", "Add accurate specializations and service areas to improve matching while staying anonymous before award."), href: `${providerBase()}/profile`, icon: <PenLine className="size-5" aria-hidden /> },
       ]} />
 
       {stats.isLoading ? <PageSkeleton /> : stats.error ? <ErrorState error={stats.error} onRetry={() => void stats.refetch()} /> : s && (
@@ -76,11 +76,6 @@ export default function Dashboard() {
         </>
       )}
 
-      {emptyNewProvider && <Section title={L("ابدأ خطوة بخطوة", "Get started, step by step")}><ol className="grid gap-3 sm:grid-cols-3">{[
-        { n: "1", label: L("أكمل ملف المزود وتخصصاتك ومناطق الخدمة.", "Complete your provider profile, specializations and service areas."), link: `${providerBase()}/profile`, action: t("nav.profile") },
-        { n: "2", label: L("ارفع الترخيص والهوية والمستندات المطلوبة للمراجعة.", "Upload your licence, identity and required documents for review."), link: `${providerBase()}/verification`, action: t("nav.verification") },
-        { n: "3", label: L("استكشف الفرص وقدّم عرضاً واضحاً ومتكاملاً.", "Explore opportunities and submit a clear, complete offer."), link: `${providerBase()}/opportunities`, action: t("nav.opportunities") },
-      ].map((step) => <li key={step.n} className="rounded-lg border border-border bg-muted/30 p-4"><span className="num grid size-8 place-items-center rounded-full bg-navy text-sm font-bold text-white dark:bg-white dark:text-navy">{step.n}</span><p className="mt-3 text-sm">{step.label}</p><Link href={step.link} className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-teal">{step.action}<ArrowRight className="size-4 rtl:rotate-180" /></Link></li>)}</ol></Section>}
 
       <Section title={L("أحدث الفرص", "Latest opportunities")} description={L("طلبات متاحة وفق تخصصك ومناطق خدمتك وحالة التوثيق.", "Requests available to your specialization, service areas and verification status.")} actions={<><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/auctions`}><Gavel className="size-4" aria-hidden />{t("nav.auctions")}</Link></Button><Button asChild variant="ghost" size="sm"><Link href={`${providerBase()}/opportunities`}>{L("عرض الكل", "View all")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button></>}>
         <DataTable data={opportunities.data?.items} columns={opportunityColumns} rowKey={(r) => r.id} isLoading={opportunities.isLoading} error={opportunities.error} onRetry={() => void opportunities.refetch()} onRowClick={(r) => nav(`${providerBase()}/opportunities/${r.id}`)} initialPageSize={5} pageSizeOptions={[5]} emptyTitle={verified ? L("لا توجد فرص مطابقة الآن", "No matching opportunities yet") : L("المطابقة تتطلب التوثيق", "Matching requires verification")} empty={verified ? L("ستظهر هنا الطلبات المناسبة لتخصصك ومناطق خدمتك. جرّب إضافة تخصص أو منطقة خدمة في ملفك.", "Requests suited to your specializations and service areas will appear here. Consider adding a specialization or service area to your profile.") : L("التوثيق معطّل حالياً للمطابقة. راجع وثائقك أو أكمل بيانات نشاطك.", "Matching is currently blocked by your verification status. Review your documents or complete your business details.")} />

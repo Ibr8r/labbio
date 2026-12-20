@@ -1,10 +1,11 @@
 import { Link } from "wouter";
-import { AlertTriangle, BarChart3, Boxes, Briefcase, Gavel, Library, PackageCheck, ShieldCheck, Store, Truck, Undo2, Wallet } from "lucide-react";
+import { AlertTriangle, BarChart3, Boxes, Briefcase, Gavel, Library, PackageCheck, Store, Truck, Undo2, Wallet } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { EmptyState, ErrorState, Money, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
 import { NextActions } from "@/components/app/NextActions";
+import { SetupChecklist } from "@/components/app/SetupChecklist";
 import { roleLabel } from "../company/_shared";
 import { n4, useSupplierOrg } from "./_shared";
 
@@ -18,7 +19,6 @@ export default function SupplierDashboard() {
   if (!org.current) return <EmptyState title={L("لا يوجد حساب تاجر بعد", "No merchant account yet")} action={<Button asChild><Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link></Button>} />;
   if (dash.error) return <ErrorState error={dash.error} onRetry={() => void dash.refetch()} />;
   const d = dash.data!;
-  const verified = d.providerVerification === "verified";
 
   return (
     <div className="space-y-6">
@@ -28,8 +28,7 @@ export default function SupplierDashboard() {
         actions={<div className="flex flex-wrap gap-2"><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("طلبات الشراء المطابقة", "Matching purchase requests")}</Link></Button><Button asChild variant="outline"><Link href="/supplier/auctions"><Gavel className="size-4" aria-hidden />{L("المزادات", "Auctions")}</Link></Button></div>}
       />
 
-      {!d.hasProviderProfile && <Note tone="warn" title={L("ملف المنافسة غير مرتبط بهذه المنشأة", "Competition profile not linked to this business")}>{L("لتقديم عروض الأسعار والمشاركة بالمزادات باسم هذه المنشأة (بهوية مخفية حتى الترسية) اربط ملف النشاط بها.", "To quote and bid for this business (anonymously until award), link your business profile to it.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/supplier/profile">{L("ملف النشاط", "Business profile")}</Link></Button></Note>}
-      {d.hasProviderProfile && !verified && <Note tone="info" title={L("التوثيق مطلوب للمنافسة", "Verification is required to compete")}>{L("ارفع الترخيص التجاري والمستندات؛ بعد اعتماد فريق المنصة تظهر لك طلبات الشراء المطابقة ويمكنك تقديم العروض.", "Upload your trade licence and documents; once approved you can see matching purchase requests and submit offers.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/supplier/verification"><ShieldCheck className="size-4" aria-hidden />{L("التوثيق", "Verification")}</Link></Button></Note>}
+      <SetupChecklist workspace="supplier" orgId={org.orgId} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} icon={<Briefcase className="size-5" />} tone="teal" />

@@ -391,6 +391,26 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(m.find((x) => x.userId === finance.id)?.role).toBe("finance");
   });
 
+  it("'complete your account' reads the real state of each workspace and stays inside it", async () => {
+    // a verified provider with specialties and areas: only the bio and the first offer can be open
+    const pc = await ac[0].c.me.setupChecklist({ workspace: "provider" });
+    const open = (pc?.items ?? []).filter((i) => !i.done).map((i) => i.key);
+    expect(pc?.items.find((i) => i.key === "provider.verified")?.done).toBe(true);
+    expect(pc?.items.find((i) => i.key === "provider.specialties")?.done).toBe(true);
+    expect(open.every((k) => ["provider.about", "provider.firstQuote"].includes(k))).toBe(true);
+    // the company: team invited and a request made; verification still open; owner may edit, finance only sees
+    const oc = await orgC.me.setupChecklist({ workspace: "company", orgId });
+    expect(oc?.items.find((i) => i.key === "org.team")?.done).toBe(true);
+    expect(oc?.items.find((i) => i.key === "org.firstRequest")?.done).toBe(true);
+    expect(oc?.items.find((i) => i.key === "org.verified")?.done).toBe(false);
+    expect(oc?.canEdit).toBe(true);
+    expect((await financeC.me.setupChecklist({ workspace: "company", orgId }))?.canEdit).toBe(false);
+    expect(oc?.items.every((i) => i.href.includes(orgId) || i.href.startsWith("/request"))).toBe(true);
+    // someone outside the company cannot read it
+    await expect(otherC.me.setupChecklist({ workspace: "company", orgId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(anon.me.setupChecklist({ workspace: "provider" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
   it("provider quotes 3 rental lines; buyer awards 2 of them (partial award)", async () => {
     const items = await reqItems(reqId);
     quoteId = await quoteFor(scaffold.c, reqId, [
