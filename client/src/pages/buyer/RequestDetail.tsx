@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { noOfferAlertDue } from "@shared/noOffers";
 import { Link, useLocation, useParams } from "wouter";
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Copy, EyeOff, Pencil, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -40,6 +41,15 @@ export default function RequestDetail() {
     },
     { enabled: matchEligible, staleTime: 30_000 },
   );
+  const widerArea = trpc.request.matchingCount.useQuery(
+    {
+      id: request.data?.id,
+      categoryId: request.data?.categoryId ?? "",
+      executionMode: (request.data?.executionMode ?? "onsite") as "onsite" | "remote" | "hybrid",
+      visibility: (request.data?.visibility ?? "public") as "public" | "invited" | "approved_suppliers",
+    },
+    { enabled: Boolean(request.data?.status === "published" && request.data.categoryId && request.data.emirateCode && request.data.executionMode !== "remote"), staleTime: 60_000 },
+  );
   const [tab, setTab] = useState("overview");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -72,6 +82,17 @@ export default function RequestDetail() {
   return <div className="space-y-6">
     <PageHeader title={r.title} back={<Button variant="ghost" size="sm" asChild><Link href="/app/requests"><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.requests")}</Link></Button>} subtitle={<div className="flex flex-wrap items-center gap-2"><span className="num text-xs text-muted-foreground">{r.requestNo}</span><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} /></div>} badge={<StatusBadge kind="request" status={r.status} />} actions={<>{canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{t("a.edit")}</Link></Button>}{canPublish && r.status === "draft" && <Button size="sm" asChild><Link href={`/app/requests/${r.id}/edit?publish=1`} title={L("راجع الطلب واختر النشر أو إرساله لموافقة الشركة وفق سياسة الخادم.", "Review and publish or submit for organization approval under server policy.")}>{L("مراجعة ونشر", "Review & publish")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}{canCancel && <Button variant="ghost" size="sm" onClick={() => { setReason(""); setReasonError(""); setCancelOpen(true); }}><X className="size-4" aria-hidden />{t("a.cancel")}</Button>}<Button variant="outline" size="sm" disabled={duplicate.isPending} onClick={() => duplicate.mutate({ id: r.id })}>{duplicate.isPending ? <Spinner /> : <Copy className="size-4" aria-hidden />}{L("تكرار", "Duplicate")}</Button></>} />
     <RequestJourney request={r} offersCount={offersCount} />
+    {r.status === "published" && offersCount === 0 && noOfferAlertDue(r.publishedAt ?? null, r.quotesDeadline) && <div data-testid="no-offers-help"><Note tone="warn" title={L("لم يصلك عرض بعد", "No offers yet")}>
+      <p>{matchedCount ? L("مرّ وقت على نشر طلبك دون أي عرض. ذكّرنا المزودين المطابقين، وهذه طرق تزيد فرص وصول العروض:", "Your request has been published for a while without an offer. We reminded the matching providers; these raise your chances:") : L("مرّ وقت على نشر طلبك دون أي عرض. هذه طرق تزيد فرص وصول العروض:", "Your request has been published for a while without an offer. These raise your chances:")}</p>
+      <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
+        {widerArea.data && matchedCount !== undefined && widerArea.data.count > matchedCount
+          ? <li data-testid="no-offers-wider">{L("وسّع المنطقة: يصل طلبك إلى", "Widen the area: your request would reach")} <Num>{widerArea.data.count}</Num> {L("مزوداً في كل الإمارات بدل", "providers across all emirates instead of")} <Num>{matchedCount}</Num>.</li>
+          : <li>{L("وسّع المنطقة أو اسمح بالتنفيذ عن بُعد إن أمكن.", "Widen the area, or allow remote delivery where possible.")}</li>}
+        <li>{L("اختر فئة أوسع إذا كانت الفئة الحالية دقيقة جداً.", "Choose a broader category if the current one is very narrow.")}</li>
+        <li>{L("مدّد موعد استقبال العروض، وأضف صوراً أو تفاصيل أوضح عن العمل.", "Extend the offers deadline, and add photos or clearer details of the work.")}</li>
+      </ul>
+      {canEdit && editable && <Button className="mt-3" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تحسين الطلب", "Improve the request")}</Link></Button>}
+    </Note></div>}
     {r.status === "closed" && offersCount === 0 && <Note tone="warn" title={L("انتهت المهلة دون عروض", "No offers by the deadline")}>
       <p>{L("لم يرسل أي مزود عرضاً قبل الموعد. يمكنك تعديل الطلب وإعادة فتحه بموعد جديد، أو توسيع المنطقة أو الخدمة، أو نسخه كطلب جديد.", "No provider sent an offer before the deadline. You can edit the request and re-open it with a new deadline, widen the area or service, or copy it as a new request.")}</p>
       {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل وإعادة الفتح", "Edit and re-open")}</Link></Button>}

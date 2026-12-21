@@ -23,7 +23,7 @@ function RequestsContent() {
   const [status, setStatus] = useState<(typeof STATUS_OPTS)[number]>("all");
   const [mode, setMode] = useState<(typeof MODE_OPTS)[number]>("all");
   const [emirateCode, setEmirateCode] = useState("");
-  const [zeroQuotesOnly, setZeroQuotesOnly] = useState(false);
+  const [zeroQuotesOnly, setZeroQuotesOnly] = useState(() => new URLSearchParams(window.location.search).get("zero") === "1");
   const [q, setQ] = useState("");
   const [target, setTarget] = useState<AdminReqRow | null>(null);
   const [reason, setReason] = useState("");

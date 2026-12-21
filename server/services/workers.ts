@@ -1,8 +1,10 @@
-import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { sweepFinalOfferRounds } from "./finalOffer";
 import { sweepMaintenance } from "./maintenance";
-import { db, notify, notifySides, audit, newId } from "./core";
+import { db, notify, notifySides, audit, newId, staffUserIds } from "./core";
+import { matchProviders } from "./requests";
+import { noOfferAlertDue } from "../../shared/noOffers";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 
 /**
@@ -57,7 +59,7 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -123,7 +125,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -170,6 +172,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
     await notify(d, provs.map((p) => p.u), { type: "request.closed", titleAr: "أُغلق الطلب", titleEn: "Request closed", bodyAr: `أُغلق الطلب ${r.requestNo} أمام العروض.`, bodyEn: `${r.requestNo} is now closed for offers.`, link: "/provider/quotes", dedupeKey: `req-closed:${r.id}` });
   }
 
+  // 3b. published requests still without an offer: tell the buyer what to change, remind the matched providers, flag it to staff
+  out.noOfferAlerts = await sweepNoOffers(now);
+
   // 4. quote expiry (only for open requests that are closed/finished — open requests keep offers valid until they close)
   const expired = await d.select().from(s.quotations).where(and(inArray(s.quotations.status, ["submitted", "revised", "shortlisted"]), isNotNull(s.quotations.validUntil), lte(s.quotations.validUntil, now)));
   for (const q of expired) {
@@ -205,6 +210,49 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
     out.nearDeadline++;
   }
   return out;
+}
+
+/** Once per request, however often the sweep runs: the notifications' de-duplication keys mark it done. */
+export async function sweepNoOffers(now = new Date()): Promise<number> {
+  const d = db();
+  const open = await d.select().from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), isNotNull(s.serviceRequests.publishedAt), gt(s.serviceRequests.quotesDeadline, now))).limit(500);
+  const due = open.filter((r) => noOfferAlertDue(r.publishedAt, r.quotesDeadline, now));
+  if (!due.length) return 0;
+  const ids = due.map((r) => r.id);
+  const [offers, bids, alerted] = await Promise.all([
+    d.select({ requestId: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.requestId, ids), sql`${s.quotations.status} NOT IN ('draft','withdrawn')`)),
+    d.select({ requestId: s.bids.requestId }).from(s.bids).where(inArray(s.bids.requestId, ids)),
+    d.select({ k: s.notifications.dedupeKey }).from(s.notifications).where(inArray(s.notifications.dedupeKey, due.map((r) => `no-offers:${r.id}:${r.buyerUserId}`))),
+  ]);
+  const hasOffer = new Set([...offers, ...bids].map((x) => x.requestId));
+  const done = new Set(alerted.map((x) => x.k));
+  const staff = await staffUserIds(d, ["supervisor", "super_admin"]);
+  let n = 0;
+  for (const r of due) {
+    if (hasOffer.has(r.id) || done.has(`no-offers:${r.id}:${r.buyerUserId}`)) continue;
+    await notify(d, [r.buyerUserId], {
+      type: "request.no_offers_yet",
+      titleAr: "لم يصلك عرض بعد", titleEn: "No offers yet",
+      bodyAr: `طلبك ${r.requestNo} منشور ولم يصله عرض حتى الآن. جرّب توسيع المنطقة أو اختيار فئة أوسع أو تمديد الموعد.`,
+      bodyEn: `${r.requestNo} is published but has no offer yet. Try a wider area, a broader category or a later deadline.`,
+      link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `no-offers:${r.id}`,
+    });
+    const matched = await matchProviders(d, r);
+    await notify(d, matched.map((m) => m.userId), {
+      type: "request.matched_reminder",
+      titleAr: "فرصة مطابقة ما زالت بلا عروض", titleEn: "A matching opportunity still has no offers",
+      bodyAr: r.title.slice(0, 120), bodyEn: r.title.slice(0, 120),
+      link: `/provider/opportunities/${r.id}`, dedupeKey: `match-remind:${r.id}`,
+    });
+    await notify(d, staff, {
+      type: "request.no_offers.staff",
+      titleAr: `طلب بلا عروض: ${r.requestNo}`, titleEn: `Request without offers: ${r.requestNo}`,
+      bodyAr: `${r.title.slice(0, 100)} · مزودون مطابقون: ${matched.length}`, bodyEn: `${r.title.slice(0, 100)} · matching providers: ${matched.length}`,
+      link: "/admin/requests?zero=1", dedupeKey: `no-offers-staff:${r.id}`,
+    });
+    n++;
+  }
+  return n;
 }
 
 export async function runSweep(reason: string): Promise<SweepResult> {

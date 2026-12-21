@@ -24,7 +24,7 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
-import { processOutbox, sweepDeadlines, sweepVerificationExpiry } from "./services/workers";
+import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
@@ -2971,5 +2971,38 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ code: "NOT_CONFIGURED" });
     process.env.MANUS_API_URL = saved.url ?? "";
+  });
+});
+
+suite("scenario 30: a published request with no offer is flagged once to its buyer, the matching providers and staff", () => {
+  it("flags after the alert time, lists it in the buyer's to-do, never twice, and leaves requests with offers alone", async () => {
+    const cat = catIds["it-support-and-hardware-maintenance"];
+    const prov = await newProvider("NoOffers", cat, ["DXB"]);
+    const bu = await mkUser("No-offers buyer", "user", `no-offers-${Date.now()}@labbio.test`);
+    const bc = caller(bu);
+    const quiet = await publish(bc, reqInput(cat, { title: "IT support for a small office, no offer yet", quotesDeadline: inDays(5) }));
+    const busy = await publish(bc, reqInput(cat, { title: "IT support for a second office, with an offer", quotesDeadline: inDays(5) }));
+    await quoteFor(prov.c, busy.id, [{ description: "IT support", quantity: "1", unitPrice: "500" }]);
+    // before the alert time nothing happens
+    await sweepNoOffers(new Date());
+    const forQuiet = () => db().select().from(s.notifications).where(sql`${s.notifications.link} LIKE ${`%${quiet.id}%`} OR ${s.notifications.dedupeKey} LIKE ${`no-offers-staff:${quiet.id}%`}`);
+    expect((await forQuiet()).filter((n) => n.type.startsWith("request.no_offers") || n.type === "request.matched_reminder")).toHaveLength(0);
+    // three days after publishing
+    await db().update(s.serviceRequests).set({ publishedAt: new Date(Date.now() - 3 * 86400_000) }).where(inArray(s.serviceRequests.id, [quiet.id, busy.id]));
+    expect(await sweepNoOffers(new Date())).toBeGreaterThanOrEqual(1);
+    const sent = await forQuiet();
+    expect(sent.find((n) => n.type === "request.no_offers_yet")).toMatchObject({ userId: bu.id, link: `/app/requests/${quiet.id}`, priority: "high" });
+    expect(sent.find((n) => n.type === "request.matched_reminder" && n.userId === prov.u.id)).toBeTruthy();
+    expect(sent.find((n) => n.type === "request.no_offers.staff" && n.userId === admin.id)).toMatchObject({ link: "/admin/requests?zero=1", scope: "admin" });
+    // the request with an offer is not flagged
+    const forBusy = await db().select().from(s.notifications).where(sql`${s.notifications.dedupeKey} LIKE ${`no-offers%${busy.id}%`}`);
+    expect(forBusy).toHaveLength(0);
+    // in the buyer's to-do list
+    const pend = (await bc.pending.list()) as { items: Array<{ kind: string; key: string }> };
+    expect(pend.items.filter((i) => i.kind === "no_offers").map((i) => i.key)).toEqual([`bn:${quiet.id}`]);
+    // never twice
+    const before = (await forQuiet()).length;
+    await sweepNoOffers(new Date());
+    expect((await forQuiet()).length).toBe(before);
   });
 });
