@@ -140,6 +140,7 @@ const KNOWN_ERRORS: Array<[RegExp, string]> = [
   [/^The company's verification is (\w+)/, "e.org.renewFirst"],
   [/^This company is suspended/, "e.org.suspended"],
   [/^Your account must be verified before you can quote/, "e.verifyToQuote"],
+  [/^Pick a service \(level 3\) or subcategory \(level 2\)/, "e.pickSubcategory"],
 ];
 
 /** Human error message for any thrown value. trpc error codes map to dictionary keys. */

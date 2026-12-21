@@ -102,7 +102,7 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     siteVisitRequired: false,
     allowPartialAward: d.items.length > 1,
     visibility: invited.length ? ("invited" as const) : ("public" as const),
-    buyerOrgId: d.kind === "procurement" && d.buyerOrgId ? d.buyerOrgId : undefined,
+    buyerOrgId: d.buyerOrgId ? d.buyerOrgId : undefined,
     items,
     fieldValues: Object.entries(d.fieldValues).filter(([, v]) => v !== "" && v !== "unknown").map(([fieldId, value]) => ({ fieldId, value })),
     invitedUserIds: invited,
@@ -153,7 +153,7 @@ function CategoryPicker({ onPick }: { onPick: (c: { id: string; nameAr: string; 
       {res.isFetching && <p className="mt-2 text-xs text-muted-foreground"><Spinner /> {L("جارٍ البحث…", "Searching…")}</p>}
       {res.data && !res.data.length && dq.length >= 2 && <p className="mt-2 text-xs text-muted-foreground">{L("لا نتائج. جرّب كلمة أخرى.", "No results. Try another word.")}</p>}
       <ul className="mt-2 space-y-1">
-        {res.data?.map((c) => (
+        {res.data?.filter((c) => c.level >= 2).map((c) => (
           <li key={c.id}>
             <button type="button" onClick={() => onPick({ id: c.id, nameAr: c.nameAr, nameEn: c.nameEn, path: c.path, breadcrumb: c.breadcrumb.map((b) => ({ id: b.id, nameAr: b.nameAr, nameEn: b.nameEn })) })} className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-accent">
               <span className="font-medium text-foreground">{bi(c)}</span>
@@ -210,7 +210,7 @@ function QuestionField({ q, d, update, emirates }: { q: Question; d: SmartDraft;
 /* ---------------------------------------------------------------- page */
 
 export default function SmartRequest() {
-  const { L, bi, locale } = useI18n();
+  const { L, bi, locale, t } = useI18n();
   const [, navigate] = useLocation();
   const search = useSearch();
   const params = useMemo(() => new URLSearchParams(search), [search]);
@@ -363,7 +363,7 @@ export default function SmartRequest() {
       else if (action === "tender") { toast.success(L("حُفظ المشروع كمسودة. اختر الآن إعدادات المناقصة.", "The project is saved as a draft. Now choose the tender settings.")); navigate(`/app/requests/${first.id}?tab=tender`); }
       else { toast.success(L("حُفظت المسودة في طلباتك.", "Saved as a draft in your requests.")); navigate(`/app/requests/${first.id}`); }
     } catch (e) {
-      toast.error(errMsg(e));
+      toast.error(errMsg(e, t));
     } finally {
       inflight.current = false;
       setBusy(null);
@@ -394,7 +394,7 @@ export default function SmartRequest() {
       const r = await parseBoq.mutateAsync({ filename: f.name, base64: btoa(bin) });
       setBoq({ key, items: r.items.map((it) => ({ description: it.description, quantity: it.quantity, unit: it.unit ?? "", specs: it.specs ?? "", keep: true })), errors: r.errors.map((e) => (e.row ? `${L("سطر", "Row")} ${e.row}: ${e.message}` : e.message)) });
     } catch (e) {
-      toast.error(errMsg(e));
+      toast.error(errMsg(e, t));
     }
   }
 
@@ -426,7 +426,7 @@ export default function SmartRequest() {
   const missing = missingFor(d, L);
   const requiredOpen = questions.filter((q) => q.required && !(q.target.kind === "form" && q.target.field === "emirateCode" ? d.emirateCode : q.target.kind === "form" && q.target.field === "quantity" ? Number(d.quantity) > 0 || d.items.length : q.target.kind === "field" ? d.fieldValues[q.target.fieldId] !== undefined && d.fieldValues[q.target.fieldId] !== "" && (q.type !== "chips" || !!q.options?.some((o) => o.value === String(d.fieldValues[(q.target as { fieldId: string }).fieldId]))) : d.answers[q.key]));
   const orgs = (boot.data?.memberships ?? []).filter((m) => m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
-  const chosenOrg = d.kind === "procurement" && d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
+  const chosenOrg = d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
   // employees and project managers may draft for their company; publishing needs the owner, a manager or procurement
   const draftOnly = !!chosenOrg && !ORG_ROLES_THAT_PUBLISH.includes(chosenOrg.role);
   // tenders are for company accounts that may publish; the choice is kept in the draft (the address loses ?tender=1)
@@ -599,7 +599,7 @@ export default function SmartRequest() {
               </label>;
             })}</div>)}
       </ReviewRow>
-      {d.kind === "procurement" && (
+      {(d.kind === "procurement" || orgs.length > 0) && (
         <ReviewRow icon={Building2} title={L("الشركة", "Company")}>
           {!me.data ? <p className="text-sm text-muted-foreground">{L("تختار مساحة الشركة بعد تسجيل الدخول. الموافقات تطبّق حسب سياسة شركتك.", "You choose the company workspace after signing in. Your company's approval policy applies.")}</p>
             : orgs.length ? <select value={d.buyerOrgId} onChange={(e) => update({ buyerOrgId: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الشركة", "Company")}><option value="">{L("باسمي الشخصي", "In my own name")}</option>{orgs.map((o) => <option key={o.orgId} value={o.orgId}>{o.name}</option>)}</select>

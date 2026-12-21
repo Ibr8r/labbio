@@ -59,7 +59,8 @@ export function candidatesFrom(facts: IntakeFacts, all: CatLite[]): Candidate[] 
   for (const x of facts.categories) {
     const raw = byId.get(x.id);
     const c = raw?.canonicalId ? byId.get(raw.canonicalId) : raw;
-    if (!c || seen.has(c.id)) continue;
+    // only a subcategory or a service can carry a request (a main category cannot)
+    if (!c || c.level < 2 || seen.has(c.id)) continue;
     seen.add(c.id);
     const supplyCat = c.path === "15" || c.path.startsWith("15.");
     // a supply request prefers supply categories; a service request prefers the rest (already ranked by classifier)
@@ -224,7 +225,7 @@ export async function understand(input: z.infer<typeof understandInput>, opts: {
   if (input.categoryId) {
     const raw = all.find((c) => c.id === input.categoryId);
     const chosen = raw?.canonicalId ? all.find((c) => c.id === raw.canonicalId) : raw;
-    if (chosen && chosen.isActive && breadcrumb(all, chosen.id).every((b) => b.isActive)) {
+    if (chosen && chosen.level >= 2 && chosen.isActive && breadcrumb(all, chosen.id).every((b) => b.isActive)) {
       categoryId = chosen.id;
       if (!candidates.some((c) => c.id === chosen.id)) candidates.unshift({ id: chosen.id, slug: chosen.slug, nameAr: chosen.nameAr, nameEn: chosen.nameEn, path: chosen.path, level: chosen.level, score: 0, matched: [], breadcrumb: breadcrumb(all, chosen.id).map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, level: b.level })) });
     }
