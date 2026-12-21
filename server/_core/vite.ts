@@ -5,6 +5,20 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
+import { applyHead, serviceHead } from "../services/servicePages";
+
+/** The public address the page is served at (for canonical links). */
+function siteBase(req: express.Request): string {
+  const configured = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
+  return configured || `${req.protocol}://${req.get("host")}`;
+}
+
+/** The HTML shell with this address's own title/description/robots (service pages), never failing the page. */
+export async function shellFor(req: express.Request, html: string): Promise<string> {
+  let head = null;
+  try { head = await serviceHead(new URL(req.originalUrl, "http://local").pathname, siteBase(req)); } catch (e) { console.warn("[seo] head failed", (e as Error).message); }
+  return applyHead(html, head);
+}
 
 export async function setupVite(app: Express, server: Server) {
   const serverOptions = {
@@ -39,7 +53,7 @@ export async function setupVite(app: Express, server: Server) {
         `src="/src/main.tsx"`,
         `src="/src/main.tsx?v=${nanoid()}"`
       );
-      const page = await vite.transformIndexHtml(url, template);
+      const page = await shellFor(req, await vite.transformIndexHtml(url, template));
       res.status(200).set({ "Content-Type": "text/html" }).end(page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
@@ -61,15 +75,17 @@ export function serveStatic(app: Express) {
 
   // hashed build files never change, so browsers may keep them for a year
   app.use("/assets", express.static(path.join(distPath, "assets"), { immutable: true, maxAge: "365d", fallthrough: false }));
-  app.use(express.static(distPath));
+  app.use(express.static(distPath, { index: false }));
 
   // the app's not-found page keeps a real 404 status for crawlers
+  let shell: string | null = null;
+  const readShell = () => (shell ??= fs.readFileSync(path.resolve(distPath, "index.html"), "utf-8"));
   app.get("/404", (_req, res) => {
-    res.status(404).sendFile(path.resolve(distPath, "index.html"));
+    res.status(404).type("html").send(applyHead(readShell(), null));
   });
 
-  // fall through to index.html if the file doesn't exist
-  app.use("*", (_req, res) => {
-    res.sendFile(path.resolve(distPath, "index.html"));
+  // fall through to index.html if the file doesn't exist (with the page's own head tags)
+  app.use("*", async (req, res) => {
+    res.type("html").send(await shellFor(req, readShell()));
   });
 }

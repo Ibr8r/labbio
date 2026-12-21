@@ -45,7 +45,7 @@ export function DraftFileList({ files, uploaded, onRemove }: { files: DraftFile[
  * The smart request box: describe the need in your own words (or by voice), attach files, start.
  * Nothing is sent to the server here; the draft lives on this device and the request page takes it from there.
  */
-export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus, onStarted }: { kind?: SmartKind | null; buyerOrgId?: string | null; preset?: Partial<Pick<SmartDraft, "categoryId" | "invite">>; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
+export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus, onStarted }: { kind?: SmartKind | null; buyerOrgId?: string | null; preset?: Partial<Pick<SmartDraft, "categoryId" | "invite" | "emirateCode">>; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
   const { L, locale } = useI18n();
   const [, navigate] = useLocation();
   const id = useId();

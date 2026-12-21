@@ -6,6 +6,8 @@ import { db, flags, getSettings, optionalActorProcedure, pageInput, likeTerm } f
 import { FLAGS } from "../domain/constants";
 import { classifyText } from "../domain/classify";
 import { normalizeSearch } from "./catalogLinks";
+import { placeSection, resolveService } from "./servicePages";
+import { findPlace } from "../../shared/places";
 
 type Cat = typeof s.categories.$inferSelect;
 export type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null };
@@ -86,23 +88,23 @@ export const catalogRouter = router({
   /** Flat list (for selects / admin). */
   flat: publicProcedure.query(async () => allCategories()),
 
-  get: publicProcedure.input(z.object({ slugOrId: z.string().max(160) })).query(async ({ input }) => {
+  get: publicProcedure.input(z.object({ slugOrId: z.string().max(160), emirate: z.string().max(40).optional() })).query(async ({ input }) => {
     const all = await allCategories();
-    const hit = all.find((c) => c.id === input.slugOrId || c.slug === input.slugOrId);
     // a link (same service listed under another parent) shows its canonical service
-    const cat = hit?.canonicalId ? all.find((c) => c.id === hit.canonicalId) : hit;
-    if (!cat || !cat.isActive || breadcrumb(all, cat.id).some((c) => !c.isActive)) return null;
+    const cat = resolveService(all, input.slugOrId);
+    if (!cat) return null;
+    // an emirate address that is not one of the seven is not a page
+    const place = input.emirate ? findPlace(input.emirate) : null;
+    if (input.emirate && !place) return null;
     const full = (await db().select().from(s.categories).where(eq(s.categories.id, cat.id)))[0];
     const nestedChildren = (parentId: string): Array<CatLite & { children: Array<CatLite & { children: unknown[] }> }> =>
       all.filter((c) => c.parentId === parentId && c.isActive).map((child) => ({ ...child, children: nestedChildren(child.id) }));
     const children = nestedChildren(cat.id);
     const crumb = breadcrumb(all, cat.id);
     const fieldRows = await db().select().from(s.categoryFields).where(and(eq(s.categoryFields.categoryId, cat.id), eq(s.categoryFields.isActive, true))).orderBy(asc(s.categoryFields.sortOrder));
-    // verified providers count specialized in this category subtree (real number; 0 = not shown as a promise)
-    const subtreeIds = all.filter((c) => c.path === cat.path || c.path.startsWith(`${cat.path}/`)).map((c) => c.id);
-    const [pcRows] = (await db().execute(sql`SELECT COUNT(DISTINCT p.id) as c FROM provider_profiles p JOIN provider_categories pc ON pc.providerProfileId = p.id WHERE pc.categoryId IN (${sql.join(subtreeIds.map((i) => sql`${i}`), sql`, `)}) AND p.verificationStatus='verified' AND p.status='active'`)) as unknown as [Array<{ c: number }>];
-    const providerCount = pcRows[0]?.c;
-    return { ...full, children, breadcrumb: crumb, fields: fieldRows, providerCount: Number(providerCount) };
+    // verified providers specialized in this category and the ones under it (real numbers; 0 = not shown as a promise)
+    const sec = await placeSection(all, cat, place);
+    return { ...full, children, breadcrumb: crumb, fields: fieldRows, providerCount: sec.providerCount, emirates: sec.emirates, place: sec.place, nearby: sec.nearby };
   }),
 
   /**

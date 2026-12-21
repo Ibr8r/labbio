@@ -62,6 +62,7 @@
    | `SMTP_FROM` | `labbio <no-reply@<الدومين>>` |
    | `LABBIO_ADMIN_EMAILS` | بريدك أنت. احذفه بعد أول دخول |
    | `TRUSTED_PROXY_HOPS` | `1` |
+   | `SEO_INDEX` | `yes` — بدونه كل الصفحات `noindex` ولا يؤرشفها Google (هذا هو الحال على الديمو). صفحة «خدمة في إمارة» بلا مزود موثّق تبقى `noindex` حتى معه |
 
 3. **انشر وافحص:** راقب سجل *Pre-deploy* حتى تظهر `[migrate] migrations applied` و`[seed] base data ready`. بعدها افتح `/api/health`.
 4. **أول دخول:** ادخل ببريدك من `/login`. ستصبح مديراً، ويُسجَّل ذلك في سجل التدقيق. بعدها احذف `LABBIO_ADMIN_EMAILS`.

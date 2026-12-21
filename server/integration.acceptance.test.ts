@@ -3015,6 +3015,43 @@ suite("scenario 32: the smart request uses the person's usual emirate when the t
   });
 });
 
+suite("scenario 33: public service pages per emirate show real figures and reach the smart request in that emirate", () => {
+  it("counts verified providers serving the emirate, posted requests there, and lists the page in the sitemap", async () => {
+    const cat = catIds["scaffolding-rental"];
+    const page = async (emirate?: string) => (await anon.catalog.get({ slugOrId: "scaffolding-rental", ...(emirate ? { emirate } : {}) }))!;
+    const before = await page("fujairah");
+    expect(before.place).toMatchObject({ code: "FUJ", slug: "fujairah", ar: "الفجيرة" });
+    const ajmBefore = before.emirates.find((e) => e.code === "AJM")!.providerCount;
+    const prov = await newProvider("ScafFuj", cat, ["FUJ"]);
+    const after = await page("fujairah");
+    expect(after.place!.providerCount).toBe(before.place!.providerCount + 1);
+    expect(after.emirates.find((e) => e.code === "FUJ")!.providerCount).toBe(after.place!.providerCount);
+    // another emirate does not gain the provider
+    expect(after.emirates.find((e) => e.code === "AJM")!.providerCount).toBe(ajmBefore);
+    // the code works as the address too; an unknown emirate is no page
+    expect((await page("FUJ")).place!.code).toBe("FUJ");
+    expect(await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "mars" })).toBeNull();
+    // the categories above the service count its providers (subtree), not only their own
+    const parent = after.breadcrumb[after.breadcrumb.length - 2] as { slug: string };
+    const parentPage = (await anon.catalog.get({ slugOrId: parent.slug, emirate: "fujairah" }))!;
+    expect(parentPage.place!.providerCount).toBeGreaterThanOrEqual(after.place!.providerCount);
+    // a posted request in Fujairah is counted (a draft is not)
+    const bu = await mkUser("Service page buyer", "user", `svc-page-${Date.now()}@labbio.test`);
+    const bc = caller(bu);
+    await bc.request.saveDraft(reqInput(cat, { title: "Scaffolding draft in Fujairah", emirateCode: "FUJ" }));
+    expect((await page("fujairah")).place!.requestCount).toBe(before.place!.requestCount);
+    await publish(bc, reqInput(cat, { title: "Scaffolding for a facade in Fujairah", emirateCode: "FUJ" }));
+    expect((await page("fujairah")).place!.requestCount).toBe(before.place!.requestCount + 1);
+    // nearby services in the same emirate
+    expect(after.nearby.every((n) => n.slug !== "scaffolding-rental")).toBe(true);
+    // sitemap lists the service in Fujairah now that a verified provider serves it there
+    const xml = await (await fetch(`${base}/sitemap.xml`)).text();
+    expect(xml).toContain("/categories/scaffolding-rental/fujairah</loc>");
+    expect(xml.split("/categories/scaffolding-rental/fujairah</loc>").length).toBe(2);
+    void prov;
+  });
+});
+
 suite("scenario 30: a published request with no offer is flagged once to its buyer, the matching providers and staff", () => {
   it("flags after the alert time, lists it in the buyer's to-do, never twice, and leaves requests with offers alone", async () => {
     const cat = catIds["it-support-and-hardware-maintenance"];

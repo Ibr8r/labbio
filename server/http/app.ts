@@ -15,6 +15,7 @@ import { verifyUnsubscribe } from "../services/email/links";
 import { setEmailCategory } from "../services/email/prefs";
 import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
 import { afterVerificationUpload } from "../services/verification";
+import { sitemapServicePaths } from "../services/servicePages";
 
 /* ------------------------------------------------------------------ uploads */
 
@@ -619,8 +620,11 @@ async function registerSeoRoutes(app: Express) {
         "/", "/categories", "/how-it-works", "/business", "/providers", "/providers/join", "/suppliers/join", "/help", "/faq", "/privacy", "/terms",
         ...cats.map((c) => `/categories/${c.slug}`),
         ...pages.filter((p) => p.kind !== "faq").map((p) => `/page/${p.slug}`),
+        // a service in an emirate gets listed once a verified provider serves it there
+        ...(await sitemapServicePaths()),
       ];
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${base()}${u}</loc></url>`).join("\n")}\n</urlset>`;
+      const unique = [...new Set(urls)];
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${unique.map((u) => `  <url><loc>${base()}${u}</loc></url>`).join("\n")}\n</urlset>`;
       res.type("application/xml").setHeader("Cache-Control", "public, max-age=3600").send(xml);
     } catch {
       res.status(500).type("application/xml").send("<urlset/>");

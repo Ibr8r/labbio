@@ -411,6 +411,7 @@ export default function App() {
       <Route path="/" component={HomePage} />
       <Route path="/categories" component={CategoriesPage} />
       <Route path="/categories/:slug" component={CategoryDetailPage} />
+      <Route path="/categories/:slug/:place" component={CategoryDetailPage} />
       <Route path="/how-it-works" component={HowItWorksPage} />
       <Route path="/business" component={BusinessPage} />
       <Route path="/providers/join" component={ProviderJoinPage} />

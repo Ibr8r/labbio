@@ -11,6 +11,7 @@ import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Building2, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
 import { useI18n } from "@/i18n";
+import { findPlace } from "@shared/places";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { errMsg } from "@/lib/format";
@@ -214,6 +215,8 @@ export default function SmartRequest() {
   const resume = params.get("resume") === "1";
   // ?cat=<id> from a category page: that category is chosen from the start; ?invite=favorites: invite-only to favourite providers
   const catParam = /^[0-9A-Za-z_-]{1,26}$/.test(params.get("cat") ?? "") ? params.get("cat")! : null;
+  // from a service page in one emirate: the request starts in that emirate (the person can change it)
+  const emirateParam = findPlace(params.get("emirate"))?.code ?? null;
   const inviteParam = params.get("invite") === "favorites";
   const isMobile = useIsMobile();
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
@@ -403,7 +406,7 @@ export default function SmartRequest() {
         {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
         {inviteParam && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
-        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
+        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
         <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );

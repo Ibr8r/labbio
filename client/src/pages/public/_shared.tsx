@@ -67,9 +67,9 @@ export function SessionLink({ next, children, className, variant = "default", si
   return <Button asChild variant={variant} size={size} className={className}><Link href={href}>{children}</Link></Button>;
 }
 
-export function RequestCta({ categoryId, className, disabledReason }: { categoryId?: string; className?: string; disabledReason?: string }) {
+export function RequestCta({ categoryId, emirate, label, className, disabledReason }: { categoryId?: string; emirate?: string | null; label?: string; className?: string; disabledReason?: string }) {
   const { t } = useI18n();
-  const next = newRequestHref({ cat: categoryId });
+  const next = newRequestHref({ cat: categoryId, emirate });
   if (disabledReason) {
     return (
       <div className={cn("space-y-2", className)}>
@@ -78,7 +78,7 @@ export function RequestCta({ categoryId, className, disabledReason }: { category
       </div>
     );
   }
-  return <SessionLink next={next} size="lg" className={cn("w-full sm:w-auto", className)}><ArrowUpRight className="size-4 rtl:rotate-180" aria-hidden />{t("nav.postRequest")}</SessionLink>;
+  return <SessionLink next={next} size="lg" className={cn("w-full sm:w-auto", className)}><ArrowUpRight className="size-4 rtl:rotate-180" aria-hidden />{label ?? t("nav.postRequest")}</SessionLink>;
 }
 
 export function CtaLink({ href, children, variant = "outline", className }: { href: string; children: ReactNode; variant?: LinkVariant; className?: string }) {
