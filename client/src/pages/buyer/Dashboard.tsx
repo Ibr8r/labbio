@@ -16,11 +16,13 @@ export default function Dashboard() {
   const [, nav] = useLocation();
   const me = useMe();
   const catalog = useBuyerCatalog();
-  const recent = trpc.request.mine.useQuery({ page: 1, pageSize: 5 });
-  const all = trpc.request.mine.useQuery({ page: 1, pageSize: 100 });
-  const open = trpc.request.mine.useQuery({ page: 1, pageSize: 1, status: "published" });
-  const projects = trpc.project.list.useQuery({ page: 1, pageSize: 4, side: "buyer" });
-  const activeProjects = trpc.project.list.useQuery({ page: 1, pageSize: 1, side: "buyer", status: "in_progress" });
+  // the personal account only: company requests and projects live in the company account
+  const account = "buyer";
+  const recent = trpc.request.mine.useQuery({ page: 1, pageSize: 5, account });
+  const all = trpc.request.mine.useQuery({ page: 1, pageSize: 100, account });
+  const open = trpc.request.mine.useQuery({ page: 1, pageSize: 1, status: "published", account });
+  const projects = trpc.project.list.useQuery({ page: 1, pageSize: 4, side: "buyer", account });
+  const activeProjects = trpc.project.list.useQuery({ page: 1, pageSize: 1, side: "buyer", status: "in_progress", account });
   const approvals = trpc.org.myApprovals.useQuery(undefined);
   const activeStates = new Set(["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "in_progress", "disputed"]);
   const activeRequests = (all.data?.items ?? []).filter((r) => activeStates.has(r.status));

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { accountInput, buyerSideFilter, parseAccount } from "./accountScope";
 import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
 import { canonicalId } from "./catalogLinks";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
@@ -608,7 +609,7 @@ export const requestRouter = router({
   }),
 
   /** List requests the actor owns (or the org owns). */
-  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional() })).query(async ({ ctx, input }) => {
+  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const orgIds = a.memberships.map((m) => m.orgId);
@@ -617,6 +618,12 @@ export const requestRouter = router({
       if (!orgMembership(a, input.orgId)) throw notFound("Organization");
       conds.length = 0;
       conds.push(eq(s.serviceRequests.buyerOrgId, input.orgId));
+    } else {
+      const scope = parseAccount(a, input.account);
+      if (scope) {
+        conds.length = 0;
+        conds.push(buyerSideFilter(a, scope, s.serviceRequests) ?? sql`1=0`);
+      }
     }
     if (input.status) conds.push(eq(s.serviceRequests.status, input.status as never));
     if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));

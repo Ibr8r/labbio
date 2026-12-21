@@ -54,7 +54,7 @@ export const meRouter = router({
       capabilities: {
         canBuy: true,
         canProvide: Boolean(a.provider && a.provider.status === "active"),
-        canCompany: a.memberships.some((m) => m.org.type !== "supplier"),
+        canCompany: a.memberships.some((m) => m.org.type === "buyer_company"),
         canSupply: a.memberships.some((m) => m.org.type === "supplier"),
         staff: a.staff,
       },
@@ -82,7 +82,7 @@ export const meRouter = router({
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     if (input.workspace === "provider" && !a.provider) throw forbidden("No provider profile");
-    if (input.workspace === "company" && !a.memberships.some((m) => m.org.type !== "supplier")) throw forbidden("No company membership");
+    if (input.workspace === "company" && !a.memberships.some((m) => m.org.type === "buyer_company")) throw forbidden("No company membership");
     if (input.workspace === "supplier" && !a.memberships.some((m) => m.org.type === "supplier")) throw forbidden("Supplier organization membership required");
     if (input.workspace === "admin" && !a.staff) throw forbidden("Staff only");
     await meSettingsUpsert(a.user.id, { activeWorkspace: input.workspace });
@@ -378,7 +378,7 @@ export const orgRouter = router({
     if (!m) throw notFound("Organization");
     // publishing limits for a company that is not verified (see assertOrgMayPublish)
     let publishing: { openRequests: number; openLimit: number | null; blocked: boolean } = { openRequests: 0, openLimit: null, blocked: false };
-    if (m.org.type !== "supplier") {
+    if (m.org.type === "buyer_company") {
       const open = await db().select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerOrgId, m.org.id), inArray(s.serviceRequests.status, [...OPEN_REQUEST_STATUSES])));
       const raw = Number((await getSettings()).platform.unverifiedOrgOpenRequests);
       const limit = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS;

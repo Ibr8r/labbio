@@ -296,8 +296,21 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/pending" component={Pending} />
       <Route path="/company/branches" component={Branches} />
       <Route path="/company/requests" component={CompanyRequests} />
+      <Route path="/company/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>
+      <Route path="/company/requests/:id/edit" component={RequestWizard} />
+      <Route path="/company/requests/:id" component={RequestDetail} />
+      <Route path="/company/projects" component={() => <ProjectsList scope="buyer" />} />
+      <Route path="/company/projects/:id" component={ProjectDetailRoute} />
       <Route path="/company/contracts" component={CompanyContracts} />
+      <Route path="/company/contracts/:id" component={ContractDetailRoute} />
       <Route path="/company/invoices" component={CompanyInvoices} />
+      <Route path="/company/invoices/:id" component={InvoiceDetailRoute} />
+      <Route path="/company/disputes" component={DisputesList} />
+      <Route path="/company/disputes/:id" component={DisputeDetailRoute} />
+      <Route path="/company/messages" component={MessagesRoute} />
+      <Route path="/company/messages/:id" component={MessagesRoute} />
+      <Route path="/company/support" component={SupportList} />
+      <Route path="/company/support/:id" component={SupportDetailRoute} />
       <Route path="/company/reports" component={CompanyReports} />
       <Route path="/company/tenders" component={CompanyTenders} />
       <Route path="/company/settings" component={CompanySettings} />

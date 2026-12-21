@@ -250,7 +250,7 @@ export default function SmartRequest() {
   // a company in the draft that this account cannot request for (left the company, or a hand-edited link) is dropped
   useEffect(() => {
     if (!d?.buyerOrgId || !boot.data) return;
-    const ok = boot.data.memberships.some((m) => m.orgId === d.buyerOrgId && m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
+    const ok = boot.data.memberships.some((m) => m.orgId === d.buyerOrgId && m.type === "buyer_company" && ORG_ROLES_THAT_REQUEST.includes(m.role));
     if (!ok) update({ buyerOrgId: "" });
   }, [boot.data, d?.buyerOrgId, update]);
   /** one save/publish at a time: a second click while one runs does nothing (no second upload, no second publish) */
@@ -425,7 +425,7 @@ export default function SmartRequest() {
   const questions = understood?.questions ?? [];
   const missing = missingFor(d, L);
   const requiredOpen = questions.filter((q) => q.required && !(q.target.kind === "form" && q.target.field === "emirateCode" ? d.emirateCode : q.target.kind === "form" && q.target.field === "quantity" ? Number(d.quantity) > 0 || d.items.length : q.target.kind === "field" ? d.fieldValues[q.target.fieldId] !== undefined && d.fieldValues[q.target.fieldId] !== "" && (q.type !== "chips" || !!q.options?.some((o) => o.value === String(d.fieldValues[(q.target as { fieldId: string }).fieldId]))) : d.answers[q.key]));
-  const orgs = (boot.data?.memberships ?? []).filter((m) => m.type !== "supplier" && ORG_ROLES_THAT_REQUEST.includes(m.role));
+  const orgs = (boot.data?.memberships ?? []).filter((m) => m.type === "buyer_company" && ORG_ROLES_THAT_REQUEST.includes(m.role));
   const chosenOrg = d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
   // employees and project managers may draft for their company; publishing needs the owner, a manager or procurement
   const draftOnly = !!chosenOrg && !ORG_ROLES_THAT_PUBLISH.includes(chosenOrg.role);

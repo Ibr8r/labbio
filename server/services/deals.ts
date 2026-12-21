@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { accountInput, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
 import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
@@ -350,10 +351,12 @@ function contractTypeLabel(t: string) {
 }
 
 export const contractRouter = router({
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), orgId: z.string().max(26).optional(), docType: z.enum(["contract", "lpo"]).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), orgId: z.string().max(26).optional(), docType: z.enum(["contract", "lpo"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
+    const scope = input.orgId ? null : parseAccount(a, input.account);
+    if (scope) conds.push(partyFilter(a, scope, s.contracts));
     // one company's agreements as the client (company workspace "Contracts & LPOs")
     if (input.orgId) {
       if (!orgMembership(a, input.orgId)) throw forbidden("Not a member of this organization");
@@ -370,7 +373,7 @@ export const contractRouter = router({
         prov.push(inArray(s.contracts.providerOrgId, orgIds));
       }
     } else return { items: [], total: 0, page: input.page, pageSize: input.pageSize };
-    conds.push(sql`(${sql.join(buyer, sql` OR `)} OR ${sql.join(prov, sql` OR `)})`);
+    if (!scope) conds.push(sql`(${sql.join(buyer, sql` OR `)} OR ${sql.join(prov, sql` OR `)})`);
     if (input.status) conds.push(eq(s.contracts.status, input.status as never));
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM contracts WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
@@ -469,14 +472,16 @@ async function refreshProgress(tx: DbOrTx, projectId: string) {
 
 export const projectRouter = router({
   /** Projects where the caller is buyer or provider. */
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), side: z.enum(["buyer", "provider"]).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
+    const scope = parseAccount(a, input.account);
     const orgIds = a.memberships.map((m) => m.orgId);
     const buyerConds = orgIds.length ? [eq(s.projects.buyerUserId, a.user.id), inArray(s.projects.buyerOrgId, orgIds)] : [eq(s.projects.buyerUserId, a.user.id)];
     const provConds = orgIds.length ? [eq(s.projects.providerUserId, a.user.id), inArray(s.projects.providerOrgId, orgIds)] : [eq(s.projects.providerUserId, a.user.id)];
-    if (input.side === "buyer") conds.push(sql`(${sql.join(buyerConds, sql` OR `)})`);
+    if (scope) conds.push(partyFilter(a, scope, s.projects));
+    else if (input.side === "buyer") conds.push(sql`(${sql.join(buyerConds, sql` OR `)})`);
     else if (input.side === "provider") conds.push(sql`(${sql.join(provConds, sql` OR `)})`);
     else conds.push(sql`((${sql.join(buyerConds, sql` OR `)}) OR (${sql.join(provConds, sql` OR `)}))`);
     if (input.status) conds.push(eq(s.projects.status, input.status as never));
@@ -737,15 +742,21 @@ export const billingRouter = router({
     });
   }),
 
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), side: z.enum(["buyer", "provider"]).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
+    const scope = parseAccount(a, input.account);
     // organization members see invoices only when their role grants invoice.view (finance, procurement, manager, owner)
     const orgIds = a.memberships.map((m) => m.orgId);
     const viewOrgIds = a.memberships.filter((m) => orgCan(m.role as OrgRole, "invoice.view")).map((m) => m.orgId);
     const b = viewOrgIds.length ? [eq(s.invoices.buyerUserId, a.user.id), inArray(s.invoices.buyerOrgId, viewOrgIds)] : [eq(s.invoices.buyerUserId, a.user.id)];
     const p = viewOrgIds.length ? [eq(s.invoices.providerUserId, a.user.id), inArray(s.invoices.providerOrgId, viewOrgIds)] : [eq(s.invoices.providerUserId, a.user.id)];
     const conds = [input.side === "buyer" ? sql`(${sql.join(b, sql` OR `)})` : input.side === "provider" ? sql`(${sql.join(p, sql` OR `)})` : sql`((${sql.join(b, sql` OR `)}) OR (${sql.join(p, sql` OR `)}))`];
+    if (scope) {
+      // one account only, still within what the person may see (a company's invoices need invoice.view)
+      if (scope.kind === "company" && !viewOrgIds.includes(scope.orgId)) return paged([], 0, input);
+      conds.push(partyFilter(a, scope, s.invoices));
+    }
     if (input.status) conds.push(eq(s.invoices.status, input.status as never));
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM invoices WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
@@ -975,12 +986,19 @@ export const disputeRouter = router({
     });
   }),
 
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), mine: z.boolean().default(true) })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), mine: z.boolean().default(true), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     if (!input.mine && !isStaffFor(a, "disputes.manage")) throw forbidden("Staff permission required to list all disputes");
     const conds = [];
     if (input.mine) conds.push(sql`(${s.disputes.openedByUserId} = ${a.user.id} OR ${s.disputes.againstUserId} = ${a.user.id})`);
+    const scope = input.mine ? parseAccount(a, input.account) : null;
+    if (scope) {
+      // a dispute belongs to the account that holds its project (or, before a project, its request)
+      const p = partyFilter(a, scope, s.projects);
+      const r = buyerSideFilter(a, scope, s.serviceRequests);
+      conds.push(sql`(${s.disputes.projectId} IN (SELECT ${s.projects.id} FROM ${s.projects} WHERE ${p}) OR (${s.disputes.projectId} IS NULL AND ${r ? sql`${s.disputes.requestId} IN (SELECT ${s.serviceRequests.id} FROM ${s.serviceRequests} WHERE ${r})` : sql`${s.disputes.requestId} IN (SELECT ${s.quotations.requestId} FROM ${s.quotations} WHERE ${providerSideFilter(a, scope, s.quotations) ?? sql`1=0`})`}))`);
+    }
     if (input.status) conds.push(eq(s.disputes.status, input.status as never));
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM disputes WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);

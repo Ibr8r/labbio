@@ -1,3 +1,4 @@
+import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -14,7 +15,7 @@ import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
 import { openPdf, pdfUrl } from "@/lib/upload";
 import { orgName } from "@/lib/orgName";
-import { BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ContractData } from "./common";
+import { BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ContractData, useCanonicalArea } from "./common";
 
 type ContractRow = Outputs["contract"]["list"]["items"][number];
 type Snapshot = {
@@ -34,7 +35,8 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
   const { page, pageSize, setPage } = usePageState();
   const [status, setStatus] = useState("");
   const [docType, setDocType] = useState<"" | "contract" | "lpo">("");
-  const q = trpc.contract.list.useQuery({ page, pageSize, status: status || undefined, orgId, docType: docType || undefined }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.contract.list.useQuery({ page, pageSize, status: status || undefined, orgId, docType: docType || undefined, account }, { retry: 1, enabled: Boolean(orgId || account) });
   const qError = q.data ? (q.error as Error | null) : null;
   const typeLabel = (type: string) => type === "purchase_order" || type === "lpo" ? L("أمر شراء محلي (LPO)", "Local purchase order (LPO)") : type === "rental_agreement" ? L("عقد إيجار", "Rental agreement") : L("عقد خدمات", "Service contract");
   const columns: Column<ContractRow>[] = [
@@ -84,6 +86,7 @@ export function ContractDetail({ id, scope }: { id: string; scope: Scope }) {
   const { t, L, locale } = useI18n();
   const base = useScopeBase(scope);
   const q = trpc.contract.get.useQuery({ id });
+  useCanonicalArea(q.data);
   const qError = q.data ? (q.error as Error | null) : null;
   const [signOpen, setSignOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);

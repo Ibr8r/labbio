@@ -1,3 +1,4 @@
+import { useBuyerBase } from "@/pages/shared/common";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { ArrowRight, Ban, CheckCircle2, ClipboardCheck, FileSpreadsheet, FileText, Gavel, Landmark, Megaphone, Plus, RotateCcw, Scale, ShieldAlert, ShieldCheck, Trash2, Users, XCircle } from "lucide-react";
@@ -38,6 +39,7 @@ export function TenderStages({ stage, twoEnvelope, prequal }: { stage: TenderSta
 }
 
 export default function TenderPanel({ request }: { request: Req }) {
+  const buyerBase = useBuyerBase();
   const { t, L } = useI18n();
   const q = trpc.tender.forRequest.useQuery({ requestId: request.id });
   if (q.isLoading) return <div className="p-6"><Spinner /></div>;
@@ -57,7 +59,7 @@ export default function TenderPanel({ request }: { request: Req }) {
       <div className="surface space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2"><Landmark className="size-5 text-teal" aria-hidden /><p className="font-semibold">{L("مناقصة شركة", "Company tender")}</p><Tag tone="teal">{L(PARTICIPATION_INFO[tn.participation].ar, PARTICIPATION_INFO[tn.participation].en)}</Tag>{tn.twoEnvelope && <Tag tone="gold">{L("ظرفان: فني ثم مالي", "Two envelopes: technical then financial")}</Tag>}</div>
-          {tn.retenderOfRequestId && <Link href={`/app/requests/${tn.retenderOfRequestId}?tab=tender`} className="text-xs text-teal underline">{L("إعادة طرح لمناقصة سابقة", "Re-tender of an earlier tender")}</Link>}
+          {tn.retenderOfRequestId && <Link href={`${buyerBase}/requests/${tn.retenderOfRequestId}?tab=tender`} className="text-xs text-teal underline">{L("إعادة طرح لمناقصة سابقة", "Re-tender of an earlier tender")}</Link>}
         </div>
         <TenderStages stage={tn.stage} twoEnvelope={tn.twoEnvelope} prequal={tn.participation === "prequal"} />
         <div className="grid gap-2 text-sm sm:grid-cols-3">
@@ -74,7 +76,7 @@ export default function TenderPanel({ request }: { request: Req }) {
           <Note tone="success" title={L("الخطوة التالية: المراجعة والنشر", "Next: review and publish")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{L("راجع البنود والمواعيد ثم انشر المناقصة. بعد النشر تصبح الإعدادات ثابتة، وأي تغيير يكون بملحق رسمي.", "Check the items and dates, then publish the tender. After publishing the settings are fixed; any change is an official addendum.")}</span>
-              <Button size="sm" asChild><Link href={`/app/requests/${request.id}/edit?publish=1`} data-testid="tender-publish">{L("مراجعة ونشر المناقصة", "Review & publish the tender")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>
+              <Button size="sm" asChild><Link href={`${buyerBase}/requests/${request.id}/edit?publish=1`} data-testid="tender-publish">{L("مراجعة ونشر المناقصة", "Review & publish the tender")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>
             </div>
           </Note>
         </>
@@ -459,12 +461,13 @@ function ScoreDialog({ offer, criteria, onClose, onSaved }: { offer: { id: strin
 /* ------------------------------------------------------------------ cancel / re-tender */
 
 function CancelRetender({ requestId, stage, status }: { requestId: string; stage: TenderStage; status: string }) {
+  const buyerBase = useBuyerBase();
   const { t, L } = useI18n();
   const utils = trpc.useUtils();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const cancel = trpc.tender.cancel.useMutation({ onSuccess: () => { setOpen(false); void utils.request.get.invalidate({ id: requestId }); void utils.tender.forRequest.invalidate({ requestId }); toast.success(L("أُلغيت المناقصة وأُبلغ المشاركون.", "Tender cancelled and participants told.")); }, onError: (e) => toast.error(errMsg(e, t)) });
-  const retender = trpc.tender.retender.useMutation({ onSuccess: (r) => { void utils.request.mine.invalidate(); toast.success(L("أُنشئت مسودة إعادة الطرح بالإعدادات نفسها.", "A re-tender draft was created with the same settings.")); window.location.assign(`/app/requests/${r.id}?tab=tender`); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const retender = trpc.tender.retender.useMutation({ onSuccess: (r) => { void utils.request.mine.invalidate(); toast.success(L("أُنشئت مسودة إعادة الطرح بالإعدادات نفسها.", "A re-tender draft was created with the same settings.")); window.location.assign(`${buyerBase}/requests/${r.id}?tab=tender`); }, onError: (e) => toast.error(errMsg(e, t)) });
   const canCancel = !["concluded", "cancelled"].includes(stage);
   const canRetender = stage === "cancelled" || ["no_award", "expired"].includes(status);
   if (!canCancel && !canRetender) return null;

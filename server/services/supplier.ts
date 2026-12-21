@@ -10,6 +10,7 @@
  * This module adds what a merchant needs on top: catalog with prices and quantity breaks, warehouses,
  * an append-only stock ledger, dispatch of goods against orders, goods returns, and sales reports.
  */
+import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
 import { canonicalIds } from "./catalogLinks";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
@@ -266,7 +267,10 @@ export const supplierRouter = router({
       ORDER BY (i.quantity - i.reservedQuantity) ASC LIMIT 8`));
     const recentOrders = await d.select({ id: s.projects.id, projectNo: s.projects.projectNo, title: s.projects.title, status: s.projects.status, createdAt: s.projects.createdAt }).from(s.projects).where(eq(s.projects.providerOrgId, orgId)).orderBy(desc(s.projects.createdAt)).limit(5);
     const won = num(quotes?.won), lost = num(quotes?.lost);
+    const lostRows = await d.select({ r: s.quotations.lossReasons }).from(s.quotations).where(and(eq(s.quotations.providerOrgId, orgId), eq(s.quotations.status, "rejected"), sql`${s.quotations.decidedAt} >= ${new Date(Date.now() - LOSS_INSIGHT_DAYS * 86_400_000)}`, sql`${s.quotations.decisionReason} = 'Another offer was selected'`));
     return {
+      /** Why this merchant's offers lost to another offer recently (buyer-chosen codes, never identities), as on the provider dashboard. */
+      lossInsights: { days: LOSS_INSIGHT_DAYS, ...tallyLossReasons(lostRows.map((x) => x.r)) },
       orgId,
       orgName: m.org.name,
       role: m.role,
@@ -598,7 +602,7 @@ export const supplierRouter = router({
     const conds = [];
     if (input.side === "supplier") conds.push(eq(s.supplierReturns.orgId, supplierAccess(ctx.actor, "supplier.view", input.orgId).orgId));
     else {
-      const orgIds = ctx.actor.memberships.filter((m) => m.org.type !== "supplier").map((m) => m.orgId);
+      const orgIds = ctx.actor.memberships.filter((m) => m.org.type === "buyer_company").map((m) => m.orgId);
       conds.push(orgIds.length ? sql`(${s.supplierReturns.buyerUserId} = ${ctx.actor.user.id} OR ${inArray(s.supplierReturns.buyerOrgId, orgIds)})` : eq(s.supplierReturns.buyerUserId, ctx.actor.user.id));
     }
     if (input.projectId) conds.push(eq(s.supplierReturns.projectId, input.projectId));

@@ -1,3 +1,4 @@
+import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -13,7 +14,7 @@ import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
 import { openPdf, pdfUrl } from "@/lib/upload";
 import { useMe } from "@/lib/me";
-import { amountWithin, decimalValid, positiveMoney, remainingMoney, BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type InvoiceData } from "./common";
+import { amountWithin, decimalValid, positiveMoney, remainingMoney, BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type InvoiceData, useCanonicalArea } from "./common";
 
 type InvoiceRow = Outputs["billing"]["list"]["items"][number];
 type Payment = InvoiceData["payments"][number];
@@ -38,7 +39,8 @@ export function InvoicesList({ scope }: { scope: Scope }) {
   const [, nav] = useLocation();
   const { page, pageSize, setPage } = usePageState();
   const [status, setStatus] = useState("");
-  const q = trpc.billing.list.useQuery({ page, pageSize, status: status || undefined, side: scope }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.billing.list.useQuery({ page, pageSize, status: status || undefined, side: scope, account }, { retry: 1, enabled: Boolean(account) });
   const qError = q.data ? (q.error as Error | null) : null;
   const labels = useBillingLabels();
   const columns: Column<InvoiceRow>[] = [
@@ -115,6 +117,7 @@ export function InvoiceDetail({ id, scope }: { id: string; scope: Scope }) {
   const base = useScopeBase(scope);
   const me = useMe();
   const q = trpc.billing.get.useQuery({ id });
+  useCanonicalArea(q.data);
   const qError = q.data ? (q.error as Error | null) : null;
   const [reportOpen, setReportOpen] = useState(false);
   const [paymentDecision, setPaymentDecision] = useState<Payment | null>(null);

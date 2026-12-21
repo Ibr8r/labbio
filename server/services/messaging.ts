@@ -1,4 +1,5 @@
 import { SCOPE_ALL, backfillScopes, inScopes } from "./notifyScope";
+import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter, type AccountScope } from "./accountScope";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -7,7 +8,7 @@ import { EMAIL_CATEGORIES, isMandatory } from "./email/categories";
 import { readEmailPrefs, setEmailCategory } from "./email/prefs";
 import { emailSendingConfigured } from "./email/send";
 import { FLAGS } from "../domain/constants";
-import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type DbOrTx } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type Db, type DbOrTx } from "./core";
 import { filterContactInfo, aliasLabel } from "../domain/privacy";
 
 type ConvTarget = { requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
@@ -161,6 +162,39 @@ export async function sendMessage(tx: DbOrTx, actor: Actor, target: ConvTarget, 
 /** "r:<userId>" is an internal key for a buyer↔provider request thread: it names the provider's account, so it never leaves the server. */
 const shownSubject = (subject: string | null) => (subject?.startsWith("r:") ? null : subject);
 
+/**
+ * The conversations of one account: request and project threads follow the record's company or merchant,
+ * in the role the account plays (buyer or provider). Support and dispute threads are personal and stay in every account.
+ */
+async function conversationsOfAccount(d: Db, a: Actor, scope: AccountScope, mems: Array<typeof s.conversationMembers.$inferSelect>) {
+  const side = accountSide(scope);
+  const ids = mems.map((m) => m.conversationId);
+  const convs = await d.select({ id: s.conversations.id, type: s.conversations.type, requestId: s.conversations.requestId, projectId: s.conversations.projectId }).from(s.conversations).where(inArray(s.conversations.id, ids));
+  const projIds = [...new Set(convs.map((c) => c.projectId).filter(Boolean))] as string[];
+  const reqIds = [...new Set(convs.filter((c) => !c.projectId).map((c) => c.requestId).filter(Boolean))] as string[];
+  const okProjects = new Set(projIds.length ? (await d.select({ id: s.projects.id }).from(s.projects).where(and(inArray(s.projects.id, projIds), partyFilter(a, scope, s.projects)))).map((r) => r.id) : []);
+  let okRequests = new Set<string>();
+  if (reqIds.length) {
+    const bf = buyerSideFilter(a, scope, s.serviceRequests);
+    if (bf) okRequests = new Set((await d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(inArray(s.serviceRequests.id, reqIds), bf))).map((r) => r.id));
+    else {
+      const pf = providerSideFilter(a, scope, s.quotations);
+      if (pf) okRequests = new Set((await d.select({ id: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.requestId, reqIds), pf))).map((r) => r.id));
+    }
+  }
+  const roleOf = new Map(mems.map((m) => [m.conversationId, m.role]));
+  return convs
+    .filter((c) => {
+      if (c.type === "support" || c.type === "dispute") return true;
+      const role = roleOf.get(c.id);
+      if (role !== "buyer" && role !== "provider") return true;
+      if (role !== side) return false;
+      if (c.projectId) return okProjects.has(c.projectId);
+      return c.requestId ? okRequests.has(c.requestId) : true;
+    })
+    .map((c) => c.id);
+}
+
 export const messagingRouter = router({
   open: actorProcedure.input(z.object({ requestId: z.string().max(26).optional(), quotationId: z.string().max(26).optional(), projectId: z.string().max(26).optional(), disputeId: z.string().max(26).optional(), ticketId: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
@@ -169,11 +203,13 @@ export const messagingRouter = router({
     return { id: await openConversation(d, a, input) };
   }),
 
-  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30) })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const mems = await d.select().from(s.conversationMembers).where(and(eq(s.conversationMembers.userId, a.user.id), eq(s.conversationMembers.blocked, false)));
-    const ids = mems.map((m) => m.conversationId);
+    let ids = mems.map((m) => m.conversationId);
+    const scope = parseAccount(a, input.account);
+    if (scope && ids.length) ids = await conversationsOfAccount(d, a, scope, mems);
     if (!ids.length) return paged([], 0, { ...input, dir: "desc" });
     const total = ids.length;
     const convs = await d.select().from(s.conversations).where(inArray(s.conversations.id, ids)).orderBy(desc(s.conversations.lastMessageAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);

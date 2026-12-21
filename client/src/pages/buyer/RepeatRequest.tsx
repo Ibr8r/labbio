@@ -1,3 +1,4 @@
+import { useBuyerBase } from "@/pages/shared/common";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { RotateCcw } from "lucide-react";
@@ -19,6 +20,7 @@ export const REPEATABLE_STATUSES = ["completed", "in_progress", "awarded", "part
  * `canInvite`: the buyer has a contract with the provider who did this job, so the copy can invite them.
  */
 export function RepeatRequestButton({ id, canInvite = false, size = "sm", variant = "outline", className }: { id: string; canInvite?: boolean; size?: "sm" | "default"; variant?: "outline" | "default" | "ghost"; className?: string }) {
+  const buyerBase = useBuyerBase();
   const { t, L } = useI18n();
   const [, nav] = useLocation();
   const utils = trpc.useUtils();
@@ -28,7 +30,7 @@ export function RepeatRequestButton({ id, canInvite = false, size = "sm", varian
     onSuccess: (result) => {
       void utils.request.mine.invalidate();
       setOpen(false);
-      nav(`/app/requests/${result.id}/edit?publish=1`);
+      nav(`${buyerBase}/requests/${result.id}/edit?publish=1`);
       toast.success(result.invited
         ? L("جهّزنا نسخة جديدة كمسودة ودعونا المزود السابق إليها. راجع التاريخ والتفاصيل ثم انشرها.", "A new draft is ready and the previous provider is invited. Check the dates and details, then publish.")
         : L("جهّزنا نسخة جديدة كمسودة. راجع التاريخ والتفاصيل ثم انشرها.", "A new draft is ready. Check the dates and details, then publish."));

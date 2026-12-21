@@ -1,3 +1,4 @@
+import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -34,7 +35,8 @@ export function MessagesView({ conversationId }: { conversationId?: string }) {
   const page = 1;
   const pageSize = 100;
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const q = trpc.messaging.list.useQuery({ page, pageSize }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.messaging.list.useQuery({ page, pageSize, account }, { retry: 1, enabled: Boolean(account) });
   const items = (q.data?.items ?? []).filter(c => !unreadOnly || c.unread > 0);
   return <div className="space-y-4"><PageHeader title={t("nav.messages")} subtitle={L("رسائل الاتفاقية بعد الترسية والدعم والنزاعات. تظل هويات مقدمي الخدمة مخفية قبل الكشف الرسمي.","Agreement, support and dispute messages. Provider identities remain hidden until the server reveals them.")} />{!conversationId && <div className="flex flex-wrap items-center gap-3"><Checkbox id="messages-unread" checked={unreadOnly} onCheckedChange={v => setUnreadOnly(v === true)} /><label htmlFor="messages-unread" className="text-sm">{L("غير المقروءة فقط","Unread only")}</label></div>}
     <div className="grid min-h-[28rem] gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]"><div className={conversationId ? "hidden lg:block" : "block"}><Section title={t("nav.messages")} className="overflow-hidden p-0 sm:p-0"><div className="border-b border-border p-4"><Button asChild size="sm" variant="outline" className="w-full"><Link href={`${base}/requests`}>{L("ملفات الطلبات والعروض","Request and offer files")}</Link></Button></div>{q.isLoading ? <div className="p-4"><SkeletonRows rows={5} /></div> : q.error && !q.data ? <div className="p-4"><ErrorState error={q.error} onRetry={() => void q.refetch()} /></div> : items.length ? items.map(c => <ConversationRow key={c.id} c={c} selected={c.id === conversationId} />) : <EmptyState className="m-4" title={unreadOnly ? L("لا رسائل غير مقروءة في هذه الصفحة","No unread messages on this page") : t("e.emptyTitle")} hint={unreadOnly ? L("اختر «غير المقروءة فقط» مرة أخرى لعرض كل المحادثات.","Clear Unread only to see all conversations.") : L("تظهر المحادثات عندما يفتح أحد الطرفين تواصلاً أو عند إنشاء تذكرة دعم.","Conversations appear when a party opens a conversation or creates a support ticket.")} />}</Section>{q.data && <Note tone="info" className="m-4">{L("تظهر آخر 100 محادثة فقط. المرشّح «غير المقروءة» يخص المحادثات المحمّلة؛ للوصول إلى محادثة أقدم استخدم رابط الإشعار أو ملف الاتفاقية.","The inbox shows the latest 100 conversations only. Unread filtering applies to the loaded inbox; use a notification or agreement link to reach an older conversation.")}</Note>}</div>

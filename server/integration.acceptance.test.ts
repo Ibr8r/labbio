@@ -3658,3 +3658,71 @@ suite("scenario 39: error monitoring — grouped errors, staff alert once, admin
   });
 });
 
+
+suite("scenario 40: one person, several accounts — every list shows only the account in use", () => {
+  it("personal, company, provider and merchant lists never mix, and a foreign organization is refused", async () => {
+    const u = await mkUser("Multi Account Owner", "user", `multi-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const company = (await c.org.create({ name: "Multi Buyer Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const merchant = (await c.supplier.register({ name: "Multi Trading", emirateCode: "DXB" } as never)).orgId;
+    const other = await mkUser("Other Party", "user", `other-${Date.now()}@labbio.test`);
+    const d = db();
+    const tag = Date.now().toString(36).toUpperCase();
+    const mkReq = async (no: string, buyerOrgId: string | null, buyerUserId = u.id) => {
+      const id = newId();
+      await d.insert(s.serviceRequests).values({ id, requestNo: `IT-${tag}-${no}`, buyerUserId, buyerOrgId, title: `Account scope ${no}`, quotesDeadline: inDays(3), createdByUserId: buyerUserId } as never);
+      return id;
+    };
+    const personalReq = await mkReq("P", null);
+    const companyReq = await mkReq("C", company);
+    const otherReq = await mkReq("O", null, other.id);
+    const mkProject = async (no: string, requestId: string, parties: { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId: string | null }) => {
+      const id = newId();
+      await d.insert(s.projects).values({ id, projectNo: `IT-${tag}-${no}`, requestId, awardId: newId(), contractId: newId(), title: `Project ${no}`, ...parties } as never);
+      return id;
+    };
+    const pPersonal = await mkProject("PB", personalReq, { buyerUserId: u.id, buyerOrgId: null, providerUserId: other.id, providerOrgId: null });
+    const pCompany = await mkProject("CB", companyReq, { buyerUserId: u.id, buyerOrgId: company, providerUserId: other.id, providerOrgId: null });
+    // the merchant's competition profile sells to another buyer
+    const pMerchant = await mkProject("MS", otherReq, { buyerUserId: other.id, buyerOrgId: null, providerUserId: u.id, providerOrgId: merchant });
+
+    const ids = (r: { items: Array<{ id: string }> }) => r.items.map((x) => x.id);
+    // old behaviour without an account: everything together
+    expect(ids(await c.request.mine({ page: 1, pageSize: 100 }))).toEqual(expect.arrayContaining([personalReq, companyReq]));
+    // personal account: personal requests only
+    const mineP = ids(await c.request.mine({ page: 1, pageSize: 100, account: "buyer" }));
+    expect(mineP).toContain(personalReq);
+    expect(mineP).not.toContain(companyReq);
+    // company account: that company only
+    expect(ids(await c.request.mine({ page: 1, pageSize: 100, account: `company:${company}` }))).toEqual([companyReq]);
+    // provider / merchant accounts have no buyer requests
+    expect(ids(await c.request.mine({ page: 1, pageSize: 100, account: `supplier:${merchant}` }))).toEqual([]);
+
+    const proj = async (account: string) => ids(await c.project.list({ page: 1, pageSize: 100, account }));
+    expect(await proj("buyer")).toEqual([pPersonal]);
+    expect(await proj(`company:${company}`)).toEqual([pCompany]);
+    expect(await proj(`supplier:${merchant}`)).toEqual([pMerchant]);
+    // the merchant's sales are not the provider account's
+    expect(await proj("provider")).not.toContain(pMerchant);
+
+    // an organization you are not in, or of the wrong type, is refused
+    const foreign = (await caller(other).org.create({ name: "Foreign Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    await expect(c.project.list({ page: 1, pageSize: 10, account: `company:${foreign}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(c.request.mine({ page: 1, pageSize: 10, account: `company:${merchant}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(c.contract.list({ page: 1, pageSize: 10, account: "company:not-an-id" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // every other list takes the same key
+    expect((await c.contract.list({ page: 1, pageSize: 10, account: "buyer" })).total).toBe(0);
+    expect((await c.billing.list({ page: 1, pageSize: 10, account: `company:${company}` })).total).toBe(0);
+    expect((await c.dispute.list({ page: 1, pageSize: 10, mine: true, account: "provider" })).total).toBe(0);
+    expect((await c.messaging.list({ page: 1, pageSize: 10, account: "buyer" })).total).toBe(0);
+  });
+
+  it("a provider company is the provider account, never a buyer company account", async () => {
+    const u = await mkUser("Provider Co Owner", "user", `pco-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const pco = (await c.org.create({ name: "Cooling Services Co", type: "provider_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    await expect(c.request.mine({ page: 1, pageSize: 10, account: `company:${pco}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await c.me.bootstrap()).capabilities.canCompany).toBe(false);
+  });
+});

@@ -29,7 +29,7 @@ export default function CompanyTenders() {
         <ul className="grid gap-3" data-testid="tenders-list">
           {rows.map((r) => (
             <li key={r.requestId}>
-              <Link href={`/app/requests/${r.requestId}?tab=tender`} className="surface block p-4 transition hover:border-teal/50">
+              <Link href={`/company/requests/${r.requestId}?tab=tender`} className="surface block p-4 transition hover:border-teal/50">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-semibold">{r.title}</p>
                   <Tag tone={r.stage === "cancelled" ? "red" : r.stage === "concluded" ? "green" : "teal"}>{L(STAGE_LABELS[r.stage].ar, STAGE_LABELS[r.stage].en)}</Tag>

@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { LossInsights } from "../buyer/LossReasons";
 import { AlertTriangle, BarChart3, Boxes, Briefcase, Gavel, Library, PackageCheck, Store, Truck, Undo2, Wallet } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -50,6 +51,8 @@ export default function SupplierDashboard() {
           {d.recentOrders.length ? <ul className="divide-y divide-border text-sm">{d.recentOrders.map((o) => <li key={o.id} className="flex items-center justify-between gap-3 py-2"><Link href={`/supplier/projects/${o.id}`} className="min-w-0 truncate font-medium hover:text-teal">{o.title} <span className="text-xs text-muted-foreground"><Num>{o.projectNo}</Num></span></Link><StatusBadge kind="project" status={o.status} /></li>)}</ul> : <p className="text-sm text-muted-foreground">{L("تظهر هنا الطلبات بعد ترسية عروضك.", "Orders appear here once your offers are awarded.")}</p>}
         </Section>
       </div>
+
+      <LossInsights data={d.lossInsights} />
 
       <NextActions title={L("إدارة النشاط", "Run your business")} items={[
         { key: "catalog", title: L("المنتجات والأسعار", "Products & prices"), hint: L("أسعار القائمة وشرائح الكمية تملأ عروضك تلقائياً.", "List prices and quantity breaks fill your offers automatically."), href: "/supplier/catalog", icon: <Library className="size-5" aria-hidden /> },

@@ -47,7 +47,7 @@ export default function Pending() {
   const accounts = useAccounts();
   const { go, pending: switching } = useSwitchAccount();
   const q = trpc.pending.list.useQuery(undefined, { refetchInterval: 60_000 });
-  const base = (side: Item["side"]) => (side === "buyer" ? "/app" : providerBase());
+  const base = (side: Item["side"]) => (side === "buyer" ? (ws === "company" ? "/company" : "/app") : providerBase());
   const all = q.data?.items ?? [];
   const items = cur ? all.filter((i) => i.account === cur.key) : [];
   const groups = items.length ? [{ side: "mine", rows: items }] : [];

@@ -1,5 +1,6 @@
 import { Link } from "wouter";
-import { ArrowRight, BarChart3, Building2, ClipboardList, FileSignature, FileText, Network, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
+import { ArrowRight, BarChart3, Building2, ClipboardList, FileSignature, FileText, ListChecks, Network, Plus, Search, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
+import { NextActions } from "@/components/app/NextActions";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
@@ -18,7 +19,7 @@ export default function CompanyHome() {
   const members = trpc.org.members.useQuery({ orgId }, { enabled: Boolean(orgId) });
   const branches = trpc.org.branches.useQuery({ orgId }, { enabled: Boolean(orgId) });
   const policies = trpc.org.approvalPolicies.useQuery({ orgId }, { enabled: Boolean(orgId) });
-  const requests = trpc.request.mine.useQuery({ orgId, page: 1, pageSize: 1 }, { enabled: Boolean(orgId) });
+  const requests = trpc.request.mine.useQuery({ orgId, page: 1, pageSize: 5 }, { enabled: Boolean(orgId) });
   const approvals = trpc.org.myApprovals.useQuery({ orgId }, { enabled: Boolean(orgId) && ["owner", "manager", "approver", "finance"].includes(role) });
   const canCreate = orgCan(role, "create");
   if (me.isLoading || (orgId && org.isLoading)) return <PageSkeleton />;
@@ -38,10 +39,18 @@ export default function CompanyHome() {
     { to: "/company/reports", label: t("nav.spendReport"), icon: BarChart3 },
     { to: "/company/settings", label: t("nav.settings"), icon: Settings },
   ];
+  const recentRequests = requests.data?.items ?? [];
+  const withOffers = recentRequests.filter((r) => r.status === "published" && r.quotesCount > 0);
+  const nextActions = [
+    ...(approvals.data?.length ? [{ key: "approvals", title: L("راجع الموافقات المعلقة", "Review pending approvals"), hint: L("طلبات الشركة تنتظر قرارك قبل النشر أو الترسية.", "Organization requests are waiting for your decision before publishing or award."), href: orgHref("/company/approvals", orgId), icon: <ListChecks className="size-5" aria-hidden /> }] : []),
+    ...(withOffers.length ? [{ key: "offers", title: L("قارن العروض الجديدة", "Compare new offers"), hint: L("افتح طلباً فيه عروض واستخدم المقارنة المجهولة قبل اتخاذ القرار.", "Open a request with offers and use anonymous comparison before deciding."), href: orgHref(`/company/requests/${withOffers[0].id}`, orgId), icon: <Search className="size-5" aria-hidden /> }] : []),
+    ...(requests.data && requests.data.total === 0 && canCreate ? [{ key: "first-request", title: L("أنشئ أول طلب للشركة", "Create the organization's first request"), hint: L("اكتب احتياجك بكلماتك، ونقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words; we suggest the category and only ask what is missing."), href: `/request?org=${orgId}`, icon: <Plus className="size-5" aria-hidden /> }] : []),
+  ];
   return <>
     <CompanyHeader title={orgName(o, locale)} subtitle={L("مساحة شركتك للمشتريات والتعاون الداخلي", "Your organization’s procurement and internal collaboration workspace")} actions={<Button disabled={!canCreate} title={!canCreate ? L("تحتاج صلاحية إنشاء الطلبات في هذه الشركة", "Request-creation permission required in this organization") : undefined} asChild={canCreate}>{canCreate ? <Link href={`/request?kind=procurement&org=${encodeURIComponent(orgId)}`}><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</Link> : <span><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</span>}</Button>} />
     <div className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Building2 className="size-4 text-teal" aria-hidden /><span>{L("دورك", "Your role")}: <strong className="text-foreground">{roleLabel(role, L)}</strong></span><Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag></div>
     <OrgPublishingNote org={o} className="mb-5" />
+    <div className="mb-6"><NextActions title={L("الخطوات التالية", "Next steps")} description={L("إجراءات مختصرة من نشاط هذه الشركة فقط.", "Short actions from this organization's activity only.")} items={nextActions} /></div>
     <div className="mb-6"><SetupChecklist workspace="company" orgId={orgId} /></div>
     <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
       <StatCard label={t("nav.members")} icon={<Users className="size-4" />} value={members.data ? <Num>{members.data.length}</Num> : "—"} hint={L("الأعضاء والدعوات المعلّقة", "Members and pending invitations")} />
@@ -58,6 +67,9 @@ export default function CompanyHome() {
       {approvals.error ? <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} /> : null}
     </div> : null}
     <div className="mb-5"><SavingsCard orgId={orgId} /></div>
+    {recentRequests.length > 0 && <Section className="mb-5" title={L("أحدث طلبات الشركة", "Latest organization requests")} actions={<Button variant="outline" size="sm" asChild><Link href={orgHref("/company/requests", orgId)}>{L("كل الطلبات", "All requests")}</Link></Button>}>
+      <ul className="divide-y divide-border">{recentRequests.map((r) => <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm"><Link href={orgHref(`/company/requests/${r.id}`, orgId)} className="min-w-0 flex-1 truncate font-medium hover:text-teal"><span className="num me-2 text-xs text-muted-foreground">{r.requestNo}</span>{r.title}</Link><span className="flex items-center gap-2"><span className="text-xs text-muted-foreground"><Num>{r.quotesCount}</Num> {t("nav.offers")}</span><StatusBadge kind="request" status={r.status} /></span></li>)}</ul>
+    </Section>}
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <Section title={L("بيانات الشركة", "Organization information")} actions={orgCan(role, "manage") ? <Button variant="outline" size="sm" asChild><Link href={orgHref("/company/settings", orgId)}>{t("a.edit")}</Link></Button> : undefined}>
         <KV items={[

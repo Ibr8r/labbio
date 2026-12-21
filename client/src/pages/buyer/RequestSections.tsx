@@ -1,3 +1,4 @@
+import { useBuyerBase } from "@/pages/shared/common";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Check, Clock3, FileText, Landmark, LockKeyhole, ShieldCheck, X } from "lucide-react";
@@ -68,6 +69,7 @@ function RequestItemsTableWithAwards({ items }: { items: RequestFull["items"] })
 }
 
 export function RevealIdentities({ requestId, awards }: { requestId: string; awards?: Award[] }) {
+  const buyerBase = useBuyerBase();
   const { t, L, locale } = useI18n();
   const [pdfPending, setPdfPending] = useState<string | null>(null);
   const contracts = (awards ?? []).filter((a) => a.contract);
@@ -76,7 +78,7 @@ export function RevealIdentities({ requestId, awards }: { requestId: string; awa
     const contract = award.contract!;
     const provider = (contract.snapshot as { provider?: { displayName?: string; legalName?: string | null } } | null)?.provider;
     if (!provider?.displayName) return null;
-    return <div key={contract.id} className="space-y-3 py-4 first:pt-0 last:pb-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="green"><ShieldCheck className="size-3.5" aria-hidden />{L("الطرف الفائز", "Winning party")}</Tag><p className="font-semibold">{provider.displayName}</p>{provider.legalName && <span className="text-sm text-muted-foreground">{provider.legalName}</span>}</div><div className="flex flex-wrap items-center gap-3 text-sm"><span className="num">{contract.contractNo}</span><StatusBadge kind="contract" status={contract.status} /><Money value={award.amount} currency={award.currency} /><span className="num text-xs text-muted-foreground">{fmtDate(award.createdAt, locale)}</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" asChild><Link href={`/app/contracts/${contract.id}`}>{L("الاتفاق / أمر الشراء", "Agreement / purchase order")}</Link></Button>{award.project && <Button variant="outline" size="sm" asChild><Link href={`/app/projects/${award.project.id}`}>{L("المشروع", "Project")}</Link></Button>}<Button variant="outline" size="sm" disabled={pdfPending === award.quotationId} onClick={async () => { setPdfPending(award.quotationId); try { await openPdf(pdfUrl("quotation", award.quotationId, locale)); } finally { setPdfPending(null); } }}>{pdfPending === award.quotationId ? <Spinner /> : <FileText className="size-4" aria-hidden />}{L("العرض المعتمد PDF", "Awarded offer PDF")}</Button></div></div>;
+    return <div key={contract.id} className="space-y-3 py-4 first:pt-0 last:pb-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="green"><ShieldCheck className="size-3.5" aria-hidden />{L("الطرف الفائز", "Winning party")}</Tag><p className="font-semibold">{provider.displayName}</p>{provider.legalName && <span className="text-sm text-muted-foreground">{provider.legalName}</span>}</div><div className="flex flex-wrap items-center gap-3 text-sm"><span className="num">{contract.contractNo}</span><StatusBadge kind="contract" status={contract.status} /><Money value={award.amount} currency={award.currency} /><span className="num text-xs text-muted-foreground">{fmtDate(award.createdAt, locale)}</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" asChild><Link href={`${buyerBase}/contracts/${contract.id}`}>{L("الاتفاق / أمر الشراء", "Agreement / purchase order")}</Link></Button>{award.project && <Button variant="outline" size="sm" asChild><Link href={`${buyerBase}/projects/${award.project.id}`}>{L("المشروع", "Project")}</Link></Button>}<Button variant="outline" size="sm" disabled={pdfPending === award.quotationId} onClick={async () => { setPdfPending(award.quotationId); try { await openPdf(pdfUrl("quotation", award.quotationId, locale)); } finally { setPdfPending(null); } }}>{pdfPending === award.quotationId ? <Spinner /> : <FileText className="size-4" aria-hidden />}{L("العرض المعتمد PDF", "Awarded offer PDF")}</Button></div></div>;
   })}</div><Note className="mt-4" tone="legal">{L("الاتفاق مستند مسودة يحتاج مراجعة قانونية. لا توجد توقيعات إلكترونية معتمدة أو مدفوعات مفعّلة؛ لا تشارك أسرار العروض غير الفائزة.", "The agreement is a draft requiring legal review. No approved e-signatures or payments are enabled; do not share losing offers' confidential details.")}</Note></Section>;
 }
 

@@ -210,7 +210,7 @@ export async function withAccounts(userId: number, items: PendingItem[]): Promis
 
 /** Company approvals whose current step this member decides (not their own request when the policy forbids it). */
 export async function approvalsFor(a: Actor): Promise<PendingItem[]> {
-  const mine = a.memberships.filter((m) => m.org.type !== "supplier" && orgCan(m.role as never, "request.approve"));
+  const mine = a.memberships.filter((m) => m.org.type === "buyer_company" && orgCan(m.role as never, "request.approve"));
   if (!mine.length) return [];
   const d = db();
   const rows = await d.select({ ar: s.approvalRequests, title: s.serviceRequests.title, no: s.serviceRequests.requestNo, steps: s.approvalPolicies.steps, noSelf: s.approvalPolicies.preventSelfApproval })

@@ -1,3 +1,4 @@
+import { useBuyerBase, useCanonicalArea } from "@/pages/shared/common";
 import { useState } from "react";
 import { RequestQuestions, useOpenQuestionCount } from "../shared/RequestQuestions";
 import { noOfferAlertDue } from "@shared/noOffers";
@@ -21,6 +22,7 @@ import { REPEATABLE_STATUSES, RepeatRequestButton } from "./RepeatRequest";
 import { EDITABLE_STATUSES, ModeBadge, VisibilityBadge, canDecide, useBuyerCatalog } from "./_shared";
 
 export default function RequestDetail() {
+  const buyerBase = useBuyerBase();
   const { t, L, locale } = useI18n();
   const params = useParams<{ id: string }>();
   const [, nav] = useLocation();
@@ -29,6 +31,7 @@ export default function RequestDetail() {
   const catalog = useBuyerCatalog();
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
   const request = trpc.request.get.useQuery({ id }, { enabled: !!id });
+  useCanonicalArea(request.data);
   const compare = trpc.quote.compare.useQuery({ requestId: id }, { enabled: !!id });
   const awards = trpc.award.forRequest.useQuery({ id }, { enabled: !!id });
   const approvals = trpc.org.myApprovals.useQuery(undefined);
@@ -62,10 +65,10 @@ export default function RequestDetail() {
   const [reasonError, setReasonError] = useState("");
   const utils = trpc.useUtils();
   const cancel = trpc.request.cancel.useMutation({ onSuccess: () => { setCancelOpen(false); setReason(""); void utils.request.get.invalidate({ id }); void utils.request.mine.invalidate(); void utils.quote.compare.invalidate({ requestId: id }); void utils.org.myApprovals.invalidate(); toast.success(L("أُلغي الطلب.", "Request cancelled.")); }, onError: (e) => toast.error(errMsg(e, t)) });
-  const duplicate = trpc.request.duplicate.useMutation({ onSuccess: (result) => { void utils.request.mine.invalidate(); nav(`/app/requests/${result.id}/edit`); toast.success(L("أُنشئت نسخة جديدة كمسودة. راجع التفاصيل قبل نشرها.", "A new copy was created as a draft. Review it before publishing.")); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const duplicate = trpc.request.duplicate.useMutation({ onSuccess: (result) => { void utils.request.mine.invalidate(); nav(`${buyerBase}/requests/${result.id}/edit`); toast.success(L("أُنشئت نسخة جديدة كمسودة. راجع التفاصيل قبل نشرها.", "A new copy was created as a draft. Review it before publishing.")); }, onError: (e) => toast.error(errMsg(e, t)) });
   if (request.isLoading || me.isLoading) return <PageSkeleton />;
   if (request.error) return <ErrorState error={request.error} onRetry={() => void request.refetch()} />;
-  if (!request.data) return <EmptyState title={t("e.notFound")} hint={L("لم نجد الطلب ضمن صلاحيات حسابك.", "This request was not found within your account permissions.")} action={<Button asChild><Link href="/app/requests">{t("nav.requests")}</Link></Button>} />;
+  if (!request.data) return <EmptyState title={t("e.notFound")} hint={L("لم نجد الطلب ضمن صلاحيات حسابك.", "This request was not found within your account permissions.")} action={<Button asChild><Link href={`${buyerBase}/requests`}>{t("nav.requests")}</Link></Button>} />;
   const r = request.data;
   const role = me.data?.memberships.find((m) => m.orgId === r.buyerOrgId)?.role;
   const own = r.buyerUserId === me.data?.user.id;
@@ -90,7 +93,7 @@ export default function RequestDetail() {
   const showTender = Boolean(r.tender || (r.buyerOrgId && r.status === "draft"));
   const tenderLocked = Boolean(r.tender && compare.error && /TENDER_/.test(compare.error.message));
   return <div className="space-y-6">
-    <PageHeader title={r.title} back={<Button variant="ghost" size="sm" asChild><Link href="/app/requests"><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.requests")}</Link></Button>} subtitle={<div className="flex flex-wrap items-center gap-2"><span className="num text-xs text-muted-foreground">{r.requestNo}</span><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} />{r.tender && <Tag tone="gold">{L("مناقصة", "Tender")}</Tag>}</div>} badge={<StatusBadge kind="request" status={r.status} />} actions={<>{canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{t("a.edit")}</Link></Button>}{canPublish && r.status === "draft" && <Button size="sm" asChild><Link href={`/app/requests/${r.id}/edit?publish=1`} title={L("راجع الطلب واختر النشر أو إرساله لموافقة الشركة وفق سياسة الخادم.", "Review and publish or submit for organization approval under server policy.")}>{L("مراجعة ونشر", "Review & publish")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}{canCancel && <Button variant="ghost" size="sm" onClick={() => { setReason(""); setReasonError(""); setCancelOpen(true); }}><X className="size-4" aria-hidden />{t("a.cancel")}</Button>}{repeatable ? <RepeatRequestButton id={r.id} canInvite={canInviteBack} /> : <Button variant="outline" size="sm" disabled={duplicate.isPending} onClick={() => duplicate.mutate({ id: r.id })}>{duplicate.isPending ? <Spinner /> : <Copy className="size-4" aria-hidden />}{L("نسخ كمسودة", "Copy as draft")}</Button>}</>} />
+    <PageHeader title={r.title} back={<Button variant="ghost" size="sm" asChild><Link href={`${buyerBase}/requests`}><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.requests")}</Link></Button>} subtitle={<div className="flex flex-wrap items-center gap-2"><span className="num text-xs text-muted-foreground">{r.requestNo}</span><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} />{r.tender && <Tag tone="gold">{L("مناقصة", "Tender")}</Tag>}</div>} badge={<StatusBadge kind="request" status={r.status} />} actions={<>{canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{t("a.edit")}</Link></Button>}{canPublish && r.status === "draft" && <Button size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit?publish=1`} title={L("راجع الطلب واختر النشر أو إرساله لموافقة الشركة وفق سياسة الخادم.", "Review and publish or submit for organization approval under server policy.")}>{L("مراجعة ونشر", "Review & publish")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}{canCancel && <Button variant="ghost" size="sm" onClick={() => { setReason(""); setReasonError(""); setCancelOpen(true); }}><X className="size-4" aria-hidden />{t("a.cancel")}</Button>}{repeatable ? <RepeatRequestButton id={r.id} canInvite={canInviteBack} /> : <Button variant="outline" size="sm" disabled={duplicate.isPending} onClick={() => duplicate.mutate({ id: r.id })}>{duplicate.isPending ? <Spinner /> : <Copy className="size-4" aria-hidden />}{L("نسخ كمسودة", "Copy as draft")}</Button>}</>} />
     {r.status === "completed" && canEdit && <div data-testid="repeat-banner" className="surface flex flex-wrap items-center justify-between gap-3 border-teal/30 p-4"><div><p className="font-semibold">{L("تحتاج الخدمة نفسها مرة ثانية؟", "Need the same service again?")}</p><p className="mt-1 text-sm text-muted-foreground">{canInviteBack ? L("جهّز نسخة من هذا الطلب بخطوة واحدة، ويمكنك دعوة المزود نفسه.", "Prepare a copy of this request in one step, and invite the same provider if you like.") : L("جهّز نسخة من هذا الطلب بخطوة واحدة وراجعها قبل النشر.", "Prepare a copy of this request in one step and review it before publishing.")}</p></div><RepeatRequestButton id={r.id} canInvite={canInviteBack} variant="default" /></div>}
     <RequestJourney request={r} offersCount={offersCount} />
     {r.status === "published" && offersCount === 0 && noOfferAlertDue(r.publishedAt ?? null, r.quotesDeadline) && <div data-testid="no-offers-help"><Note tone="warn" title={L("لم يصلك عرض بعد", "No offers yet")}>
@@ -102,11 +105,11 @@ export default function RequestDetail() {
         <li>{L("اختر فئة أوسع إذا كانت الفئة الحالية دقيقة جداً.", "Choose a broader category if the current one is very narrow.")}</li>
         <li>{L("مدّد موعد استقبال العروض، وأضف صوراً أو تفاصيل أوضح عن العمل.", "Extend the offers deadline, and add photos or clearer details of the work.")}</li>
       </ul>
-      {canEdit && editable && <Button className="mt-3" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تحسين الطلب", "Improve the request")}</Link></Button>}
+      {canEdit && editable && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تحسين الطلب", "Improve the request")}</Link></Button>}
     </Note></div>}
     {r.status === "closed" && offersCount === 0 && <Note tone="warn" title={L("انتهت المهلة دون عروض", "No offers by the deadline")}>
       <p>{L("لم يرسل أي مزود عرضاً قبل الموعد. يمكنك تعديل الطلب وإعادة فتحه بموعد جديد، أو توسيع المنطقة أو الخدمة، أو نسخه كطلب جديد.", "No provider sent an offer before the deadline. You can edit the request and re-open it with a new deadline, widen the area or service, or copy it as a new request.")}</p>
-      {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل وإعادة الفتح", "Edit and re-open")}</Link></Button>}
+      {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل وإعادة الفتح", "Edit and re-open")}</Link></Button>}
     </Note>}
     {r.sourcingProjectId && <Note tone="privacy" title={L("طلب مواد لمشروعك", "Materials request for your project")}>{L("هذا الطلب يصل إلى التجار والموردين فقط، ولا يعرفون المشروع أو العميل. ", "Only merchants & suppliers receive this request; they do not know the project or client. ")}<Link href={`/provider/projects/${r.sourcingProjectId}`} className="font-medium underline">{L("فتح المشروع", "Open project")}</Link></Note>}
     {matchEligible && (
@@ -150,7 +153,7 @@ export default function RequestDetail() {
           <Note tone="warn" title={L("هذا الطلب ما زال مسودة ولم يظهر لأي مزود بعد", "This request is still a draft and not visible to any provider")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{L("المسودات خاصة بك فقط. اضغط «مراجعة ونشر» لإتاحة الطلب للمزودين المؤهلين.", "Drafts are private to you. Click 'Review & publish' to make the request visible to eligible providers.")}</span>
-              {canPublish && <Button size="sm" asChild><Link href={`/app/requests/${r.id}/edit?publish=1`}>{L("مراجعة ونشر الآن", "Review & publish now")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}
+              {canPublish && <Button size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit?publish=1`}>{L("مراجعة ونشر الآن", "Review & publish now")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}
             </div>
           </Note>
         )}
@@ -158,7 +161,7 @@ export default function RequestDetail() {
           <Note tone="warn" title={L("لا يوجد حالياً مزود موثق مطابق لهذه الفئة والإمارة", "No verified provider currently matches this category and emirate")}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="inline-flex items-start gap-2"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />{L("يمكنك تعديل الفئة إلى تصنيف أوسع أو تغيير الإمارة أو طريقة التنفيذ لزيادة فرص وصول العروض.", "You can adjust the category to a broader one, or change the emirate or delivery mode to receive offers.")}</span>
-              {canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`/app/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل الفئة أو الإمارة", "Edit category or emirate")}</Link></Button>}
+              {canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل الفئة أو الإمارة", "Edit category or emirate")}</Link></Button>}
             </div>
           </Note>
         )}

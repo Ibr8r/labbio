@@ -61,7 +61,8 @@ export function useAccounts(): Account[] {
     const out: Account[] = [{ key: "buyer", ws: "buyer", title: L("حسابي الشخصي", "My personal account"), kind: t("ws.buyer") }];
     const seen = new Set<string>();
     for (const m of d.memberships) {
-      if (m.type === "supplier" || seen.has(m.orgId)) continue;
+      // only buyer companies are company accounts; a provider company is the provider account itself
+      if (m.type !== "buyer_company" || seen.has(m.orgId)) continue;
       seen.add(m.orgId);
       out.push({ key: `company:${m.orgId}`, ws: "company", orgId: m.orgId, title: m.name, kind: `${t("ws.company")} · ${role(m.role)}` });
     }
@@ -87,6 +88,16 @@ export function useCurrentAccount(ws: Workspace): Account | undefined {
   if (ws !== "company" && ws !== "supplier") return accounts.find((a) => a.ws === ws);
   const own = accounts.filter((a) => a.ws === ws).map((a) => ({ ...a, orgId: a.orgId! }));
   return pickOrg(own, search.get("org"), getActiveOrg(me.data?.user.id, ws));
+}
+
+/**
+ * The account the current page belongs to, as the server's list filters take it ("buyer", "company:<id>", "provider", "supplier:<id>").
+ * Lists wait for it (enabled: Boolean(key)) so a page never shows another account's records, even for a moment.
+ */
+export function useAccountKey(): string | undefined {
+  const [path] = useLocation();
+  const acc = useCurrentAccount(workspaceOf(path));
+  return acc && acc.key !== "admin" ? acc.key : undefined;
 }
 
 /** Unread notifications waiting in each account (keyed like Account.key). */

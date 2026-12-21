@@ -39,7 +39,7 @@ export default function CompanyReports() {
   const up = t.awardedChangePct != null && t.awardedChangePct > 0;
   const max = Math.max(1, ...r.trend.map((m) => Math.max(m.awarded, m.invoiced, m.paid)));
   const awardCols: Column<AwardRow>[] = [
-    { key: "req", header: L("الطلب", "Request"), cell: (a) => <Link href={`/app/requests/${a.requestId}`} className="font-medium hover:text-teal">{a.title}<span className="block text-xs text-muted-foreground"><Num>{a.requestNo}</Num></span><span className="mt-1 block text-xs sm:hidden">{locale === "ar" ? a.providerAr : a.providerEn} · <Money value={String(a.amount)} /></span></Link>, csv: (a) => `${a.requestNo} ${a.title}`, searchValue: (a) => `${a.requestNo} ${a.title}` },
+    { key: "req", header: L("الطلب", "Request"), cell: (a) => <Link href={`/company/requests/${a.requestId}`} className="font-medium hover:text-teal">{a.title}<span className="block text-xs text-muted-foreground"><Num>{a.requestNo}</Num></span><span className="mt-1 block text-xs sm:hidden">{locale === "ar" ? a.providerAr : a.providerEn} · <Money value={String(a.amount)} /></span></Link>, csv: (a) => `${a.requestNo} ${a.title}`, searchValue: (a) => `${a.requestNo} ${a.title}` },
     { key: "provider", header: L("المزود", "Provider"), cell: (a) => (locale === "ar" ? a.providerAr : a.providerEn), csv: (a) => (locale === "ar" ? a.providerAr : a.providerEn) },
     { key: "cat", header: L("الخدمة", "Service"), cell: (a) => (locale === "ar" ? a.categoryAr : a.categoryEn) ?? "—", csv: (a) => (locale === "ar" ? a.categoryAr : a.categoryEn) ?? "", hideOnMobile: true },
     { key: "branch", header: L("الفرع", "Branch"), cell: (a) => a.branch ?? "—", csv: (a) => a.branch ?? "", hideOnMobile: true },

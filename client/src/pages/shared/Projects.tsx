@@ -1,3 +1,4 @@
+import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -18,7 +19,7 @@ import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
 import { openPdf, pdfUrl, fileUrl } from "@/lib/upload";
 import { useMe } from "@/lib/me";
 import { GoodsReturnsPanel } from "./GoodsReturns";
-import { BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ProjectData } from "./common";
+import { BackLink, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ProjectData, useCanonicalArea } from "./common";
 
 type ProjectRow = Outputs["project"]["list"]["items"][number];
 type Milestone = ProjectData["milestones"][number];
@@ -60,7 +61,8 @@ export function ProjectsList({ scope }: { scope: Scope }) {
   const [, nav] = useLocation();
   const { page, pageSize, setPage } = usePageState();
   const [status, setStatus] = useState("");
-  const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, side: scope }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, side: scope, account }, { retry: 1, enabled: Boolean(account) });
   const qError = q.data ? (q.error as Error | null) : null;
   const labels = useProjectLabels();
   const columns: Column<ProjectRow>[] = [
@@ -210,6 +212,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
   const me = useMe();
   const labels = useProjectLabels();
   const q = trpc.project.get.useQuery({ id });
+  useCanonicalArea(q.data);
   const qError = q.data ? (q.error as Error | null) : null;
   const d = q.data;
   const side = d?.side;

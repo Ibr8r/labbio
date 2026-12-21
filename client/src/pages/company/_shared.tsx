@@ -35,7 +35,7 @@ export function useOrg() {
   const { L } = useI18n();
   // Supplier organizations live in the merchant workspace; the company workspace shows buyer/provider companies only.
   const inSupplier = typeof window !== "undefined" && window.location.pathname.startsWith("/supplier");
-  const memberships = (me.data?.memberships ?? []).filter((m) => (m.type === "supplier") === inSupplier);
+  const memberships = (me.data?.memberships ?? []).filter((m) => inSupplier ? m.type === "supplier" : m.type === "buyer_company");
   const queryOrg = search.get("org");
   const userId = me.data?.user.id;
   const area = inSupplier ? "supplier" : "company";

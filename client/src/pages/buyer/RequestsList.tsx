@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -23,23 +23,18 @@ export default function RequestsList() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [status, setStatus] = useState("");
-  const [orgId, setOrgId] = useState(() => new URLSearchParams(window.location.search).get("org") ?? "");
+  // the personal account lists personal requests only; an old "?org=" link opens that company's own list
+  const [orgId] = useState(() => new URLSearchParams(window.location.search).get("org") ?? "");
   const [categoryId, setCategoryId] = useState("");
   const [mode, setMode] = useState<"" | "rfq" | "auction" | "sealed">("");
   const [search, setSearch] = useState("");
   const q = useDebounced(search);
   const memberships = (me.data?.memberships ?? []).filter((m) => m.type === "buyer_company");
   const validOrg = memberships.some((m) => m.orgId === orgId) ? orgId : "";
-  const query = trpc.request.mine.useQuery({ page, pageSize, status: status || undefined, orgId: validOrg || undefined, categoryId: categoryId || undefined, mode: mode || undefined, q: q.trim() || undefined });
+  useEffect(() => { if (validOrg) nav(`/company/requests?org=${validOrg}`, { replace: true }); }, [validOrg, nav]);
+  const query = trpc.request.mine.useQuery({ page, pageSize, status: status || undefined, account: "buyer", categoryId: categoryId || undefined, mode: mode || undefined, q: q.trim() || undefined });
   const pages = Math.max(1, Math.ceil((query.data?.total ?? 0) / pageSize));
   const reset = () => { setPage(1); };
-  function changeOrg(value: string) {
-    setOrgId(value);
-    reset();
-    const url = new URL(window.location.href);
-    if (value) url.searchParams.set("org", value); else url.searchParams.delete("org");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  }
   const categories = (catalog.data ?? []).filter((c) => (c.level === 2 || c.level === 3) && c.isActive).map((c) => ({ value: c.id, label: locale === "ar" ? c.nameAr : c.nameEn }));
   const columns: Column<RequestRow>[] = [
     { key: "requestNo", header: L("رقم الطلب", "Request no."), cell: (r) => <span className="num whitespace-nowrap text-xs text-muted-foreground">{r.requestNo}</span>, sortValue: (r) => r.requestNo, csv: (r) => r.requestNo },
@@ -54,8 +49,7 @@ export default function RequestsList() {
   ];
   return <>
     <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
-    <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-      <div className="sm:col-span-2 xl:col-span-1"><SimpleSelect value={validOrg} onChange={changeOrg} disabled={!memberships.length || me.isLoading} options={[{ value: "", label: L("جميع المساحات", "All workspaces") }, ...memberships.map((m) => ({ value: m.orgId, label: m.name }))]} ariaLabel={L("تصفية حسب الشركة", "Filter by organization")} /></div>
+    <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <SimpleSelect value={status} onChange={(v) => { setStatus(v); reset(); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((s) => ({ value: s, label: t(`st.request.${s}`) }))]} ariaLabel={t("a.status")} />
       <SimpleSelect value={categoryId} onChange={(v) => { setCategoryId(v); reset(); }} options={[{ value: "", label: L("كل الفئات", "All categories") }, ...categories]} ariaLabel={L("تصفية حسب الفئة", "Filter by category")} />
       <SimpleSelect value={mode} onChange={(v) => { setMode(v as "" | "rfq" | "auction" | "sealed"); reset(); }} options={[{ value: "", label: L("كل آليات المنافسة", "All competition modes") }, ...["rfq", "auction", "sealed"].map((m) => ({ value: m, label: t(`mode.${m}`) }))]} ariaLabel={L("تصفية حسب آلية المنافسة", "Filter by competition mode")} />

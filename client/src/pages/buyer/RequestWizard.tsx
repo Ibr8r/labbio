@@ -1,3 +1,4 @@
+import { useBuyerBase, useCanonicalArea } from "@/pages/shared/common";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { ArrowLeft, ArrowRight, Check, Save } from "lucide-react";
@@ -52,6 +53,7 @@ import {
 } from "./_shared";
 
 export default function RequestWizard() {
+  const buyerBase = useBuyerBase();
   const { t, L } = useI18n();
   const params = useParams<{ id?: string }>();
   const [, nav] = useLocation();
@@ -61,6 +63,7 @@ export default function RequestWizard() {
     { id: id ?? "" },
     { enabled: Boolean(id) }
   );
+  useCanonicalArea(detail.data);
   const catalog = trpc.catalog.flat.useQuery(undefined, { staleTime: 60_000 });
   const regions = trpc.catalog.regions.useQuery(undefined, {
     staleTime: 60_000,
@@ -91,7 +94,7 @@ export default function RequestWizard() {
         )}
         action={
           <Button asChild>
-            <Link href="/app/requests">{t("nav.requests")}</Link>
+            <Link href={`${buyerBase}/requests`}>{t("nav.requests")}</Link>
           </Button>
         }
       />
@@ -106,7 +109,7 @@ export default function RequestWizard() {
           )}
           actions={
             <Button asChild>
-              <Link href={`/app/requests/${id}`}>
+              <Link href={`${buyerBase}/requests/${id}`}>
                 {L("العودة إلى الطلب", "Back to request")}
               </Link>
             </Button>
@@ -132,7 +135,7 @@ export default function RequestWizard() {
   if (!id && selectedFlow !== "quick" && selectedFlow !== "professional")
     return (
       <RequestModes
-        onBack={() => nav("/app/requests")}
+        onBack={() => nav(`${buyerBase}/requests`)}
         onSelect={flow => {
           const next = new URLSearchParams(window.location.search);
           next.set("flow", flow);
@@ -215,6 +218,7 @@ function FormEditor({
   catalogError,
   me,
 }: FormEditorProps) {
+  const buyerBase = useBuyerBase();
   const { t, L, locale } = useI18n();
   const [, nav] = useLocation();
   const params = useParams<{ id?: string }>();
@@ -750,13 +754,13 @@ function FormEditor({
               )
             : L("تم حفظ الطلب بنجاح.", "Request saved successfully.")
         );
-        nav(`/app/requests/${result.id}`);
+        nav(`${buyerBase}/requests/${result.id}`);
       } else {
         toast.success(L("حُفظت المسودة.", "Draft saved."));
         window.history.replaceState(
           window.history.state,
           "",
-          `/app/requests/${result.id}/edit?flow=${flow}`
+          `${buyerBase}/requests/${result.id}/edit?flow=${flow}`
         );
       }
     } catch (e) {
@@ -809,7 +813,7 @@ function FormEditor({
         }
         back={
           <Link
-            href={form.id ? `/app/requests/${form.id}` : "/app/requests"}
+            href={form.id ? `${buyerBase}/requests/${form.id}` : `${buyerBase}/requests`}
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"
           >
             <ArrowLeft className="size-4 rtl:rotate-180" />

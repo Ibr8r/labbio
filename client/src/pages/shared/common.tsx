@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useMe } from "@/lib/me";
+import { setActiveOrg, type OrgArea } from "@/lib/activeOrg";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../server/routers";
 import { Link, useLocation } from "wouter";
@@ -18,6 +20,7 @@ export type TicketData = Outputs["support"]["get"];
 export function useScopeBase(scope?: Scope) {
   const [path] = useLocation();
   if (path === "/supplier" || path.startsWith("/supplier/")) return "/supplier";
+  if (path === "/company" || path.startsWith("/company/")) return "/company";
   const actual = path.startsWith("/provider/") ? "provider" : path.startsWith("/app/") ? "buyer" : scope;
   return actual === "provider" ? "/provider" : "/app";
 }
@@ -77,4 +80,46 @@ export function remainingMoney(total: string, paid: string) {
   const right = halfUpCents(paid);
   const remaining = left > right ? left - right : 0n;
   return `${remaining / 100n}.${String(remaining % 100n).padStart(2, "0")}`;
+}
+
+/** Where a buyer-side page lives: the company account ("/company") or the personal one ("/app"). */
+export function useBuyerBase(): "/app" | "/company" {
+  const [path] = useLocation();
+  return path === "/company" || path.startsWith("/company/") ? "/company" : "/app";
+}
+
+type AreaRecord = { buyerOrgId?: string | null; providerOrgId?: string | null; side?: string | null };
+
+/**
+ * Keep a record inside the account it belongs to. A company's request, project, contract or invoice opens in the
+ * company account (with that company selected), a personal one in the personal account; on the provider side a
+ * merchant's record opens in the merchant account and the provider's own in the provider account. Old links,
+ * notifications and bookmarks therefore never show one account's record while the switcher says another.
+ */
+export function useCanonicalArea(rec: AreaRecord | null | undefined) {
+  const [path, nav] = useLocation();
+  const me = useMe();
+  const mems = me.data?.memberships;
+  const userId = me.data?.user.id;
+  useEffect(() => {
+    if (!rec || !mems) return;
+    const m = path.match(/^\/(app|company|provider|supplier)(\/.*)$/);
+    if (!m) return;
+    const area = m[1];
+    const buyerArea = area === "app" || area === "company";
+    if (rec.side && rec.side !== (buyerArea ? "buyer" : "provider")) return;
+    const orgId = buyerArea ? rec.buyerOrgId : rec.providerOrgId;
+    const orgArea: OrgArea = buyerArea ? "company" : "supplier";
+    const own = orgId ? mems.find((x) => x.orgId === orgId && x.type === (buyerArea ? "buyer_company" : "supplier")) : undefined;
+    const want = own ? orgArea : buyerArea ? "app" : "provider";
+    const params = new URLSearchParams(window.location.search);
+    const sameOrg = !own || params.get("org") === own.orgId;
+    if (want === area && sameOrg) return;
+    if (own) {
+      params.set("org", own.orgId);
+      setActiveOrg(userId, orgArea, own.orgId);
+    } else params.delete("org");
+    const qs = params.toString();
+    nav(`/${want}${m[2]}${qs ? `?${qs}` : ""}`, { replace: true });
+  }, [rec, mems, path, nav, userId]);
 }

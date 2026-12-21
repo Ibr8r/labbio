@@ -50,7 +50,7 @@ function providerScope(me: Person): string {
 
 /** The one company (or merchant) of this kind the person belongs to, when a link doesn't name it. */
 function onlyOrg(me: Person, kind: "company" | "supplier"): string | null {
-  const own = [...new Set(me.orgs.filter((o) => (kind === "supplier" ? o.type === "supplier" : o.type !== "supplier")).map((o) => o.orgId))];
+  const own = [...new Set(me.orgs.filter((o) => (kind === "supplier" ? o.type === "supplier" : o.type === "buyer_company")).map((o) => o.orgId))];
   return own.length === 1 ? own[0] : null;
 }
 

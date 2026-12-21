@@ -10,7 +10,7 @@ import { actorProcedure, audit, actorLabel, badRequest, db, newId, notFound, org
  * provider directory never exists before award.
  */
 export async function contractPartnerIds(tx: DbOrTx, actor: Actor): Promise<Set<number>> {
-  const orgIds = actor.memberships.filter((m) => m.org.type !== "supplier").map((m) => m.orgId);
+  const orgIds = actor.memberships.filter((m) => m.org.type === "buyer_company").map((m) => m.orgId);
   const rows = await tx.selectDistinct({ u: s.contracts.providerUserId }).from(s.contracts)
     .where(and(inArray(s.contracts.status, ["issued", "signed_buyer", "signed_provider", "active", "completed"]), orgIds.length ? or(eq(s.contracts.buyerUserId, actor.user.id), inArray(s.contracts.buyerOrgId, orgIds)) : eq(s.contracts.buyerUserId, actor.user.id)));
   return new Set(rows.map((r) => r.u).filter((u) => u !== actor.user.id));

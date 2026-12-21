@@ -21,7 +21,7 @@ const DONE = ["completed", "cancelled"] as const;
 
 /** Projects where the actor delivers the service (not supplier sales orders). */
 function myServiceProjects(a: Actor) {
-  const orgIds = a.memberships.filter((m) => m.org.type !== "supplier").map((m) => m.orgId);
+  const orgIds = a.memberships.filter((m) => m.org.type === "buyer_company").map((m) => m.orgId);
   return orgIds.length ? or(eq(s.projects.providerUserId, a.user.id), inArray(s.projects.providerOrgId, orgIds)) : eq(s.projects.providerUserId, a.user.id);
 }
 

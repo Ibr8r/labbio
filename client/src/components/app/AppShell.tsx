@@ -100,12 +100,16 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
     { to: "/company/tenders", labelKey: "nav.tenders", icon: Landmark, group: "work" },
+    { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, mobile: 4, group: "team" },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
     { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature, group: "deals" },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard, group: "deals" },
+    { to: "/company/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
     { to: "/company/reports", labelKey: "nav.spendReport", icon: BarChart3, group: "deals" },
+    { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
+    { to: "/company/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
     { to: "/company/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
     { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsOnly("company"), group: "account" },
   ],
@@ -244,11 +248,37 @@ function SignInCard({ next }: { next: string }) {
   );
 }
 
+/** Provider pages that have a merchant counterpart: a merchant's competition profile works there, inside its own account. */
+const MERCHANT_TWIN = /^\/provider(\/(pending|opportunities|auctions|quote|quotes|projects|contracts|invoices|disputes|support|messages|verification|profile|specialties)(\/.*)?)?$/;
+/** Merchant pages that compete on requests with the person's single competition profile. */
+const MERCHANT_BIDDING = /^\/supplier\/(opportunities|auctions|quote|quotes)(\/|$)/;
+
 function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactNode; path: string }) {
   const me = useMe();
   const { t, L } = useI18n();
+  const [, nav] = useLocation();
+  const merchant = useCurrentAccount("supplier");
   const d = me.data;
-  if (!d) return null;
+  const prof = d?.provider as { businessType?: string; orgId?: string | null; displayName?: string } | null | undefined;
+  const merchantOrg = prof?.businessType === "supplier" && prof.orgId && d?.memberships.some((m) => m.orgId === prof.orgId && m.type === "supplier") ? prof.orgId : null;
+  // the competition profile belongs to a merchant: its provider pages are the merchant's, so open them there
+  const twin = ws === "provider" && merchantOrg && MERCHANT_TWIN.test(path) ? `${path.replace(/^\/provider/, "/supplier")}${window.location.search ? `${window.location.search}&` : "?"}org=${merchantOrg}` : null;
+  useEffect(() => { if (twin) nav(twin, { replace: true }); }, [twin, nav]);
+  if (!d || twin) return null;
+  if (ws === "supplier" && prof && MERCHANT_BIDDING.test(path) && merchant?.orgId && prof.orgId !== merchant.orgId)
+    return (
+      <div className="mx-auto max-w-xl py-12">
+        <Note tone="info" title={L("المنافسة على الطلبات تتم من ملف واحد", "Offers come from one competition profile")}>
+          <p className="mb-4">{merchantOrg
+            ? L("ملف المنافسة لديك مرتبط بتاجر آخر. انتقل إليه من قائمة الحسابات لتقديم العروض باسمه.", "Your competition profile is linked to another merchant. Switch to it from the accounts menu to make offers in its name.")
+            : L("لكل شخص ملف منافسة واحد، وملفك هو حساب مزوّد الخدمة. تُقدَّم العروض والمزايدات من هناك حتى لا تختلط عروض هذا التاجر بعروض حسابك. الكتالوج والمخزون والطلبات والفواتير تبقى هنا.", "Each person has one competition profile, and yours is your service-provider account. Offers and bids are made from there so this merchant's offers never mix with your account's. Catalog, stock, orders and invoices stay here.")}</p>
+          <div className="flex flex-wrap gap-2">
+            {!merchantOrg && <Button asChild><Link href={path.replace(/^\/supplier/, "/provider")}>{L("فتح في حساب المزوّد", "Open in the provider account")}</Link></Button>}
+            <Button asChild variant="outline"><Link href="/supplier">{L("لوحة التاجر", "Merchant dashboard")}</Link></Button>
+          </div>
+        </Note>
+      </div>
+    );
   if (ws === "provider") {
     if (path === "/provider/profile" || path.startsWith("/provider/profile/")) return <>{children}</>;
     if (!d.provider)
@@ -272,7 +302,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
         </Note>
       );
   }
-  if (ws === "company" && !d.memberships.some((m) => m.type !== "supplier")) {
+  if (ws === "company" && !d.memberships.some((m) => m.type === "buyer_company")) {
     if (path === "/company/new") return <>{children}</>;
     return (
       <div className="mx-auto max-w-xl py-12">
@@ -333,7 +363,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const utils = trpc.useUtils();
   const syncWs = trpc.me.switchWorkspace.useMutation({ onSuccess: () => void utils.me.bootstrap.invalidate() });
   const savedWs = me.data?.settings?.activeWorkspace;
-  const hasWs = me.data ? (ws === "buyer" || (ws === "provider" && !!me.data.provider) || (ws === "company" && me.data.memberships.some((m) => m.type !== "supplier")) || (ws === "supplier" && me.data.memberships.some((m) => m.type === "supplier")) || (ws === "admin" && !!me.data.staff)) : false;
+  const hasWs = me.data ? (ws === "buyer" || (ws === "provider" && !!me.data.provider) || (ws === "company" && me.data.memberships.some((m) => m.type === "buyer_company")) || (ws === "supplier" && me.data.memberships.some((m) => m.type === "supplier")) || (ws === "admin" && !!me.data.staff)) : false;
   useEffect(() => {
     if (hasWs && savedWs && savedWs !== ws && !syncWs.isPending) syncWs.mutate({ workspace: ws });
     // eslint-disable-next-line react-hooks/exhaustive-deps

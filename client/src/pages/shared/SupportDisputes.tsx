@@ -1,3 +1,4 @@
+import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -44,7 +45,8 @@ function DisputeOpenDialog({ projectId, onClose }: { projectId?: string; onClose
   const [, nav] = useLocation();
   const utils = trpc.useUtils();
   const projectSide = base === "/provider" || base === "/supplier" ? "provider" : "buyer";
-  const projects = trpc.project.list.useQuery({ page: 1, pageSize: 100, side: projectSide }, { enabled: !projectId, retry: 1 });
+  const account = useAccountKey();
+  const projects = trpc.project.list.useQuery({ page: 1, pageSize: 100, side: projectSide, account }, { enabled: !projectId && Boolean(account), retry: 1 });
   const [selectedProjectId, setSelectedProjectId] = useState(projectId ?? "");
   const [reason, setReason] = useState("non_delivery");
   const [description, setDescription] = useState("");
@@ -67,7 +69,8 @@ export function DisputesList() {
   const [status, setStatus] = useState("");
   const [openProject] = useState(() => new URLSearchParams(window.location.search).get("project") ?? undefined);
   const [openDialog, setOpenDialog] = useState(!!openProject);
-  const q = trpc.dispute.list.useQuery({ page, pageSize, status: status || undefined, mine: true }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.dispute.list.useQuery({ page, pageSize, status: status || undefined, mine: true, account }, { retry: 1, enabled: Boolean(account) });
   const qError = q.data ? (q.error as Error | null) : null;
   const labels = useCaseLabels();
   const columns: Column<DisputeRow>[] = [
@@ -122,7 +125,8 @@ export function DisputeDetail({ id }: { id: string }) {
 
 function MyRequestSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { L } = useI18n();
-  const q = trpc.request.mine.useQuery({ page: 1, pageSize: 100 }, { retry: 1 });
+  const account = useAccountKey();
+  const q = trpc.request.mine.useQuery({ page: 1, pageSize: 100, account }, { retry: 1, enabled: Boolean(account) });
   return <Field label={L("ربط تذكرة بطلب (اختياري)","Link a ticket to a request (optional)")} htmlFor="support-request" hint={L("الطلبات المتاحة من آخر 100 طلب/عضوية لديك. يمكن تركها دون ربط.","Requests from your latest 100 accessible requests/memberships. You can leave this unlinked.")}>{q.isLoading ? <SkeletonRows rows={2} /> : q.error ? <QueryErrorRetry error={q.error} retry={() => void q.refetch()} /> : <SimpleSelect id="support-request" value={value} onChange={onChange} options={[{ value: "", label: L("بدون طلب مرتبط","No linked request") }, ...(q.data?.items ?? []).map(r => ({ value: r.id, label: `${r.requestNo} · ${r.title}` }))]} />}</Field>;
 }
 
