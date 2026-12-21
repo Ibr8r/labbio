@@ -235,7 +235,7 @@ export default function SmartRequest() {
 
   const [d, setD] = useState<SmartDraft | null>(() => {
     const x = loadDraft();
-    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "" };
+    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "", ...(tenderMode ? { tender: true } : {}) };
     return x;
   });
   const update = useCallback((patch: Partial<SmartDraft>) => setD((cur) => { if (!cur) return cur; const next = { ...cur, ...patch }; saveDraft(next); return next; }), []);
@@ -243,7 +243,7 @@ export default function SmartRequest() {
   const [showPicker, setShowPicker] = useState(false);
   const [editTitle, setEditTitle] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [busy, setBusy] = useState<null | "save" | "publish" | "professional">(null);
+  const [busy, setBusy] = useState<null | "save" | "publish" | "professional" | "tender">(null);
   const [boq, setBoq] = useState<{ key: string; items: Array<{ description: string; quantity: string; unit: string; specs: string; keep: boolean }>; errors: string[] } | null>(null);
   const resumed = useRef(false);
 
@@ -308,7 +308,7 @@ export default function SmartRequest() {
   }, [d?.step]);
 
   /* ---- server actions (signed in) */
-  async function persist(action: "save" | "publish" | "professional") {
+  async function persist(action: "save" | "publish" | "professional" | "tender") {
     if (!d) return;
     const missing = missingFor(d, L);
     if (missing.length) { toast.error(missing[0].label); update({ step: "review" }); return; }
@@ -360,7 +360,7 @@ export default function SmartRequest() {
       setD(null);
       void utils.request.invalidate();
       if (action === "professional") navigate(`/app/requests/${first.id}/edit?flow=professional`);
-      else if (tenderMode) { toast.success(L("حُفظ المشروع كمسودة. اختر الآن إعدادات المناقصة.", "The project is saved as a draft. Now choose the tender settings.")); navigate(`/app/requests/${first.id}?tab=tender`); }
+      else if (action === "tender") { toast.success(L("حُفظ المشروع كمسودة. اختر الآن إعدادات المناقصة.", "The project is saved as a draft. Now choose the tender settings.")); navigate(`/app/requests/${first.id}?tab=tender`); }
       else { toast.success(L("حُفظت المسودة في طلباتك.", "Saved as a draft in your requests.")); navigate(`/app/requests/${first.id}`); }
     } catch (e) {
       toast.error(errMsg(e));
@@ -378,7 +378,7 @@ export default function SmartRequest() {
     resumed.current = true;
     const action = d.pendingAction;
     update({ pendingAction: null });
-    if (action === "save" || action === "professional") void persist(action);
+    if (action === "save" || action === "professional" || action === "tender") void persist(action);
     else if (action === "publish") { update({ step: "review" }); toast.message(L("تم تسجيل دخولك. راجع طلبك ثم اضغط «تأكيد ونشر الطلب».", "You're signed in. Review your request, then press «Confirm and publish».")); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resume, me.isLoading, me.data, d?.clientRef]);
@@ -414,7 +414,7 @@ export default function SmartRequest() {
         {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
         {inviteParam && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
-        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => setD(x)} />
+        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => { const next = tenderMode ? { ...x, tender: true } : x; if (next !== x) saveDraft(next); setD(next); }} />
         <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );
@@ -429,6 +429,9 @@ export default function SmartRequest() {
   const chosenOrg = d.kind === "procurement" && d.buyerOrgId ? orgs.find((o) => o.orgId === d.buyerOrgId) : undefined;
   // employees and project managers may draft for their company; publishing needs the owner, a manager or procurement
   const draftOnly = !!chosenOrg && !ORG_ROLES_THAT_PUBLISH.includes(chosenOrg.role);
+  // tenders are for company accounts that may publish; the choice is kept in the draft (the address loses ?tender=1)
+  const canTender = !!chosenOrg && chosenOrg.type === "buyer_company" && !draftOnly;
+  const isTender = canTender && Boolean(d.tender);
   const inviteOnly = !!d.invite;
   const inviteEmpty = inviteOnly && !!me.data && !d.invite!.userIds.length;
   const unitText = (u: string) => L(UNIT_LABEL[u]?.[0] ?? u, UNIT_LABEL[u]?.[1] ?? u);
@@ -602,6 +605,18 @@ export default function SmartRequest() {
             : orgs.length ? <select value={d.buyerOrgId} onChange={(e) => update({ buyerOrgId: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الشركة", "Company")}><option value="">{L("باسمي الشخصي", "In my own name")}</option>{orgs.map((o) => <option key={o.orgId} value={o.orgId}>{o.name}</option>)}</select>
             : <p className="text-sm text-muted-foreground">{L("لا تملك مساحة شركة بعد. ", "You don't have a company workspace yet. ")}<Link href="/company/new" className="font-medium text-teal underline underline-offset-4">{L("أنشئ شركة", "Create a company")}</Link></p>}
           {draftOnly && <p className="mt-2 text-xs leading-relaxed text-amber-700 dark:text-amber-400">{L("دورك في هذه الشركة يسمح بحفظ الطلب كمسودة فقط. النشر يقوم به المالك أو المدير أو مسؤول المشتريات من طلبات الشركة.", "Your role in this company can save the request as a draft only. The owner, a manager or procurement publishes it from the company's requests.")}</p>}
+          {canTender && (
+            <div className="mt-3 space-y-1.5" role="radiogroup" aria-label={L("نوع الطلب", "Request type")} data-testid="tender-choice">
+              <p className="text-xs font-medium text-foreground">{L("نوع الطلب", "Request type")}</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {([[false, L("طلب عادي", "Regular request"), L("يُنشر مباشرة وتصل العروض من المزودين المطابقين.", "Published directly; matching providers send offers.")], [true, L("مناقصة رسمية (مشروع كبير)", "Formal tender (large project)"), L("تأهيل مسبق، ملاحق، ضمان عطاء ولجنة تقييم. تختار الإعدادات بعد الحفظ.", "Prequalification, addenda, bid bond and an evaluation committee. You choose the settings after saving.")]] as const).map(([v, title, hint]) => (
+                  <button key={String(v)} type="button" role="radio" aria-checked={Boolean(d.tender) === v} data-testid={v ? "choose-tender" : "choose-regular"} onClick={() => update({ tender: v })} className={`rounded-lg border p-3 text-start transition ${Boolean(d.tender) === v ? "border-teal bg-teal/5 ring-1 ring-teal" : "border-border hover:border-teal/50"}`}>
+                    <span className="block text-sm font-medium">{title}</span><span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </ReviewRow>
       )}
       <ReviewRow icon={ShieldCheck} title={L("الخصوصية", "Privacy")}>
@@ -619,7 +634,7 @@ export default function SmartRequest() {
       {inviteEmpty && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("اختر مزوداً مفضلاً واحداً على الأقل لطلب بالدعوة، أو اجعله مفتوحاً للمزودين المطابقين.", "Pick at least one favourite provider for an invite-only request, or open it to matching providers.")}</p>}
       {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
       {requiredOpen.length > 0 && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400" data-testid="answer-before-publish">{L("بقي سؤال لم تُجب عنه:", "A question is still unanswered:")} {requiredOpen.map((q) => bi(q)).join("، ")}. <button type="button" className="font-medium underline" onClick={() => update({ step: "understand" })}>{L("أجب عنه", "Answer it")}</button></p>}
-      {tenderMode ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("save")}>{busy === "save" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
+      {isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("tender")}>{busy === "tender" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
       <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>}
       <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-1 sm:flex-wrap sm:gap-2">
         <Button variant="ghost" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => update({ step: "understand" })} disabled={!!busy}><Pencil className="hidden size-4 sm:block" aria-hidden />{L("تعديل الطلب", "Edit request")}</Button>

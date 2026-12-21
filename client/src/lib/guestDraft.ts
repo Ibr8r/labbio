@@ -51,8 +51,10 @@ export type SmartDraft = {
   items: Array<{ description: string; quantity: string; unit: string; specs: string }>;
   /** invite-only request: only these favourite providers (user ids) see it; absent on older drafts = open to matching providers */
   invite?: { userIds: number[] } | null;
+  /** company tender: saved as a draft and continued in the tender settings instead of being published (absent on older drafts) */
+  tender?: boolean;
   /** what to do once the person is back from sign-in */
-  pendingAction: "save" | "publish" | "professional" | null;
+  pendingAction: "save" | "publish" | "professional" | "tender" | null;
   /** the server request once saved (after sign-in) */
   requestId: string | null;
   uploadedIds: Record<string, string>; // file key → attachment id
