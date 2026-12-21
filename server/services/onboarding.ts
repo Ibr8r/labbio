@@ -3,6 +3,7 @@ import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
+import { responseStatsFor } from "./responseTime";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
 import { newToken, tokenHash } from "../domain/ids";
@@ -315,6 +316,7 @@ export const providerRouter = router({
     ]);
     const decided = won + lost;
     const p = a.provider;
+    const speed = (await responseStatsFor(d, [{ userId: a.user.id, responseMinutesSum: p.responseMinutesSum, responseCount: p.responseCount }])).get(a.user.id);
     return {
       openOpportunities,
       activeQuotes,
@@ -327,6 +329,8 @@ export const providerRouter = router({
       rating: p.reviewCount ? Math.round((p.ratingSum / p.reviewCount) * 10) / 10 : null,
       reviewCount: p.reviewCount,
       responseMinutes: p.responseCount ? Math.round(p.responseMinutesSum / p.responseCount) : null,
+      responseCount: p.responseCount,
+      reply: { hours: speed?.replyHours ?? null, samples: speed?.replySamples ?? 0 },
       verificationStatus: p.verificationStatus,
     };
   }),

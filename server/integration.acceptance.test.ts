@@ -271,6 +271,27 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     expect(json).not.toContain("+971");
   });
 
+  it("shows a measured reply speed on an offer only once there are three replies, without revealing who it is", async () => {
+    const conv = newId();
+    await db().insert(s.conversations).values({ id: conv, requestId: reqId, quotationId: qIds[0], type: "request", subject: "speed test" });
+    await db().insert(s.conversationMembers).values([{ id: newId(), conversationId: conv, userId: buyer.id, role: "buyer" }, { id: newId(), conversationId: conv, userId: ac[0].u.id, role: "provider" }]);
+    const base = Date.now() - 10 * 3600_000;
+    const msg = (u: number, h: number) => ({ id: newId(), conversationId: conv, senderUserId: u, body: "q", createdAt: new Date(base + h * 3600_000) });
+    await db().insert(s.messages).values([msg(buyer.id, 0), msg(ac[0].u.id, 0.5), msg(buyer.id, 1)]);
+    type Sp = { offers: Array<{ id: string; response: { replyHours: number | null; offerHours: number | null } }> };
+    let cmp = (await buyerC.quote.compare({ requestId: reqId })) as unknown as Sp;
+    expect(cmp.offers.find((o) => o.id === qIds[0])!.response.replyHours).toBeNull(); // one reply: no claim
+    await db().insert(s.messages).values([msg(ac[0].u.id, 2), msg(buyer.id, 3), msg(ac[0].u.id, 4.5), msg(buyer.id, 6)]);
+    cmp = (await buyerC.quote.compare({ requestId: reqId })) as unknown as Sp;
+    const mine = cmp.offers.find((o) => o.id === qIds[0])!;
+    expect(mine.response.replyHours).toBe(1); // replies after 0.5h, 1h, 1.5h → median 1h; the last message is unanswered
+    expect(mine.response.offerHours).toBeNull(); // one offer so far: below the sample floor
+    for (const o of cmp.offers.filter((x) => x.id !== qIds[0])) expect(o.response.replyHours).toBeNull();
+    expect(JSON.stringify(cmp)).not.toContain(ac[0].displayName);
+    const dash = (await ac[0].c.provider.dashboard()) as { reply: { hours: number | null; samples: number } };
+    expect(dash.reply).toEqual({ hours: 1, samples: 3 });
+  });
+
   it("quote detail hides provider identity until award", async () => {
     const det = (await buyerC.quote.detail({ quotationId: qIds[0] })) as { revealedIdentity: unknown; provider: { verification: string } };
     expect(det.revealedIdentity).toBeNull();

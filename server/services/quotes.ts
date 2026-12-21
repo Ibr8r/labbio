@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
+import { responseStatsFor } from "./responseTime";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, notifySides, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
@@ -361,8 +362,10 @@ export const quoteRouter = router({
     const wars = rows.filter((q, i) => active[i] && q.warrantyMonths != null).map((q) => q.warrantyMonths!);
     const maxWar = wars.length ? Math.max(...wars) : null;
     const wSum = criteria.reduce((s2, c) => s2 + c.weight, 0) || 1;
+    const speed = await responseStatsFor(d, rows.map((q) => { const p = pMap.get(q.providerProfileId)!; return { userId: q.providerUserId, responseMinutesSum: p.responseMinutesSum, responseCount: p.responseCount }; }));
     const offers = rows.map((q, i) => {
       const p = pMap.get(q.providerProfileId)!;
+      const sp = speed.get(q.providerUserId);
       const rating = p.reviewCount ? p.ratingSum / p.reviewCount : null;
       const total = totals[i];
       const cov = coverage[i];
@@ -373,6 +376,7 @@ export const quoteRouter = router({
         id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en"), status: q.status, total, currency: q.currency, subtotal: q.subtotal, taxTotal: q.taxTotal, taxInclusive: q.taxInclusive, transportFee: q.transportFee, installationFee: q.installationFee, discountTotal: q.discountTotal,
         timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
         verification: p.verificationStatus, rating: rating === null ? null : Math.round(rating * 10) / 10, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears,
+        response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },
         pricingModel: q.pricingModel, isAuctionBid: Boolean(bidByQuote.get(q.id)),
         submittedAt: q.submittedAt, updatedAt: q.updatedAt, version: q.version, revised: q.status === "revised" || q.version > 1,
         attachmentsCount: Number(attCounts.find((x) => x.q === q.id)?.n ?? 0),

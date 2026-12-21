@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { EmptyState, Money, Note, Num, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
+import { ResponseSpeed, responseText } from "@/components/app/ResponseSpeed";
 import { aliasText, evaluationLabel, pricingLabel, type Compare, type RequestFull } from "./_shared";
 
 type Data = Extract<Compare, { sealed: false }>;
@@ -143,6 +144,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
             {o.verification === "verified" && <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300"><ShieldCheck className="size-3.5" aria-hidden />{L("موثّق", "Verified")}</span>}
             <span>{o.reviewCount > 0 ? <>★ <Num>{o.rating}</Num> (<Num>{o.reviewCount}</Num>)</> : L("لا تقييمات بعد", "No reviews yet")}</span>
             <span>{t(`st.quote.${o.status}`)}</span>
+            <ResponseSpeed speed={o.response} />
           </p>
         </div>
       </div>
@@ -253,6 +255,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
     { key: "warranty", label: L("الضمان", "Warranty"), values: offers.map((o) => ({ node: o.warrantyMonths == null ? "—" : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>, raw: String(o.warrantyMonths), best: o.warrantyMonths === bWar })) },
     { key: "coverage", label: L("مطابقة البنود والمواصفات", "Item & spec match"), values: offers.map((o) => ({ node: <CoverageMeter o={o} compact />, raw: String(o.coverage.pct), best: o.coverage.pct === bCov })) },
     { key: "rating", label: L("التقييم والخبرة", "Rating & experience"), values: offers.map((o) => ({ node: <>{o.reviewCount ? <>★ <Num>{o.rating}</Num> (<Num>{o.reviewCount}</Num>)</> : L("لا تقييمات", "No reviews")}<br /><span className="text-xs text-muted-foreground"><Num>{o.experienceYears ?? "—"}</Num> {L("سنة خبرة", "yrs")} · <Num>{o.completedCount}</Num> {L("مكتمل", "done")}</span></>, raw: `${o.rating}-${o.experienceYears}-${o.completedCount}`, best: o.reviewCount > 0 && o.rating === bRate })) },
+    { key: "speed", label: L("سرعة الاستجابة", "Responsiveness"), values: offers.map((o) => ({ node: <span className="text-xs">{responseText(o.response, L, locale)}</span>, raw: responseText(o.response, L, locale) })) },
     { key: "value", label: L("درجة القيمة (أوزانك)", "Value score (your weights)"), values: offers.map((o) => ({ node: <><Num>{o.valueScore.toFixed(1)}</Num> / 100</>, raw: String(o.valueScore), best: o.valueScore === bVal })) },
     { key: "payment", label: L("شروط الدفع", "Payment terms"), values: offers.map((o) => ({ node: txt(o.paymentTerms), raw: txt(o.paymentTerms) })) },
     { key: "inclusions", label: L("البنود المشمولة", "Included"), values: offers.map((o) => ({ node: <span className="whitespace-pre-line">{txt(o.inclusions)}</span>, raw: txt(o.inclusions) })) },
