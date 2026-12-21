@@ -1055,3 +1055,17 @@ export function Countdown({
     </span>
   );
 }
+
+/**
+ * After a form refuses to submit, bring the first field error into view (and focus its field), so on a phone the
+ * person sees what is missing instead of only a toast at the bottom of a long form.
+ */
+export function revealFirstError() {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const err = document.querySelector<HTMLElement>("main [role=alert]");
+    if (!err) return;
+    err.scrollIntoView({ block: "center", behavior: "smooth" });
+    const field = err.parentElement?.querySelector<HTMLElement>("input, textarea, button[role=combobox], button[role=checkbox]");
+    field?.focus({ preventScroll: true });
+  }));
+}

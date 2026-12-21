@@ -64,6 +64,8 @@ const inSec = (n: number) => new Date(Date.now() + n * 1000);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Normalize a money value coming from the DB (DECIMAL scale 4) or a computation (2dp) to 2dp. */
 const money = (v: unknown) => Number(v).toFixed(2);
+/** What a new business account must carry (Arabic + English name, trade licence); a call's own fields override it. */
+const biz = (en = `Test Business ${Math.random().toString(36).slice(2, 8)}`) => ({ nameAr: "منشأة اختبار", nameEn: en, licenseNo: `TL-${Date.now()}-${Math.floor(Math.random() * 1e6)}`, licenseAuthority: "DED Dubai", licenseExpiresAt: inDays(365) });
 
 let catIds: Record<string, string> = {};
 
@@ -195,7 +197,7 @@ beforeAll(async () => {
   approverC = caller(approver);
   finance = await mkUser("Finance Noor", "user", `finance-${Date.now()}@labbio.test`);
   financeC = caller(finance);
-  orgId = (await orgC.org.create({ name: "Test Tower Facilities LLC", type: "buyer_company", countryCode: "AE", emirateCode: "SHJ" })).id;
+  orgId = (await orgC.org.create({ ...biz("Test Tower Facilities LLC"), name: "Test Tower Facilities LLC", type: "buyer_company", countryCode: "AE", emirateCode: "SHJ" })).id;
   for (const [u, role] of [
     [approver, "approver"],
     [finance, "finance"],
@@ -1255,6 +1257,8 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
     const saved = (await freshC.provider.saveProfile({
       displayName: "Fresh Preview Contracting",
       businessType: "independent",
+      licenseNo: "FL-778899",
+      licenseAuthority: "Dubai DED",
       experienceYears: 4,
       categoryIds: [childCat.id],
       emirateCodes: ["AUH"],
@@ -1275,11 +1279,13 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
       items: [{ description: "Test", quantity: "1", unitPrice: "100" }],
     })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-    // Verify the provider, then re-save profile leaving legalName/licenseNo omitted (undefined vs null): verification must remain verified
+    // Verify the provider, then re-save profile with legalName omitted (undefined vs null) and the same licence: verification must remain verified
     await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 90 * 86400_000) }).where(eq(s.providerProfiles.userId, freshUser.id));
     const resaved = (await freshC.provider.saveProfile({
       displayName: "Fresh Preview Contracting",
       businessType: "independent",
+      licenseNo: "FL-778899",
+      licenseAuthority: "Dubai DED",
       experienceYears: 5,
       categoryIds: [childCat.id],
       emirateCodes: ["AUH", "DXB"],
@@ -1797,7 +1803,7 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
   it("registers a supplier with the same sign-in: org + owner + supplier role + MAIN warehouse + anonymous competition profile", async () => {
     owner = await mkUser("Merchant Huda", "user", `merchant-${Date.now()}@labbio.test`);
     ownerC = caller(owner);
-    const r = await ownerC.supplier.register({ name: `Gulf Cooling Trading ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-778812", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB", "SHJ"] });
+    const r = await ownerC.supplier.register({ ...biz(`Gulf Cooling Trading ${Date.now()}`), name: `Gulf Cooling Trading ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-778812", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB", "SHJ"] });
     expect(r.providerProfileCreated).toBe(true);
     sOrg = r.orgId;
     const me = await ownerC.me.bootstrap();
@@ -1965,7 +1971,7 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
   it("creating a supplier org from the company form also grants the supplier role (no company_employee), and buyers' company workspace is unaffected", async () => {
     const u = await mkUser("Second Merchant", "user", `m2-${Date.now()}@labbio.test`);
     const c = caller(u);
-    const org = await c.org.create({ name: "Second Trading", type: "supplier", countryCode: "AE", emirateCode: "AUH" });
+    const org = await c.org.create({ ...biz("Second Trading"), name: "Second Trading", type: "supplier", countryCode: "AE", emirateCode: "AUH" });
     const roles = await db().select().from(s.userRoles).where(eq(s.userRoles.userId, u.id));
     expect(roles.map((x) => x.role)).toEqual(["supplier"]);
     expect((await c.supplier.myOrgs()).map((o) => o.orgId)).toEqual([org.id]);
@@ -2108,7 +2114,7 @@ suite("scenario 15: a provider sources its project's materials from suppliers", 
   it("only the provider's own live service project can be sourced for, in its own name, as supply or rental", async () => {
     supplier = await mkUser("Merchant Sami", "user", `merchant2-${Date.now()}@labbio.test`);
     supplierC = caller(supplier);
-    supOrg = (await supplierC.supplier.register({ name: `Dubai HVAC Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-55121", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
+    supOrg = (await supplierC.supplier.register({ ...biz(`Dubai HVAC Supplies ${Date.now()}`), name: `Dubai HVAC Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-55121", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
     const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, supplier.id)))[0];
     await adminC.admin.reviewVerification({ providerId: prof.id, decision: "approve", note: "ok", validMonths: 12 });
     invalidateMatchCache();
@@ -2447,9 +2453,9 @@ suite("scenario 19: bilingual company profile, duplicate prevention and organiza
   });
 
   it("creates a company with Arabic and English names, licence and responsible person", async () => {
-    await expect(oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "Latin only", nameEn: "Alnoor" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "النور", nameEn: "Alnoor", licenseNo: "X-1", licenseExpiresAt: inDays(-5) } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC", licenseNo: lic, licenseAuthority: "DED Dubai", licenseExpiresAt: inDays(300), taxRegNo: trn, contactPersonName: "Huda Saeed", contactPersonTitle: "Operations manager", city: "Dubai", addressLine: "Al Quoz 3", aboutAr: "مقاولات عامة", aboutEn: "General contracting" } as never);
+    await expect(oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "Latin only", nameEn: "Alnoor" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "النور", nameEn: "Alnoor", licenseNo: "X-1", licenseExpiresAt: inDays(-5) } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const org = await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC", licenseNo: lic, licenseAuthority: "DED Dubai", licenseExpiresAt: inDays(300), taxRegNo: trn, contactPersonName: "Huda Saeed", contactPersonTitle: "Operations manager", city: "Dubai", addressLine: "Al Quoz 3", aboutAr: "مقاولات عامة", aboutEn: "General contracting" } as never);
     coId = org.id;
     const row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
     expect(row).toMatchObject({ nameAr: "شركة النور للمقاولات", nameEn: "Al Noor Contracting LLC", name: "شركة النور للمقاولات", licenseNo: lic, contactPersonName: "Huda Saeed", verificationStatus: "not_submitted" });
@@ -2459,9 +2465,9 @@ suite("scenario 19: bilingual company profile, duplicate prevention and organiza
 
   it("refuses the same licence or TRN for the same account type, allows another type", async () => {
     const other = caller(await mkUser("Co copycat"));
-    await expect(other.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", licenseNo: ` ${lic.toLowerCase()} ` } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/invite/i) });
-    await expect(other.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", taxRegNo: trn } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    const sup = await other.supplier.register({ nameAr: "النور للتوريد", nameEn: "Al Noor Supply", emirateCode: "DXB", licenseNo: lic } as never);
+    await expect(other.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", licenseNo: ` ${lic.toLowerCase()} ` } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/invite/i) });
+    await expect(other.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "نسخة", nameEn: "Copy Co", taxRegNo: trn } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const sup = await other.supplier.register({ ...biz(), nameAr: "النور للتوريد", nameEn: "Al Noor Supply", emirateCode: "DXB", licenseNo: lic , categoryIds: [catIds["air-conditioning-installation"]] } as never);
     expect(sup).toBeTruthy();
     expect(JSON.stringify(sup)).toMatch(/[A-Z0-9]{26}/);
   });
@@ -2612,7 +2618,7 @@ suite("scenario 21: verification expiry reminders and limits for unverified comp
     // company licence
     const owner = await mkUser("Lic owner");
     const oc = caller(owner);
-    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الرخصة", nameEn: "Licence Co", licenseNo: `L-${Date.now()}`, licenseExpiresAt: inDays(20) } as never);
+    const org = await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الرخصة", nameEn: "Licence Co", licenseNo: `L-${Date.now()}`, licenseExpiresAt: inDays(20) } as never);
     await sweepVerificationExpiry();
     expect(await kinds(owner.id)).toContain("org.licence_expiring");
     await adminC.admin.setOrganizationStatus({ orgId: org.id, decision: "approve", reason: "Documents verified" });
@@ -2627,7 +2633,7 @@ suite("scenario 21: verification expiry reminders and limits for unverified comp
   it("an unverified company has an open-request cap, drafts are free, verification lifts it, expiry pauses publishing", async () => {
     const owner = await mkUser("Cap owner");
     const oc = caller(owner);
-    const org = await oc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الحد", nameEn: "Cap Co" } as never);
+    const org = await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الحد", nameEn: "Cap Co" } as never);
     const cat = catIds["air-conditioning-installation"];
     for (let i = 0; i < 5; i++) await publish(oc, reqInput(cat, { buyerOrgId: org.id, title: `Cap test request number ${i + 1}` }));
     expect((await oc.org.get({ orgId: org.id })).publishing).toEqual({ openRequests: 5, openLimit: 5, blocked: false });
@@ -2701,7 +2707,7 @@ suite("scenario 22: buyer dashboards (favourite providers, invite-only requests,
     expect(await opps(p2.c)).not.toContain(inv);
 
     // contracts list: company filter needs membership; document-type filter
-    const org = await bc.org.create({ type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة المفضلة", nameEn: "Fav Co" } as never);
+    const org = await bc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة المفضلة", nameEn: "Fav Co" } as never);
     await expect(stranger.contract.list({ page: 1, pageSize: 20, orgId: org.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await bc.contract.list({ page: 1, pageSize: 20, orgId: org.id })).total).toBe(0);
     const all = await bc.contract.list({ page: 1, pageSize: 20 });
@@ -3408,7 +3414,7 @@ suite("scenario 38: company tenders — prequalification, addenda, bid bond, com
 
     owner = await mkUser("Tender company owner");
     oC = caller(owner);
-    tOrg = (await oC.org.create({ name: `Tender Holdings ${Date.now()}`, type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    tOrg = (await oC.org.create({ ...biz(`Tender Holdings ${Date.now()}`), name: `Tender Holdings ${Date.now()}`, type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
     oC = caller(owner); // actor reloads memberships
     const draft = (await oC.request.saveDraft(reqInput(cat(), { title: "Central chiller plant replacement for a mall", buyerOrgId: tOrg, budget: "2500000", quotesDeadline: inDays(5) }))) as { id: string };
     reqId = draft.id;
@@ -3663,8 +3669,8 @@ suite("scenario 40: one person, several accounts — every list shows only the a
   it("personal, company, provider and merchant lists never mix, and a foreign organization is refused", async () => {
     const u = await mkUser("Multi Account Owner", "user", `multi-${Date.now()}@labbio.test`);
     const c = caller(u);
-    const company = (await c.org.create({ name: "Multi Buyer Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
-    const merchant = (await c.supplier.register({ name: "Multi Trading", emirateCode: "DXB" } as never)).orgId;
+    const company = (await c.org.create({ ...biz("Multi Buyer Co"), name: "Multi Buyer Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const merchant = (await c.supplier.register({ ...biz("Multi Trading"), name: "Multi Trading", emirateCode: "DXB" , categoryIds: [catIds["air-conditioning-installation"]] } as never)).orgId;
     const other = await mkUser("Other Party", "user", `other-${Date.now()}@labbio.test`);
     const d = db();
     const tag = Date.now().toString(36).toUpperCase();
@@ -3706,7 +3712,7 @@ suite("scenario 40: one person, several accounts — every list shows only the a
     expect(await proj("provider")).not.toContain(pMerchant);
 
     // an organization you are not in, or of the wrong type, is refused
-    const foreign = (await caller(other).org.create({ name: "Foreign Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const foreign = (await caller(other).org.create({ ...biz("Foreign Co"), name: "Foreign Co", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
     await expect(c.project.list({ page: 1, pageSize: 10, account: `company:${foreign}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(c.request.mine({ page: 1, pageSize: 10, account: `company:${merchant}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(c.contract.list({ page: 1, pageSize: 10, account: "company:not-an-id" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -3721,7 +3727,7 @@ suite("scenario 40: one person, several accounts — every list shows only the a
   it("a provider company is the provider account, never a buyer company account", async () => {
     const u = await mkUser("Provider Co Owner", "user", `pco-${Date.now()}@labbio.test`);
     const c = caller(u);
-    const pco = (await c.org.create({ name: "Cooling Services Co", type: "provider_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const pco = (await c.org.create({ ...biz("Cooling Services Co"), name: "Cooling Services Co", type: "provider_company", countryCode: "AE", emirateCode: "DXB" })).id;
     await expect(c.request.mine({ page: 1, pageSize: 10, account: `company:${pco}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await c.me.bootstrap()).capabilities.canCompany).toBe(false);
   });
@@ -3731,7 +3737,7 @@ suite("scenario 41: stopping one account leaves the person's other accounts runn
   it("staff stop the provider or the personal account alone; the owner pauses a company alone; the person's status still stops everything", async () => {
     const cat = catIds["air-conditioning-installation"];
     const p = await newProvider("OneStop", cat);
-    const co = (await p.c.org.create({ name: "One Stop Facilities", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const co = (await p.c.org.create({ ...biz("One Stop Facilities"), name: "One Stop Facilities", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
     const shop = caller(await mkUser("One Stop Shop Buyer", "user", `shop-${Date.now()}@labbio.test`));
     const open = await publish(shop, reqInput(cat, { title: "AC service for a shop, two units" }));
     const lines = [{ description: "Service two split units", quantity: "1", unitPrice: "900" }];
@@ -3774,5 +3780,50 @@ suite("scenario 41: stopping one account leaves the person's other accounts runn
     expect(await quoteFor(p.c, open.id, lines)).toBeTruthy();
     // a person's own account changes are not for other users
     await expect(buyerC.admin.setAccountStatus({ userId: p.u.id, account: "buyer", status: "suspended", reason: "nope" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+suite("scenario 42: each account type is created with what it needs (names, licence, specialty)", () => {
+  it("a business account needs both names, the emirate and the trade licence; a merchant needs what it supplies", async () => {
+    const c = caller(await mkUser("New Business Owner", "user", `newbiz-${Date.now()}@labbio.test`));
+    const base = { type: "buyer_company" as const, countryCode: "AE" as const, emirateCode: "DXB" };
+    await expect(c.org.create({ ...biz(), ...base, nameEn: undefined } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Enter the business name in Arabic and in English" });
+    await expect(c.org.create({ ...biz(), ...base, emirateCode: undefined } as never)).rejects.toMatchObject({ message: "Choose the emirate of the business" });
+    await expect(c.org.create({ ...biz(), ...base, licenseNo: undefined } as never)).rejects.toMatchObject({ message: "Enter the trade licence number" });
+    await expect(c.org.create({ ...biz(), ...base, licenseAuthority: undefined } as never)).rejects.toMatchObject({ message: "Enter the trade licence issuing authority" });
+    await expect(c.org.create({ ...biz(), ...base, licenseExpiresAt: undefined } as never)).rejects.toMatchObject({ message: "Enter the trade licence expiry date" });
+    const co = await c.org.create({ ...biz("Correct Name Co"), ...base, nameAr: "شركة الاسم الصحيح" } as never);
+    const boot = await c.me.bootstrap();
+    expect(boot.memberships.find((m) => m.orgId === co.id)).toMatchObject({ nameAr: "شركة الاسم الصحيح", nameEn: "Correct Name Co", type: "buyer_company" });
+    // merchant: same business fields, and its competition profile needs at least one category
+    await expect(c.supplier.register({ ...biz(), emirateCode: "DXB" } as never)).rejects.toMatchObject({ message: "Choose at least one category you supply" });
+    await expect(c.supplier.register({ ...biz(), emirateCode: "DXB", licenseNo: undefined, categoryIds: [catIds["air-conditioning-installation"]] } as never)).rejects.toMatchObject({ message: "Enter the trade licence number" });
+    const m = await c.supplier.register({ ...biz("Correct Trading"), emirateCode: "DXB", categoryIds: [catIds["air-conditioning-installation"]] } as never);
+    expect(m.providerProfileCreated).toBe(true);
+    const spec = await c.provider.specialties();
+    expect(spec.items.length).toBe(1);
+  });
+
+  it("a new service provider needs a specialty, a service area and (independent) a licence; a company provider takes its company's licence", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const ind = caller(await mkUser("New Independent", "user", `newind-${Date.now()}@labbio.test`));
+    const ok = { displayName: "Independent Tech", businessType: "independent" as const, licenseNo: "FP-2026-1188", licenseAuthority: "Dubai DED", experienceYears: 3, categoryIds: [cat], emirateCodes: ["DXB"] };
+    await expect(ind.provider.saveProfile({ ...ok, categoryIds: [] })).rejects.toMatchObject({ message: "Choose at least one specialty" });
+    await expect(ind.provider.saveProfile({ ...ok, emirateCodes: [] })).rejects.toMatchObject({ message: "Choose at least one service area" });
+    await expect(ind.provider.saveProfile({ ...ok, licenseNo: undefined })).rejects.toMatchObject({ message: "Enter your trade licence or freelance permit number and its issuing authority" });
+    await expect(ind.provider.saveProfile({ ...ok, licenseAuthority: undefined })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await ind.provider.saveProfile(ok)).ok).toBe(true);
+
+    const coU = await mkUser("New Provider Co", "user", `newpco-${Date.now()}@labbio.test`);
+    const co = caller(coU);
+    const lic = `PCO-${Date.now()}`;
+    const org = await co.org.create({ ...biz("Cool Fix Services LLC"), licenseNo: lic, type: "provider_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    // a buyer company cannot carry a provider profile
+    const buyerCo = await co.org.create({ ...biz("Cool Fix Buying"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    await expect(caller((await db().select().from(s.users).where(eq(s.users.id, coU.id)))[0]).provider.saveProfile({ ...ok, displayName: "Cool Fix", businessType: "company", orgId: buyerCo.id, licenseNo: undefined, licenseAuthority: undefined })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const fresh = caller((await db().select().from(s.users).where(eq(s.users.id, coU.id)))[0]);
+    expect((await fresh.provider.saveProfile({ ...ok, displayName: "Cool Fix", businessType: "company", orgId: org.id, licenseNo: undefined, licenseAuthority: undefined })).ok).toBe(true);
+    const p = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, coU.id)))[0];
+    expect(p).toMatchObject({ businessType: "company", orgId: org.id, licenseNo: lic, licenseAuthority: "DED Dubai", legalName: "Cool Fix Services LLC" });
   });
 });

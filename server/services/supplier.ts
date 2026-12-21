@@ -18,7 +18,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
-import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
+import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
 import { nextDocNo } from "../domain/docnum";
 import { supplierCan, SUPPLIER_CAPABILITIES, type SupplierCapability } from "../domain/permissions";
@@ -216,6 +216,9 @@ export const supplierRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
+      assertNewBusinessRequirements(input);
+      // the merchant's competition profile is created here when the person has none: it needs what it supplies
+      if (!a.provider && !input.categoryIds.length) throw badRequest("Choose at least one category you supply");
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
       const d = db();
       if (input.categoryIds.length) {
@@ -233,7 +236,7 @@ export const supplierRouter = router({
         await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode: input.emirateCode });
         if (!a.provider) {
           const pid = newId();
-          await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
+          await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? profile.nameEn ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
           for (const cid of await canonicalIds(tx, input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
           for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [input.emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
           providerProfileCreated = true;

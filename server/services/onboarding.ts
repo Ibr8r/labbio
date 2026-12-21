@@ -10,7 +10,7 @@ import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
-import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
+import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 import { providerDocsWhere, recentReviewHours } from "./verification";
 import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
 import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
@@ -176,11 +176,22 @@ export const providerRouter = router({
     const d = db();
     rateLimit(`prov-save:${a.user.id}`, 30, 60_000);
     if (input.businessType !== "independent" && !input.orgId) throw badRequest("A provider company/supplier must be linked to a company workspace (create the company first)");
+    let linkedOrg: (typeof a.memberships)[number]["org"] | null = null;
     if (input.orgId) {
       const m = orgMembership(a, input.orgId);
       if (!m || !["owner", "manager"].includes(m.role)) throw forbidden("Only the company owner or manager can edit the provider profile");
       if (m.org.type === "buyer_company") throw badRequest("Not a provider organization");
+      linkedOrg = m.org;
     }
+    if (!a.provider) {
+      // a new provider says what it does and where, and shows its licence: the company's licence for a company,
+      // the person's trade licence or freelance permit for an independent
+      if (!input.categoryIds.length) throw badRequest("Choose at least one specialty");
+      if (!input.emirateCodes.length) throw badRequest("Choose at least one service area");
+      if (input.businessType === "independent" && (!normalizeRegNo(input.licenseNo) || !input.licenseAuthority?.trim())) throw badRequest("Enter your trade licence or freelance permit number and its issuing authority");
+    }
+    // a company provider carries its company's legal name and licence unless it gives its own
+    if (linkedOrg) input = { ...input, legalName: input.legalName || linkedOrg.legalName || linkedOrg.nameEn || linkedOrg.name, licenseNo: input.licenseNo || linkedOrg.licenseNo || undefined, licenseAuthority: input.licenseAuthority || linkedOrg.licenseAuthority || undefined };
     // categories must exist and be level 3 services (or level 2 for broad specialization)
     if (input.categoryIds.length) {
       const rows = await d.select({ id: s.categories.id, level: s.categories.level }).from(s.categories).where(sql`${s.categories.id} IN (${sql.join(input.categoryIds.map((i) => sql`${i}`), sql`, `)})`);
@@ -361,6 +372,7 @@ export const orgRouter = router({
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
       const d = db();
+      assertNewBusinessRequirements(input);
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
       const profile = companyProfileValues(input, { isCreate: true });
       const orgId = newId();

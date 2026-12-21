@@ -88,3 +88,16 @@ export async function assertNoDuplicateOrg(
 export function orgDisplayName(o: { name: string; nameAr?: string | null; nameEn?: string | null }, locale: "ar" | "en"): string {
   return (locale === "ar" ? o.nameAr || o.nameEn : o.nameEn || o.nameAr) || o.name;
 }
+
+/**
+ * What every new business account (buyer company, provider company, merchant) must give when it is created:
+ * the trade name in Arabic and English, the emirate, and the trade licence (number, issuing authority, expiry).
+ * The sign-up forms ask for the same fields; this keeps an API call from skipping them.
+ */
+export function assertNewBusinessRequirements(input: { nameAr?: string; nameEn?: string; emirateCode?: string | null; licenseNo?: string; licenseAuthority?: string; licenseExpiresAt?: Date }) {
+  if (!input.nameAr?.trim() || !input.nameEn?.trim()) throw badRequest("Enter the business name in Arabic and in English");
+  if (!input.emirateCode) throw badRequest("Choose the emirate of the business");
+  if (!normalizeRegNo(input.licenseNo)) throw badRequest("Enter the trade licence number");
+  if (!input.licenseAuthority?.trim()) throw badRequest("Enter the trade licence issuing authority");
+  if (!input.licenseExpiresAt) throw badRequest("Enter the trade licence expiry date");
+}

@@ -10,7 +10,7 @@ import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Note, PageHeader, Section, Spinner } from "@/components/app/ui";
+import { Note, PageHeader, Section, Spinner, revealFirstError } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
 import { OrgProfileForm, emptyOrgForm, orgPayload, validateOrgForm, type OrgFormValues } from "../company/_shared";
 
@@ -39,9 +39,9 @@ export default function SupplierRegister() {
   });
   function submit() {
     const e = validateOrgForm(f, L, { isCreate: true, requireLicense: true });
-    if (!f.emirateCode) e.emirateCode = L("اختر الإمارة", "Choose the emirate");
+    if (!hasProvider && !cats.length) e.cats = L("اختر فئة واحدة على الأقل مما تورّده", "Choose at least one category you supply");
     setErrors(e);
-    if (Object.keys(e).length) { toast.error(L("تحقق من الحقول المطلوبة", "Check the required fields")); return; }
+    if (Object.keys(e).length) { toast.error(L("تحقق من الحقول المطلوبة", "Check the required fields")); revealFirstError(); return; }
     const p = orgPayload(f);
     reg.mutate({ ...p, emirateCode: f.emirateCode, categoryIds: cats, emirateCodes: areas });
   }
@@ -51,17 +51,18 @@ export default function SupplierRegister() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <PageHeader title={L("حساب تاجر / مورّد", "Merchant / supplier account")} subtitle={L("أنشئ منشأتك التجارية بنفس حسابك الحالي. ستحصل على لوحة مستقلة للكتالوج والمخزون والطلبات والفواتير، وتنافس على طلبات الشراء والمزادات بهوية مخفية حتى الترسية.", "Create your trading business with your current sign-in. You get a separate workspace for catalog, stock, orders and invoices, and compete on purchase requests and auctions anonymously until award.")} />
+      <PageHeader title={L("حساب تاجر ومورّد", "Merchant & supplier account")} subtitle={L("أنشئ منشأتك التجارية بنفس حسابك الحالي. ستحصل على لوحة مستقلة للكتالوج والمخزون والطلبات والفواتير، وتنافس على طلبات الشراء والمزادات بهوية مخفية حتى الترسية.", "Create your trading business with your current sign-in. You get a separate workspace for catalog, stock, orders and invoices, and compete on purchase requests and auctions anonymously until award.")} />
       {me.data?.provider && <Note tone="info" className="mb-4">{me.data.provider.businessType === "supplier"
         ? L("ملف المنافسة لديك مرتبط بتاجر موجود، ولكل شخص ملف منافسة واحد: يعمل التاجر الجديد بالكتالوج والمخزون والطلبات والفواتير، وتبقى العروض من التاجر الأول.", "Your competition profile is linked to an existing merchant, and each person has one: the new merchant runs catalog, stock, orders and invoices, and offers stay with the first merchant.")
         : L("لديك ملف مزوّد خدمة، وهو ملف المنافسة الوحيد لك: يعمل التاجر بالكتالوج والمخزون والطلبات والفواتير، وتُقدَّم العروض من حساب المزوّد حتى لا تختلط.", "You have a service-provider profile, which is your one competition profile: the merchant runs catalog, stock, orders and invoices, and offers are made from the provider account so nothing mixes.")}</Note>}
-      {hasProvider && <Note tone="info">{L("لديك ملف مزود خدمة بالفعل؛ سيبقى كما هو. لتقديم عروض باسم المنشأة الجديدة اربط ملف النشاط بها لاحقاً من «ملف النشاط».", "You already have a provider profile; it stays as is. To quote for the new business, link your business profile to it later from “Business profile”.")}</Note>}
       <Section title={L("بيانات المنشأة", "Business details")} description={L("الاسم بالعربية والإنجليزية إلزامي ويظهر حسب لغة الواجهة في العقود وأوامر الشراء بعد الترسية.", "Arabic and English names are required; after award they appear by interface language on contracts and purchase orders.")}>
         <OrgProfileForm value={f} onChange={(v) => { setF(v); setErrors({}); }} errors={errors} regions={cat.regionOptions()} regionsLoading={cat.isLoading} disabled={reg.isPending} showType={false} mode="create" />
       </Section>
-      {!hasProvider && <Section title={L("ما تورّده وأين", "What you supply and where")} description={L("تُستخدم لمطابقتك مع طلبات الشراء. يمكن تعديلها لاحقاً من ملف النشاط.", "Used to match you with purchase requests. You can change them later in your business profile.")}>
+      {!hasProvider && <Section title={<>{L("ما تورّده وأين", "What you supply and where")} <span className="text-destructive" aria-hidden>*</span></>} description={L("اختر فئة واحدة على الأقل؛ تُستخدم لمطابقتك مع طلبات الشراء. مناطق التوريد اختيارية (الافتراضي إمارة المنشأة). يمكن تعديلها لاحقاً.", "Choose at least one category; it matches you with purchase requests. Supply areas are optional (default: the business's emirate). You can change them later.")}>
         <Input className="mb-3" placeholder={L("بحث في التصنيفات", "Search categories")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="grid max-h-64 gap-2 overflow-y-auto rounded-lg border border-border p-3 sm:grid-cols-2">{options.map((o) => <label key={o.value} className="flex items-center gap-2 text-sm"><Checkbox checked={cats.includes(o.value)} onCheckedChange={() => toggle(cats, setCats, o.value)} />{o.label}</label>)}</div>
+        {errors.cats && <p role="alert" className="mb-2 text-sm text-destructive">{errors.cats}</p>}
+        {cats.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{L(`المختار: ${cats.length}`, `Selected: ${cats.length}`)}</p>}
+        <div className="grid max-h-64 gap-2 overflow-y-auto rounded-lg border border-border p-3 sm:grid-cols-2">{options.map((o) => <label key={o.value} className="flex items-center gap-2 text-sm"><Checkbox checked={cats.includes(o.value)} onCheckedChange={() => { toggle(cats, setCats, o.value); setErrors((x) => ({ ...x, cats: "" })); }} />{o.label}</label>)}</div>
         <p className="mb-2 mt-4 text-sm font-medium">{L("مناطق التوريد", "Supply areas")}</p>
         <div className="flex flex-wrap gap-3">{cat.regionOptions().map((o) => <label key={o.value} className="flex items-center gap-2 text-sm"><Checkbox checked={areas.includes(o.value)} onCheckedChange={() => toggle(areas, setAreas, o.value)} />{o.label}</label>)}</div>
       </Section>}

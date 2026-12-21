@@ -172,7 +172,12 @@ export function validateOrgForm(v: OrgFormValues, L: (ar: string, en: string) =>
   if (v.emirateCode.length > 8) e.emirateCode = L("رمز الإمارة غير صالح", "Invalid emirate code");
   if (v.taxRegNo.length > 40) e.taxRegNo = L("الرقم الضريبي أطول من الحد المسموح", "The TRN exceeds the allowed length");
   else if (v.taxRegNo.trim() && !/^\d{15}$/.test(v.taxRegNo.replace(/[\s-]/g, ""))) e.taxRegNo = L("الرقم الضريبي في الإمارات 15 رقماً", "A UAE TRN has 15 digits");
-  if (opts.requireLicense && !v.licenseNo.trim()) e.licenseNo = L("أدخل رقم الرخصة التجارية", "Enter the trade licence number");
+  // a new business account (company, provider company, merchant) is created with its emirate and trade licence
+  const needLicence = opts.isCreate || opts.requireLicense;
+  if (opts.isCreate && !v.emirateCode) e.emirateCode = L("اختر الإمارة", "Choose the emirate");
+  if (needLicence && v.licenseNo.replace(/[\s\-/.]/g, "").length < 3) e.licenseNo = L("أدخل رقم الرخصة التجارية", "Enter the trade licence number");
+  if (needLicence && !v.licenseAuthority.trim()) e.licenseAuthority = L("أدخل جهة إصدار الرخصة", "Enter the issuing authority");
+  if (opts.isCreate && !v.licenseExpiresAt) e.licenseExpiresAt = L("أدخل تاريخ انتهاء الرخصة", "Enter the licence expiry date");
   if (v.licenseExpiresAt && opts.isCreate && new Date(`${v.licenseExpiresAt}T23:59:59`).getTime() < Date.now()) e.licenseExpiresAt = L("الرخصة منتهية — جدّدها قبل التسجيل", "The licence has expired — renew it before registering");
   if (v.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email) || v.email.length > 320)) e.email = L("أدخل بريداً إلكترونياً صحيحاً", "Enter a valid email address");
   if (v.phone.length > 40) e.phone = L("رقم الهاتف أطول من الحد المسموح", "The phone number exceeds the allowed length");
@@ -200,7 +205,7 @@ export function OrgProfileForm({ value, onChange, errors, regions, regionsLoadin
       <Field label={L("اسم المنشأة بالإنجليزية", "Company name in English")} htmlFor="org-name-en" required error={errors.nameEn} hint={L("يظهر للمستخدمين بالواجهة الإنجليزية", "Shown in the English interface")}><Input id="org-name-en" dir="ltr" className="text-start" value={value.nameEn} onChange={field("nameEn")} maxLength={200} required disabled={disabled} autoComplete="organization" /></Field>
       <Field label={L("الاسم القانوني (اختياري)", "Legal name (optional)")} htmlFor="org-legal" error={errors.legalName}><Input id="org-legal" value={value.legalName} onChange={field("legalName")} maxLength={300} disabled={disabled} /></Field>
       {showType ? <Field label={L("نوع الشركة", "Organization type")} htmlFor="org-type" required error={errors.type} hint={L("لا يمكن تغيير النوع بعد الإنشاء", "The type cannot be changed after creation")}><SimpleSelect id="org-type" value={value.type} onChange={(v) => onChange({ ...value, type: v })} options={[{ value: "buyer_company", label: L("شركة مشترية", "Buyer organization") }, { value: "provider_company", label: L("شركة مزودة", "Provider organization") }, { value: "supplier", label: L("مورد", "Supplier") }]} disabled={disabled || mode === "edit"} /></Field> : null}
-      <EmirateField id="org-emirate" value={value.emirateCode} onChange={(v) => onChange({ ...value, emirateCode: v })} regions={regions} loading={regionsLoading} regionError={regionError} onRetry={retryRegions} error={errors.emirateCode} />
+      <EmirateField id="org-emirate" required={mode === "create"} value={value.emirateCode} onChange={(v) => onChange({ ...value, emirateCode: v })} regions={regions} loading={regionsLoading} regionError={regionError} onRetry={retryRegions} error={errors.emirateCode} />
     </div>
     {showType ? <Note>{typeDescription}</Note> : null}
     <div className="grid gap-4 sm:grid-cols-2">
@@ -211,11 +216,11 @@ export function OrgProfileForm({ value, onChange, errors, regions, regionsLoadin
     </div>
     <fieldset className="space-y-4 border-t border-border pt-5">
       <legend className="text-sm font-semibold">{L("الرخصة والمسؤول والعنوان", "Licence, responsible person and address")}</legend>
-      <p className="text-xs text-muted-foreground">{L("تُستخدم للتوثيق ولا تظهر لأي طرف قبل الترسية.", "Used for verification; never shown to the other party before award.")}</p>
+      <p className="text-xs text-muted-foreground">{mode === "create" ? L("بيانات الرخصة التجارية مطلوبة لإنشاء الحساب، وتُستخدم للتوثيق ولا تظهر لأي طرف قبل الترسية.", "The trade licence details are required to create the account; they are used for verification and never shown to the other party before award.") : L("تُستخدم للتوثيق ولا تظهر لأي طرف قبل الترسية.", "Used for verification; never shown to the other party before award.")}</p>
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label={L("رقم الرخصة التجارية", "Trade licence no.")} htmlFor="org-lic" error={errors.licenseNo}><Input id="org-lic" dir="ltr" className="text-start" value={value.licenseNo} onChange={field("licenseNo")} maxLength={60} disabled={disabled} /></Field>
-        <Field label={L("جهة الإصدار", "Issuing authority")} htmlFor="org-lic-auth"><Input id="org-lic-auth" value={value.licenseAuthority} onChange={field("licenseAuthority")} maxLength={120} placeholder={L("مثال: دائرة التنمية الاقتصادية", "e.g. Department of Economic Development")} disabled={disabled} /></Field>
-        <Field label={L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-lic-exp" error={errors.licenseExpiresAt}><Input id="org-lic-exp" type="date" dir="ltr" className="text-start" value={value.licenseExpiresAt} onChange={field("licenseExpiresAt")} disabled={disabled} /></Field>
+        <Field label={L("رقم الرخصة التجارية", "Trade licence no.")} htmlFor="org-lic" required={mode === "create"} error={errors.licenseNo}><Input id="org-lic" dir="ltr" className="text-start" value={value.licenseNo} onChange={field("licenseNo")} maxLength={60} disabled={disabled} /></Field>
+        <Field label={L("جهة الإصدار", "Issuing authority")} htmlFor="org-lic-auth" required={mode === "create"} error={errors.licenseAuthority}><Input id="org-lic-auth" value={value.licenseAuthority} onChange={field("licenseAuthority")} maxLength={120} placeholder={L("مثال: دائرة التنمية الاقتصادية", "e.g. Department of Economic Development")} disabled={disabled} /></Field>
+        <Field label={L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-lic-exp" required={mode === "create"} error={errors.licenseExpiresAt}><Input id="org-lic-exp" type="date" dir="ltr" className="text-start" value={value.licenseExpiresAt} onChange={field("licenseExpiresAt")} disabled={disabled} /></Field>
         <Field label={L("اسم الشخص المسؤول", "Responsible person")} htmlFor="org-cp"><Input id="org-cp" value={value.contactPersonName} onChange={field("contactPersonName")} maxLength={200} disabled={disabled} autoComplete="name" /></Field>
         <Field label={L("المسمى الوظيفي", "Job title")} htmlFor="org-cp-title"><Input id="org-cp-title" value={value.contactPersonTitle} onChange={field("contactPersonTitle")} maxLength={120} disabled={disabled} autoComplete="organization-title" /></Field>
         <Field label={L("المدينة", "City")} htmlFor="org-city"><Input id="org-city" value={value.city} onChange={field("city")} maxLength={120} disabled={disabled} autoComplete="address-level2" /></Field>

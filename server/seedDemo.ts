@@ -3,7 +3,7 @@
  * Every action goes through the real tRPC procedures (callers) so the demo data obeys the same
  * validation, permissions and state machines as user actions. All people/companies are fictional.
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import * as s from "../drizzle/schema";
 import { db, newId } from "./services/core";
 import { appRouter } from "./routers";
@@ -77,7 +77,7 @@ async function seedCompanyProfiles() {
   let n = 0;
   for (const [name, v] of rows) {
     const { licenseDays, ...rest } = v as { licenseDays: number } & Record<string, unknown>;
-    const res = await d.update(s.organizations).set({ ...(rest as object), licenseExpiresAt: new Date(Date.now() + licenseDays * 86_400_000) }).where(and(eq(s.organizations.name, name), isNull(s.organizations.nameAr)));
+    const res = await d.update(s.organizations).set({ ...(rest as object), licenseExpiresAt: new Date(Date.now() + licenseDays * 86_400_000) }).where(and(or(eq(s.organizations.name, name), eq(s.organizations.nameEn, name)), or(isNull(s.organizations.nameAr), sql`${s.organizations.nameAr} LIKE ${"%(تجريبي)"}`)));
     n += Number((res as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
   }
   if (n) log(`bilingual company profiles filled for ${n} demo companies`);
@@ -237,7 +237,7 @@ export async function seedDemo() {
     await caller(u).buyer.completeOnboarding({ fullName: u.name ?? "", phone: "+971500000001", defaultEmirate: u === maryam ? "AUH" : "DXB" } as never).catch((e) => log("onboard buyer skip", u.email, (e as Error).message));
   }
   const orgEx = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, "Reem Property Management LLC")).limit(1);
-  const org = orgEx[0] ?? (await caller(maryam).org.create({ name: "Reem Property Management LLC", type: "buyer_company", emirateCode: "AUH", email: "ops@reem-property.example.test" } as never));
+  const org = orgEx[0] ?? (await caller(maryam).org.create({ name: "Reem Property Management LLC", nameAr: "ريم لإدارة العقارات", nameEn: "Reem Property Management LLC", licenseNo: "CN-1100231", licenseAuthority: "ADDED Abu Dhabi", licenseExpiresAt: new Date(Date.now() + 240 * DAY), type: "buyer_company", emirateCode: "AUH", email: "ops@reem-property.example.test" } as never));
   const orgId = org.id as string;
   for (const [u, role] of [[khalid, "approver"], [sara, "finance"]] as const) {
     const existing = await d.select({ id: s.organizationMembers.id }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.userId, u.id), eq(s.organizationMembers.status, "active"))).limit(1);
@@ -255,7 +255,7 @@ export async function seedDemo() {
     let orgId: string | undefined;
     if (type === "company") {
       const ex = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, displayName)).limit(1);
-      orgId = ex[0]?.id ?? ((await c.org.create({ name: displayName, type: "provider_company", emirateCode: "AUH", email: user.email ?? undefined } as never).catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
+      orgId = ex[0]?.id ?? ((await c.org.create({ name: displayName, nameAr: `${displayName} (تجريبي)`.replace(/^/, "شركة "), nameEn: displayName, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", licenseExpiresAt: new Date(Date.now() + 365 * DAY), type: "provider_company", emirateCode: "AUH", email: user.email ?? undefined } as never).catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
     }
     await c.provider.saveProfile({ displayName, legalName, businessType: type, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", experienceYears: 7, bio: "Demo provider account (fictional).", headline: "Demo provider", categoryIds: cats, emirateCodes: emirates, orgId } as never).catch((e) => log("provider skip", displayName, (e as Error).message));
     await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 365 * DAY) }).where(eq(s.providerProfiles.userId, user.id));
