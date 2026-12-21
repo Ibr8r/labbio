@@ -31,6 +31,7 @@ export async function assertTenderCompany(d: DbOrTx, orgId: string | null | unde
   const org = (await d.select().from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
   if (!org || org.type !== "buyer_company") throw badRequest("Only company accounts can create tenders");
   if (org.status !== "active") throw forbidden("This company account is suspended");
+  if (org.pausedAt) throw forbidden("This account is paused by its owner. Resume it from its settings to continue.");
   return org;
 }
 

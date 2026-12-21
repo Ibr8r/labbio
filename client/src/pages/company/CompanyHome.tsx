@@ -48,7 +48,7 @@ export default function CompanyHome() {
   ];
   return <>
     <CompanyHeader title={orgName(o, locale)} subtitle={L("مساحة شركتك للمشتريات والتعاون الداخلي", "Your organization’s procurement and internal collaboration workspace")} actions={<Button disabled={!canCreate} title={!canCreate ? L("تحتاج صلاحية إنشاء الطلبات في هذه الشركة", "Request-creation permission required in this organization") : undefined} asChild={canCreate}>{canCreate ? <Link href={`/request?kind=procurement&org=${encodeURIComponent(orgId)}`}><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</Link> : <span><ClipboardList className="size-4" aria-hidden />{L("طلب باسم الشركة", "Post company request")}</span>}</Button>} />
-    <div className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Building2 className="size-4 text-teal" aria-hidden /><span>{L("دورك", "Your role")}: <strong className="text-foreground">{roleLabel(role, L)}</strong></span><Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag></div>
+    <div className="mb-5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Building2 className="size-4 text-teal" aria-hidden /><span>{L("دورك", "Your role")}: <strong className="text-foreground">{roleLabel(role, L)}</strong></span><Tag tone={o.status !== "active" ? "red" : o.pausedAt ? "gold" : "green"}>{o.status !== "active" ? L("موقوفة", "Suspended") : o.pausedAt ? L("متوقفة مؤقتاً", "Paused") : L("نشطة", "Active")}</Tag></div>
     <OrgPublishingNote org={o} className="mb-5" />
     <div className="mb-6"><NextActions title={L("الخطوات التالية", "Next steps")} description={L("إجراءات مختصرة من نشاط هذه الشركة فقط.", "Short actions from this organization's activity only.")} items={nextActions} /></div>
     <div className="mb-6"><SetupChecklist workspace="company" orgId={orgId} /></div>
@@ -77,7 +77,7 @@ export default function CompanyHome() {
           { k: L("الاسم بالإنجليزية", "Name in English"), v: o.nameEn || "—" },
           { k: L("الاسم القانوني", "Legal name"), v: o.legalName || "—" },
           { k: L("النوع", "Type"), v: typeLabel },
-          { k: L("حالة الشركة", "Organization status"), v: <Tag tone={o.status === "active" ? "green" : "red"}>{o.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag> },
+          { k: L("حالة الشركة", "Organization status"), v: <Tag tone={o.status !== "active" ? "red" : o.pausedAt ? "gold" : "green"}>{o.status !== "active" ? L("موقوفة", "Suspended") : o.pausedAt ? L("متوقفة مؤقتاً", "Paused") : L("نشطة", "Active")}</Tag> },
           { k: L("التحقق", "Verification"), v: <div className="space-y-1"><StatusBadge kind="verif" status={o.verificationStatus} /><p className="text-xs font-normal text-muted-foreground">{L("التحقق من الشركات تتم مراجعته يدوياً", "Company verification is reviewed manually")}</p></div> },
           { k: L("الإمارة", "Emirate"), v: emirate },
           { k: L("الرقم الضريبي", "Tax registration number"), v: o.taxRegNo ? <Num>{o.taxRegNo}</Num> : "—" },

@@ -29,6 +29,7 @@ function UserDirectory() {
   const pageSize = 20;
   const query = trpc.admin.users.useQuery({ page, pageSize, q: q || undefined, status: status as "all" | "active" | "suspended" | "closed", staffOnly });
   const [rolesUser, setRolesUser] = useState<UserRow | null>(null);
+  const [accountsUser, setAccountsUser] = useState<UserRow | null>(null);
   const [statusUser, setStatusUser] = useState<UserRow | null>(null);
   const [nextStatus, setNextStatus] = useState("active");
   const [reason, setReason] = useState("");
@@ -52,7 +53,7 @@ function UserDirectory() {
     { key: "status", header: t("a.status"), cell: (r: UserRow) => <Tag tone={r.status === "active" ? "green" : "red"}>{accountStatusLabel(r.status, L)}</Tag>, csv: (r: UserRow) => r.status },
     { key: "created", header: L("تاريخ الإنشاء", "Created"), cell: (r: UserRow) => compactTime(r.createdAt), csv: (r: UserRow) => new Date(r.createdAt).toISOString(), sortValue: (r: UserRow) => new Date(r.createdAt).getTime() },
     { key: "signed", header: L("آخر دخول", "Last signed in"), cell: (r: UserRow) => compactTime(r.lastSignedIn), csv: (r: UserRow) => new Date(r.lastSignedIn).toISOString(), sortValue: (r: UserRow) => new Date(r.lastSignedIn).getTime() },
-    { key: "actions", header: t("a.actions"), cell: (r: UserRow) => <div className="flex min-w-max flex-wrap gap-1"><Button size="sm" variant="outline" onClick={() => setRolesUser(r)}>{L("الأدوار","Roles")}</Button><Button size="sm" variant="outline" disabled={r.id === me.data?.user.id || (r.role === "admin" && !platformAdmin && r.status === "active")} title={r.id === me.data?.user.id ? L("لا يمكنك تغيير حالة حسابك.","You cannot change your own account status.") : r.role === "admin" && !platformAdmin && r.status === "active" ? L("يلزم دور مدير منصة لتغيير حالة حساب admin.","A platform-admin role is required to change a legacy admin account's status.") : undefined} onClick={() => { if (r.id !== me.data?.user.id) { setStatusUser(r); setNextStatus(r.status); setReason(""); } }}>{L("الحالة","Status")}</Button>{platformAdmin && <Button size="sm" variant="outline" disabled={r.id === me.data?.user.id} title={r.id === me.data?.user.id ? L("لا يمكنك تغيير دورك الموظفي.","You cannot change your own staff role.") : undefined} onClick={() => { if (r.id !== me.data?.user.id) { setStaffDialog({ user: r, grant: true }); setStaffRole("support"); setReason(""); } }}>{L("أدوار الموظفين","Staff roles")}</Button>}</div> },
+    { key: "actions", header: t("a.actions"), cell: (r: UserRow) => <div className="flex min-w-max flex-wrap gap-1"><Button size="sm" variant="outline" onClick={() => setRolesUser(r)}>{L("الأدوار","Roles")}</Button><Button size="sm" variant="outline" onClick={() => setAccountsUser(r)}>{L("الحسابات","Accounts")}</Button><Button size="sm" variant="outline" disabled={r.id === me.data?.user.id || (r.role === "admin" && !platformAdmin && r.status === "active")} title={r.id === me.data?.user.id ? L("لا يمكنك تغيير حالة حسابك.","You cannot change your own account status.") : r.role === "admin" && !platformAdmin && r.status === "active" ? L("يلزم دور مدير منصة لتغيير حالة حساب admin.","A platform-admin role is required to change a legacy admin account's status.") : undefined} onClick={() => { if (r.id !== me.data?.user.id) { setStatusUser(r); setNextStatus(r.status); setReason(""); } }}>{L("الحالة","Status")}</Button>{platformAdmin && <Button size="sm" variant="outline" disabled={r.id === me.data?.user.id} title={r.id === me.data?.user.id ? L("لا يمكنك تغيير دورك الموظفي.","You cannot change your own staff role.") : undefined} onClick={() => { if (r.id !== me.data?.user.id) { setStaffDialog({ user: r, grant: true }); setStaffRole("support"); setReason(""); } }}>{L("أدوار الموظفين","Staff roles")}</Button>}</div> },
   ];
   const targetRoleDisabled = statusUser?.role === "admin" && !platformAdmin && nextStatus !== "active";
   const statusBusy = setStatusMutation.isPending || grantMutation.isPending;
@@ -70,14 +71,56 @@ function UserDirectory() {
     ]} /><div className="space-y-2"><h3 className="text-sm font-semibold">{L("سجلات الأدوار","Role records")}</h3>{!rolesUser.roles.length ? <p className="text-sm text-muted-foreground">{L("لا توجد أدوار إضافية مسجلة.","No additional role records.")}</p> : rolesUser.roles.map((role) => <div key={`${role.role}-${role.orgId ?? "platform"}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3"><Tag tone={STAFF_ROLES.includes(role.role as StaffRole) ? "teal" : "neutral"}>{appRoleLabel(role.role, L)}</Tag><span className="text-xs text-muted-foreground">{L("المنظمة:","Organization:")} <Num>{role.orgId ?? L("منصة","Platform")}</Num> · {role.status === "active" ? L("نشط","Active") : L("موقوف","Suspended")}</span></div>)}</div></div>}<DialogFooter><Button variant="outline" onClick={() => setRolesUser(null)} disabled={statusBusy}>{t("a.close")}</Button></DialogFooter></DialogContent></Dialog>
     <ReasonDialog open={Boolean(statusUser)} onOpenChange={(open) => { if (!open && !setStatusMutation.isPending) setStatusUser(null); }} title={L("تغيير حالة الحساب","Change account status")} description={statusUser ? <>{statusUser.name ?? L("مستخدم بدون اسم","Unnamed user")} · <Num>{statusUser.id}</Num></> : ""} reason={reason} setReason={setReason} pending={setStatusMutation.isPending} destructive={nextStatus !== "active"} disabledReason={targetRoleDisabled ? L("يلزم دور مدير منصة لتغيير حالة حساب admin.","A platform-admin role is required to change a legacy admin account's status.") : statusUser?.id === me.data?.user.id ? L("لا يمكنك تغيير حالة حسابك.","You cannot change your own account status.") : undefined} onConfirm={() => { if (!statusUser || setStatusMutation.isPending || reason.trim().length < 3 || targetRoleDisabled || statusUser.id === me.data?.user.id) return; setStatusMutation.mutate({ userId: statusUser.id, status: nextStatus as "active" | "suspended" | "closed", reason: reason.trim() }); }}>
       <SimpleSelect value={nextStatus} onChange={setNextStatus} disabled={setStatusMutation.isPending} options={["active", "suspended", "closed"].map((value) => ({ value, label: accountStatusLabel(value, L) }))} ariaLabel={L("الحالة الجديدة","New status")} />
-      <Note tone="warn">{L("الإيقاف يوقف ملف المزود أيضاً. الإغلاق قرار حساس؛ راجع سبب القرار قبل الحفظ. يُرسل إشعار أمني للمستخدم.","Suspension also suspends the provider profile. Closing is a sensitive decision; review the reason before saving. The user receives a security notification.")}</Note>
+      <Note tone="warn">{L("إيقاف الشخص يوقف كل حساباته معاً (الشخصي والشركات والمزوّد والتاجر). لإيقاف حساب واحد فقط استخدم زر «الحسابات». الإغلاق قرار حساس؛ راجع سبب القرار قبل الحفظ. يُرسل إشعار أمني للمستخدم.","Suspending the person stops all their accounts together (personal, companies, provider, merchant). To stop just one account, use the Accounts button. Closing is a sensitive decision; review the reason before saving. The user receives a security notification.")}</Note>
     </ReasonDialog>
+    {accountsUser && <AccountsDialog user={accountsUser} onClose={() => setAccountsUser(null)} />}
     <ReasonDialog open={Boolean(staffDialog)} onOpenChange={(open) => { if (!open && !grantMutation.isPending) setStaffDialog(null); }} title={staffDialog?.grant ? L("منح دور موظفي","Grant staff role") : L("إيقاف دور موظفي","Revoke staff role")} description={staffDialog ? <>{staffDialog.user.name ?? L("مستخدم بدون اسم","Unnamed user")} · <Num>{staffDialog.user.id}</Num></> : ""} reason={reason} setReason={setReason} min={3} max={400} pending={grantMutation.isPending} destructive={staffDialog?.grant === false} disabledReason={!platformAdmin ? L("مدير المنصة فقط يمكنه تغيير أدوار الموظفين.","Only a platform admin can change staff roles.") : staffDialog?.user.id === me.data?.user.id ? L("لا يمكنك تغيير دورك الموظفي.","You cannot change your own staff role.") : undefined} onConfirm={() => { if (!staffDialog || !platformAdmin || staffDialog.user.id === me.data?.user.id || reason.trim().length < 3 || grantMutation.isPending) return; grantMutation.mutate({ userId: staffDialog.user.id, role: staffRole, grant: staffDialog.grant, reason: reason.trim() }); }}>
       <SimpleSelect value={staffRole} onChange={(value) => setStaffRole(value as StaffRole)} disabled={grantMutation.isPending} options={STAFF_ROLES.map((role) => ({ value: role, label: appRoleLabel(role, L) }))} ariaLabel={L("دور الموظف","Staff role")} />
       <SimpleSelect value={staffDialog?.grant ? "grant" : "revoke"} onChange={(value) => setStaffDialog((current) => current ? { ...current, grant: value === "grant" } : current)} disabled={grantMutation.isPending} options={[{ value: "grant", label: L("منح أو إعادة تفعيل","Grant or reactivate") }, { value: "revoke", label: L("إيقاف الدور","Revoke role") }]} ariaLabel={L("إجراء الدور","Role action")} />
       <Note tone="warn">{L("دعم: التذاكر فقط. مشرف: التوثيق والنزاعات والإشراف والدعم والتدقيق والتقارير. مدير منصة: كل الصلاحيات الإدارية. لا تمنح دوراً يتجاوز الاحتياج.","Support: tickets only. Supervisor: verification, disputes, moderation, support, audit, and reports. Super admin: all administrative capabilities. Grant only the access actually needed.")}</Note>
     </ReasonDialog>
   </div>;
+}
+
+/** Every account one person holds, each stopped or restarted on its own; the others keep running. */
+function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void }) {
+  const { t, L, locale } = useI18n();
+  const utils = trpc.useUtils();
+  const q = trpc.admin.userAccounts.useQuery({ userId: user.id });
+  const [target, setTarget] = useState<{ account: string; label: string; next: "active" | "suspended" } | null>(null);
+  const [reason, setReason] = useState("");
+  const save = trpc.admin.setAccountStatus.useMutation({
+    onSuccess: () => { toast.success(t("a.saved")); setTarget(null); setReason(""); void q.refetch(); void utils.admin.users.invalidate(); void utils.admin.audit.invalidate(); },
+    onError: (error) => toast.error(errMsg(error, t)),
+  });
+  const d = q.data;
+  const typeLabel = (type: string) => type === "buyer_company" ? L("شركة مشترية", "Buyer company") : type === "supplier" ? L("تاجر / مورّد", "Merchant / supplier") : L("شركة مزوّدة", "Provider company");
+  const stateTag = (st: string) => st === "suspended" ? <Tag tone="red">{L("موقوف من الإدارة", "Suspended by staff")}</Tag> : st === "paused" ? <Tag tone="gold">{L("أوقفه المالك مؤقتاً", "Paused by owner")}</Tag> : <Tag tone="green">{L("يعمل", "Running")}</Tag>;
+  const rows = d ? [
+    ...(d.personal.onboarded || d.personal.status === "suspended" ? [{ account: "buyer", label: L("الحساب الشخصي (مشترٍ فرد)", "Personal account (individual buyer)"), sub: "", state: d.personal.status }] : []),
+    ...(d.provider ? [{ account: "provider", label: L("ملف المزوّد / المنافسة", "Provider / competition profile"), sub: d.provider.displayName, state: d.provider.status }] : []),
+    ...d.organizations.map((o) => ({ account: `org:${o.orgId}`, label: (locale === "ar" ? o.nameAr : o.nameEn) || o.name, sub: typeLabel(o.type), state: o.state })),
+  ] : [];
+  return <>
+    <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}><DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader><DialogTitle>{L("حسابات الشخص", "This person's accounts")}</DialogTitle><DialogDescription>{user.name ?? "—"} · <Num>{user.id}</Num></DialogDescription></DialogHeader>
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <div className="space-y-3">
+        {d?.user.status !== "active" && <Note tone="warn">{L("الشخص نفسه موقوف، فكل حساباته متوقفة حتى يُعاد تفعيله من «تغيير الحالة».", "The person is suspended, so all their accounts are stopped until they are reactivated from Change status.")}</Note>}
+        {!rows.length && <p className="text-sm text-muted-foreground">{L("لا توجد حسابات بعد.", "No accounts yet.")}</p>}
+        {rows.map((r) => <div key={r.account} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3" data-testid={`acct-${r.account}`}>
+          <div className="min-w-0"><p className="font-medium">{r.label}</p>{r.sub && <p className="text-xs text-muted-foreground">{r.sub}</p>}<div className="mt-1">{stateTag(r.state)}</div></div>
+          {r.state === "suspended"
+            ? <Button size="sm" variant="outline" onClick={() => setTarget({ account: r.account, label: r.label, next: "active" })}>{L("إعادة التفعيل", "Reactivate")}</Button>
+            : <Button size="sm" variant="destructive" onClick={() => setTarget({ account: r.account, label: r.label, next: "suspended" })}>{L("إيقاف هذا الحساب فقط", "Stop this account only")}</Button>}
+        </div>)}
+        <Note tone="info">{L("إيقاف حساب واحد يمنع الطلبات والعروض والترسيات الجديدة فيه فقط، وتبقى بقية حسابات الشخص تعمل. الشركة مشتركة بين أعضائها، فإيقافها يسري على كل أعضائها.", "Stopping one account blocks new requests, offers and awards in it only; the person's other accounts keep working. A company is shared by its members, so stopping it applies to all of them.")}</Note>
+      </div>}
+      <DialogFooter><Button variant="outline" onClick={onClose} disabled={save.isPending}>{t("a.close")}</Button></DialogFooter>
+    </DialogContent></Dialog>
+    <ReasonDialog open={Boolean(target)} onOpenChange={(open) => { if (!open && !save.isPending) setTarget(null); }} title={target?.next === "suspended" ? L("إيقاف حساب واحد", "Stop one account") : L("إعادة تفعيل الحساب", "Reactivate the account")} description={target?.label ?? ""} reason={reason} setReason={setReason} pending={save.isPending} destructive={target?.next === "suspended"} onConfirm={() => { if (!target || reason.trim().length < 3) return; save.mutate({ userId: user.id, account: target.account, status: target.next, reason: reason.trim() }); }}>
+      <Note tone="warn">{L("يصل إشعار لصاحب الحساب بالسبب، ويُسجَّل القرار في سجل التدقيق.", "The account holder is notified with the reason, and the decision is recorded in the audit log.")}</Note>
+    </ReasonDialog>
+  </>;
 }
 
 export default function Users() {

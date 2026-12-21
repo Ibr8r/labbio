@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { unpackLossReasons } from "../../shared/lossReasons";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -56,6 +57,11 @@ export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string
   if (!actor.provider) throw forbidden("Create a provider profile first");
   const p = actor.provider;
   if (p.status !== "active") throw forbidden("Provider account is suspended");
+  // a profile that belongs to a company or merchant offers in its name: that account has to be running
+  if (p.orgId) {
+    const org = (await tx.select({ status: s.organizations.status, pausedAt: s.organizations.pausedAt }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0];
+    if (org) assertOrgRunning(org);
+  }
   if (p.verificationStatus !== "verified") throw forbidden("Your account must be verified before you can quote");
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
   if (!r) throw notFound("Request");
@@ -495,11 +501,21 @@ export const quoteRouter = router({
 
 export function assertBuyerAccess(a: Actor, r: typeof s.serviceRequests.$inferSelect | undefined, cap: "quote.view" | "quote.decide" | "request.publish" | "request.cancel") {
   if (!r) throw notFound("Request");
-  if (r.buyerUserId === a.user.id) return;
+  // deciding or publishing commits the account the request belongs to: it has to be running (viewing never needs it)
+  const commits = cap === "quote.decide" || cap === "request.publish";
+  if (r.buyerUserId === a.user.id) {
+    if (commits) {
+      const own = r.buyerOrgId ? orgMembership(a, r.buyerOrgId) : null;
+      if (own) assertOrgRunning(own.org);
+      else if (!r.buyerOrgId) assertPersonalRunning(a);
+    }
+    return;
+  }
   if (r.buyerOrgId) {
     const m = orgMembership(a, r.buyerOrgId);
     if (m) {
       requireOrgCap(a, r.buyerOrgId, cap);
+      if (commits) assertOrgRunning(m.org);
       return;
     }
   }

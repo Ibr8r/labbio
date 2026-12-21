@@ -10,6 +10,24 @@ import { ErrorState, KV, Note, PageSkeleton, Section, Spinner, StatusBadge, Tag 
 import { CompanyLogo } from "./CompanyFiles";
 import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, orgPayload, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
 
+/** The owner pauses the company or merchant for a while and resumes it; staff suspension is separate and only staff lift it. */
+function PauseControl({ org, isOwner }: { org: OrgDetail; isOwner: boolean }) {
+  const { L, t } = useI18n();
+  const utils = trpc.useUtils();
+  const pause = trpc.org.setPaused.useMutation({
+    onSuccess: async (_r, v) => { await Promise.all([utils.org.get.invalidate({ orgId: org.id }), utils.me.bootstrap.invalidate()]); toast.success(v.paused ? L("أُوقف الحساب مؤقتاً. حساباتك الأخرى تعمل كالمعتاد.", "Paused. Your other accounts keep working as usual.") : L("استُؤنف النشاط", "Resumed")); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  if (org.status !== "active") return <Note tone="warn" className="mt-4">{L("أوقفت إدارة labbio هذا الحساب، ولا يستطيع المالك إعادة تفعيله. لطلب مراجعة افتح تذكرة دعم. حساباتك الأخرى لا تتأثر.", "labbio staff suspended this account; the owner cannot reactivate it. Open a support ticket to ask for a review. Your other accounts are not affected.")}</Note>;
+  return <div className="mt-4 rounded-lg border border-border p-3">
+    <p className="text-sm font-medium">{org.pausedAt ? L("هذا الحساب موقوف مؤقتاً", "This account is paused") : L("إيقاف مؤقت", "Pause for a while")}</p>
+    <p className="mt-1 text-xs text-muted-foreground">{L("الإيقاف المؤقت يمنع الطلبات والعروض والترسيات الجديدة باسم هذا الحساب فقط. العمل القائم والسجلات وحساباتك الأخرى (الشخصي والشركات الأخرى والمزوّد) تبقى كما هي.", "A pause blocks new requests, offers and awards in this account's name only. Open work, records and your other accounts (personal, other companies, provider) stay as they are.")}</p>
+    {isOwner
+      ? <Button className="mt-3" size="sm" variant={org.pausedAt ? "default" : "outline"} disabled={pause.isPending} onClick={() => pause.mutate({ orgId: org.id, paused: !org.pausedAt })} data-testid="org-pause">{pause.isPending && <Spinner />}{org.pausedAt ? L("استئناف النشاط", "Resume") : L("إيقاف مؤقت لهذا الحساب فقط", "Pause this account only")}</Button>
+      : <p className="mt-2 text-xs text-muted-foreground">{L("المالك وحده يستطيع الإيقاف المؤقت والاستئناف.", "Only the owner can pause and resume.")}</p>}
+  </div>;
+}
+
 function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean }) {
   const { L, t, locale } = useI18n();
   const { orgId, role } = useOrg();
@@ -44,14 +62,14 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
       <Section title={L("حالة الشركة", "Organization status")}><KV items={[
         { k: L("دورك", "Your role"), v: roleLabel(role, L) },
         { k: L("النوع", "Type"), v: typeLabel },
-        { k: L("حالة الوصول", "Access status"), v: <Tag tone={org.status === "active" ? "green" : "red"}>{org.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended")}</Tag> },
+        { k: L("حالة الوصول", "Access status"), v: <Tag tone={org.status !== "active" ? "red" : org.pausedAt ? "gold" : "green"}>{org.status !== "active" ? L("موقوفة من الإدارة", "Suspended by staff") : org.pausedAt ? L("موقوفة مؤقتاً من المالك", "Paused by the owner") : L("نشطة", "Active")}</Tag> },
         { k: L("التحقق", "Verification"), v: <StatusBadge kind="verif" status={org.verificationStatus} /> },
         { k: L("الإمارة المسجّلة", "Registered emirate"), v: emirate },
         { k: L("الدولة", "Country"), v: org.countryCode === "AE" ? L("الإمارات العربية المتحدة", "United Arab Emirates") : org.countryCode },
         { k: L("تاريخ الإنشاء", "Created"), v: fmtDate(org.createdAt, locale) },
         { k: L("آخر تحديث", "Updated"), v: fmtDate(org.updatedAt, locale, true) },
       ]} />
-        <Note tone="warn" className="mt-4">{L("الإيقاف وإعادة التفعيل وإجراءات الشركة تتطلب موظفي labbio. لا يوجد حذف للشركة أو زر إيقاف في هذه الصفحة. لطلب مراجعة، استخدم تذكرة الدعم.", "Suspension, reactivation and organization actions are staff-only. There is no organization-deletion or suspension button here. Use a support ticket for a review request.")} <Link href="/app/support" className="font-semibold underline">{t("nav.support")}</Link></Note>
+        <PauseControl org={org} isOwner={role === "owner"} />
       </Section>
       <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات الشركة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل الشركة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات الشركة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
     </div>

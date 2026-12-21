@@ -36,6 +36,7 @@ export const meRouter = router({
       legalName: m.org.legalName,
       type: m.org.type,
       status: m.org.status,
+      pausedAt: m.org.pausedAt,
       verificationStatus: m.org.verificationStatus,
       countryCode: m.org.countryCode,
       emirateCode: m.org.emirateCode,
@@ -386,6 +387,29 @@ export const orgRouter = router({
       publishing = { openRequests: Number(open[0]?.n ?? 0), openLimit: v === "verified" ? null : limit, blocked: m.org.status === "suspended" || ["rejected", "expired", "suspended"].includes(v) };
     }
     return { ...m.org, myRole: m.role, publishing };
+  }),
+
+  /**
+   * The owner pauses their company or merchant for a while (a break, holiday, stock count): no new requests, offers or
+   * awards in its name until resumed. Open work, records and the person's other accounts are untouched. A pause never
+   * lifts a staff suspension.
+   */
+  setPaused: actorProcedure.input(z.object({ orgId: z.string().max(26), paused: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const m = orgMembership(a, input.orgId);
+    if (!m) throw notFound("Organization");
+    if (m.role !== "owner") throw forbidden("Only the owner can pause or resume this account");
+    const d = db();
+    await d.transaction(async (tx) => {
+      await tx.update(s.organizations).set(input.paused ? { pausedAt: new Date(), pausedByUserId: a.user.id } : { pausedAt: null, pausedByUserId: null }).where(eq(s.organizations.id, input.orgId));
+      const others = await tx.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, input.orgId), eq(s.organizationMembers.status, "active")));
+      const ids = others.map((o) => o.userId).filter((x): x is number => typeof x === "number" && x !== a.user.id);
+      const nm = m.org.nameAr || m.org.name, nmEn = m.org.nameEn || m.org.name;
+      if (ids.length) await notify(tx, ids, { type: "account.status", titleAr: input.paused ? `أوقف المالك ${nm} مؤقتاً` : `استُؤنف نشاط ${nm}`, titleEn: input.paused ? `${nmEn} was paused by its owner` : `${nmEn} is running again`, bodyAr: input.paused ? "لا طلبات أو عروض أو ترسيات جديدة باسمه حتى الاستئناف. العمل القائم مستمر." : "يمكن إنشاء الطلبات والعروض من جديد.", bodyEn: input.paused ? "No new requests, offers or awards in its name until it is resumed. Open work continues." : "New requests and offers can be made again.", link: m.org.type === "supplier" ? `/supplier?org=${input.orgId}` : `/company?org=${input.orgId}` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.paused ? "org.pause" : "org.resume", entityType: "organization", entityId: input.orgId });
+    });
+    invalidateMatchCache();
+    return { ok: true };
   }),
 
   update: actorProcedure

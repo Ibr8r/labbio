@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { orgState } from "./accountStatus";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -215,11 +216,86 @@ export const adminRouter = router({
     if (!u) throw notFound("User");
     if (u.role === "admin" && input.status !== "active" && !a.platformAdmin) throw badRequest("Only a platform admin can change another admin");
     await d.update(s.users).set({ status: input.status }).where(eq(s.users.id, u.id));
-    if (input.status === "suspended") await d.update(s.providerProfiles).set({ status: "suspended" }).where(eq(s.providerProfiles.userId, u.id));
+    // the person's status stops every account on its own (every call checks it); each account keeps its own status,
+    // so reactivating the person brings back exactly the accounts that were running, not the ones staff stopped one by one
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "user.status", entityType: "user", entityId: String(u.id), reason: input.reason, before: { status: u.status }, after: { status: input.status } });
     await notify(d, [u.id], { type: "account.status", titleAr: "تغيّرت حالة حسابك", titleEn: "Your account status changed", bodyAr: input.reason, bodyEn: input.reason, priority: "security" });
     return { ok: true };
   }),
+
+  /** The accounts one person holds, each with its own state, so staff can stop just one of them. */
+  userAccounts: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive() })).query(async ({ input }) => {
+    const d = db();
+    const u = (await d.select({ id: s.users.id, name: s.users.name, status: s.users.status }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    if (!u) throw notFound("User");
+    const [buyer, prov, mems] = await Promise.all([
+      d.select({ status: s.buyerProfiles.status, onboardedAt: s.buyerProfiles.onboardedAt }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1),
+      d.select({ id: s.providerProfiles.id, displayName: s.providerProfiles.displayName, status: s.providerProfiles.status, businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1),
+      d.select({ orgId: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, type: s.organizations.type, status: s.organizations.status, pausedAt: s.organizations.pausedAt, role: s.organizationMembers.orgRole })
+        .from(s.organizationMembers).innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
+        .where(and(eq(s.organizationMembers.userId, u.id), eq(s.organizationMembers.status, "active"))),
+    ]);
+    return {
+      user: u,
+      personal: { status: buyer[0]?.status ?? "active", onboarded: Boolean(buyer[0]?.onboardedAt) },
+      provider: prov[0] ?? null,
+      organizations: mems.map((m) => ({ ...m, state: orgState(m) })),
+    };
+  }),
+
+  /**
+   * Stop or restart one account of a person: their personal buyer account, their provider profile, or one company or
+   * merchant. The person's other accounts keep running. A company is shared by its members, so stopping it stops it for all of them.
+   */
+  setAccountStatus: staffProcedure("users.manage")
+    .input(z.object({ userId: z.number().int().positive(), account: z.string().regex(/^(buyer|provider|org:[0-9A-Z]{26})$/), status: z.enum(["active", "suspended"]), reason: z.string().trim().min(3).max(400) }))
+    .mutation(async ({ ctx, input }) => {
+      const a = ctx.actor;
+      const d = db();
+      return d.transaction(async (tx) => {
+        const u = (await tx.select({ id: s.users.id }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+        if (!u) throw notFound("User");
+        let before: string, entityType: string, entityId: string, recipients = [u.id];
+        let titleAr: string, titleEn: string, link: string;
+        const on = input.status === "active";
+        if (input.account === "buyer") {
+          const row = (await tx.select({ status: s.buyerProfiles.status }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1))[0];
+          before = row?.status ?? "active";
+          if (row) await tx.update(s.buyerProfiles).set({ status: input.status }).where(eq(s.buyerProfiles.userId, u.id));
+          else await tx.insert(s.buyerProfiles).values({ userId: u.id, status: input.status });
+          entityType = "buyer_profile"; entityId = String(u.id); link = "/app";
+          titleAr = on ? "أُعيد تفعيل حسابك الشخصي" : "تم إيقاف حسابك الشخصي"; titleEn = on ? "Your personal account is active again" : "Your personal account is suspended";
+        } else if (input.account === "provider") {
+          const p = (await tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1))[0];
+          if (!p) throw notFound("Provider");
+          before = p.status;
+          await tx.update(s.providerProfiles).set({ status: input.status }).where(eq(s.providerProfiles.id, p.id));
+          entityType = "provider_profile"; entityId = p.id; link = p.businessType === "supplier" && p.orgId ? `/supplier?org=${p.orgId}` : "/provider";
+          titleAr = on ? "أُعيد تفعيل حساب المزوّد" : "تم إيقاف حساب المزوّد"; titleEn = on ? "Your provider account is active again" : "Your provider account is suspended";
+          invalidateMatchCache();
+        } else {
+          const orgId = input.account.slice(4);
+          const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
+          if (!org) throw notFound("Organization");
+          const member = (await tx.select({ id: s.organizationMembers.id }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.userId, u.id))).limit(1))[0];
+          if (!member) throw badRequest("This person is not a member of this organization");
+          before = org.status;
+          await tx.update(s.organizations).set({ status: input.status }).where(eq(s.organizations.id, orgId));
+          entityType = "organization"; entityId = orgId;
+          link = org.type === "supplier" ? `/supplier?org=${orgId}` : org.type === "buyer_company" ? `/company?org=${orgId}` : "/provider";
+          const owners = await tx.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), inArray(s.organizationMembers.orgRole, ["owner", "manager"]), eq(s.organizationMembers.status, "active")));
+          recipients = [...new Set([u.id, ...owners.map((o) => o.userId).filter((x): x is number => typeof x === "number")])];
+          const nm = org.nameAr || org.name, nmEn = org.nameEn || org.name;
+          titleAr = on ? `أُعيد تفعيل ${nm}` : `تم إيقاف ${nm}`; titleEn = on ? `${nmEn} is active again` : `${nmEn} is suspended`;
+          invalidateMatchCache();
+        }
+        const bodyAr = on ? input.reason : `${input.reason} — حساباتك الأخرى تعمل كالمعتاد.`;
+        const bodyEn = on ? input.reason : `${input.reason} — your other accounts keep working as usual.`;
+        await notify(tx, recipients, { type: "account.status", titleAr, titleEn, bodyAr, bodyEn, link, priority: "security" });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: `account.${input.status === "active" ? "reactivate" : "suspend"}`, entityType, entityId, reason: input.reason, before: { status: before }, after: { status: input.status, account: input.account } });
+        return { ok: true };
+      });
+    }),
 
   grantStaffRole: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), role: z.enum(["support", "supervisor", "super_admin"]), grant: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;

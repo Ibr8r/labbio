@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { accountInput, buyerSideFilter, parseAccount } from "./accountScope";
 import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
 import { canonicalId } from "./catalogLinks";
@@ -175,7 +176,7 @@ export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
   ]);
   const rules = await loadMatchRules(tx);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
@@ -229,8 +230,9 @@ export const OPEN_REQUEST_STATUSES = ["pending_approval", "published", "closed"]
  *   (platform setting "unverifiedOrgOpenRequests", default 5). Verified companies have no limit.
  */
 export async function assertOrgMayPublish(tx: DbOrTx, orgId: string, requestId?: string) {
-  const org = (await tx.select({ status: s.organizations.status, verificationStatus: s.organizations.verificationStatus }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
+  const org = (await tx.select({ status: s.organizations.status, pausedAt: s.organizations.pausedAt, verificationStatus: s.organizations.verificationStatus }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
   if (!org) throw notFound("Organization");
+  assertOrgRunning(org);
   if (org.status === "suspended" || org.verificationStatus === "suspended") throw forbidden("This company is suspended. Contact support.");
   if (org.verificationStatus === "verified") return;
   if (org.verificationStatus === "rejected" || org.verificationStatus === "expired") throw forbidden(`The company's verification is ${org.verificationStatus}. Renew it on the Verification page before publishing in the company's name.`);
@@ -371,6 +373,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
   if (input.buyerOrgId && status !== "draft") await assertOrgMayPublish(tx, input.buyerOrgId, input.id);
+  if (!input.buyerOrgId && status !== "draft") assertPersonalRunning(actor);
   if (input.invitedUserIds.length) {
     // Invitations go only to providers the buyer (or their company) has actually contracted with: no cold-calling arbitrary accounts.
     const partners = await contractPartnerIds(tx, actor);

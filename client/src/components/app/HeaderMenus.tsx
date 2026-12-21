@@ -58,19 +58,22 @@ export function useAccounts(): Account[] {
     const d = me.data;
     if (!d) return [];
     const role = (r: string) => (ROLE_AR[r] ? L(ROLE_AR[r][0], ROLE_AR[r][1]) : r);
-    const out: Account[] = [{ key: "buyer", ws: "buyer", title: L("حسابي الشخصي", "My personal account"), kind: t("ws.buyer") }];
+    // a stopped account stays in the list (its records are still readable) and says so
+    const STOP = L(" · موقوف", " · suspended"), PAUSE = L(" · متوقف مؤقتاً", " · paused");
+    const orgFlag = (m: { status: string; pausedAt?: unknown }) => (m.status !== "active" ? STOP : m.pausedAt ? PAUSE : "");
+    const out: Account[] = [{ key: "buyer", ws: "buyer", title: L("حسابي الشخصي", "My personal account"), kind: `${t("ws.buyer")}${(d.buyerProfile as { status?: string } | null)?.status === "suspended" ? STOP : ""}` }];
     const seen = new Set<string>();
     for (const m of d.memberships) {
       // only buyer companies are company accounts; a provider company is the provider account itself
       if (m.type !== "buyer_company" || seen.has(m.orgId)) continue;
       seen.add(m.orgId);
-      out.push({ key: `company:${m.orgId}`, ws: "company", orgId: m.orgId, title: m.name, kind: `${t("ws.company")} · ${role(m.role)}` });
+      out.push({ key: `company:${m.orgId}`, ws: "company", orgId: m.orgId, title: m.name, kind: `${t("ws.company")} · ${role(m.role)}${orgFlag(m)}` });
     }
-    if (d.provider && !merchantOrgOf(d)) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: t("ws.provider") });
+    if (d.provider && !merchantOrgOf(d)) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: `${t("ws.provider")}${d.provider.status !== "active" ? STOP : ""}` });
     for (const m of d.memberships) {
       if (m.type !== "supplier" || seen.has(m.orgId)) continue;
       seen.add(m.orgId);
-      out.push({ key: `supplier:${m.orgId}`, ws: "supplier", orgId: m.orgId, title: m.name, kind: `${t("ws.supplier")} · ${role(m.role)}` });
+      out.push({ key: `supplier:${m.orgId}`, ws: "supplier", orgId: m.orgId, title: m.name, kind: `${t("ws.supplier")} · ${role(m.role)}${orgFlag(m)}` });
     }
     if (d.staff) out.push({ key: "admin", ws: "admin", title: L("إدارة المنصة", "Platform admin"), kind: t("ws.admin") });
     return out;

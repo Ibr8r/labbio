@@ -128,6 +128,9 @@ export const organizations = mysqlTable("organizations", {
   verificationNote: text("verificationNote"),
   status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
+  /** Paused by its owner (a break, not a staff decision): no new requests or offers until the owner resumes. Separate from staff suspension in status. */
+  pausedAt: timestamp("pausedAt"),
+  pausedByUserId: int("pausedByUserId"),
   createdByUserId: int("createdByUserId"),
   createdAt: created(),
   updatedAt: updated(),
@@ -352,6 +355,8 @@ export const buyerProfiles = mysqlTable("buyer_profiles", {
   defaultEmirate: varchar("defaultEmirate", { length: 8 }),
   defaultArea: varchar("defaultArea", { length: 120 }),
   onboardedAt: timestamp("onboardedAt"),
+  /** The personal buyer account on its own: staff can stop it without touching the person's companies or provider profile. */
+  status: mysqlEnum("status", ["active", "suspended"]).default("active").notNull(),
   updatedAt: updated(),
 });
 

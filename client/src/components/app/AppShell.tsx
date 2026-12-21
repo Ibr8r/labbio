@@ -258,6 +258,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
   const { t, L } = useI18n();
   const [, nav] = useLocation();
   const merchant = useCurrentAccount("supplier");
+  const companyAcc = useCurrentAccount("company");
   const d = me.data;
   const prof = d?.provider as { businessType?: string; orgId?: string | null; displayName?: string } | null | undefined;
   const merchantOrg = prof?.businessType === "supplier" && prof.orgId && d?.memberships.some((m) => m.orgId === prof.orgId && m.type === "supplier") ? prof.orgId : null;
@@ -265,6 +266,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
   const twin = ws === "provider" && merchantOrg && MERCHANT_TWIN.test(path) ? `${path.replace(/^\/provider/, "/supplier")}${window.location.search ? `${window.location.search}&` : "?"}org=${merchantOrg}` : null;
   useEffect(() => { if (twin) nav(twin, { replace: true }); }, [twin, nav]);
   if (!d || twin) return null;
+  const companyOrg = d.memberships.find((m) => m.orgId === companyAcc?.orgId);
   if (ws === "supplier" && prof && MERCHANT_BIDDING.test(path) && merchant?.orgId && prof.orgId !== merchant.orgId)
     return (
       <div className="mx-auto max-w-xl py-12">
@@ -294,12 +296,6 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
             </div>
           </Note>
         </div>
-      );
-    if (d.provider.status !== "active")
-      return (
-        <Note tone="warn" className="mb-6">
-          {t("st.verif.suspended")}
-        </Note>
       );
   }
   if (ws === "company" && !d.memberships.some((m) => m.type === "buyer_company")) {
@@ -341,6 +337,22 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
       </div>
     );
   }
+  // one account stopped never stops the others: say which one and what still works, and keep its records readable
+  const cur = ws === "supplier" ? d.memberships.find((m) => m.orgId === merchant?.orgId) : ws === "company" ? companyOrg : undefined;
+  const stopped =
+    ws === "buyer" && (d.buyerProfile as { status?: string } | null)?.status === "suspended" ? "suspended"
+    : ws === "provider" && d.provider && d.provider.status !== "active" ? "suspended"
+    : cur && cur.status !== "active" ? "suspended"
+    : cur && (cur as { pausedAt?: unknown }).pausedAt ? "paused"
+    : null;
+  if (stopped) return <>
+    <Note tone="warn" className="mb-6" title={stopped === "paused" ? L("هذا الحساب موقوف مؤقتاً من المالك", "This account is paused by its owner") : L("هذا الحساب موقوف من إدارة labbio", "labbio staff suspended this account")}>
+      {stopped === "paused"
+        ? L("لا طلبات أو عروض أو ترسيات جديدة باسمه حتى يستأنفه المالك من الإعدادات. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد.", "No new requests, offers or awards in its name until the owner resumes it from settings. You can still view its records, and your other accounts keep working as usual.")
+        : L("لا طلبات أو عروض أو ترسيات جديدة فيه. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد. لطلب مراجعة افتح تذكرة دعم.", "No new requests, offers or awards in it. You can still view its records, and your other accounts keep working as usual. Open a support ticket to ask for a review.")}
+    </Note>
+    {children}
+  </>;
   return <>{children}</>;
 }
 

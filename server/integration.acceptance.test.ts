@@ -3726,3 +3726,53 @@ suite("scenario 40: one person, several accounts — every list shows only the a
     expect((await c.me.bootstrap()).capabilities.canCompany).toBe(false);
   });
 });
+
+suite("scenario 41: stopping one account leaves the person's other accounts running", () => {
+  it("staff stop the provider or the personal account alone; the owner pauses a company alone; the person's status still stops everything", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const p = await newProvider("OneStop", cat);
+    const co = (await p.c.org.create({ name: "One Stop Facilities", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const shop = caller(await mkUser("One Stop Shop Buyer", "user", `shop-${Date.now()}@labbio.test`));
+    const open = await publish(shop, reqInput(cat, { title: "AC service for a shop, two units" }));
+    const lines = [{ description: "Service two split units", quantity: "1", unitPrice: "900" }];
+
+    // staff stop the provider profile only
+    await adminC.admin.setAccountStatus({ userId: p.u.id, account: "provider", status: "suspended", reason: "Provider documents under review" });
+    await expect(quoteFor(p.c, open.id, lines)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await publish(p.c, reqInput(cat, { title: "Company request while provider stopped", buyerOrgId: co }))).status).toBe("published");
+    expect((await publish(p.c, reqInput(cat, { title: "Personal request while provider stopped" }))).status).toBe("published");
+    const accts = await adminC.admin.userAccounts({ userId: p.u.id });
+    expect(accts.provider?.status).toBe("suspended");
+    expect(accts.organizations.find((o) => o.orgId === co)?.state).toBe("active");
+    const note = (await db().select().from(s.notifications).where(and(eq(s.notifications.userId, p.u.id), eq(s.notifications.type, "account.status"))))[0];
+    expect(note.bodyEn).toContain("other accounts keep working");
+
+    // staff stop the personal account only
+    await adminC.admin.setAccountStatus({ userId: p.u.id, account: "buyer", status: "suspended", reason: "Personal account review" });
+    await expect(publish(p.c, reqInput(cat, { title: "Personal request while personal stopped" }))).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("other accounts are not affected") });
+    expect((await publish(p.c, reqInput(cat, { title: "Company request while personal stopped", buyerOrgId: co }))).status).toBe("published");
+
+    // the owner pauses the company only; a non-member cannot
+    await expect(otherC.org.setPaused({ orgId: co, paused: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await p.c.org.setPaused({ orgId: co, paused: true });
+    await expect(publish(p.c, reqInput(cat, { title: "Company request while paused", buyerOrgId: co }))).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("paused by its owner") });
+    expect((await adminC.admin.userAccounts({ userId: p.u.id })).organizations.find((o) => o.orgId === co)?.state).toBe("paused");
+    await adminC.admin.setAccountStatus({ userId: p.u.id, account: "buyer", status: "active", reason: "Review done" });
+    expect((await publish(p.c, reqInput(cat, { title: "Personal request after reactivation" }))).status).toBe("published");
+    await p.c.org.setPaused({ orgId: co, paused: false });
+    expect((await publish(p.c, reqInput(cat, { title: "Company request after resume", buyerOrgId: co }))).status).toBe("published");
+
+    // suspending the person stops everything; reactivating brings back exactly what was running (the provider stays stopped)
+    await adminC.admin.setUserStatus({ userId: p.u.id, status: "suspended", reason: "Security check" });
+    // each request loads the person afresh (the test caller holds a copy, so load it again here)
+    const reloaded = (await db().select().from(s.users).where(eq(s.users.id, p.u.id)))[0];
+    await expect(caller(reloaded).request.mine({ page: 1, pageSize: 5 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await adminC.admin.setUserStatus({ userId: p.u.id, status: "active", reason: "Security check done" });
+    expect((await adminC.admin.userAccounts({ userId: p.u.id })).provider?.status).toBe("suspended");
+    expect((await publish(p.c, reqInput(cat, { title: "Company request after person reactivated", buyerOrgId: co }))).status).toBe("published");
+    await adminC.admin.setAccountStatus({ userId: p.u.id, account: "provider", status: "active", reason: "Documents approved" });
+    expect(await quoteFor(p.c, open.id, lines)).toBeTruthy();
+    // a person's own account changes are not for other users
+    await expect(buyerC.admin.setAccountStatus({ userId: p.u.id, account: "buyer", status: "suspended", reason: "nope" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
