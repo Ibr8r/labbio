@@ -103,6 +103,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
     { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature, group: "deals" },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard, group: "deals" },
+    { to: "/company/reports", labelKey: "nav.spendReport", icon: BarChart3, group: "deals" },
     { to: "/company/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
     { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsOnly("company"), group: "account" },
   ],

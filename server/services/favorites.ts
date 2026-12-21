@@ -16,6 +16,42 @@ export async function contractPartnerIds(tx: DbOrTx, actor: Actor): Promise<Set<
   return new Set(rows.map((r) => r.u).filter((u) => u !== actor.user.id));
 }
 
+
+type AwardRow = { requestId: string; amount: string; currency: string; budget: string | null };
+
+/**
+ * Savings from real awards (AED only): against the budget and against the average offer on each request.
+ * Shared by the dashboard summary and the monthly spend report.
+ */
+export async function computeSavings(d: DbOrTx, awards: AwardRow[]) {
+  const out = { currency: "AED", awards: 0, awardedTotal: 0, budgetTotal: 0, savedVsBudget: 0, withBudget: 0, averageOfferTotal: 0, savedVsAverage: 0, withCompetition: 0, offersPerRequest: 0 };
+  if (!awards.length) return out;
+  const reqIds = [...new Set(awards.map((a) => a.requestId))];
+  const offers = await d.select({ requestId: s.quotations.requestId, avg: sql<string>`AVG(${s.quotations.grandTotal})`, n: sql<number>`COUNT(*)` }).from(s.quotations)
+    .where(and(inArray(s.quotations.requestId, reqIds), inArray(s.quotations.status, ["submitted", "revised", "shortlisted", "accepted", "rejected", "expired"]))).groupBy(s.quotations.requestId);
+  // a partial award splits one request across several awards: sum them so its budget is counted once
+  const perRequest = new Map<string, { amount: number; budget: string | null }>();
+  for (const a of awards) {
+    if (a.currency !== "AED") continue; // one currency on the summary; other currencies are not mixed in
+    const cur = perRequest.get(a.requestId) ?? { amount: 0, budget: a.budget };
+    cur.amount += Number(a.amount);
+    perRequest.set(a.requestId, cur);
+  }
+  let offerCount = 0;
+  for (const [requestId, a] of perRequest) {
+    const amt = a.amount;
+    out.awards++;
+    out.awardedTotal += amt;
+    if (a.budget != null && Number(a.budget) > 0) { out.withBudget++; out.budgetTotal += Number(a.budget); out.savedVsBudget += Math.max(0, Number(a.budget) - amt); }
+    const o = offers.find((x) => x.requestId === requestId);
+    if (o) offerCount += Number(o.n);
+    if (o && Number(o.n) >= 2) { out.withCompetition++; out.averageOfferTotal += Number(o.avg); out.savedVsAverage += Math.max(0, Number(o.avg) - amt); }
+  }
+  out.offersPerRequest = out.awards ? Math.round((offerCount / out.awards) * 10) / 10 : 0;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { ...out, awardedTotal: r2(out.awardedTotal), budgetTotal: r2(out.budgetTotal), savedVsBudget: r2(out.savedVsBudget), averageOfferTotal: r2(out.averageOfferTotal), savedVsAverage: r2(out.savedVsAverage) };
+}
+
 export const favoritesRouter = router({
   list: actorProcedure.query(async ({ ctx }) => {
     const d = db();
@@ -71,31 +107,6 @@ export const favoritesRouter = router({
     const awards = await d.select({ requestId: s.awards.requestId, amount: s.awards.amount, currency: s.awards.currency, budget: s.serviceRequests.budget, createdAt: s.awards.createdAt })
       .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
       .where(and(eq(s.awards.status, "active"), input.orgId ? eq(s.awards.buyerOrgId, input.orgId) : and(eq(s.awards.buyerUserId, ctx.actor.user.id), sql`${s.awards.buyerOrgId} IS NULL`)));
-    const out = { currency: "AED", awards: 0, awardedTotal: 0, budgetTotal: 0, savedVsBudget: 0, withBudget: 0, averageOfferTotal: 0, savedVsAverage: 0, withCompetition: 0, offersPerRequest: 0 };
-    if (!awards.length) return out;
-    const reqIds = [...new Set(awards.map((a) => a.requestId))];
-    const offers = await d.select({ requestId: s.quotations.requestId, avg: sql<string>`AVG(${s.quotations.grandTotal})`, n: sql<number>`COUNT(*)` }).from(s.quotations)
-      .where(and(inArray(s.quotations.requestId, reqIds), inArray(s.quotations.status, ["submitted", "revised", "shortlisted", "accepted", "rejected", "expired"]))).groupBy(s.quotations.requestId);
-    // a partial award splits one request across several awards: sum them so its budget is counted once
-    const perRequest = new Map<string, { amount: number; budget: string | null }>();
-    for (const a of awards) {
-      if (a.currency !== "AED") continue; // one currency on the summary; other currencies are not mixed in
-      const cur = perRequest.get(a.requestId) ?? { amount: 0, budget: a.budget };
-      cur.amount += Number(a.amount);
-      perRequest.set(a.requestId, cur);
-    }
-    let offerCount = 0;
-    for (const [requestId, a] of perRequest) {
-      const amt = a.amount;
-      out.awards++;
-      out.awardedTotal += amt;
-      if (a.budget != null && Number(a.budget) > 0) { out.withBudget++; out.budgetTotal += Number(a.budget); out.savedVsBudget += Math.max(0, Number(a.budget) - amt); }
-      const o = offers.find((x) => x.requestId === requestId);
-      if (o) offerCount += Number(o.n);
-      if (o && Number(o.n) >= 2) { out.withCompetition++; out.averageOfferTotal += Number(o.avg); out.savedVsAverage += Math.max(0, Number(o.avg) - amt); }
-    }
-    out.offersPerRequest = out.awards ? Math.round((offerCount / out.awards) * 10) / 10 : 0;
-    const r2 = (n: number) => Math.round(n * 100) / 100;
-    return { ...out, awardedTotal: r2(out.awardedTotal), budgetTotal: r2(out.budgetTotal), savedVsBudget: r2(out.savedVsBudget), averageOfferTotal: r2(out.averageOfferTotal), savedVsAverage: r2(out.savedVsAverage) };
+    return computeSavings(d, awards);
   }),
 });

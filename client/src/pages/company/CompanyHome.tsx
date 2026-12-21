@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { ArrowRight, Building2, ClipboardList, FileSignature, FileText, Network, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
+import { ArrowRight, BarChart3, Building2, ClipboardList, FileSignature, FileText, Network, Settings, ShieldCheck, Users, Workflow } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate } from "@/lib/format";
@@ -35,6 +35,7 @@ export default function CompanyHome() {
     { to: "/company/branches", label: t("nav.branches"), icon: Network },
     { to: "/company/contracts", label: t("nav.contractsLpo"), icon: FileSignature },
     { to: "/company/invoices", label: t("nav.invoices"), icon: FileText },
+    { to: "/company/reports", label: t("nav.spendReport"), icon: BarChart3 },
     { to: "/company/settings", label: t("nav.settings"), icon: Settings },
   ];
   return <>

@@ -27,6 +27,7 @@ import { setIntakeAiForTests } from "./services/intake";
 import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { providerHead } from "./services/providerPages";
+import { monthOf, monthRange, monthsEnding } from "../shared/spendMonth";
 import { applyHead } from "./services/servicePages";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
@@ -585,6 +586,47 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(money(inv.total)).toBe("252.00");
     expect(money(q.grandTotal)).toBe("357.00");
     expect(money(ctr.total)).toBe(money(inv.total));
+  });
+});
+
+suite("scenario 2b: monthly spend report for the company", () => {
+  it("adds up this month's awards, invoices and confirmed payments in UAE time, splits them by service and provider, and stays inside the company", async () => {
+    const month = monthOf(new Date());
+    const { start, end } = monthRange(month);
+    const inMonth = (t: Date | null) => !!t && t >= start && t < end;
+    const awardsDb = (await db().select().from(s.awards).where(and(eq(s.awards.buyerOrgId, orgId), eq(s.awards.status, "active")))).filter((a) => a.currency === "AED" && inMonth(a.createdAt));
+    const invDb = (await db().select().from(s.invoices).where(eq(s.invoices.buyerOrgId, orgId))).filter((i) => ["invoice", "payment_claim"].includes(i.type) && !["draft", "cancelled"].includes(i.status) && i.currency === "AED" && inMonth(i.issuedAt));
+    const payDb = (await db().select({ p: s.payments }).from(s.payments).innerJoin(s.invoices, eq(s.invoices.id, s.payments.invoiceId)).where(eq(s.invoices.buyerOrgId, orgId)))
+      .map((x) => x.p).filter((p) => p.status === "confirmed" && p.currency === "AED" && inMonth(p.paidAt ?? p.createdAt));
+    const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+    expect(awardsDb.length).toBeGreaterThan(0);
+    const r = await orgC.spend.monthly({ orgId, month });
+    expect(r.month).toBe(month);
+    expect(r.totals.awarded).toBe(sum(awardsDb.map((a) => Number(a.amount))));
+    expect(r.totals.awards).toBe(awardsDb.length);
+    expect(r.totals.invoiced).toBe(sum(invDb.map((i) => Number(i.total))));
+    expect(r.totals.paid).toBe(sum(payDb.map((p) => Number(p.amount))));
+    // breakdowns add up to the month's total; the awarded provider is named (identity is revealed after award)
+    expect(sum(r.byCategory.map((b) => b.amount))).toBe(r.totals.awarded);
+    expect(sum(r.byProvider.map((b) => b.amount))).toBe(r.totals.awarded);
+    expect(r.byProvider.map((b) => b.nameEn).join(" ")).toContain(scaffold.displayName);
+    expect(r.trend).toHaveLength(12);
+    expect(r.trend[11].month).toBe(month);
+    expect(r.trend[11].awarded).toBe(r.totals.awarded);
+    // a month with nothing is empty, not an error; a future month falls back to the current one
+    const empty = await orgC.spend.monthly({ orgId, month: "2020-01" });
+    expect(empty.totals).toMatchObject({ awarded: 0, invoiced: 0, paid: 0, awards: 0 });
+    expect((await orgC.spend.monthly({ orgId, month: "2999-12" })).month).toBe(month);
+    await expect(orgC.spend.monthly({ orgId, month: "2026-13" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // outsiders see nothing
+    await expect(otherC.spend.monthly({ orgId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("puts an award at 23:30 on the last day of a month (UAE time) in that month, not the next", () => {
+    expect(monthOf(new Date("2026-01-31T19:30:00Z"))).toBe("2026-01"); // 23:30 in Dubai
+    expect(monthOf(new Date("2026-01-31T20:30:00Z"))).toBe("2026-02"); // 00:30 on 1 Feb in Dubai
+    expect(monthRange("2026-02").start.toISOString()).toBe("2026-01-31T20:00:00.000Z");
+    expect(monthsEnding("2026-02", 3)).toEqual(["2025-12", "2026-01", "2026-02"]);
   });
 });
 

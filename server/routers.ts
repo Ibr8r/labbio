@@ -4,6 +4,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { catalogRouter, cmsRouter } from "./services/catalog";
 import { providerPageRouter } from "./services/providerPages";
+import { spendRouter } from "./services/spendReport";
 import { meRouter, buyerRouter, providerRouter, orgRouter } from "./services/onboarding";
 import { requestRouter } from "./services/requests";
 import { quoteRouter } from "./services/quotes";
@@ -36,6 +37,7 @@ export const appRouter = router({
   }),
   catalog: catalogRouter,
   providerPage: providerPageRouter,
+  spend: spendRouter,
   intake: intakeRouter,
   cms: cmsRouter,
   me: meRouter,
