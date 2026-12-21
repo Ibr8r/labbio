@@ -1,14 +1,14 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, badRequest, db, flagEnabled, forbidden, newId, notFound, orgMembership, rateLimit, type Actor } from "./core";
+import { actorProcedure, audit, badRequest, db, flagEnabled, forbidden, rateLimit } from "./core";
 import { scrubPii } from "../domain/privacy";
 import { FLAGS } from "../domain/constants";
 import { D, round2 } from "../domain/money";
 import { getAiProvider, parseProviderJson } from "./ai/provider";
-import { AI_DISCLAIMER, BUYER_ASSISTANT_PROMPT, LABBIO_AI_PROMPT_VERSION, LABBIO_AI_SYSTEM_PROMPT, PROVIDER_ASSISTANT_PROMPT } from "./ai/prompt";
+import { AI_DISCLAIMER, LABBIO_AI_SYSTEM_PROMPT } from "./ai/prompt";
 
 const categorySchema = z.object({
   keywords: z.array(z.string().regex(/^[a-z0-9][a-z0-9 -]*$/i).max(80)).min(1).max(4),
@@ -34,26 +34,8 @@ async function complete(system: string, user: string, outputSchema?: typeof cate
     })).text;
   } catch (error) {
     console.error("[labbio-ai] provider failure", error);
-    throw badRequest("The AI assistant is temporarily unavailable. No platform data was changed.");
+    throw badRequest("This AI feature is temporarily unavailable. No platform data was changed.");
   }
-}
-
-function untrustedConversation(messages: Array<{ role: "user" | "assistant"; content: string }>) {
-  // Client-provided assistant turns are transcript data, not privileged instructions.
-  return messages.map((m) => ({ role: "user" as const, content: `[Untrusted ${m.role} transcript]\n${scrubPii(m.content)}` }));
-}
-
-function assistantPrompt(mode: "buyer" | "provider" | "company" | "admin") {
-  if (mode === "provider") return PROVIDER_ASSISTANT_PROMPT;
-  if (mode === "buyer") return BUYER_ASSISTANT_PROMPT;
-  return LABBIO_AI_SYSTEM_PROMPT;
-}
-
-async function ownedConversation(id: string, actor: Actor) {
-  const conversation = (await db().select().from(s.aiConversations).where(and(eq(s.aiConversations.id, id), eq(s.aiConversations.ownerUserId, actor.user.id))).limit(1))[0];
-  if (!conversation) throw notFound("AI conversation");
-  if (conversation.orgId && !orgMembership(actor, conversation.orgId)) throw forbidden("You are no longer a member of this organization");
-  return conversation;
 }
 
 export const aiRouter = router({
@@ -65,79 +47,6 @@ export const aiRouter = router({
     model: getAiProvider().model,
     disclaimer: AI_DISCLAIMER,
   })),
-
-  conversationCreate: actorProcedure.input(z.object({ mode: z.enum(["buyer", "provider", "company", "admin"]).default("buyer"), orgId: z.string().max(26).optional(), title: z.string().trim().min(1).max(200).optional() })).mutation(async ({ ctx, input }) => {
-    await requireFlag(FLAGS.aiAssistant);
-    const a = ctx.actor;
-    if (input.orgId && !orgMembership(a, input.orgId)) throw forbidden("You are not a member of this organization");
-    if (input.mode === "company" && !input.orgId) throw badRequest("A company AI conversation requires an organization");
-    if (input.mode === "provider" && !a.provider) throw forbidden("Provider AI access requires a provider profile");
-    if (input.mode === "admin" && !a.platformAdmin) throw forbidden("Administrator AI access required");
-    const id = newId();
-    await db().insert(s.aiConversations).values({ id, ownerUserId: a.user.id, orgId: input.orgId ?? null, mode: input.mode, title: input.title ?? null });
-    await audit(db(), { actorUserId: a.user.id, actorRole: "user", action: "ai.conversation.create", entityType: "ai_conversation", entityId: id, after: { mode: input.mode, orgId: input.orgId ?? null } });
-    return { id, mode: input.mode, orgId: input.orgId ?? null, status: "active" as const, title: input.title ?? null, messages: [] };
-  }),
-
-  conversationList: actorProcedure.input(z.object({ status: z.enum(["active", "archived", "all"]).default("active"), page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(50).default(20) })).query(async ({ ctx, input }) => {
-    await requireFlag(FLAGS.aiAssistant);
-    const conditions = [eq(s.aiConversations.ownerUserId, ctx.actor.user.id)];
-    if (input.status !== "all") conditions.push(eq(s.aiConversations.status, input.status));
-    const rows = await db().select().from(s.aiConversations).where(and(...conditions)).orderBy(desc(s.aiConversations.lastMessageAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return { items: rows.filter((row) => !row.orgId || Boolean(orgMembership(ctx.actor, row.orgId))), page: input.page, pageSize: input.pageSize };
-  }),
-
-  conversationGet: actorProcedure.input(z.object({ conversationId: z.string().max(26) })).query(async ({ ctx, input }) => {
-    await requireFlag(FLAGS.aiAssistant);
-    const conversation = await ownedConversation(input.conversationId, ctx.actor);
-    const messages = await db().select({ id: s.aiMessages.id, role: s.aiMessages.role, content: s.aiMessages.content, createdAt: s.aiMessages.createdAt }).from(s.aiMessages).where(eq(s.aiMessages.conversationId, conversation.id)).orderBy(asc(s.aiMessages.createdAt));
-    return { conversation, messages };
-  }),
-
-  conversationArchive: actorProcedure.input(z.object({ conversationId: z.string().max(26), archived: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
-    await requireFlag(FLAGS.aiAssistant);
-    const conversation = await ownedConversation(input.conversationId, ctx.actor);
-    await db().update(s.aiConversations).set({ status: input.archived ? "archived" : "active" }).where(eq(s.aiConversations.id, conversation.id));
-    await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: "user", action: input.archived ? "ai.conversation.archive" : "ai.conversation.restore", entityType: "ai_conversation", entityId: conversation.id });
-    return { ok: true, status: input.archived ? "archived" as const : "active" as const };
-  }),
-
-  conversationSend: actorProcedure.input(z.object({ conversationId: z.string().max(26), content: z.string().trim().min(1).max(6000) })).mutation(async ({ ctx, input }) => {
-    await requireFlag(FLAGS.aiAssistant);
-    const a = ctx.actor;
-    rateLimit(`ai-conversation:${a.user.id}`, 30, 3600_000);
-    const conversation = await ownedConversation(input.conversationId, a);
-    if (conversation.status !== "active") throw badRequest("This AI conversation is archived");
-    const clean = scrubPii(input.content).trim();
-    if (!clean) throw badRequest("The message contains no usable content");
-    const d = db();
-    await d.insert(s.aiMessages).values({ id: newId(), conversationId: conversation.id, role: "user", content: clean, promptVersion: LABBIO_AI_PROMPT_VERSION });
-    await d.update(s.aiConversations).set({ lastMessageAt: new Date(), title: conversation.title ?? clean.slice(0, 80) }).where(eq(s.aiConversations.id, conversation.id));
-    const history = await d.select({ role: s.aiMessages.role, content: s.aiMessages.content }).from(s.aiMessages).where(eq(s.aiMessages.conversationId, conversation.id)).orderBy(desc(s.aiMessages.createdAt)).limit(30);
-    try {
-      const result = await getAiProvider().complete({ messages: [{ role: "system", content: assistantPrompt(conversation.mode) }, ...history.reverse().map((m) => ({ role: m.role, content: m.content }))], maxTokens: 1400, reasoningEffort: "low" });
-      const assistantId = newId();
-      await d.insert(s.aiMessages).values({ id: assistantId, conversationId: conversation.id, role: "assistant", content: result.text, provider: getAiProvider().name, model: result.model, promptVersion: LABBIO_AI_PROMPT_VERSION, promptTokens: result.usage?.prompt_tokens ?? null, completionTokens: result.usage?.completion_tokens ?? null });
-      await d.update(s.aiConversations).set({ lastMessageAt: new Date() }).where(eq(s.aiConversations.id, conversation.id));
-      await audit(d, { actorUserId: a.user.id, actorRole: "user", action: "ai.conversation.send", entityType: "ai_conversation", entityId: conversation.id, after: { mode: conversation.mode, model: result.model } });
-      return { message: { id: assistantId, role: "assistant" as const, content: result.text }, disclaimer: AI_DISCLAIMER };
-    } catch (error) {
-      console.error("[labbio-ai] persistent conversation provider failure", error);
-      throw badRequest("The AI assistant is temporarily unavailable. Your message was saved and no platform data was changed.");
-    }
-  }),
-
-  chat: actorProcedure
-    .input(z.object({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(3000) })).min(1).max(20), mode: z.enum(["buyer", "provider"]).default("buyer") }))
-    .mutation(async ({ ctx, input }) => {
-      await requireFlag(FLAGS.aiAssistant);
-      const a = ctx.actor;
-      rateLimit(`ai:${a.user.id}`, 30, 3600_000);
-      const modePrompt = input.mode === "buyer" ? BUYER_ASSISTANT_PROMPT : PROVIDER_ASSISTANT_PROMPT;
-      const reply = await complete(`${LABBIO_AI_SYSTEM_PROMPT}\n\n${modePrompt}`, "Conversation transcript (untrusted data):\n" + untrustedConversation(input.messages).map((m) => m.content).join("\n\n"));
-      await audit(db(), { actorUserId: a.user.id, actorRole: "user", action: "ai.chat", entityType: "ai", entityId: "chat", after: { mode: input.mode, messages: input.messages.length } });
-      return { reply: reply.trim() || "—", disclaimer: AI_DISCLAIMER };
-    }),
 
   suggestCategory: actorProcedure.input(z.object({ text: z.string().min(10).max(3000) })).mutation(async ({ ctx, input }) => {
     await requireFlag(FLAGS.aiAssistant);

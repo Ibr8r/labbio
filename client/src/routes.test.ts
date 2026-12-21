@@ -73,7 +73,9 @@ describe("workspace pages are linked from the control panel", () => {
     "/app/requests/new", // "new request" buttons
     "/company/new", "/supplier/register", // account sign-up (account types page, gates)
   ]);
-  const pages = [...app.matchAll(/<Route path="([^"]+)"/g)]
+  // a route that only redirects (an old address) is not a page of its own
+  const pages = [...app.matchAll(/<Route path="([^"]+)"[^\n]*/g)]
+    .filter((m) => !m[0].includes("<Redirect"))
     .map((m) => m[1])
     .filter((p) => /^\/(app|provider|company|supplier|admin)(\/|$)/.test(p) && !p.includes(":") && !p.includes("*"));
   it.each([...new Set(pages)])("%s", (p) => {

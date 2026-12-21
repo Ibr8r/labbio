@@ -1,7 +1,7 @@
 /**
  * Smart request intake: "describe what you need" → facts, category candidates and only the questions still missing.
  *
- * Works with no AI at all (rules in domain/intake.ts + domain/classify.ts). When the AI assistant flag is on and a
+ * Works with no AI at all (rules in domain/intake.ts + domain/classify.ts). When the "ai.assistant" flag is on and a
  * provider answers, the AI may pick among the SAME real candidate categories and fill facts the text states; its
  * answer is validated and anything it cannot back up is dropped. An AI failure never blocks a request.
  * Nothing here writes to the database: drafts are saved through request.saveDraft (with clientRef) after sign-in.

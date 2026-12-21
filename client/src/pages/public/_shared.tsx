@@ -184,7 +184,6 @@ export function IntegrationStatusGrid({ integrations }: { integrations: Integrat
     { label: L("رسائل SMS وواتساب", "SMS & WhatsApp"), enabled: integrations.smsWhatsApp },
     { label: L("الإشعارات الفورية", "Push notifications"), enabled: integrations.pushNotifications },
     { label: L("الدفع الإلكتروني", "Online payments"), enabled: integrations.paymentsOnline },
-    { label: L("المساعد الذكي", "AI assistant"), enabled: integrations.aiAssistant },
     { label: L("التحقق الثنائي", "Two-factor authentication"), enabled: integrations.twoFactor },
   ];
   return <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{items.map((item) => <li key={item.label} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-sm"><span>{item.label}</span><Tag tone={item.enabled ? "teal" : "neutral"}>{item.enabled ? t("flags.on") : t("flags.off")}</Tag></li>)}</ul>;

@@ -42,7 +42,7 @@ export type CompetitionMode = (typeof COMPETITION_MODES)[number];
 export const REQUEST_TYPES = ["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
-/** Feature flag keys. All default OFF (billing, growth). AI assistant is opt-in and OFF by default. */
+/** Feature flag keys. All default OFF (billing, growth). The AI flags are opt-in and OFF by default; "ai.assistant" now turns on AI reading of smart requests and category suggestions (the chat assistant was removed). */
 export const FLAGS = {
   aiAssistant: "ai.assistant",
   aiQuotationDraft: "ai.quotation_draft",
@@ -84,7 +84,7 @@ export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string
   "billing.enterprise_integrations": { ar: "تكاملات ERP مؤجلة", en: "ERP integrations deferred" },
   "growth.gcc_expansion": { ar: "يتطلب مراجعة قوانين كل دولة", en: "Requires per-country legal review" },
   "growth.pwa": { ar: "معطل افتراضياً", en: "Disabled by default" },
-  "ai.quotation_draft": { ar: "يتطلب تفعيل المساعد الذكي", en: "Requires the AI assistant flag" },
+  "ai.quotation_draft": { ar: "يتطلب نموذجاً لغوياً مهيأً", en: "Requires a configured language model" },
   "ai.price_guidance": { ar: "لا تتوفر بيانات كافية أو لا يوجد تفعيل", en: "Needs enough anonymized data and the flag" },
 };
 

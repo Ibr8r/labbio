@@ -34,7 +34,6 @@ const BuyerDashboard = lazy(() => import("./pages/buyer/Dashboard"));
 const RequestsList = lazy(() => import("./pages/buyer/RequestsList"));
 const RequestWizard = lazy(() => import("./pages/buyer/RequestWizard"));
 const RequestDetail = lazy(() => import("./pages/buyer/RequestDetail"));
-const Assistant = lazy(() => import("./pages/ai/Assistant"));
 
 /* provider */
 const ProviderDashboard = lazy(() => import("./pages/provider/Dashboard"));
@@ -218,7 +217,7 @@ const BuyerArea = area(function BuyerRoutes() {
   return (
     <Switch>
       <Route path="/app" component={BuyerDashboard} />
-      <Route path="/app/ai" component={() => <Assistant mode="buyer" />} />
+      <Route path="/app/ai">{() => <Redirect to="/app" replace />}</Route>
       <Route path="/app/pending" component={Pending} />
       <Route path="/app/requests" component={RequestsList} />
       {/* one way to create a request: the smart request (the full form edits a saved request) */}
@@ -248,7 +247,7 @@ const ProviderArea = area(function ProviderRoutes() {
   return (
     <Switch>
       <Route path="/provider" component={ProviderDashboard} />
-      <Route path="/provider/ai" component={() => <Assistant mode="provider" />} />
+      <Route path="/provider/ai">{() => <Redirect to="/provider" replace />}</Route>
       <Route path="/provider/opportunities" component={Opportunities} />
       <Route path="/provider/opportunities/:id" component={OpportunityDetail} />
       <Route path="/provider/auctions" component={Auctions} />
@@ -282,7 +281,7 @@ const CompanyArea = area(function CompanyRoutes() {
   return (
     <Switch>
       <Route path="/company" component={CompanyHome} />
-      <Route path="/company/ai" component={() => <Assistant mode="company" />} />
+      <Route path="/company/ai">{() => <Redirect to="/company" replace />}</Route>
       <Route path="/company/new" component={CompanyNew} />
       <Route path="/company/members" component={Members} />
       <Route path="/company/approvals" component={Approvals} />

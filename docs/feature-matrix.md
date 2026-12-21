@@ -52,7 +52,7 @@ Phase 0 = foundation/rules; 1 = discovery/onboarding/catalog; 2 = request/quote/
 | CMS/FAQ/help/legal drafts | 1/4 | yes | not yet | Seeded 15 pages and CMS APIs; legal/policy drafts needsLegalReview. Not legally approved content. |
 | Feature flags OFF at launch / gating | 4 | yes | yes | Integration/domain flags default-off. Most flags not operational; escrow enable rejected; a flag does not install provider. |
 | Audit log / staff audit view | 4 | yes | partial | Publish/verification/award and other actions audit; redaction, selected not exhaustive. Immutable retention/tamperproof storage not verified. |
-| AI assistant/draft/price/category suggestions | 4 | yes, flag OFF | not yet | Built-in adapter and scrubPii; no automatic mutations. External LLM adapter/quality/privacy evaluation absent; flags remain OFF. |
+| AI draft/price/category suggestions and smart-request reading (chat assistant removed) | 4 | yes, flag OFF | not yet | Built-in adapter and scrubPii; no automatic mutations. External LLM adapter/quality/privacy evaluation absent; flags remain OFF. |
 | Payments online/PSP/webhooks/escrow | 4 | no | not yet | Manual record methods only; no PSP charge/webhook/refund provider. Escrow/custody prohibited by product boundary. |
 | Alternate identity / 2FA | 4 | no | not yet | Manus only. UAE PASS/Apple/Google/2FA not implemented. |
 | Companies/members/roles/branches/policies | 2/3 | partial | partial | Company creation/invites/roles and policy approvals asserted. Branch API/map, deeper policies, company billing not tested. Domain capability map does not prove all capabilities wired. |

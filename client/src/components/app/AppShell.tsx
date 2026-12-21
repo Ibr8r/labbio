@@ -56,7 +56,7 @@ import { AccountSwitcher, NotificationsMenu, UserMenu, useCurrentAccount } from 
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
 type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; feature?: "ai"; group?: NavGroup };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup };
 const GROUP_LABEL: Record<NavGroup, [string, string]> = {
   work: ["العمل", "Work"], store: ["المتجر والمخزون", "Store & stock"], team: ["الفريق", "Team"],
   deals: ["العقود والمال", "Contracts & money"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
@@ -74,7 +74,6 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/invoices", labelKey: "nav.invoices", icon: FileText, group: "deals" },
     { to: "/app/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
     { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
-    { to: "/app/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "help" },
     { to: "/app/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
   ],
   provider: [
@@ -89,7 +88,6 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/invoices", labelKey: "nav.invoices", icon: Wallet, group: "deals" },
     { to: "/provider/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "help" },
-    { to: "/provider/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "help" },
     { to: "/provider/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
     { to: "/provider/verification", labelKey: "nav.verification", icon: ShieldCheck, group: "account" },
     { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsOnly("provider"), group: "account" },
@@ -98,7 +96,6 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
-    { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, mobile: 4, group: "team" },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
@@ -145,7 +142,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/audit", labelKey: "nav.audit", icon: Landmark },
     { to: "/admin/flags", labelKey: "nav.flags", icon: Gavel },
     { to: "/admin/settings", labelKey: "nav.settings", icon: Settings },
-    { to: "/admin/ai", labelKey: "nav.ai", icon: Sparkles },
+    { to: "/admin/ai", labelKey: "nav.aiAdmin", icon: Sparkles },
   ],
 };
 
@@ -180,12 +177,9 @@ function usePendingCount(ws: Workspace, signedIn = true) {
   return cur && q.data ? q.data.byAccount[cur.key] ?? 0 : 0;
 }
 
-/** Nav items of a workspace without features that are switched off (no link to a page that would only refuse). */
+/** Nav items of a workspace. */
 function useNavItems(ws: Workspace): NavItem[] {
-  const me = useMe();
-  const ai = trpc.ai.status.useQuery(undefined, { enabled: Boolean(me.data), staleTime: 5 * 60_000, retry: false });
-  const aiOn = ai.data?.assistant === true;
-  return NAV[ws].filter((item) => item.feature !== "ai" || aiOn);
+  return NAV[ws];
 }
 
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
@@ -360,7 +354,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // each account's own main tabs; an account without marks (admin) keeps its first four
   const marked = NAV[ws].filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
-  const bottom = marked.length ? marked : NAV[ws].filter((item) => !item.feature).slice(0, 4);
+  const bottom = marked.length ? marked : NAV[ws].slice(0, 4);
   const moreActive = !bottom.some((item) => isActive(path, item));
 
   return (
