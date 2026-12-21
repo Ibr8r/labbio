@@ -179,6 +179,18 @@ async function demoArabicOnce() {
   log("demo accounts set to Arabic");
 }
 
+/** The four demo buyers of a fresh demo database: personal buyer account ready, Arabic, nothing else. */
+export async function seedFreshBuyers() {
+  const d = db();
+  for (let i = 1; i <= 4; i++) {
+    const u = await upsertUser(`مشتري ${i}`, `buyer${i}@demo.labbio.test`);
+    await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${u.id}, 'ar') ON DUPLICATE KEY UPDATE userId=userId`);
+    const prof = await d.select({ id: s.buyerProfiles.userId }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1);
+    if (!prof[0]) await caller(u).buyer.completeOnboarding({ fullName: `مشتري ${i}`, emirateCode: "DXB" } as never);
+  }
+  log("fresh demo: admin + buyer1..buyer4@demo.labbio.test");
+}
+
 export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
@@ -187,7 +199,13 @@ export async function seedDemo() {
   const hasStaff = await d.select().from(s.userRoles).where(eq(s.userRoles.userId, staffUser2.id));
   if (!hasStaff.some((r) => r.role === "super_admin")) await d.insert(s.userRoles).values({ id: newId(), userId: staffUser2.id, role: "super_admin", orgId: null, status: "active" });
   await d.execute(sql`UPDATE users SET role='admin' WHERE id=${staffUser2.id}`);
-  const done = await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
+  // After scripts/demo-reset-accounts.mjs the demo starts clean: only the admin and four empty buyer accounts.
+  // The person testing creates companies, providers and merchants inside them; the sample dataset is not re-added.
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_accounts_fresh")).limit(1))[0]) {
+    await seedFreshBuyers();
+    return;
+  }
+  const done =await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
   if (done[0]) {
     log("already seeded — skipping");
     await demoArabicOnce();

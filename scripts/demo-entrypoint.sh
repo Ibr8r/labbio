@@ -31,6 +31,8 @@ fi
 
 echo "[demo] applying migrations..."
 node scripts/demo-migrate.mjs
+# LABBIO_DEMO_RESET_ACCOUNTS=<new token>: one-time fresh start (backup first; keeps the admin and platform setup)
+node scripts/demo-reset-accounts.mjs
 echo "[demo] loading demo data (safe to re-run)..."
 pnpm -s seed:demo
 node scripts/test-storage-stub.mjs &
