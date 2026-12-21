@@ -349,6 +349,29 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     const revealRows = await db().select().from(s.identityReveals).where(eq(s.identityReveals.requestId, reqId));
     expect(revealRows.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("«request again» copies the job into a new draft with the same title, can invite the awarded provider, and nobody else can copy it", async () => {
+    const orig = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0]!;
+    const plain = (await buyerC.request.duplicate({ id: reqId })) as { id: string; invited: number };
+    expect(plain.invited).toBe(0);
+    const again = (await buyerC.request.duplicate({ id: reqId, inviteAwarded: true })) as { id: string; invited: number };
+    expect(again.invited).toBe(1);
+    const copy = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, again.id)))[0]!;
+    expect(copy.status).toBe("draft");
+    expect(copy.title).toBe(orig.title);
+    expect(copy.sourceTemplateId).toBe(reqId);
+    expect(copy.quotesDeadline.getTime()).toBeGreaterThan(Date.now());
+    expect(copy.startDate === null || copy.startDate.getTime() >= Date.now() - 86400_000).toBe(true);
+    const copyItems = await db().select().from(s.requestItems).where(eq(s.requestItems.requestId, again.id));
+    const origItems = await db().select().from(s.requestItems).where(eq(s.requestItems.requestId, reqId));
+    expect(copyItems.map((i) => i.description).sort()).toEqual(origItems.map((i) => i.description).sort());
+    const full = (await buyerC.request.get({ id: again.id })) as { invitedUserIds: number[] };
+    expect(full.invitedUserIds).toEqual([ac[1].u.id]);
+    // drafts stay private: the invited provider is not notified about an unpublished copy
+    const n = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[1].u.id), sql`${s.notifications.link} LIKE ${"%" + again.id + "%"}`));
+    expect(n.length).toBe(0);
+    await expect(otherC.request.duplicate({ id: reqId, inviteAwarded: true })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+  });
 });
 
 /* ========================================================================================== */

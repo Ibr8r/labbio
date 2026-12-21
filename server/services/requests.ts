@@ -780,25 +780,33 @@ export const requestRouter = router({
   }),
 
   /** Clone a previous request into a new draft. */
-  duplicate: actorProcedure.input(z.object({ id: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+  duplicate: actorProcedure.input(z.object({ id: z.string().max(26), inviteAwarded: z.boolean().optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
     if (!r) throw notFound("Request");
     assertOwnerOrOrg(a, r, "request.create");
+    // «Request again»: optionally invite the provider(s) who did this job before, but only those the buyer has a contract with (same rule as save).
+    let invite: number[] = [];
+    if (input.inviteAwarded) {
+      const awarded = await d.selectDistinct({ u: s.awards.providerUserId }).from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.status, "active")));
+      const partners = await contractPartnerIds(d, a);
+      invite = awarded.map((x) => x.u).filter((u) => partners.has(u));
+    }
+    const pastStart = r.startDate && new Date(r.startDate).getTime() < Date.now();
     const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
     const fv = await d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id));
     const input2: SaveRequestInput = {
-      title: r.title.slice(0, 290) + " (copy)", description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: r.requestType as never, competitionMode: "rfq",
+      title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: r.requestType as never, competitionMode: "rfq",
       currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
-      privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: r.startDate ?? undefined,
+      privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
       quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
       visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined,
       items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
-      fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: [], attachmentIds: [], sourceTemplateId: r.id,
+      fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: invite, attachmentIds: [], sourceTemplateId: r.id,
     };
     const saved = await d.transaction((tx) => saveInto(tx, a, input2, "draft", "create"));
-    return saved;
+    return { ...saved, invited: invite.length };
   }),
 
   /** Company approval decision (approve/reject) on a pending request. */

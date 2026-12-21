@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { Countdown, EmptyState, Money, Num, PageHeader, SimpleSelect, StatusBadge } from "@/components/app/ui";
+import { REPEATABLE_STATUSES, RepeatRequestButton } from "./RepeatRequest";
 import { CategoryCrumb, ModeBadge, useBuyerCatalog, useDebounced, VisibilityBadge, type RequestRow } from "./_shared";
 
 const STATUSES = ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"];
@@ -49,6 +50,7 @@ export default function RequestsList() {
     { key: "deadline", header: L("إغلاق العروض", "Offers deadline"), cell: (r) => <div className="min-w-28"><p className="text-xs">{fmtDate(r.quotesDeadline, locale)}</p>{r.status === "published" && <Countdown to={r.quotesDeadline} className="mt-1 block text-xs text-muted-foreground" />}</div>, sortValue: (r) => new Date(r.quotesDeadline).getTime(), searchValue: (r) => fmtDate(r.quotesDeadline, locale) },
     { key: "budget", header: t("m.budget"), cell: (r) => r.budgetVisible ? <Money value={r.budget} currency={r.currency} /> : <span className="text-xs text-muted-foreground">{L("مخفية", "Hidden")}</span>, sortValue: (r) => r.budgetVisible ? Number(r.budget ?? 0) : null, searchValue: (r) => r.budgetVisible ? `${r.currency} ${r.budget ?? ""}` : L("مخفية", "Hidden"), hideOnMobile: true },
     { key: "updated", header: L("آخر تحديث", "Updated"), cell: (r) => <span className="text-xs text-muted-foreground">{fmtRel(r.updatedAt, locale)}</span>, sortValue: (r) => new Date(r.updatedAt).getTime(), searchValue: (r) => fmtRel(r.updatedAt, locale), hideOnMobile: true },
+    { key: "again", header: <span className="sr-only">{t("a.actions")}</span>, cell: (r) => REPEATABLE_STATUSES.includes(r.status) ? <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><RepeatRequestButton id={r.id} variant="ghost" className="whitespace-nowrap" /></span> : null },
   ];
   return <>
     <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />

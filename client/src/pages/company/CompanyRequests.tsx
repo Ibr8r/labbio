@@ -7,6 +7,7 @@ import { fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Money, Note, Num, Section, SimpleSelect, Spinner, StatusBadge } from "@/components/app/ui";
+import { REPEATABLE_STATUSES, RepeatRequestButton } from "@/pages/buyer/RepeatRequest";
 import { CompanyHeader, orgCan, orgHref, useOrg, type RequestRow } from "./_shared";
 
 const REQUEST_STATUSES = ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"];
@@ -34,6 +35,7 @@ export default function CompanyRequests() {
     { key: "budget", header: L("الميزانية — AED", "Budget — AED"), cell: (r) => r.budgetVisible && r.budget != null ? <Money value={r.budget} currency={r.currency} /> : <span className="text-muted-foreground">{L("غير معلنة", "Not disclosed")}</span>, searchValue: (r) => r.budgetVisible ? r.budget ?? "" : "", sortValue: (r) => r.budgetVisible && r.budget ? Number(r.budget) : null, hideOnMobile: true },
     { key: "deadline", header: L("آخر موعد للعروض", "Offers deadline"), cell: (r) => <span className="whitespace-nowrap">{fmtDate(r.quotesDeadline, locale, true)}</span>, sortValue: (r) => new Date(r.quotesDeadline).getTime(), csv: (r) => new Date(r.quotesDeadline).toISOString(), hideOnMobile: true },
     { key: "updated", header: L("آخر تحديث", "Updated"), cell: (r) => <span className="whitespace-nowrap text-muted-foreground">{fmtDate(r.updatedAt, locale, true)}</span>, sortValue: (r) => new Date(r.updatedAt).getTime(), csv: (r) => new Date(r.updatedAt).toISOString(), hideOnMobile: true },
+    { key: "again", header: <span className="sr-only">{t("a.actions")}</span>, cell: (r) => canCreate && REPEATABLE_STATUSES.includes(r.status) ? <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><RepeatRequestButton id={r.id} variant="ghost" className="whitespace-nowrap" /></span> : null },
   ];
   const total = query.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / 100));
