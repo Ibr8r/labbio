@@ -219,7 +219,18 @@ export function drawParagraph(
       const rf = fontForRun(font, r.text);
       doc.font(rf).fontSize(size);
       if (opts.color) doc.fillColor(opts.color);
-      doc.text(r.text.replace(/\s+$/, ""), rx, yy, { lineBreak: false });
+      const body = r.text.replace(/\s+$/, "");
+      if (r.rtl && /\s/.test(body)) {
+        // pdfkit shapes word by word and lays the words out left to right (spaces included), so a right-to-left
+        // run is placed one word at a time from its right edge; each word's letters are ordered by the shaper
+        let wx = rx + doc.widthOfString(body);
+        for (const tok of body.split(/(\s+)/)) {
+          if (!tok) continue;
+          const w = doc.widthOfString(tok);
+          wx -= w;
+          if (tok.trim()) doc.text(tok, wx, yy, { lineBreak: false });
+        }
+      } else doc.text(body, rx, yy, { lineBreak: false });
       rx += runWidth(doc, r, font, size);
     }
     yy += lh;
@@ -340,7 +351,9 @@ export function drawTable(
 
   drawRow(cols.map((c) => c.label), true);
   let idx = 0;
-  for (const row of rows) {
+  for (const given of rows) {
+    // cells follow the columns' visual order (columns are mirrored for right-to-left)
+    const row = rtl ? [...given].reverse() : given;
     if (opts.zebra && idx % 2 === 1) {
       // draw a faint background before text: measure row height first
       const heights = row.map((v, i) =>

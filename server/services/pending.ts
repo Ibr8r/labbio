@@ -18,7 +18,8 @@ import { noOfferAlertDue } from "../../shared/noOffers";
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "approve_plan" | "confirm_visit" | "pay_invoice"
   | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
-  | "approve_request" | "no_offers" | "answer_questions" | "propose_plan";
+  | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
+  | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due";
 
 export type PendingItem = {
   key: string;
@@ -82,6 +83,8 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .groupBy(s.serviceRequests.id, s.serviceRequests.requestNo, s.serviceRequests.title, s.serviceRequests.quotesDeadline).limit(LIMIT);
   for (const r of bAsked) items.push({ key: `bq:${r.id}`, kind: "answer_questions", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `requests/${r.id}?tab=questions`, meta: { count: Number(r.open) } });
 
+  items.push(...(await tenderPendingFor(userId, now)));
+
   // recurring-service projects with no maintenance plan yet: the provider proposes visits, term and billing
   const pRecurring = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, start: s.projects.startDate })
     .from(s.projects).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.projects.requestId))
@@ -138,6 +141,54 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
 
   const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
   return items.sort((a, b) => rank(a) - rank(b) || (a.dueAt?.getTime() ?? Infinity) - (b.dueAt?.getTime() ?? Infinity));
+}
+
+/**
+ * Company tenders: applications and bid bonds waiting for the tender owner's decision, conflict-of-interest
+ * declarations and technical scores waiting for committee members, and, for providers, addenda to acknowledge and
+ * a bid bond still to submit. Only open tenders (not cancelled, not concluded).
+ */
+export async function tenderPendingFor(userId: number, now = new Date()): Promise<PendingItem[]> {
+  const d = db();
+  const out: PendingItem[] = [];
+  const live = sql`${s.tenders.cancelledAt} IS NULL AND ${s.serviceRequests.status} IN ('published','closed')`;
+  const base = { id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, deadline: s.serviceRequests.quotesDeadline };
+
+  // tender owner: applications and bonds to decide
+  const owned = await d.select({ ...base, prequal: s.tenders.prequalDeadline,
+    apps: sql<number>`(SELECT COUNT(*) FROM tender_applications ta WHERE ta.tenderId = ${s.tenders.id} AND ta.status = 'submitted')`,
+    bonds: sql<number>`(SELECT COUNT(*) FROM tender_bid_bonds tb WHERE tb.tenderId = ${s.tenders.id} AND tb.status = 'submitted')` })
+    .from(s.tenders).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.tenders.requestId))
+    .where(and(eq(s.serviceRequests.buyerUserId, userId), live)).limit(LIMIT);
+  for (const r of owned) {
+    if (Number(r.apps) > 0) out.push({ key: `ta:${r.id}`, kind: "tender_applications", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.prequal ?? r.deadline, path: `requests/${r.id}?tab=tender`, meta: { count: Number(r.apps) } });
+    if (Number(r.bonds) > 0) out.push({ key: `tb:${r.id}`, kind: "tender_bonds", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}?tab=tender`, meta: { count: Number(r.bonds) } });
+  }
+
+  // committee member: declaration first, then scoring once offers are open for technical evaluation
+  const seats = await d.select({ ...base, tenderId: s.tenders.id, role: s.tenderCommittee.role, coi: s.tenderCommittee.coiStatus, committee: s.tenders.committeeEnabled, closed: s.tenders.technicalClosedAt })
+    .from(s.tenderCommittee).innerJoin(s.tenders, eq(s.tenders.id, s.tenderCommittee.tenderId)).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.tenders.requestId))
+    .where(and(eq(s.tenderCommittee.userId, userId), live)).limit(LIMIT);
+  for (const r of seats) {
+    if (r.coi === "pending") { out.push({ key: `tc:${r.id}`, kind: "tender_coi", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `requests/${r.id}?tab=tender` }); continue; }
+    if (r.coi !== "none" || r.role === "observer" || !r.committee || r.closed || r.deadline.getTime() > now.getTime()) continue;
+    const [row] = await d.select({ n: sql<number>`COUNT(*)` }).from(s.quotations)
+      .where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ${ACTIVE_Q}`, sql`${s.quotations.excludedAt} IS NULL`,
+        sql`NOT EXISTS (SELECT 1 FROM tender_evaluations te WHERE te.quotationId = ${s.quotations.id} AND te.evaluatorUserId = ${userId})`));
+    if (Number(row?.n ?? 0) > 0) out.push({ key: `tsc:${r.id}`, kind: "tender_score", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}?tab=tender`, meta: { count: Number(row.n) } });
+  }
+
+  // provider: approved participants of a tender still open for offers
+  const joined = await d.select({ ...base, tenderId: s.tenders.id, bondRequired: s.tenders.bidBondRequired,
+    unacked: sql<number>`(SELECT COUNT(*) FROM tender_addenda ad WHERE ad.tenderId = ${s.tenders.id} AND NOT EXISTS (SELECT 1 FROM tender_addendum_acks ak WHERE ak.addendumId = ad.id AND ak.providerUserId = ${userId}))`,
+    bond: sql<number>`(SELECT COUNT(*) FROM tender_bid_bonds tb WHERE tb.tenderId = ${s.tenders.id} AND tb.providerUserId = ${userId} AND tb.status IN ('submitted','accepted'))` })
+    .from(s.tenderApplications).innerJoin(s.tenders, eq(s.tenders.id, s.tenderApplications.tenderId)).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.tenders.requestId))
+    .where(and(eq(s.tenderApplications.providerUserId, userId), eq(s.tenderApplications.status, "approved"), live, eq(s.serviceRequests.status, "published"), sql`${s.serviceRequests.quotesDeadline} > ${now}`)).limit(LIMIT);
+  for (const r of joined) {
+    if (Number(r.unacked) > 0) out.push({ key: `tad:${r.id}`, kind: "tender_addendum", side: "provider", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `opportunities/${r.id}`, meta: { count: Number(r.unacked) } });
+    if (r.bondRequired && Number(r.bond) === 0) out.push({ key: `tbd:${r.id}`, kind: "tender_bond_due", side: "provider", priority: "normal", title: r.title, ref: r.no, dueAt: r.deadline, path: `opportunities/${r.id}` });
+  }
+  return out;
 }
 
 /**

@@ -1488,3 +1488,162 @@ export const documentCounters = mysqlTable("document_counters", {
   key: varchar("key", { length: 60 }).primaryKey(),
   value: int("value").default(0).notNull(),
 });
+
+/* ---------------------------------------------------------------- tenders */
+/**
+ * A tender is a company request (service_requests row with buyerOrgId of a buyer company) run with formal
+ * procurement rules. One row per request; the request keeps its items, deadline, offers and award flow.
+ * Stage is derived (see shared/tender.ts), never stored, so it cannot drift from the request.
+ */
+export const tenders = mysqlTable(
+  "tenders",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    /** prequal: providers apply and the company approves them first; open: any matched verified provider who meets the requirements; invite: invited providers only. */
+    participation: mysqlEnum("participation", ["prequal", "open", "invite"]).default("prequal").notNull(),
+    /** Eligibility: { minExperienceYears, minAnnualTurnover, minProjectValue, emirates[], certifications[], documents[{key,labelAr,labelEn}], notes }. */
+    requirements: json("requirements"),
+    prequalDeadline: timestamp("prequalDeadline"),
+    /** Technical envelope evaluated first; prices open only for offers that pass. */
+    twoEnvelope: boolean("twoEnvelope").default(false).notNull(),
+    technicalPassScore: int("technicalPassScore").default(70).notNull(),
+    /** Technical criteria [{key,labelAr,labelEn,weight}] and the weight of price in the final score (0..100). */
+    technicalCriteria: json("technicalCriteria"),
+    priceWeight: int("priceWeight").default(40).notNull(),
+    committeeEnabled: boolean("committeeEnabled").default(false).notNull(),
+    coiRequired: boolean("coiRequired").default(true).notNull(),
+    addendaEnabled: boolean("addendaEnabled").default(true).notNull(),
+    /** Bid bond: a record of the bank guarantee only; the platform never holds or moves money. */
+    bidBondRequired: boolean("bidBondRequired").default(false).notNull(),
+    bidBondAmount: money("bidBondAmount"),
+    bidBondValidityDays: int("bidBondValidityDays"),
+    /** Result of the technical evaluation, frozen when it is closed: { [quotationId]: { score, passed } }. */
+    technicalResults: json("technicalResults"),
+    technicalClosedAt: timestamp("technicalClosedAt"),
+    technicalClosedByUserId: int("technicalClosedByUserId"),
+    cancelledAt: timestamp("cancelledAt"),
+    cancelReason: varchar("cancelReason", { length: 600 }),
+    /** The request this tender re-runs after a cancellation. */
+    retenderOfRequestId: varchar("retenderOfRequestId", { length: 26 }),
+    createdByUserId: int("createdByUserId").notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ req: uniqueIndex("tnd_request").on(t.requestId), org: index("tnd_org").on(t.orgId) }),
+);
+
+/** A provider's participation in a tender: prequalification application, or eligibility declaration in open / invite tenders. */
+export const tenderApplications = mysqlTable(
+  "tender_applications",
+  {
+    id: id(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    status: mysqlEnum("status", ["submitted", "approved", "rejected", "withdrawn"]).default("submitted").notNull(),
+    /** { experienceYears, annualTurnover, largestProjectValue, emirates[], certifications[], notes } */
+    answers: json("answers"),
+    /** [{ key, attachmentId }] */
+    documents: json("documents"),
+    /** The provider's conflict-of-interest declaration. */
+    coiConflict: boolean("coiConflict").default(false).notNull(),
+    coiNote: varchar("coiNote", { length: 1000 }),
+    decidedByUserId: int("decidedByUserId"),
+    decidedAt: timestamp("decidedAt"),
+    decisionNote: varchar("decisionNote", { length: 1000 }),
+    autoApproved: boolean("autoApproved").default(false).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ uniq: uniqueIndex("tap_tender_provider").on(t.tenderId, t.providerUserId), req: index("tap_req_status").on(t.requestId, t.status) }),
+);
+
+/** Official clarifications / changes issued during the tender; providers acknowledge each one before they can submit. */
+export const tenderAddenda = mysqlTable(
+  "tender_addenda",
+  {
+    id: id(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    seq: int("seq").notNull(),
+    title: varchar("title", { length: 300 }).notNull(),
+    body: text("body").notNull(),
+    /** When the addendum moved the offers deadline: the old and new deadline. */
+    previousDeadline: timestamp("previousDeadline"),
+    newDeadline: timestamp("newDeadline"),
+    issuedByUserId: int("issuedByUserId").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("tad_tender_seq").on(t.tenderId, t.seq) }),
+);
+
+export const tenderAddendumAcks = mysqlTable(
+  "tender_addendum_acks",
+  {
+    id: id(),
+    addendumId: varchar("addendumId", { length: 26 }).notNull(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    ackedAt: timestamp("ackedAt").defaultNow().notNull(),
+  },
+  (t) => ({ uniq: uniqueIndex("tak_addendum_provider").on(t.addendumId, t.providerUserId), tender: index("tak_tender_provider").on(t.tenderId, t.providerUserId) }),
+);
+
+/** Evaluation committee (and observers). Each member declares conflicts of interest before seeing offers. */
+export const tenderCommittee = mysqlTable(
+  "tender_committee",
+  {
+    id: id(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    role: mysqlEnum("role", ["chair", "member", "observer"]).default("member").notNull(),
+    coiStatus: mysqlEnum("coiStatus", ["pending", "none", "conflict"]).default("pending").notNull(),
+    coiNote: varchar("coiNote", { length: 1000 }),
+    coiDeclaredAt: timestamp("coiDeclaredAt"),
+    addedByUserId: int("addedByUserId").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ uniq: uniqueIndex("tcm_tender_user").on(t.tenderId, t.userId) }),
+);
+
+/** One evaluator's technical scores for one offer: { [criterionKey]: 0..100 }. */
+export const tenderEvaluations = mysqlTable(
+  "tender_evaluations",
+  {
+    id: id(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    quotationId: varchar("quotationId", { length: 26 }).notNull(),
+    evaluatorUserId: int("evaluatorUserId").notNull(),
+    scores: json("scores").notNull(),
+    comment: varchar("comment", { length: 2000 }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ uniq: uniqueIndex("tev_quote_evaluator").on(t.quotationId, t.evaluatorUserId), tender: index("tev_tender").on(t.tenderId) }),
+);
+
+/** Bid bond (bank guarantee) record: details and a scanned copy. No money is held or moved by the platform. */
+export const tenderBidBonds = mysqlTable(
+  "tender_bid_bonds",
+  {
+    id: id(),
+    tenderId: varchar("tenderId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    amount: money("amount").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    bankName: varchar("bankName", { length: 200 }).notNull(),
+    guaranteeNo: varchar("guaranteeNo", { length: 100 }).notNull(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    attachmentId: varchar("attachmentId", { length: 26 }),
+    status: mysqlEnum("status", ["submitted", "accepted", "rejected", "released"]).default("submitted").notNull(),
+    reviewNote: varchar("reviewNote", { length: 600 }),
+    reviewedByUserId: int("reviewedByUserId"),
+    reviewedAt: timestamp("reviewedAt"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ uniq: uniqueIndex("tbb_tender_provider").on(t.tenderId, t.providerUserId) }),
+);

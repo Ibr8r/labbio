@@ -58,6 +58,7 @@ const Branches = lazy(() => import("./pages/company/Branches"));
 const CompanyRequests = lazy(() => import("./pages/company/CompanyRequests"));
 const CompanyInvoices = lazy(() => import("./pages/company/CompanyInvoices"));
 const CompanyReports = lazy(() => import("./pages/company/CompanyReports"));
+const CompanyTenders = lazy(() => import("./pages/company/CompanyTenders"));
 const CompanyContracts = lazy(() => import("./pages/company/CompanyContracts"));
 const CompanySettings = lazy(() => import("./pages/company/CompanySettings"));
 const CompanyVerification = lazy(() => import("./pages/company/CompanyVerification"));
@@ -295,6 +296,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/contracts" component={CompanyContracts} />
       <Route path="/company/invoices" component={CompanyInvoices} />
       <Route path="/company/reports" component={CompanyReports} />
+      <Route path="/company/tenders" component={CompanyTenders} />
       <Route path="/company/settings" component={CompanySettings} />
       <Route path="/company/verification" component={CompanyVerification} />
       <Route>

@@ -169,6 +169,13 @@
       "when": 1797847447492,
       "tag": "0023_request_questions_views",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1797850480216,
+      "tag": "0024_tenders",
+      "breakpoints": true
     }
   ]
 }

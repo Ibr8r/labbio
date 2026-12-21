@@ -62,7 +62,7 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -128,7 +128,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -180,6 +180,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 3b2. providers who opened (or were invited to) a request closing within 24 hours and have not sent an offer
   out.quoteReminders = await sweepQuoteReminders(now);
+
+  // 3b3. company tenders: decisions before prequalification closes, addenda/bonds before bidding closes, committee duties after
+  out.tenderReminders = await sweepTenderReminders(now);
 
   // 3c. verification reviews waiting past the target: remind reviewers once per wait
   out.verificationLate = await sweepVerificationLate(now);
@@ -300,6 +303,81 @@ export async function sweepQuoteReminders(now = new Date()): Promise<number> {
       titleAr: `مسودة عرضك لم تُرسل، والطلب يُغلق خلال ${h} ساعة`, titleEn: `Your draft offer is not sent; the request closes in ${h}h`,
       bodyAr: `${r.no}: ${r.title.slice(0, 120)}. المسودة لا يراها العميل حتى ترسلها.`, bodyEn: `${r.no}: ${r.title.slice(0, 120)}. The buyer cannot see a draft until you send it.` });
     n += targets.length;
+  }
+  return n;
+}
+
+/**
+ * Company tender reminders, each once per tender and person (notification de-duplication keys):
+ * the owner, 24 hours before prequalification closes with applications undecided; approved providers, 24 hours
+ * before bidding closes with an addendum unacknowledged or a required bid bond missing; committee members once
+ * bidding has closed, with their declaration or technical scores still missing.
+ */
+export async function sweepTenderReminders(now = new Date()): Promise<number> {
+  const d = db();
+  const soon = new Date(now.getTime() + QUOTE_REMIND_BEFORE_MS);
+  const rows = await d.select({ t: s.tenders, id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, buyerUserId: s.serviceRequests.buyerUserId, status: s.serviceRequests.status, deadline: s.serviceRequests.quotesDeadline })
+    .from(s.tenders).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.tenders.requestId))
+    .where(and(sql`${s.tenders.cancelledAt} IS NULL`, inArray(s.serviceRequests.status, ["published", "closed"]))).limit(500);
+  let n = 0;
+  for (const r of rows) {
+    const short = `${r.no}: ${r.title.slice(0, 120)}`;
+    const buyerLink = `/app/requests/${r.id}?tab=tender`;
+    // 1. owner: applications still undecided while prequalification closes within 24 hours
+    const pq = r.t.prequalDeadline;
+    if (r.t.participation === "prequal" && pq && pq > now && pq <= soon) {
+      const [c] = await d.select({ n: sql<number>`COUNT(*)` }).from(s.tenderApplications).where(and(eq(s.tenderApplications.tenderId, r.t.id), eq(s.tenderApplications.status, "submitted")));
+      if (Number(c?.n ?? 0) > 0) {
+        await notify(d, [r.buyerUserId], { type: "tender.reminder.prequal", priority: "high", link: buyerLink, dedupeKey: `tender-prequal-remind:${r.t.id}`,
+          titleAr: `التأهيل المسبق يُغلق خلال ${hoursLeft(pq, now)} ساعة`, titleEn: `Prequalification closes in ${hoursLeft(pq, now)}h`,
+          bodyAr: `${short}. ${Number(c.n)} طلب تأهيل بانتظار قرارك.`, bodyEn: `${short}. ${Number(c.n)} application(s) await your decision.` });
+        n++;
+      }
+    }
+    // 2. approved providers: addenda or bond missing while bidding closes within 24 hours
+    if (r.status === "published" && r.deadline > now && r.deadline <= soon) {
+      const apps = await d.select({ u: s.tenderApplications.providerUserId }).from(s.tenderApplications).where(and(eq(s.tenderApplications.tenderId, r.t.id), eq(s.tenderApplications.status, "approved")));
+      if (apps.length) {
+        const users = apps.map((x) => x.u);
+        const [addenda, acks, bonds, sent] = await Promise.all([
+          d.select({ id: s.tenderAddenda.id }).from(s.tenderAddenda).where(eq(s.tenderAddenda.tenderId, r.t.id)),
+          d.select({ a: s.tenderAddendumAcks.addendumId, u: s.tenderAddendumAcks.providerUserId }).from(s.tenderAddendumAcks).where(inArray(s.tenderAddendumAcks.providerUserId, users)),
+          d.select({ u: s.tenderBidBonds.providerUserId }).from(s.tenderBidBonds).where(and(eq(s.tenderBidBonds.tenderId, r.t.id), inArray(s.tenderBidBonds.status, ["submitted", "accepted"]))),
+          d.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} NOT IN ('draft','withdrawn')`, eq(s.quotations.needsReconfirmation, false))),
+        ]);
+        const h = hoursLeft(r.deadline, now);
+        const link = `/provider/opportunities/${r.id}`;
+        const missingAck = users.filter((u) => addenda.some((ad) => !acks.some((k) => k.a === ad.id && k.u === u)));
+        const missingBond = r.t.bidBondRequired ? users.filter((u) => !bonds.some((b) => b.u === u) && !sent.some((q) => q.u === u)) : [];
+        if (missingAck.length) { await notify(d, missingAck, { type: "tender.reminder.addendum", priority: "high", link, dedupeKey: `tender-ack-remind:${r.t.id}`,
+          titleAr: `ملحق مناقصة لم تقرّ بالاطلاع عليه، والإغلاق خلال ${h} ساعة`, titleEn: `Tender addendum not acknowledged; bidding closes in ${h}h`,
+          bodyAr: `${short}. لا يمكن إرسال العرض قبل الإقرار بكل الملاحق.`, bodyEn: `${short}. Offers cannot be submitted until every addendum is acknowledged.` }); n += missingAck.length; }
+        if (missingBond.length) { await notify(d, missingBond, { type: "tender.reminder.bond", priority: "high", link, dedupeKey: `tender-bond-remind:${r.t.id}`,
+          titleAr: `ضمان العطاء مطلوب، والإغلاق خلال ${h} ساعة`, titleEn: `Bid bond required; bidding closes in ${h}h`,
+          bodyAr: `${short}. سجّل بيانات ضمان العطاء قبل إرسال عرضك.`, bodyEn: `${short}. Record your bid bond before you submit your offer.` }); n += missingBond.length; }
+      }
+    }
+    // 3. committee: after bidding closes, declarations and technical scores still missing
+    if (r.deadline <= now && !r.t.technicalClosedAt && (r.t.committeeEnabled || r.t.coiRequired)) {
+      const members = await d.select().from(s.tenderCommittee).where(eq(s.tenderCommittee.tenderId, r.t.id));
+      const pending = members.filter((m) => m.coiStatus === "pending").map((m) => m.userId);
+      if (pending.length) { await notify(d, pending, { type: "tender.reminder.coi", priority: "high", link: buyerLink, dedupeKey: `tender-coi-remind:${r.t.id}`,
+        titleAr: "أُغلقت العروض: قدّم إقرار تضارب المصالح", titleEn: "Bidding closed: submit your conflict-of-interest declaration",
+        bodyAr: `${short}. لا يمكنك الاطلاع على العروض أو تقييمها قبل الإقرار.`, bodyEn: `${short}. You cannot view or score the offers until you declare.` }); n += pending.length; }
+      if (r.t.committeeEnabled) {
+        const voters = members.filter((m) => m.role !== "observer" && m.coiStatus === "none").map((m) => m.userId);
+        if (voters.length) {
+          const offers = await d.select({ id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), inArray(s.quotations.status, ["submitted", "revised", "shortlisted"]), sql`${s.quotations.excludedAt} IS NULL`));
+          if (offers.length) {
+            const evals = await d.select({ q: s.tenderEvaluations.quotationId, u: s.tenderEvaluations.evaluatorUserId }).from(s.tenderEvaluations).where(eq(s.tenderEvaluations.tenderId, r.t.id));
+            const late = voters.filter((u) => offers.some((o) => !evals.some((e) => e.q === o.id && e.u === u)));
+            if (late.length) { await notify(d, late, { type: "tender.reminder.score", priority: "high", link: buyerLink, dedupeKey: `tender-score-remind:${r.t.id}`,
+              titleAr: "عروض المناقصة بانتظار تقييمك الفني", titleEn: "Tender offers await your technical score",
+              bodyAr: `${short}. لا يمكن إغلاق التقييم الفني قبل أن يقيّم كل الأعضاء كل العروض.`, bodyEn: `${short}. The technical evaluation cannot close until every member scores every offer.` }); n += late.length; }
+          }
+        }
+      }
+    }
   }
   return n;
 }

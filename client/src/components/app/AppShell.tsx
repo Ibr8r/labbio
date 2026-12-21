@@ -98,6 +98,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
+    { to: "/company/tenders", labelKey: "nav.tenders", icon: Landmark, group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, mobile: 4, group: "team" },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },

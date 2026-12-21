@@ -24,7 +24,8 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
-import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
+import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
+import { pendingFor } from "./services/pending";
 import { matchProviders } from "./services/requests";
 import { providerHead } from "./services/providerPages";
 import { monthOf, monthRange, monthsEnding } from "../shared/spendMonth";
@@ -3375,5 +3376,227 @@ suite("scenario 37: request types — only the four with their own behaviour can
     await expect(tC.request.saveDraft({ ...(reqInput(catIds["air-conditioning-installation"], { requestType: "tender" }) as object), id: ok.id } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const copy = (await tC.request.duplicate({ id: ok.id })) as { id: string };
     expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, copy.id)))[0].requestType).toBe("service");
+  });
+});
+
+suite("scenario 38: company tenders — prequalification, addenda, bid bond, committee, two envelopes, cancel and re-tender", () => {
+  const cat = () => catIds["air-conditioning-installation"];
+  let owner: User, oC: Caller, tOrg: string;
+  let p1: Awaited<ReturnType<typeof newProvider>>, p2: Awaited<ReturnType<typeof newProvider>>, p3: Awaited<ReturnType<typeof newProvider>>;
+  let reqId: string, q1Id: string, q3Id: string;
+  const doc = async (u: User, requestId: string) => {
+    const id = newId();
+    await db().insert(s.attachments).values({ id, ownerUserId: u.id, requestId, context: "request", storageKey: `test/${id}.pdf`, displayName: "trade-license.pdf", mime: "application/pdf", size: 100, scanStatus: "pending", visibility: "buyer_only" });
+    return id;
+  };
+  const answers = (years: number) => ({ experienceYears: years, annualTurnover: "5000000", largestProjectValue: "800000", emirates: ["DXB"], certifications: ["ISO 9001"] });
+  const config = (requestId: string, over: Record<string, unknown> = {}) => ({
+    requestId, participation: "prequal" as const, prequalDeadline: inDays(2),
+    requirements: { minExperienceYears: 5, minAnnualTurnover: "1000000", emirates: ["DXB"], certifications: ["ISO 9001"], documents: [{ key: "license", labelAr: "الرخصة التجارية", labelEn: "Trade licence" }] },
+    twoEnvelope: true, technicalPassScore: 70, priceWeight: 40, committeeEnabled: true, coiRequired: true, addendaEnabled: true,
+    bidBondRequired: true, bidBondAmount: "5000", bidBondValidityDays: 30, ...over,
+  });
+
+  it("only a company account can run a tender; the tender is sealed and published with prequalification", async () => {
+    // a personal request cannot become a tender
+    const solo = await mkUser("Tender solo buyer");
+    const soloC = caller(solo);
+    const own = (await soloC.request.saveDraft(reqInput(cat()))) as { id: string };
+    await expect(soloC.tender.configure(config(own.id) as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/company/i) });
+
+    owner = await mkUser("Tender company owner");
+    oC = caller(owner);
+    tOrg = (await oC.org.create({ name: `Tender Holdings ${Date.now()}`, type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    oC = caller(owner); // actor reloads memberships
+    const draft = (await oC.request.saveDraft(reqInput(cat(), { title: "Central chiller plant replacement for a mall", buyerOrgId: tOrg, budget: "2500000", quotesDeadline: inDays(5) }))) as { id: string };
+    reqId = draft.id;
+    await oC.tender.configure(config(reqId) as never);
+    const before = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    expect(before.competitionMode).toBe("sealed");
+    // the wizard sends rfq; the tender keeps it sealed
+    const pub = await publish(oC, { ...(reqInput(cat(), { title: "Central chiller plant replacement for a mall", buyerOrgId: tOrg, budget: "2500000", quotesDeadline: inDays(5) }) as object), id: reqId } as never);
+    expect(pub.status).toBe("published");
+    const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    expect(r.competitionMode).toBe("sealed");
+    expect(r.visibility).toBe("public");
+    const info = await oC.tender.forRequest({ requestId: reqId });
+    expect(info.tender?.stage).toBe("prequal");
+    // settings are fixed after publishing; changes go through addenda
+    await expect(oC.tender.configure(config(reqId) as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("providers apply with documents; the company qualifies them; only qualified providers can quote", async () => {
+    p1 = await newProvider("tnd1", cat(), ["DXB"]);
+    p2 = await newProvider("tnd2", cat(), ["DXB"]);
+    p3 = await newProvider("tnd3", cat(), ["DXB"]);
+    const view = await p1.c.tender.forProvider({ requestId: reqId });
+    expect(view?.participation).toBe("prequal");
+    expect(view?.blockers).toContain("prequal");
+    await expect(p1.c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Chiller", quantity: "1", unitPrice: "100" }] } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // a document must be uploaded to this tender by the applicant
+    const foreign = await doc(p2.u, reqId);
+    await expect(p1.c.tender.applyFor({ requestId: reqId, answers: answers(8), documents: [{ key: "license", attachmentId: foreign }], coiConflict: false, confirmAccuracy: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const a1 = await p1.c.tender.applyFor({ requestId: reqId, answers: answers(8), documents: [{ key: "license", attachmentId: await doc(p1.u, reqId) }], coiConflict: false, confirmAccuracy: true });
+    expect(a1.status).toBe("submitted");
+    expect(a1.checks.every((c) => c.ok)).toBe(true);
+    const a2 = await p2.c.tender.applyFor({ requestId: reqId, answers: answers(2), documents: [], coiConflict: false, confirmAccuracy: true });
+    expect(a2.checks.find((c) => c.key === "experience")?.ok).toBe(false);
+    expect(a2.checks.find((c) => c.key === "doc:license")?.ok).toBe(false);
+    await p3.c.tender.applyFor({ requestId: reqId, answers: answers(6), documents: [{ key: "license", attachmentId: await doc(p3.u, reqId) }], coiConflict: false, confirmAccuracy: true });
+
+    const apps = await oC.tender.applications({ requestId: reqId });
+    expect(apps.length).toBe(3);
+    expect(apps.map((x) => x.label)).toEqual(["Applicant 1", "Applicant 2", "Applicant 3"]);
+    // applicants are not named in the list
+    expect(JSON.stringify(apps)).not.toContain(p1.displayName);
+    // waiting for the owner, and reminded once while prequalification is about to close
+    expect((await pendingFor(owner.id)).find((i) => i.kind === "tender_applications" && i.path.startsWith(`requests/${reqId}`))?.meta?.count).toBe(3);
+    const tRow = (await db().select().from(s.tenders).where(eq(s.tenders.requestId, reqId)))[0];
+    const nearPq = new Date(tRow.prequalDeadline!.getTime() - 3600_000);
+    await sweepTenderReminders(nearPq);
+    await sweepTenderReminders(nearPq);
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, owner.id), eq(s.notifications.type, "tender.reminder.prequal")))).length).toBe(1);
+    await expect(oC.tender.decideApplication({ applicationId: apps[1].id, decision: "rejected" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await oC.tender.decideApplication({ applicationId: apps[0].id, decision: "approved" });
+    await oC.tender.decideApplication({ applicationId: apps[1].id, decision: "rejected", note: "Below the minimum experience" });
+    await oC.tender.decideApplication({ applicationId: apps[2].id, decision: "approved" });
+    await expect(p2.c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: [{ description: "Chiller", quantity: "1", unitPrice: "100" }] } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // other providers never read an applicant's documents (buyer_only on the request)
+    const otherDocs = await p2.c.request.providerView({ id: reqId });
+    expect(otherDocs?.attachments.length).toBe(0);
+  });
+
+  it("an addendum extends the deadline and must be acknowledged; a bid bond is required before submitting", async () => {
+    const r0 = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    await expect(oC.tender.issueAddendum({ requestId: reqId, title: "Shorter", body: "Trying to shorten the deadline.", newDeadline: inDays(1) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const ad = await oC.tender.issueAddendum({ requestId: reqId, title: "Revised chiller capacity", body: "The chiller capacity is 600 tons, not 500 tons. Deadline extended by two days.", newDeadline: new Date(r0.quotesDeadline.getTime() + 2 * day) });
+    expect(ad.seq).toBe(1);
+    const items = await reqItems(reqId);
+    const lines = (price: string) => items.map((it) => ({ requestItemId: it.id, description: it.description, quantity: it.quantity, unitPrice: price }));
+    const d1 = (await p1.c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: lines("40000"), timelineDays: 90, warrantyMonths: 24 } as never)) as { id: string };
+    await expect(p1.c.quote.submit({ quotationId: d1.id, confirmAccuracy: true })).rejects.toMatchObject({ message: expect.stringMatching(/addend/i) });
+    const pv = await p1.c.tender.forProvider({ requestId: reqId });
+    await p1.c.tender.ackAddendum({ addendumId: pv!.addenda[0].id });
+    await expect(p1.c.quote.submit({ quotationId: d1.id, confirmAccuracy: true })).rejects.toMatchObject({ message: expect.stringMatching(/bid bond/i) });
+    const deadline = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].quotesDeadline;
+    await expect(p1.c.tender.submitBond({ requestId: reqId, amount: "1000", bankName: "Emirates Test Bank", guaranteeNo: "BG-001", expiresAt: new Date(deadline.getTime() + 60 * day) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(p1.c.tender.submitBond({ requestId: reqId, amount: "5000", bankName: "Emirates Test Bank", guaranteeNo: "BG-001", expiresAt: new Date(deadline.getTime() + 5 * day) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await p1.c.tender.submitBond({ requestId: reqId, amount: "5000", bankName: "Emirates Test Bank", guaranteeNo: "BG-001", expiresAt: new Date(deadline.getTime() + 60 * day) });
+    await p1.c.quote.submit({ quotationId: d1.id, confirmAccuracy: true });
+    q1Id = d1.id;
+    // p3 still owes the acknowledgement and the bond: waiting list, and a reminder 24 hours before closing
+    const p3Kinds = (await pendingFor(p3.u.id)).filter((i) => i.path === `opportunities/${reqId}`).map((i) => i.kind);
+    expect(p3Kinds).toEqual(expect.arrayContaining(["tender_addendum", "tender_bond_due"]));
+    expect((await pendingFor(p1.u.id)).some((i) => i.path === `opportunities/${reqId}`)).toBe(false);
+    await sweepTenderReminders(new Date(deadline.getTime() - 3600_000));
+    const p3Notes = (await db().select({ type: s.notifications.type }).from(s.notifications).where(eq(s.notifications.userId, p3.u.id))).map((x) => x.type);
+    expect(p3Notes).toEqual(expect.arrayContaining(["tender.reminder.addendum", "tender.reminder.bond"]));
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, p1.u.id), sql`${s.notifications.type} LIKE 'tender.reminder.%'`))).length).toBe(0);
+    const pv3 = await p3.c.tender.forProvider({ requestId: reqId });
+    await p3.c.tender.ackAddendum({ addendumId: pv3!.addenda[0].id });
+    await p3.c.tender.submitBond({ requestId: reqId, amount: "5000", bankName: "Gulf Test Bank", guaranteeNo: "BG-003", expiresAt: new Date(deadline.getTime() + 60 * day) });
+    q3Id = await quoteFor(p3.c, reqId, lines("30000"), { timelineDays: 120, warrantyMonths: 12 });
+    // the board stays closed before the deadline
+    await oC.tender.declareCoi({ requestId: reqId, conflict: false, confirm: true });
+    expect((await oC.tender.board({ requestId: reqId })).open).toBe(false);
+  });
+
+  it("after the deadline: committee only, technical envelope first, prices open only for offers that pass", async () => {
+    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(5) }).where(eq(s.serviceRequests.id, reqId));
+    // a company member outside the committee cannot read the offers
+    const reader = await mkUser("Tender reader");
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId: tOrg, userId: reader.id, orgRole: "procurement", status: "active" } as never);
+    await expect(caller(reader).quote.forBuyer({ requestId: reqId })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/COMMITTEE/) });
+    const offers = await oC.quote.forBuyer({ requestId: reqId });
+    expect(offers.length).toBe(2);
+    expect(offers.every((o) => o.grandTotal === null)).toBe(true);
+    const det = await oC.quote.detail({ quotationId: q1Id });
+    expect(det.priceSealed).toBe(true);
+    expect(det.timelineDays).toBe(90);
+    expect(det.items.every((i) => (i as { unitPrice: unknown }).unitPrice === null)).toBe(true);
+    expect((await oC.quote.compare({ requestId: reqId })).sealed).toBe(true);
+    await expect(oC.award.accept({ quotationId: q1Id, confirm: true })).rejects.toMatchObject({ message: expect.stringMatching(/technical evaluation/i) });
+    // the reader joins the committee, must declare, then scores
+    await oC.tender.setMember({ requestId: reqId, userId: reader.id, role: "member" });
+    await expect(caller(reader).tender.score({ quotationId: q1Id, scores: { approach: 80, experience: 80, team: 80, hse: 80 } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await pendingFor(reader.id)).some((i) => i.kind === "tender_coi")).toBe(true);
+    await sweepTenderReminders(new Date());
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, reader.id), eq(s.notifications.type, "tender.reminder.coi")))).length).toBe(1);
+    await caller(reader).tender.declareCoi({ requestId: reqId, conflict: false, confirm: true });
+    expect((await pendingFor(reader.id)).find((i) => i.kind === "tender_score")?.meta?.count).toBe(2);
+    const hi = { approach: 90, experience: 85, team: 80, hse: 90 };
+    const lo = { approach: 50, experience: 60, team: 40, hse: 50 };
+    await expect(oC.tender.score({ quotationId: q1Id, scores: { approach: 90 } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await oC.tender.score({ quotationId: q1Id, scores: hi });
+    await oC.tender.score({ quotationId: q3Id, scores: lo });
+    await caller(reader).tender.score({ quotationId: q1Id, scores: hi });
+    // every committee member must score every offer
+    await expect(oC.tender.closeTechnical({ requestId: reqId, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await caller(reader).tender.score({ quotationId: q3Id, scores: lo });
+    const closed = await oC.tender.closeTechnical({ requestId: reqId, confirm: true });
+    expect(closed).toEqual({ passed: 1, failed: 1 });
+    const after = await oC.quote.forBuyer({ requestId: reqId });
+    expect(after.find((o) => o.id === q1Id)?.grandTotal).not.toBeNull();
+    expect(after.find((o) => o.id === q3Id)?.grandTotal).toBeNull();
+    await expect(oC.quote.exclude({ quotationId: q3Id, excluded: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await pendingFor(reader.id)).some((i) => i.kind === "tender_score")).toBe(false);
+    // evaluation reports: committee only
+    const pdf = await http(owner, `/api/tender/${reqId}/report.pdf?locale=ar`);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get("content-type")).toContain("application/pdf");
+    expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString()).toBe("%PDF");
+    const xlsx = await http(owner, `/api/tender/${reqId}/report.xlsx?locale=en`);
+    expect(xlsx.status).toBe(200);
+    expect(Buffer.from(await xlsx.arrayBuffer()).subarray(0, 2).toString()).toBe("PK");
+    expect([403, 404]).toContain((await http(p1.u, `/api/tender/${reqId}/report.pdf`)).status);
+    const board = await oC.tender.board({ requestId: reqId });
+    if (!board.open) throw new Error("board should be open");
+    const top = board.offers.find((o) => o.id === q1Id)!;
+    expect(top.rank).toBe(1);
+    expect(top.passed).toBe(true);
+    expect(board.offers.find((o) => o.id === q3Id)?.finalScore).toBeNull();
+    // award needs the accepted bid bond
+    await expect(oC.award.accept({ quotationId: q1Id, confirm: true })).rejects.toMatchObject({ message: expect.stringMatching(/bid bond/i) });
+    await oC.tender.reviewBond({ requestId: reqId, quotationId: q1Id, decision: "accepted" });
+    const aw = (await oC.award.accept({ quotationId: q1Id, confirm: true })) as { requestStatus: string };
+    expect(["awarded", "partially_awarded"]).toContain(aw.requestStatus);
+    const trail = await db().select({ action: s.auditLogs.action }).from(s.auditLogs).where(eq(s.auditLogs.requestId, reqId));
+    const acts = new Set(trail.map((x) => x.action));
+    for (const k of ["tender.create", "tender.application.submit", "tender.application.approved", "tender.application.rejected", "tender.addendum.issue", "tender.addendum.ack", "tender.bond.submit", "tender.coi.none", "tender.score", "tender.technical.close", "tender.bond.accepted"]) expect(acts.has(k)).toBe(true);
+  });
+
+  it("open tenders accept a declaration that meets the requirements; cancel and re-tender keep qualified providers", async () => {
+    const d = (await oC.request.saveDraft(reqInput(cat(), { title: "Annual AC maintenance for 40 villas", buyerOrgId: tOrg, quotesDeadline: inDays(4) }))) as { id: string };
+    await oC.tender.configure(config(d.id, { participation: "open", prequalDeadline: null, twoEnvelope: false, committeeEnabled: false, coiRequired: false, bidBondRequired: false, requirements: { minExperienceYears: 5, emirates: ["DXB"], certifications: [], documents: [] } }) as never);
+    await publish(oC, { ...(reqInput(cat(), { title: "Annual AC maintenance for 40 villas", buyerOrgId: tOrg, quotesDeadline: inDays(4) }) as object), id: d.id } as never);
+    const ok = await p3.c.tender.applyFor({ requestId: d.id, answers: answers(6), documents: [], coiConflict: false, confirmAccuracy: true });
+    expect(ok.status).toBe("approved");
+    const weak = await p2.c.tender.applyFor({ requestId: d.id, answers: answers(1), documents: [], coiConflict: false, confirmAccuracy: true });
+    expect(weak.status).toBe("submitted");
+    await expect(oC.tender.retender({ requestId: d.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await oC.tender.cancel({ requestId: d.id, reason: "Scope changed after a site survey" });
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d.id)))[0].status).toBe("cancelled");
+    expect((await oC.tender.forRequest({ requestId: d.id })).tender?.stage).toBe("cancelled");
+    const re = await oC.tender.retender({ requestId: d.id });
+    const nt = (await db().select().from(s.tenders).where(eq(s.tenders.requestId, re.id)))[0];
+    expect(nt.retenderOfRequestId).toBe(d.id);
+    expect(nt.participation).toBe("open");
+    const carried = await db().select().from(s.tenderApplications).where(eq(s.tenderApplications.tenderId, nt.id));
+    expect(carried.map((x) => x.providerUserId)).toEqual([p3.u.id]);
+    expect(carried[0].status).toBe("approved");
+    const list = await oC.tender.mine({ orgId: tOrg });
+    expect(list.length).toBe(3);
+  });
+
+  it("an invitation tender may invite providers the company qualified before", async () => {
+    const d = (await oC.request.saveDraft(reqInput(cat(), { title: "Invitation tender for chiller servicing", buyerOrgId: tOrg, quotesDeadline: inDays(4) }))) as { id: string };
+    await oC.tender.configure(config(d.id, { participation: "invite", prequalDeadline: null, bidBondRequired: false, requirements: { emirates: [], certifications: [], documents: [] } }) as never);
+    const pub = await publish(oC, { ...(reqInput(cat(), { title: "Invitation tender for chiller servicing", buyerOrgId: tOrg, quotesDeadline: inDays(4), invitedUserIds: [p1.u.id] }) as object), id: d.id } as never);
+    expect(pub.status).toBe("published");
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d.id)))[0].visibility).toBe("invited");
+    expect((await p1.c.tender.forProvider({ requestId: d.id }))?.participation).toBe("invite");
+    expect(await p2.c.tender.forProvider({ requestId: d.id })).toBeNull();
+    const ok = await p1.c.tender.applyFor({ requestId: d.id, answers: answers(8), documents: [], coiConflict: false, confirmAccuracy: true });
+    expect(ok.status).toBe("approved");
   });
 });

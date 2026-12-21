@@ -13,6 +13,7 @@ import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
 import { assertQuotableProducts } from "./supplier";
 import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+import { assertTenderMayQuote, assertTenderViewer, technicalResultsOf, tenderFor, tenderHidesPrice } from "./tenderCore";
 
 const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
 const lineInput = z.object({
@@ -64,6 +65,7 @@ export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string
   const matches = await matchProviders(tx, r);
   const hit = matches.find((m) => m.userId === actor.user.id);
   if (!hit) throw forbidden("You are not eligible for this request (category, service area, verification or invitation)");
+  await assertTenderMayQuote(tx, actor, r, false);
   return r;
 }
 
@@ -145,6 +147,7 @@ async function submitQuote(tx: DbOrTx, a: Actor, quotationId: string) {
   if (!["draft", "submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Quotation is ${q.status}`);
   if (r.status !== "published" || r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The request is closed for new offers");
   await assertCanQuote(tx, a, r.id);
+  await assertTenderMayQuote(tx, a, r, true);
   const isRevision = q.status !== "draft";
   const newStatus = isRevision ? "revised" : "submitted";
   if (isRevision) assertTransition(QUOTE_SM, q.status as never, newStatus, "provider");
@@ -236,6 +239,7 @@ export const quoteRouter = router({
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
     if (!r) throw notFound("Request");
     assertBuyerAccess(a, r, "quote.view");
+    const tnd = await assertTenderViewer(d, a, r);
     const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','accepted','rejected','withdrawn','expired')`)).orderBy(asc(s.quotations.alias));
     const sealedOpen = sealedBidsOpen(r);
     const activeBids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))).orderBy(asc(s.bids.amount)) : [];
@@ -244,7 +248,8 @@ export const quoteRouter = router({
     const bidByQuote = new Map(activeBids.map((b) => [b.quotationId, b]));
     return rows.map((q) => {
       const p = pMap.get(q.providerProfileId);
-      const hide = !sealedOpen;
+      // two-envelope tender: the price stays closed until the offer passed the technical evaluation
+      const hide = !sealedOpen || tenderHidesPrice(tnd, q.id);
       const bid = bidByQuote.get(q.id);
       return {
         id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en"), status: q.status, submittedAt: q.submittedAt, shortlisted: q.shortlisted, version: q.version,
@@ -266,10 +271,13 @@ export const quoteRouter = router({
     if (!r) throw notFound("Request");
     const isProvider = q.providerUserId === a.user.id;
     if (!isProvider) assertBuyerAccess(a, r, "quote.view");
+    const tnd = isProvider ? null : await assertTenderViewer(d, a, r);
     // an unsubmitted draft belongs to the provider alone
     if (!isProvider && q.status === "draft") throw notFound("Quotation");
     const sealedOpen = sealedBidsOpen(r);
     const hide = !sealedOpen && !isProvider;
+    // two-envelope tender: technical content is open, the financial envelope is not
+    const hidePrice = hide || (!isProvider && tenderHidesPrice(tnd, q.id));
     const [items, p, versions, bids, atts] = await Promise.all([
       d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder)),
       d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)),
@@ -293,15 +301,15 @@ export const quoteRouter = router({
           });
     const base = {
       id: q.id, quoteNo: q.quoteNo, alias: q.alias, status: q.status, version: q.version, pricingModel: q.pricingModel, timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, validUntil: q.validUntil,
-      paymentTerms: hide ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
-      grandTotal: hide ? null : latestBid?.amount ?? q.grandTotal, subtotal: hide ? null : q.subtotal, taxTotal: hide ? null : q.taxTotal, discountTotal: hide ? null : q.discountTotal,
-      transportFee: hide ? null : q.transportFee, installationFee: hide ? null : q.installationFee, taxSnapshot: hide ? null : q.taxSnapshot, currency: q.currency, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
-      items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, ...rest }) => rest), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
+      paymentTerms: hidePrice ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
+      grandTotal: hidePrice ? null : latestBid?.amount ?? q.grandTotal, subtotal: hidePrice ? null : q.subtotal, taxTotal: hidePrice ? null : q.taxTotal, discountTotal: hidePrice ? null : q.discountTotal,
+      transportFee: hidePrice ? null : q.transportFee, installationFee: hidePrice ? null : q.installationFee, taxSnapshot: hidePrice ? null : q.taxSnapshot, currency: q.currency, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
+      items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, ...rest }) => (hidePrice ? { ...rest, unitPrice: null, discountPct: null, lineNet: null, taxAmount: null, lineTotal: null } : rest)), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
       provider: prof ? { verification: prof.verificationStatus, rating: prof.reviewCount ? Math.round((prof.ratingSum / prof.reviewCount) * 10) / 10 : null, reviewCount: prof.reviewCount, completedCount: prof.completedCount, experienceYears: prof.experienceYears, headline: prof.headline, bio: prof.bio?.slice(0, 600) ?? null } : null,
       revealedIdentity: revealed ? { displayName: prof?.displayName, legalName: prof?.legalName, licenseNo: prof?.licenseNo, userId: q.providerUserId } : null,
     };
     if (hide && !isProvider) return { ...base, sealed: true as const, message: "Sealed bidding: prices and offer details are revealed only after the official close" };
-    return { ...base, sealed: false as const };
+    return { ...base, sealed: false as const, priceSealed: hidePrice };
   }),
 
   /** Buyer: side-by-side comparison. Never exposes provider identity or competitor data to providers. */
@@ -311,8 +319,10 @@ export const quoteRouter = router({
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
     if (!r) throw notFound("Request");
     assertBuyerAccess(a, r, "quote.view");
-    const sealedOpen = sealedBidsOpen(r);
-    const rows = await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).orderBy(asc(s.quotations.alias));
+    const tnd = await assertTenderViewer(d, a, r);
+    // two-envelope tender: no price comparison before the technical evaluation is closed, then only offers that passed it
+    const sealedOpen = sealedBidsOpen(r) && !(tnd?.twoEnvelope && !tnd.technicalClosedAt);
+    const rows = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).orderBy(asc(s.quotations.alias))).filter((q) => !sealedOpen || !tenderHidesPrice(tnd, q.id));
     const profiles = rows.length ? await d.select().from(s.providerProfiles).where(inArray(s.providerProfiles.id, rows.map((q) => q.providerProfileId))) : [];
     const pMap = new Map(profiles.map((p) => [p.id, p]));
     const bids = r.competitionMode === "auction" ? await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active"))) : [];
@@ -438,6 +448,10 @@ export const quoteRouter = router({
     assertBuyerAccess(a, r, "quote.decide");
     if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Offer is ${q.status}`);
     if (input.excluded && (!input.reason || input.reason.length < 3)) throw badRequest("Give a short reason for excluding the offer");
+    if (!input.excluded) {
+      const tnd = await tenderFor(d, r!.id);
+      if (tnd?.technicalClosedAt && tnd.twoEnvelope && !technicalResultsOf(tnd)[q.id]?.passed) throw badRequest("This offer did not pass the technical evaluation of the tender");
+    }
     await d.update(s.quotations).set(input.excluded ? { excludedAt: new Date(), excludedReason: input.reason ?? null, excludedBy: a.user.id, shortlisted: false, status: q.status === "shortlisted" ? "submitted" : q.status } : { excludedAt: null, excludedReason: null, excludedBy: null }).where(eq(s.quotations.id, q.id));
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.excluded ? "quote.exclude" : "quote.reconsider", entityType: "quotation", entityId: q.id, reason: input.reason?.slice(0, 300) });
     return { ok: true };

@@ -837,6 +837,11 @@ function FormEditor({
           ) : undefined
         }
       />
+      {initial?.tender && (
+        <Note tone="info" title={L("هذه مناقصة شركة", "This is a company tender")}>
+          {L("المنافسة مختومة دائماً، ومن يرى المناقصة يتبع طريقة المشاركة في إعداداتها. غيّر الإعدادات من تبويب «المناقصة».", "Competition is always sealed, and who sees it follows the participation method in its settings. Change the settings in the «Tender» tab.")}
+        </Note>
+      )}
       <div id="buyer-wizard-heading">
         <Stepper
           steps={(flow === "quick" ? QUICK_STEPS : PROFESSIONAL_STEPS).map(

@@ -13,6 +13,8 @@ import { rankProviders, type MatchProvider, type MatchRules, type OfferType } fr
 import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { contractPartnerIds } from "./favorites";
+import { assertTenderPublishable, tenderFor, tenderQualifiedProviders } from "./tenderCore";
+import { tenderStage } from "../../shared/tender";
 
 const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
 const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
@@ -353,11 +355,17 @@ function isDuplicateKey(e: unknown): boolean {
   return false;
 }
 
-async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
+export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
   // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
   input = { ...input, categoryId: await canonicalId(tx, input.categoryId) };
   const { cat } = await loadCategoryChain(tx, input.categoryId);
   await validateFieldValues(tx, input.categoryId, input.fieldValues);
+  // a tender fixes its own competition (sealed), visibility (from its participation method) and company
+  const tender = input.id ? await tenderFor(tx, input.id) : null;
+  if (tender) {
+    input = { ...input, competitionMode: "sealed", visibility: tender.participation === "invite" ? "invited" : "public", buyerOrgId: tender.orgId, auction: undefined };
+    if (status !== "draft") await assertTenderPublishable(tx, tender, input);
+  }
   if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
@@ -365,6 +373,8 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
   if (input.invitedUserIds.length) {
     // Invitations go only to providers the buyer (or their company) has actually contracted with: no cold-calling arbitrary accounts.
     const partners = await contractPartnerIds(tx, actor);
+    // a company may also invite providers it prequalified in its earlier tenders
+    if (tender) for (const u of await tenderQualifiedProviders(tx, tender.orgId)) partners.add(u);
     if (input.invitedUserIds.some((u) => u !== actor.user.id && !partners.has(u))) throw badRequest("You can only invite providers you have worked with");
   }
   if (input.competitionMode === "auction") {
@@ -417,6 +427,7 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
     const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)).for("update"))[0];
     if (!existing) throw notFound("Request");
     assertOwnerOrOrg(actor, existing, "request.publish");
+    if (tender && existing.status === "published") throw badRequest("A published tender is changed through official addenda, not by editing it");
     // an older request may keep the label it was created with; switching to one of those labels is not offered any more
     if (!requestTypeAllowed(input.requestType, existing.requestType)) throw badRequest("Choose a request type: service, recurring service, supply or rental");
     if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
@@ -592,23 +603,8 @@ export const requestRouter = router({
   cancel: actorProcedure.input(z.object({ id: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    return d.transaction(async (tx) => {
-      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
-      if (!r) throw notFound("Request");
-      assertOwnerOrOrg(a, r, "request.cancel");
-      try {
-        assertTransition(REQUEST_SM, r.status as never, "cancelled", "buyer");
-      } catch (e) {
-        if (e instanceof TransitionError) throw badRequest(e.message);
-        throw e;
-      }
-      await tx.update(s.serviceRequests).set({ status: "cancelled", cancelledReason: input.reason }).where(eq(s.serviceRequests.id, input.id));
-      const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
-      await tx.update(s.quotations).set({ status: "rejected", decisionReason: "Request cancelled by buyer" }).where(and(eq(s.quotations.requestId, input.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
-      await notify(tx, qs.map((q) => q.u), { type: "request.cancelled", titleAr: "أُلغي الطلب", titleEn: "Request cancelled", bodyEn: `Request ${r.requestNo} was cancelled by the buyer.`, bodyAr: `ألغى المشتري الطلب ${r.requestNo}.`, link: "/provider/opportunities" });
-      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.cancel", entityType: "service_request", entityId: input.id, reason: input.reason, before: { status: r.status } });
-      return { ok: true };
-    });
+    await d.transaction((tx) => cancelRequestTx(tx, a, input.id, input.reason));
+    return { ok: true };
   }),
 
   /** List requests the actor owns (or the org owns). */
@@ -648,11 +644,12 @@ export const requestRouter = router({
       d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
       d.select({ providerUserId: s.requestInvitations.providerUserId, status: s.requestInvitations.status }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, r.id)),
       // only the buyer's own request files: offer, dispute and other files that share the requestId belong to other views
-      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"))),
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"), eq(s.attachments.visibility, "participants"))),
       d.select({ version: s.requestVersions.version, changeSummary: s.requestVersions.changeSummary, isMaterial: s.requestVersions.isMaterial, createdAt: s.requestVersions.createdAt, changedByUserId: s.requestVersions.changedByUserId }).from(s.requestVersions).where(eq(s.requestVersions.requestId, r.id)).orderBy(desc(s.requestVersions.version)),
       d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
     ]);
-    return { ...buyerView(r), items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null };
+    const tnd = await tenderFor(d, r.id);
+    return { ...buyerView(r), items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null, tender: tnd ? { participation: tnd.participation, stage: tenderStage(tnd, r), cancelled: Boolean(tnd.cancelledAt) } : null };
   }),
 
   /** Public-safe preview of a published request (no PII). Used by category pages / guest. */
@@ -710,7 +707,9 @@ export const requestRouter = router({
     }
     const total = out.length;
     const start = (input.page - 1) * input.pageSize;
-    return paged(out.slice(start, start + input.pageSize), total, input);
+    const page = out.slice(start, start + input.pageSize);
+    const tset = page.length ? new Set((await d.select({ id: s.tenders.requestId }).from(s.tenders).where(inArray(s.tenders.requestId, page.map((x) => x.id)))).map((x) => x.id)) : new Set<string>();
+    return paged(page.map((x) => ({ ...x, isTender: tset.has(x.id) })), total, input);
   }),
 
   /** Matching preview for the buyer (counts and anonymous info, no identities). */
@@ -744,7 +743,7 @@ export const requestRouter = router({
     const [items, fv, atts, auction] = await Promise.all([
       d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
       d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),
-      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"))).orderBy(asc(s.attachments.createdAt)),
+      d.select({ id: s.attachments.id, displayName: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(eq(s.attachments.requestId, r.id), eq(s.attachments.context, "request"), eq(s.attachments.visibility, "participants"))).orderBy(asc(s.attachments.createdAt)),
       d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
     ]);
     const revealed = Boolean(mine?.status === "accepted");
@@ -758,7 +757,8 @@ export const requestRouter = router({
         mime: att.mime,
         size: att.size,
       }));
-    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, auction: auction[0] ?? null, revealed };
+    const tnd = await tenderFor(d, r.id);
+    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, auction: auction[0] ?? null, revealed, isTender: Boolean(tnd) };
   }),
 
   /** BOQ import preview: parse rows and report per-row errors before saving. */
@@ -864,6 +864,25 @@ export const requestRouter = router({
     });
   }),
 });
+
+/** Cancel a request: offers are closed and the providers told. Shared by request.cancel and tender.cancel. */
+export async function cancelRequestTx(tx: DbOrTx, a: Actor, id: string, reason: string) {
+  const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, id)))[0];
+  if (!r) throw notFound("Request");
+  assertOwnerOrOrg(a, r, "request.cancel");
+  try {
+    assertTransition(REQUEST_SM, r.status as never, "cancelled", "buyer");
+  } catch (e) {
+    if (e instanceof TransitionError) throw badRequest(e.message);
+    throw e;
+  }
+  await tx.update(s.serviceRequests).set({ status: "cancelled", cancelledReason: reason }).where(eq(s.serviceRequests.id, id));
+  const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
+  await tx.update(s.quotations).set({ status: "rejected", decisionReason: "Request cancelled by buyer" }).where(and(eq(s.quotations.requestId, id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
+  await notify(tx, qs.map((q) => q.u), { type: "request.cancelled", titleAr: "أُلغي الطلب", titleEn: "Request cancelled", bodyEn: `Request ${r.requestNo} was cancelled by the buyer.`, bodyAr: `ألغى المشتري الطلب ${r.requestNo}.`, link: "/provider/opportunities" });
+  await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.cancel", entityType: "service_request", entityId: id, reason: reason, before: { status: r.status } });
+  return { ok: true, request: r };
+}
 
 export async function snapshotRequest(tx: DbOrTx, requestId: string) {
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];

@@ -16,7 +16,7 @@ export function authHeaders(): Record<string, string> {
   return {};
 }
 
-export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo";
+export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo" | "tender";
 
 export type UploadedFile = { id: string; name: string; mime: string; size: number; warning?: string };
 

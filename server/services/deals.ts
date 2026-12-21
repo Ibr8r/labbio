@@ -35,6 +35,7 @@ import { nextDocNo } from "../domain/docnum";
 import { D, round2, round4, computeQuote } from "../domain/money";
 import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+import { assertTenderAwardable } from "./tenderCore";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import type { OrgCapability } from "../domain/permissions";
 
@@ -149,6 +150,7 @@ export const awardRouter = router({
         if (r.competitionMode === "sealed") {
           if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
         }
+        await assertTenderAwardable(tx, a, r, q.id, q.providerUserId);
         if (r.competitionMode === "auction") {
           const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
           if (!au) throw badRequest("Auction not found");

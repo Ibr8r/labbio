@@ -17,6 +17,7 @@ import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
 import { computeQuote, D, round2 } from "../domain/money";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+import { assertTenderViewer, tenderHidesPrice } from "./tenderCore";
 import { assertBuyerAccess } from "./quotes";
 
 const ACTIVE_QUOTE = ["submitted", "revised", "shortlisted"] as const;
@@ -98,6 +99,8 @@ export const finalOfferRouter = router({
         assertBuyerAccess(a, r, "quote.decide");
         if (r!.competitionMode === "auction") throw badRequest("Auctions already are a price race; a final-offer round is not available");
         if (r!.competitionMode === "sealed" && !sealedBidsOpen(r!)) throw badRequest("Sealed offers must be opened at the official deadline first");
+        const tnd = await assertTenderViewer(tx, a, r!);
+        if (tnd?.twoEnvelope && ids.some((qid) => tenderHidesPrice(tnd, qid))) throw badRequest("Only offers that passed the technical evaluation can be invited to a final offer");
         if (!["published", "closed"].includes(r!.status)) throw badRequest(`Request is ${r!.status}`);
         const existing = await tx.select().from(s.finalOfferRounds).where(eq(s.finalOfferRounds.requestId, r!.id));
         if (existing.some((x) => isLive(x))) throw badRequest("A final-offer round is already open");

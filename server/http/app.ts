@@ -9,11 +9,14 @@ import { loadActor, audit, db, isDup, isStaffFor, newId, orgMembership, getSetti
 import { storageGetSignedUrl, storagePutPrivate } from "../storage";
 import { staffCan } from "../domain/permissions";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
-import { matchProviders } from "../services/requests";
+import { matchProviders, providerRequestAccess } from "../services/requests";
+import { assertTenderViewer, tenderFor, tenderHidesPrice } from "../services/tenderCore";
 import { isMandatory } from "../services/email/categories";
 import { verifyUnsubscribe } from "../services/email/links";
 import { setEmailCategory } from "../services/email/prefs";
 import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
+import { buildTenderReportPdf, buildTenderReportXlsx } from "../pdf/tenderReport";
+import { tenderReportData } from "../services/tender";
 import { afterVerificationUpload } from "../services/verification";
 import { sitemapServicePaths } from "../services/servicePages";
 import { sitemapProviderPaths } from "../services/providerPages";
@@ -124,6 +127,8 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, att.requestId)).limit(1);
     if (!r[0]) return "denied";
     if (await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId)) return "ok";
+    // tender qualification documents and bid bond copies: the provider who uploaded them and the company only
+    if (att.visibility === "buyer_only") return "denied";
     if (a.staff) return "denied"; // staff have no implicit access to commercial documents
     const q = await db().select({ id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, r[0].id), eq(s.quotations.providerUserId, a.user.id))).limit(1);
     if (q.length) return "ok";
@@ -143,7 +148,10 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
     if (q[0].status === "draft") return "denied";
     const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q[0].requestId)).limit(1);
     if (!r[0] || !(await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId))) return "denied";
-    return sealedBidsOpen(r[0]) ? "ok" : "denied";
+    if (!sealedBidsOpen(r[0])) return "denied";
+    // tender offers: only the committee (or declared viewers) read them
+    try { await assertTenderViewer(db(), a, r[0]); } catch { return "denied"; }
+    return "ok";
   }
   if (att.context === "delivery" && att.requestId) {
     const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
@@ -251,8 +259,10 @@ export function registerAppRoutes(app: Express) {
         // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
         // "logo" is a company logo (owner/manager, images only), stored on the organization, not as an attachment
         if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
+        // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
+        const tenderUpload = (context as string) === "tender";
         const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
-        if (!allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
+        if (!tenderUpload && !allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
         const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
         // Link ids are never copied from the request body as-is: each one is the id of a row the actor was just authorized for,
         // and every id that does not belong to the context stays null (otherwise any user could attach a file to someone else's request).
@@ -262,6 +272,15 @@ export function registerAppRoutes(app: Express) {
           if (!requestId) return res.status(400).json({ error: "requestId required" });
           const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0];
           if (!r || !(await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId))) return deny(res, 404);
+          ids.requestId = r.id;
+        }
+        if (tenderUpload) {
+          const requestId = bodyId("requestId");
+          if (!requestId || !actor.provider) return deny(res, 404);
+          const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0];
+          if (!r || r.status !== "published" || !(await tenderFor(db(), r.id))) return deny(res, 404);
+          const access = await providerRequestAccess(db(), actor, r);
+          if (!access.canSee || access.previewOnly) return deny(res, 404);
           ids.requestId = r.id;
         }
         if (context === "quotation") {
@@ -336,7 +355,7 @@ export function registerAppRoutes(app: Express) {
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {
-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: context === "request" ? "participants" : "participants" });
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: tenderUpload ? "buyer_only" : "participants" });
             } catch (e) {
               if (isDup(e)) continue;
               throw e;
@@ -404,6 +423,32 @@ function registerPdfRoutes(app: Express) {
   const localeOf = (q: unknown): "ar" | "en" => (String(q ?? "ar").startsWith("en") ? "en" : "ar");
   const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
 
+  // tender evaluation report: PDF or Excel, committee only (see tenderReportData)
+  app.get("/api/tender/:requestId/report.:ext", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const ext = String(req.params.ext);
+      if (ext !== "pdf" && ext !== "xlsx") return notFoundRes(res);
+      const data = await tenderReportData(actor, String(req.params.requestId).slice(0, 26), localeOf(req.query.locale));
+      const name = `tender-report-${data.request.requestNo}`;
+      if (ext === "pdf") return pdfRes(res, await buildTenderReportPdf(data, await brandOf()), `${name}.pdf`);
+      const buf = await buildTenderReportXlsx(data, await brandOf());
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="${name.replace(/[^a-zA-Z0-9_.-]/g, "")}.xlsx"`);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.send(buf);
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === "NOT_FOUND") return notFoundRes(res);
+      if (code === "FORBIDDEN") return deny(res, 403);
+      if (code === "BAD_REQUEST") return res.status(400).json({ error: (e as Error).message });
+      console.error("[tender-report]", e);
+      return res.status(500).json({ error: "Report failed" });
+    }
+  });
+
   app.get("/api/pdf/quotation/:id", async (req, res) => {
     try {
       const actor = await reqActor(req);
@@ -417,7 +462,11 @@ function registerPdfRoutes(app: Express) {
       const isBuyer = !isProvider && (await isBuyerOf(actor, r.buyerUserId, r.buyerOrgId));
       if (!isProvider && !isBuyer) return deny(res, 404);
       if (!isProvider && q.status === "draft") return notFoundRes(res);
-      const sealed = !sealedBidsOpen(r) && !isProvider;
+      let tnd: Awaited<ReturnType<typeof assertTenderViewer>> = null;
+      if (isBuyer) {
+        try { tnd = await assertTenderViewer(d, actor, r); } catch { return deny(res, 403); }
+      }
+      const sealed = (!sealedBidsOpen(r) || tenderHidesPrice(tnd, q.id)) && !isProvider;
       const items = sealed ? [] : await d.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id));
       const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId)).limit(1))[0];
       const revealed = isBuyer && r.status !== "published" && q.status === "accepted";

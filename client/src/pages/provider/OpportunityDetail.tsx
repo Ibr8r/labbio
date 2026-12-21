@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { RequestQuestions } from "../shared/RequestQuestions";
+import TenderProviderPanel, { TenderBlockers, useTenderForProvider } from "./TenderProviderPanel";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Gavel, Lock, MessageSquare, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -32,8 +33,10 @@ export default function OpportunityDetail() {
   const verified = provider?.verificationStatus === "verified";
   const auction = r?.auction;
   const auctionPublished = Boolean(auction && r?.status === "published" && auction.status !== "cancelled");
-  const canCreateOffer = Boolean(open && verified && !r?.myQuoteId);
-  const blockedReason = !open ? L("الطلب مغلق للعروض أو انتهى موعده", "The request is closed or its deadline has passed") : !verified ? t("pv.verifiedOnly") : undefined;
+  const tender = useTenderForProvider(id, Boolean(r?.isTender));
+  const tenderBlocked = Boolean(r?.isTender && !tender.data?.canQuote);
+  const canCreateOffer = Boolean(open && verified && !r?.myQuoteId && !tenderBlocked);
+  const blockedReason = tenderBlocked ? L("أكمل متطلبات المناقصة أولاً", "Complete the tender requirements first") : !open ? L("الطلب مغلق للعروض أو انتهى موعده", "The request is closed or its deadline has passed") : !verified ? t("pv.verifiedOnly") : undefined;
   const values = new Map((r?.fieldValues ?? []).map((v) => [v.fieldId, v.value]));
   const visibleFields = (fields.data?.fields ?? []).filter((f) => { const v = values.get(f.id); return v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0); });
   const lineColumns: Column<ProviderRequest["items"][number]>[] = [
@@ -61,6 +64,7 @@ export default function OpportunityDetail() {
       {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
         {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
         {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+        {r?.isTender && tender.data && <TenderBlockers v={tender.data} />}
         <PrivacyNote>{L("نعرض نطاق العمل والميزانية المصرّح بها فقط. بيانات هوية المشتري وعنوانه الخاص وبيانات الاتصال مخفية حتى الترسية.", "Only the scope and permitted budget are shown. Buyer identity, private address and contact details remain hidden until award.")}</PrivacyNote>
         <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>
         <Section title={L("نطاق العمل والبنود", "Scope and items")} description={catalog.categoryBreadcrumb(r.categoryId)}>
@@ -115,6 +119,7 @@ export default function OpportunityDetail() {
             <div className="flex items-start gap-3"><Lock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden /><div><p className="text-sm">{!verified ? L("تُتاح المرفقات الخاصة بعد اعتماد توثيق حسابك.", "Private attachments become available after your account is verified.") : L("لا توجد مرفقات خاصة على هذا الطلب.", "There are no private attachments on this request.")}</p></div></div>
           )}
         </Section>
+        {r?.isTender && tender.data && <TenderProviderPanel requestId={id} v={tender.data} refetch={() => void tender.refetch()} />}
         <RequestQuestions requestId={id} />
         {auction && <Section title={L("قواعد المزاد العكسي", "Reverse auction rules")} actions={<StatusBadge kind="auction" status={auction.status} />}>
           <AuctionRulesNote auction={auction} />
