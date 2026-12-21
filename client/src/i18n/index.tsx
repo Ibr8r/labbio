@@ -28,8 +28,8 @@ function initialLocale(): Locale {
     if (q === "en" || q === "ar") return q;
     const s = localStorage.getItem(KEY);
     if (s === "en" || s === "ar") return s;
-    const n = navigator.language?.toLowerCase() ?? "ar";
-    return n.startsWith("en") ? "en" : "ar";
+    // Arabic first for everyone; English only when the person chooses it (the language button or ?lang=en)
+    return "ar";
   } catch {
     return "ar";
   }

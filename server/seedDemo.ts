@@ -166,6 +166,19 @@ async function seedOffersShowcase() {
   log("offers showcase: request with five offers created");
 }
 
+/**
+ * Once per demo database: the demo accounts open in Arabic (one provider was seeded in English).
+ * A marker keeps it to one run, so a language someone picks later on the demo is left alone.
+ */
+async function demoArabicOnce() {
+  const d = db();
+  const KEY = "demo_locale_ar";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY)).limit(1))[0]) return;
+  await d.execute(sql`UPDATE user_settings us JOIN users u ON u.id = us.userId SET us.locale = 'ar' WHERE us.locale = 'en' AND u.email LIKE '%@demo.labbio.test'`);
+  await d.insert(s.systemSettings).values({ key: KEY, value: true });
+  log("demo accounts set to Arabic");
+}
+
 export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
@@ -177,6 +190,7 @@ export async function seedDemo() {
   const done = await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
   if (done[0]) {
     log("already seeded — skipping");
+    await demoArabicOnce();
     await seedSpecialtyDetails();
     await seedCompanyProfiles();
     await seedOffersShowcase();
@@ -198,7 +212,7 @@ export async function seedDemo() {
     water: await upsertUser("AquaShield Owner", "owner.aquashield@demo.labbio.test"),
   };
   await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${maryam.id}, 'ar') ON DUPLICATE KEY UPDATE userId=userId`);
-  await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${provUsers.ac.id}, 'en') ON DUPLICATE KEY UPDATE userId=userId`);
+  await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${provUsers.ac.id}, 'ar') ON DUPLICATE KEY UPDATE userId=userId`);
 
   // buyer onboarding (company workspace for maryam)
   for (const u of [maryam, ahmed]) {

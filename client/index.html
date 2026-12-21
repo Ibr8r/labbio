@@ -7,7 +7,7 @@
       (function () {
         try {
           var t = localStorage.getItem("labbio-theme");
-          var l = new URLSearchParams(location.search).get("lang") || localStorage.getItem("labbio-locale") || ((navigator.language || "ar").toLowerCase().indexOf("en") === 0 ? "en" : "ar");
+          var l = new URLSearchParams(location.search).get("lang") || localStorage.getItem("labbio-locale") || "ar";
           if (t === "dark") document.documentElement.classList.add("dark");
           document.documentElement.lang = l;
           document.documentElement.dir = l === "ar" ? "rtl" : "ltr";
