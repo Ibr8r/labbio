@@ -56,7 +56,7 @@ import { AccountSwitcher, NotificationsMenu, UserMenu, useCurrentAccount } from 
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
 type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; also?: string[]; feature?: "ai"; group?: NavGroup };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; feature?: "ai"; group?: NavGroup };
 const GROUP_LABEL: Record<NavGroup, [string, string]> = {
   work: ["العمل", "Work"], store: ["المتجر والمخزون", "Store & stock"], team: ["الفريق", "Team"],
   deals: ["العقود والمال", "Contracts & money"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
@@ -66,10 +66,10 @@ const settingsOnly = (w: "provider" | "supplier" | "company") => settingsPaths(w
 
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
-    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
-    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
-    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, group: "work" },
-    { to: "/app/projects", labelKey: "nav.projects", icon: Package, group: "work" },
+    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
+    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 3, group: "work" },
+    { to: "/app/projects", labelKey: "nav.projects", icon: Package, mobile: 4, group: "work" },
     { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
     { to: "/app/invoices", labelKey: "nav.invoices", icon: FileText, group: "deals" },
     { to: "/app/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },
@@ -78,11 +78,11 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/support", labelKey: "nav.support", icon: HelpCircle, group: "help" },
   ],
   provider: [
-    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
-    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
-    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
+    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
+    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/provider/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "work" },
     { to: "/provider/auctions", labelKey: "nav.auctions", icon: Gavel, group: "work" },
-    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, group: "work" },
+    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, mobile: 4, group: "work" },
     { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
     { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
     { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
@@ -95,12 +95,12 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/profile", labelKey: "nav.accountSettings", icon: Store, also: settingsOnly("provider"), group: "account" },
   ],
   company: [
-    { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, group: "work" },
-    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", group: "work" },
-    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, group: "work" },
+    { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
+    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
     { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
-    { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, group: "team" },
+    { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, mobile: 4, group: "team" },
     { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
     { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature, group: "deals" },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard, group: "deals" },
@@ -108,15 +108,15 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/settings", labelKey: "nav.accountSettings", icon: Settings, also: settingsOnly("company"), group: "account" },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", group: "work" },
-    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", group: "work" },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
+    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
     { to: "/supplier/opportunities", labelKey: "nav.opportunities", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
     { to: "/supplier/auctions", labelKey: "nav.auctions", icon: Gavel, group: "work" },
     { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine, group: "work" },
     { to: "/supplier/projects", labelKey: "nav.projects", icon: Package, group: "work" },
-    { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library, group: "store" },
+    { to: "/supplier/catalog", labelKey: "nav.supplierCatalog", icon: Library, shortKey: "nav.catalogShort", mobile: 4, group: "store" },
     { to: "/supplier/inventory", labelKey: "nav.inventory", icon: Warehouse, group: "store" },
-    { to: "/supplier/orders", labelKey: "nav.orders", icon: Truck, group: "store" },
+    { to: "/supplier/orders", labelKey: "nav.orders", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "store" },
     { to: "/supplier/returns", labelKey: "nav.returns", icon: Undo2, group: "store" },
     { to: "/supplier/reports", labelKey: "nav.reports", icon: BarChart3, group: "store" },
     { to: "/supplier/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "deals" },
@@ -358,7 +358,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const bottom = NAV[ws].filter((item) => !item.feature).slice(0, 4);
+  // each account's own main tabs; an account without marks (admin) keeps its first four
+  const marked = NAV[ws].filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
+  const bottom = marked.length ? marked : NAV[ws].filter((item) => !item.feature).slice(0, 4);
+  const moreActive = !bottom.some((item) => isActive(path, item));
 
   return (
     <div className="min-h-screen bg-background">
@@ -422,7 +425,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
-        <button type="button" className="flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium text-muted-foreground" onClick={() => setSheet(true)}>
+        <button type="button" className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", moreActive ? "text-teal" : "text-muted-foreground")} aria-current={moreActive ? "page" : undefined} onClick={() => setSheet(true)}>
           <MoreHorizontal className="size-5" aria-hidden />
           <span>{t("nav.more")}</span>
         </button>
