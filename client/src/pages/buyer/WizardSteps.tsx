@@ -1,4 +1,6 @@
+import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
+import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO, isChoosableRequestType } from "@shared/requestTypes";
 import { normalizeSearch } from "@shared/search";
 import {
   ArrowDown,
@@ -654,31 +656,54 @@ export function CategoryStep({
             <Field
               label={L("نوع الطلب", "Request type")}
               required
-              htmlFor="request-type"
+              hint={L("طريقة استقبال العروض (عروض أسعار، مغلقة، مزاد) تختارها في خطوة لاحقة.", "How offers are received (quotations, sealed, auction) is chosen in a later step.")}
             >
-              <SimpleSelect
-                id="request-type"
-                value={form.requestType}
-                onChange={v => {
-                  const requestType = v as FormState["requestType"];
-                  setForm(f => ({
-                    ...f,
-                    requestType,
-                    items: f.items.map(i =>
-                      requestType === "rental"
-                        ? {
-                            ...i,
-                            rentalPeriodUnit: i.rentalPeriodUnit || "day",
-                          }
-                        : i
-                    ),
-                  }));
-                }}
-                options={REQUEST_TYPES.map(v => ({
-                  value: v,
-                  label: t(`type.${v}`),
-                }))}
-              />
+              <div id="request-type" role="radiogroup" aria-label={L("نوع الطلب", "Request type")} className="grid gap-2 sm:grid-cols-2" data-testid="request-type-picker">
+                {[...CHOOSABLE_REQUEST_TYPES, ...(isChoosableRequestType(form.requestType) ? [] : [form.requestType])].map(v => {
+                  const info = isChoosableRequestType(v) ? REQUEST_TYPE_INFO[v] : null;
+                  const on = form.requestType === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      data-testid={`request-type-${v}`}
+                      onClick={() => {
+                        const requestType = v as FormState["requestType"];
+                        setForm(f => ({
+                          ...f,
+                          requestType,
+                          items: f.items.map(i =>
+                            requestType === "rental"
+                              ? { ...i, rentalPeriodUnit: i.rentalPeriodUnit || "day" }
+                              : i
+                          ),
+                        }));
+                      }}
+                      className={cn(
+                        "rounded-xl border p-3 text-start transition-colors",
+                        on ? "border-teal bg-accent" : "border-border hover:border-teal/50"
+                      )}
+                    >
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                        {on && <Check className="size-4 text-teal" aria-hidden />}
+                        {t(`type.${v}`)}
+                      </span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {info
+                          ? L(info.hintAr, info.hintEn)
+                          : L("نوع قديم محفوظ على هذا الطلب. يُعامل كطلب خدمة؛ اختر نوعاً من الأنواع أعلاه إن أردت.", "An older type kept on this request. It works as a service request; pick one of the types above if you like.")}
+                      </span>
+                      {info && (
+                        <span className="mt-1.5 block text-[11px] font-medium text-teal">
+                          {L(`عند الترسية: ${info.contractAr}`, `On award: ${info.contractEn}`)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </Field>
           )}
         </div>

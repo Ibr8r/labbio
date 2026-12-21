@@ -18,7 +18,7 @@ import { noOfferAlertDue } from "../../shared/noOffers";
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "approve_plan" | "confirm_visit" | "pay_invoice"
   | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
-  | "approve_request" | "no_offers" | "answer_questions";
+  | "approve_request" | "no_offers" | "answer_questions" | "propose_plan";
 
 export type PendingItem = {
   key: string;
@@ -81,6 +81,14 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.requestQuestions.status, "open"), inArray(s.serviceRequests.status, ["published", "closed"])))
     .groupBy(s.serviceRequests.id, s.serviceRequests.requestNo, s.serviceRequests.title, s.serviceRequests.quotesDeadline).limit(LIMIT);
   for (const r of bAsked) items.push({ key: `bq:${r.id}`, kind: "answer_questions", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `requests/${r.id}?tab=questions`, meta: { count: Number(r.open) } });
+
+  // recurring-service projects with no maintenance plan yet: the provider proposes visits, term and billing
+  const pRecurring = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, start: s.projects.startDate })
+    .from(s.projects).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.projects.requestId))
+    .where(and(eq(s.projects.providerUserId, userId), eq(s.serviceRequests.requestType, "recurring"), inArray(s.projects.status, ["awaiting_confirmation", "scheduled", "in_progress"]),
+      sql`NOT EXISTS (SELECT 1 FROM maintenance_plans mp WHERE mp.projectId = ${s.projects.id} AND mp.status IN ('proposed','active','declined'))`))
+    .limit(LIMIT);
+  for (const p of pRecurring) items.push({ key: `pp:${p.id}`, kind: "propose_plan", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}?tab=maintenance` });
 
   // final-offer invitations still unanswered
   const myQuotes = await d.select({ id: s.quotations.id, requestId: s.quotations.requestId, no: s.quotations.quoteNo }).from(s.quotations).where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.status} IN ${ACTIVE_Q}`)).limit(500);

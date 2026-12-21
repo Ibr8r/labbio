@@ -11,7 +11,7 @@ import { UAE_EMIRATES } from "./constants";
 export type ClassifiableCategory = { id: string; parentId: string | null; level: number; path: string; nameAr: string; nameEn: string; aliases?: unknown; isActive: boolean };
 export type Classification = {
   categories: Array<{ id: string; score: number; matched: string[] }>;
-  requestType: "service" | "supply" | "rental";
+  requestType: "service" | "recurring" | "supply" | "rental";
   requestTypeHint: string | null;
   quantity: { qty: number; unit: string } | null;
   duration: { value: number; unit: "day" | "week" | "month" | "year" } | null;

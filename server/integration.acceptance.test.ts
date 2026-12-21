@@ -2194,11 +2194,15 @@ suite("scenario 16: annual maintenance contract — plan, visits, call-outs, per
   });
 
   it("only the provider proposes, with sane values, one live plan at a time; outsiders see nothing", async () => {
+    // a recurring-service project with no plan yet is in the provider's "waiting for you"
+    const todo = await P().c.pending.list();
+    expect(todo.items.some((i: { kind: string; path: string }) => i.kind === "propose_plan" && i.path.includes(projectId))).toBe(true);
     await expect(bC.maintenance.propose(plan())).rejects.toThrow();
     await expect(otherC.maintenance.forProject({ projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(P().c.maintenance.propose(plan({ termMonths: 6, visitFrequency: "annual" }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/longer than the term/i) });
     await expect(P().c.maintenance.propose(plan({ scopeNote: "Call us on +971 50 222 3344" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const first = await P().c.maintenance.propose(plan());
+    expect((await P().c.pending.list()).items.some((i: { kind: string; path: string }) => i.kind === "propose_plan" && i.path.includes(projectId))).toBe(false);
     await expect(P().c.maintenance.propose(plan())).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already/i) });
     expect((await db().select().from(s.notifications).where(sql`${s.notifications.userId} = ${b.id} AND ${s.notifications.type} = 'maintenance.proposed'`)).length).toBeGreaterThan(0);
     // decline needs a reason; the provider can then propose again
@@ -3348,5 +3352,28 @@ suite("scenario 36: public questions on a request, and reminders to providers wh
     } finally {
       await d.update(s.serviceRequests).set({ quotesDeadline: before }).where(eq(s.serviceRequests.id, reqId));
     }
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 37: request types — only the four with their own behaviour can be chosen", () => {
+  let tb: User, tC: Caller;
+  it("new requests refuse the older labels; an existing one keeps its label; request-again turns it into a service", async () => {
+    tb = await mkUser("Types buyer");
+    tC = caller(tb);
+    for (const t of ["multiphase", "tender", "rfi", "rfq", "rfp"]) {
+      await expect(tC.request.saveDraft(reqInput(catIds["air-conditioning-installation"], { requestType: t }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    const ok = (await tC.request.saveDraft(reqInput(catIds["air-conditioning-installation"], { requestType: "recurring" }))) as { id: string };
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ok.id)))[0].requestType).toBe("recurring");
+    // a request created before the change, with an older label (written directly, as old data would be)
+    await db().update(s.serviceRequests).set({ requestType: "rfp" }).where(eq(s.serviceRequests.id, ok.id));
+    await tC.request.saveDraft({ ...(reqInput(catIds["air-conditioning-installation"], { requestType: "rfp", title: "Older request kept its label" }) as object), id: ok.id } as never);
+    const kept = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ok.id)))[0];
+    expect(kept.requestType).toBe("rfp");
+    expect(kept.title).toBe("Older request kept its label");
+    await expect(tC.request.saveDraft({ ...(reqInput(catIds["air-conditioning-installation"], { requestType: "tender" }) as object), id: ok.id } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const copy = (await tC.request.duplicate({ id: ok.id })) as { id: string };
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, copy.id)))[0].requestType).toBe("service");
   });
 });

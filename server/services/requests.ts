@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
 import { canonicalId } from "./catalogLinks";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -396,6 +397,7 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
   let id = input.id ?? null;
   if (mode === "create") {
     if (id) throw badRequest("Unknown request id");
+    if (!requestTypeAllowed(input.requestType)) throw badRequest("Choose a request type: service, recurring service, supply or rental");
     id = newId();
     const requestNo = await nextDocNo(tx, "LAB-REQ");
     await tx.insert(s.serviceRequests).values({
@@ -415,6 +417,8 @@ async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, statu
     const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)).for("update"))[0];
     if (!existing) throw notFound("Request");
     assertOwnerOrOrg(actor, existing, "request.publish");
+    // an older request may keep the label it was created with; switching to one of those labels is not offered any more
+    if (!requestTypeAllowed(input.requestType, existing.requestType)) throw badRequest("Choose a request type: service, recurring service, supply or rental");
     if (existing.status !== "draft" && existing.status !== "pending_approval" && existing.status !== "published" && existing.status !== "closed" && existing.status !== "no_award" && existing.status !== "expired") {
       throw badRequest(`Cannot edit a request in status "${existing.status}"`);
     }
@@ -809,7 +813,7 @@ export const requestRouter = router({
     const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
     const fv = await d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id));
     const input2: SaveRequestInput = {
-      title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: r.requestType as never, competitionMode: "rfq",
+      title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: (isChoosableRequestType(r.requestType) ? r.requestType : "service") as never, competitionMode: "rfq",
       currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
       privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
       quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,

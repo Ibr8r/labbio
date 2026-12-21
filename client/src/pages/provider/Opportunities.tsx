@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CHOOSABLE_REQUEST_TYPES } from "@shared/requestTypes";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Info, RotateCcw, ShieldCheck } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -8,7 +9,7 @@ import { fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { DeadlineCountdown, MatchReasons, ModeBadge, MyQuoteStatus, useProviderCatalog, QUOTE_STATUSES, REQUEST_TYPES, type RequestRow } from "./_shared";
+import { DeadlineCountdown, MatchReasons, ModeBadge, MyQuoteStatus, useProviderCatalog, QUOTE_STATUSES, type RequestRow } from "./_shared";
 import { ErrorState, Note, Num, PageHeader, PrivacyNote, Section, SimpleSelect, Tag } from "@/components/app/ui";
 
 export default function Opportunities() {
@@ -73,7 +74,7 @@ export default function Opportunities() {
           <SimpleSelect value={mode} onChange={(v) => filterChanged(setMode, v)} options={["rfq", "auction", "sealed"].map((v) => ({ value: v, label: t(`mode.${v}`) }))} placeholder={L("نوع المنافسة", "Competition")} ariaLabel={L("تصفية نوع المنافسة", "Filter competition mode")} />
           <SimpleSelect value={emirate} onChange={(v) => filterChanged(setEmirate, v)} options={catalog.regionOptions()} placeholder={L("كل الإمارات", "All emirates")} ariaLabel={L("تصفية الإمارة", "Filter emirate")} />
           <SimpleSelect value={category} onChange={(v) => filterChanged(setCategory, v)} options={catalog.categoryOptions()} placeholder={L("كل التصنيفات", "All categories")} ariaLabel={L("تصفية التصنيف", "Filter category")} />
-          <SimpleSelect value={requestType} onChange={(v) => filterChanged(setRequestType, v)} options={REQUEST_TYPES.map((v) => ({ value: v, label: t(`type.${v}`) }))} placeholder={L("كل أنواع الطلبات", "All request types")} ariaLabel={L("تصفية نوع الطلب", "Filter request type")} />
+          <SimpleSelect value={requestType} onChange={(v) => filterChanged(setRequestType, v)} options={CHOOSABLE_REQUEST_TYPES.map((v) => ({ value: v, label: t(`type.${v}`) }))} placeholder={L("كل أنواع الطلبات", "All request types")} ariaLabel={L("تصفية نوع الطلب", "Filter request type")} />
           <SimpleSelect value={quoteStatus} onChange={(v) => filterChanged(setQuoteStatus, v)} options={[{ value: "none", label: L("لم أقدّم عرضاً", "Not quoted") }, ...QUOTE_STATUSES.map((v) => ({ value: v, label: t(`st.quote.${v}`) }))]} placeholder={L("حالة عرضي", "My offer status")} ariaLabel={L("تصفية حالة العرض", "Filter offer status")} />
         </div>
         <div className="mb-3 flex justify-end"><Button variant="ghost" size="sm" onClick={reset}><RotateCcw className="size-4" aria-hidden />{L("مسح المرشحات", "Clear filters")}</Button></div>

@@ -12,6 +12,9 @@ import { classifyText, type ClassifiableCategory, type Classification } from "./
 import { normalizeText } from "./matching";
 import { UAE_CITIES, UAE_EMIRATES } from "./constants";
 
+/** Wording for a service repeated over time (normalised text: ة→ه, أ→ا). */
+export const RECURRING = /(دوري|عقد صيانه|عقد تنظيف|عقد سنوي|سنويا|شهريا|اسبوعيا|يوميا|كل شهر|كل اسبوع|كل يوم|كل ثلاث اشهر|ربع سنوي|\bamc\b|annual (maintenance|contract|cleaning)|maintenance contract|monthly|weekly|quarterly|recurring|periodic|retainer)/;
+
 export type IntakeKind = "service" | "supply" | "procurement";
 export type Quantity = { qty: number; unit: string; text: string };
 export type Timing = { date: string; phrase: string; urgency: "high" | "normal" };
@@ -163,6 +166,8 @@ export function intakeFacts(text: string, cats: ClassifiableCategory[], kind?: I
   // "deliver 20 chairs" with no work wording is a supply request
   const n = normalizeText(clean);
   if (requestType === "service" && /(توصيل|delivery|deliver|بالجمله|wholesale)/.test(n) && !/(صيان|تصليح|اصلاح|تركيب|ركب|صبغ|دهان|تنظيف|ترميم|تشطيب|install|repair|fix|paint|clean|renovat)/.test(n)) requestType = "supply";
+  // a service asked for over time ("monthly maintenance", "annual cleaning contract") is a recurring service
+  if (requestType === "service" && RECURRING.test(n)) requestType = "recurring";
   return {
     title: titleFrom(clean),
     description: clean,

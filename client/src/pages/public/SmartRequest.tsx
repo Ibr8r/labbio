@@ -6,6 +6,7 @@
  * publishing go through the existing request.saveDraft / request.publish with the draft's clientRef, so retries and
  * double clicks never create a second request. Publishing always needs an explicit confirmation.
  */
+import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO } from "@shared/requestTypes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
@@ -44,6 +45,10 @@ function answerLines(d: SmartDraft, L: (ar: string, en: string) => string): stri
   if (m === "me") out.push(L("المواد: يوفّرها العميل", "Materials: supplied by the customer"));
   if (d.area) out.push(L(`المساحة التقريبية: ${d.area} م²`, `Approximate area: ${d.area} m²`));
   if (d.specs) out.push(L(`المواصفات: ${d.specs}`, `Specifications: ${d.specs}`));
+  const freq: Record<string, [string, string]> = { weekly: ["أسبوعياً", "weekly"], monthly: ["شهرياً", "monthly"], quarterly: ["كل 3 أشهر", "every 3 months"], yearly: ["مرة بالسنة", "once a year"] };
+  const term: Record<string, [string, string]> = { "6m": ["6 أشهر", "6 months"], "1y": ["سنة", "1 year"], "2y": ["سنتان", "2 years"] };
+  if (d.requestType === "recurring" && freq[d.answers.frequency]) out.push(L(`التكرار: ${freq[d.answers.frequency][0]}`, `Frequency: ${freq[d.answers.frequency][1]}`));
+  if (d.requestType === "recurring" && term[d.answers.term]) out.push(L(`مدة العقد: ${term[d.answers.term][0]}`, `Contract term: ${term[d.answers.term][1]}`));
   return out;
 }
 
@@ -64,7 +69,7 @@ function missingFor(d: SmartDraft, L: (ar: string, en: string) => string): Array
 function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, attachmentIds: string[], publishing = false) {
   const invited = publishing && d.invite?.userIds.length ? [...new Set(d.invite.userIds)] : [];
   const deadlineDays = Number(d.answers.deadlineDays || 7);
-  const unit = d.unit || (d.requestType === "service" ? "lot" : "pcs");
+  const unit = d.unit || (d.requestType === "service" || d.requestType === "recurring" ? "lot" : "pcs");
   const items = d.items.length
     ? d.items.map((it, i) => ({ description: it.description.slice(0, 1000), specs: it.specs || undefined, quantity: it.quantity, unit: it.unit || undefined, alternativesAllowed: false, isMandatory: true, sortOrder: i }))
     : [{
@@ -460,7 +465,7 @@ export default function SmartRequest() {
             </div>
             <dl className="grid gap-3 sm:grid-cols-2">
               <Fact icon={TagIcon} label={L("نوع الطلب", "Request type")}>
-                <div className="flex flex-wrap gap-1.5">{(["service", "supply", "rental"] as const).map((t) => <Chip key={t} className="min-h-8 px-2.5 py-1 text-xs" active={d.requestType === t} onClick={() => update({ requestType: t })}>{t === "service" ? L("خدمة", "Service") : t === "supply" ? L("توريد", "Supply") : L("إيجار", "Rental")}</Chip>)}</div>
+                <div className="flex flex-wrap gap-1.5">{CHOOSABLE_REQUEST_TYPES.map((t) => <Chip key={t} className="min-h-8 px-2.5 py-1 text-xs" active={d.requestType === t} onClick={() => update({ requestType: t })}>{L(REQUEST_TYPE_INFO[t].ar, REQUEST_TYPE_INFO[t].en)}</Chip>)}</div><p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="smart-type-hint">{L(REQUEST_TYPE_INFO[d.requestType].hintAr, REQUEST_TYPE_INFO[d.requestType].hintEn)}</p>
               </Fact>
               <Fact icon={MapPin} label={L("الموقع", "Location")}>
                 <select value={d.emirateCode} onChange={(e) => update({ emirateCode: e.target.value })} className="h-9 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الإمارة", "Emirate")}>
@@ -517,7 +522,7 @@ export default function SmartRequest() {
       <ReviewRow icon={ClipboardList} title={L("العنوان", "Title")} action={sectionEdit("understand")}><Input value={d.title} onChange={(e) => update({ title: e.target.value.slice(0, 300) })} className="h-10" dir="auto" aria-label={L("العنوان", "Title")} /></ReviewRow>
       <ReviewRow icon={Wrench} title={L("التصنيف والخدمة", "Category & service")} action={sectionEdit("understand")}>
         {chosen ? <p className="text-sm text-foreground">{chosen.breadcrumb.map((b) => bi(b)).join(" › ")}</p> : <p className="text-sm text-destructive">{L("لم يُختر تصنيف بعد", "No category chosen yet")}</p>}
-        <p className="mt-1 text-xs text-muted-foreground">{d.requestType === "service" ? L("طلب خدمة", "Service request") : d.requestType === "supply" ? L("طلب توريد", "Supply request") : L("طلب إيجار", "Rental request")}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{L(`طلب ${REQUEST_TYPE_INFO[d.requestType].ar}`, `${REQUEST_TYPE_INFO[d.requestType].en} request`)}</p>
       </ReviewRow>
       <ReviewRow icon={Pencil} title={L("الوصف", "Description")}>
         <textarea value={d.text} onChange={(e) => update({ text: e.target.value.slice(0, 4000) })} rows={4} dir="auto" className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm leading-relaxed" aria-label={L("الوصف", "Description")} />

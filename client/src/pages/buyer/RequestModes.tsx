@@ -98,8 +98,8 @@ export default function RequestModes({ onSelect, onBack }: Props) {
             </h2>
             <p className="mt-2 text-muted-foreground">
               {L(
-                "للشركات والمشاريع والتوريد والمناقصات والمراحل المتعددة.",
-                "For companies, projects, sourcing, tenders and multi-phase work."
+                "للشركات والمشاريع والتوريد والإيجار والخدمات الدورية، مع العروض المغلقة والمزاد العكسي.",
+                "For companies, projects, supply, rental and recurring services, with sealed offers and reverse auctions."
               )}
             </p>
             <ul className="mt-5 space-y-2 text-sm text-foreground">

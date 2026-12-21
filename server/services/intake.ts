@@ -117,6 +117,9 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
     if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية المطلوبة؟", labelEn: "What quantity do you need?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
     if (!asked(/spec|مواصف/i)) q.push({ key: "specs", labelAr: "مواصفات أو ماركة مفضلة؟", labelEn: "Any specifications or preferred brand?", type: "text", required: false, allowUnknown: true, target: { kind: "form", field: "specs" } });
     if (!asked(/warrant|ضمان/i)) q.push({ key: "warranty", labelAr: "الضمان المطلوب", labelEn: "Warranty needed", type: "chips", options: [opt("0", "بدون", "None"), opt("12", "سنة", "1 year"), opt("24", "سنتان أو أكثر", "2+ years")], required: false, allowUnknown: true, target: { kind: "form", field: "warrantyMonths" } });
+  } else if (facts.requestType === "recurring") {
+    q.push({ key: "frequency", labelAr: "كل كم مرة؟", labelEn: "How often?", type: "chips", options: [opt("weekly", "أسبوعياً", "Weekly"), opt("monthly", "شهرياً", "Monthly"), opt("quarterly", "كل 3 أشهر", "Every 3 months"), opt("yearly", "مرة بالسنة", "Once a year")], required: false, allowUnknown: true, target: { kind: "form", field: "description" } });
+    q.push({ key: "term", labelAr: "مدة العقد", labelEn: "Contract term", type: "chips", options: [opt("6m", "6 أشهر", "6 months"), opt("1y", "سنة", "1 year"), opt("2y", "سنتان", "2 years")], required: false, allowUnknown: true, target: { kind: "form", field: "description" } });
   } else if (facts.requestType === "rental") {
     if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية؟ (واحدة إن لم تحدد)", labelEn: "How many? (one if not set)", type: "number", unit: "pcs", required: false, allowUnknown: true, target: { kind: "form", field: "quantity" } });
   } else {
@@ -130,7 +133,7 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
 
 const aiSchema = z.object({
   categoryId: z.string().max(26).nullable(),
-  requestType: z.enum(["service", "supply", "rental"]),
+  requestType: z.enum(["service", "recurring", "supply", "rental"]),
   emirateCode: z.string().max(3).nullable(),
   title: z.string().max(120),
 });
@@ -140,7 +143,7 @@ const aiOutputSchema = {
   schema: {
     type: "object",
     additionalProperties: false,
-    properties: { categoryId: { type: ["string", "null"] }, requestType: { type: "string", enum: ["service", "supply", "rental"] }, emirateCode: { type: ["string", "null"] }, title: { type: "string" } },
+    properties: { categoryId: { type: ["string", "null"] }, requestType: { type: "string", enum: ["service", "recurring", "supply", "rental"] }, emirateCode: { type: ["string", "null"] }, title: { type: "string" } },
     required: ["categoryId", "requestType", "emirateCode", "title"],
   },
 } as const;

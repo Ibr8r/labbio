@@ -26,7 +26,7 @@ export type SmartDraft = {
   title: string;
   categoryId: string | null;
   candidates: DraftCandidate[];
-  requestType: "service" | "supply" | "rental";
+  requestType: "service" | "recurring" | "supply" | "rental";
   emirateCode: string;
   city: string;
   quantity: string;
