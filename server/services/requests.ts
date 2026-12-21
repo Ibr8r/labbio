@@ -140,7 +140,12 @@ async function validateFieldValues(tx: DbOrTx, categoryId: string, values: Array
       if (rules.max !== undefined && n > rules.max) throw badRequest(`"${f.labelEn}" must be ≤ ${rules.max}`);
     }
     if (f.type === "date" && Number.isNaN(new Date(String(val)).getTime())) throw badRequest(`"${f.labelEn}" must be a date`);
-    if (f.type === "select" && !(f.options as Array<{ ar: string; en: string }>).some((o) => o.en === val || o.ar === val)) throw badRequest(`"${f.labelEn}" has an invalid option`);
+    if (f.type === "select") {
+      const norm = (x: unknown) => String(x ?? "").trim().toLowerCase();
+      const match = ((f.options ?? []) as Array<{ ar: string; en: string }>).find((o) => norm(o.en) === norm(val) || norm(o.ar) === norm(val));
+      if (!match) throw badRequest(`Choose one of the listed options for "${f.labelEn}" / اختر أحد الخيارات المعروضة لـ «${f.labelAr}»`);
+      v.value = match.en;
+    }
     if (f.type === "text" && typeof val === "string" && val.length > 500) throw badRequest(`"${f.labelEn}" is too long`);
   }
 }

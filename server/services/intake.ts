@@ -79,7 +79,10 @@ type FieldRow = { id: string; key: string; type: string; labelAr: string; labelE
 function fieldOptions(options: unknown): ChoiceOption[] | undefined {
   if (!Array.isArray(options)) return undefined;
   const out = options
-    .map((o) => (typeof o === "string" ? opt(o, o, o) : o && typeof o === "object" && "value" in o ? opt(String((o as { value: unknown }).value), String((o as { labelAr?: unknown }).labelAr ?? (o as { value: unknown }).value), String((o as { labelEn?: unknown }).labelEn ?? (o as { value: unknown }).value)) : null))
+    .map((o) => (typeof o === "string" ? opt(o, o, o)
+      // category fields store options as {ar, en}; the English label is the stored value (requests.validateFieldValues accepts either)
+      : o && typeof o === "object" && "en" in o && !("value" in o) ? opt(String((o as { en: unknown }).en), String((o as { ar?: unknown }).ar ?? (o as { en: unknown }).en), String((o as { en: unknown }).en))
+      : o && typeof o === "object" && "value" in o ? opt(String((o as { value: unknown }).value), String((o as { labelAr?: unknown }).labelAr ?? (o as { value: unknown }).value), String((o as { labelEn?: unknown }).labelEn ?? (o as { value: unknown }).value)) : null))
     .filter((o): o is ChoiceOption => !!o);
   return out.length ? out.slice(0, 8) : undefined;
 }

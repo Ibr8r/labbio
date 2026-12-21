@@ -2910,6 +2910,10 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
     // the person's own choice wins
     const chosen = await anon.intake.understand({ text: "أحتاج صيانة 5 مكيفات في دبي", categoryId: catIds["scaffolding-rental"] });
     expect(chosen.categoryId).toBe(catIds["scaffolding-rental"]);
+    // a list field of the category is asked as choices (its {ar, en} options), never as free text
+    const scaffoldQ = (chosen.questions as Array<{ key: string; type: string; options?: Array<{ value: string }> }>).find((q) => q.key === "field:scaffold_type");
+    expect(scaffoldQ).toMatchObject({ type: "chips" });
+    expect(scaffoldQ!.options!.map((o) => o.value)).toEqual(["Steel", "Timber", "Aluminium"]);
     // nothing was written
     expect(await anon.intake.understand({ text: "abc" })).toMatchObject({ candidates: [], categoryId: null, missing: expect.arrayContaining(["category", "emirate"]) });
   });
@@ -2971,6 +2975,20 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ code: "NOT_CONFIGURED" });
     process.env.MANUS_API_URL = saved.url ?? "";
+  });
+});
+
+suite("scenario 31: a category list field accepts its options in either language and any letter case, and says which field is wrong", () => {
+  it("publishes with \"steel\" stored as Steel, refuses free text with a bilingual message", async () => {
+    const cat = catIds["scaffolding-rental"];
+    const bc = caller(await mkUser("Scaffold buyer", "user", `scaffold-${Date.now()}@labbio.test`));
+    const fields = await db().select().from(s.categoryFields).where(eq(s.categoryFields.categoryId, cat));
+    const fv = (scaffold: string) => fields.filter((f) => f.required || f.key === "scaffold_type").map((f) => ({ fieldId: f.id, value: f.key === "scaffold_type" ? scaffold : f.type === "number" || f.type === "unit" ? 10 : f.type === "select" ? (f.options as Array<{ en: string }>)[0].en : "x" }));
+    await expect(publish(bc, reqInput(cat, { title: "Scaffolding rental for a facade repair", fieldValues: fv("حديد") }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("اختر أحد الخيارات") });
+    const r = await publish(bc, reqInput(cat, { title: "Scaffolding rental for a facade repair", fieldValues: fv(" steel ") }));
+    const typeField = fields.find((f) => f.key === "scaffold_type")!;
+    const saved = await db().select().from(s.requestFieldValues).where(and(eq(s.requestFieldValues.requestId, r.id), eq(s.requestFieldValues.fieldId, typeField.id)));
+    expect(saved[0].value).toBe("Steel");
   });
 });
 
