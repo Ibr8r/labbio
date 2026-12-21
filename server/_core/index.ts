@@ -12,6 +12,7 @@ import { registerAppRoutes } from "../http/app";
 import { registerDevRoutes } from "../http/dev";
 import { registerStorageProxy } from "./storageProxy";
 import { startWorkers } from "../services/workers";
+import { recordError, routeError, trpcError } from "../services/monitoring";
 
 async function startServer() {
   const app = express();
@@ -35,6 +36,7 @@ async function startServer() {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      onError: trpcError,
     })
   );
   // development mode uses Vite, production mode uses static files
@@ -43,6 +45,19 @@ async function startServer() {
   } else {
     serveStatic(app);
   }
+
+  // an unexpected error in any route: stored for staff, generic answer for the user
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    console.error("[route] failed", err instanceof Error ? err.message : err);
+    void routeError(req, err, "route");
+    if (res.headersSent) return next(err);
+    res.status(500).json({ error: "Something went wrong" });
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[process] unhandled rejection", reason);
+    const e = reason instanceof Error ? reason : new Error(String(reason));
+    void recordError({ source: "server", kind: "process", message: e.message, stack: e.stack });
+  });
 
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");

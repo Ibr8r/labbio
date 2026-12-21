@@ -26,6 +26,8 @@ import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
 import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
+import { recordError, trpcError } from "./services/monitoring";
+import { TRPCError } from "@trpc/server";
 import { matchProviders } from "./services/requests";
 import { providerHead } from "./services/providerPages";
 import { monthOf, monthRange, monthsEnding } from "../shared/spendMonth";
@@ -3600,3 +3602,59 @@ suite("scenario 38: company tenders — prequalification, addenda, bid bond, com
     expect(ok.status).toBe("approved");
   });
 });
+
+suite("scenario 39: error monitoring — grouped errors, staff alert once, admin list, browser reports", () => {
+  beforeAll(() => { process.env.MONITOR_IN_TESTS = "1"; });
+  afterAll(() => { delete process.env.MONITOR_IN_TESTS; });
+
+  it("groups repeats, alerts staff once, reopens a resolved error and alerts again", async () => {
+    const tag = Math.random().toString(36).replace(/[^a-z]/g, "").slice(0, 8);
+    const msg = `Unexpected failure in ${tag} while loading row 7`;
+    const first = await recordError({ source: "server", kind: "trpc", procedure: "request.get", message: msg, stack: "Error\n    at load (/app/x.js:1:1)" });
+    expect(first?.isNew).toBe(true);
+    const again = await recordError({ source: "server", kind: "trpc", procedure: "request.get", message: msg.replace(/\d+$/, "123"), stack: "Error\n    at load (/app/x.js:1:1)" });
+    expect(again).toEqual({ id: first!.id, isNew: false });
+    const row = (await db().select().from(s.errorEvents).where(eq(s.errorEvents.id, first!.id)))[0];
+    expect(row.count).toBe(2);
+    const alerts = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, admin.id), eq(s.notifications.type, "error.new")));
+    expect(alerts.filter((n) => n.link === `/admin/errors?id=${first!.id}`)).toHaveLength(1);
+
+    // only staff see and manage the list
+    await expect(buyerC.monitor.list({ status: "open", source: "all", page: 1, pageSize: 25 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const list = await adminC.monitor.list({ status: "open", source: "server", page: 1, pageSize: 25 });
+    expect(list.items.some((r) => r.id === first!.id)).toBe(true);
+    await adminC.monitor.setStatus({ id: first!.id, status: "resolved" });
+    expect((await adminC.monitor.get({ id: first!.id })).status).toBe("resolved");
+    const back = await recordError({ source: "server", kind: "trpc", procedure: "request.get", message: msg, stack: "Error\n    at load (/app/x.js:1:1)" });
+    expect(back?.isNew).toBe(true);
+    expect((await adminC.monitor.get({ id: first!.id })).status).toBe("open");
+    const alerts2 = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, admin.id), eq(s.notifications.type, "error.new")));
+    expect(alerts2.filter((n) => n.link === `/admin/errors?id=${first!.id}`)).toHaveLength(2);
+    // an ignored error stays ignored and sends nothing
+    await adminC.monitor.setStatus({ id: first!.id, status: "ignored" });
+    expect((await recordError({ source: "server", kind: "trpc", procedure: "request.get", message: msg, stack: "Error\n    at load (/app/x.js:1:1)" }))?.isNew).toBe(false);
+    expect((await adminC.monitor.get({ id: first!.id })).status).toBe("ignored");
+  });
+
+  it("stores only unexpected API errors, and browser reports without personal details", async () => {
+    const before = Number((await db().select({ n: sql<number>`COUNT(*)` }).from(s.errorEvents))[0].n);
+    trpcError({ error: new TRPCError({ code: "BAD_REQUEST", message: "A reason is required" }), path: "x.y" });
+    trpcError({ error: new TRPCError({ code: "FORBIDDEN", message: "Staff only" }), path: "x.y" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(Number((await db().select({ n: sql<number>`COUNT(*)` }).from(s.errorEvents))[0].n)).toBe(before);
+    trpcError({ error: new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "boom", cause: new Error(`Deadlock found ${Date.now()}`) }), path: "quote.submit", ctx: { user: buyer } as never });
+    await new Promise((r) => setTimeout(r, 200));
+    const srv = (await db().select().from(s.errorEvents).where(eq(s.errorEvents.procedure, "quote.submit")))[0];
+    expect(srv.message).toMatch(/^Deadlock found/);
+    expect(srv.lastUserId).toBe(buyer.id);
+
+    const anon = caller(null);
+    const r1 = await anon.monitor.report({ kind: "render", message: "Cannot read properties of undefined (reading 'map') for sara@example.com", stack: "TypeError\n    at Offers (/assets/index-abc12345.js:1:2)", path: "/app/requests/01MA93M6T3AGR54JVK4A6SGGWK" });
+    expect(r1.stored).toBe(true);
+    const cl = (await db().select().from(s.errorEvents).where(and(eq(s.errorEvents.source, "client"), eq(s.errorEvents.kind, "render"))).orderBy(sql`lastSeenAt DESC`))[0];
+    expect(cl.message).not.toContain("sara@");
+    expect(cl.path).toBe("/app/requests/<id>");
+    expect((await anon.monitor.report({ kind: "script", message: "Script error." })).stored).toBe(false);
+  });
+});
+

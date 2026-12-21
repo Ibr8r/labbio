@@ -1,3 +1,4 @@
+import { routeError } from "../services/monitoring";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -221,7 +222,7 @@ export function registerAppRoutes(app: Express) {
         }
         return res.json({ text: r.text.trim(), language: r.language });
       } catch (e) {
-        console.error("[transcribe] error", (e as Error).message);
+        console.error("[transcribe] error", (e as Error).message); void routeError(req, e, "transcribe");
         return res.status(500).json({ error: "Transcription failed" });
       }
     });
@@ -239,7 +240,7 @@ export function registerAppRoutes(app: Express) {
       res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
       return res.redirect(302, await storageGetSignedUrl(o.logoKey, 300));
     } catch (e) {
-      console.error("[logo] failed", (e as Error).message);
+      console.error("[logo] failed", (e as Error).message); void routeError(req, e, "logo");
       return res.status(500).json({ error: "Download failed" });
     }
   });
@@ -367,7 +368,7 @@ export function registerAppRoutes(app: Express) {
         }
         return res.json({ files: out });
       } catch (e) {
-        console.error("[upload] failed", (e as Error).message);
+        console.error("[upload] failed", (e as Error).message); void routeError(req, e, "upload");
         return res.status(500).json({ error: "Upload failed" });
       }
     });
@@ -398,7 +399,7 @@ export function registerAppRoutes(app: Express) {
       }
       return notFoundRes(res);
     } catch (e) {
-      console.error("[file] failed", (e as Error).message);
+      console.error("[file] failed", (e as Error).message); void routeError(req, e, "file");
       return res.status(500).json({ error: "Download failed" });
     }
   });
@@ -444,7 +445,7 @@ function registerPdfRoutes(app: Express) {
       if (code === "NOT_FOUND") return notFoundRes(res);
       if (code === "FORBIDDEN") return deny(res, 403);
       if (code === "BAD_REQUEST") return res.status(400).json({ error: (e as Error).message });
-      console.error("[tender-report]", e);
+      console.error("[tender-report]", e); void routeError(req, e, "tender-report");
       return res.status(500).json({ error: "Report failed" });
     }
   });
@@ -484,7 +485,7 @@ function registerPdfRoutes(app: Express) {
       await audit(d, { actorUserId: actor.user.id, actorRole: isProvider ? "provider" : "buyer", action: "pdf.quotation", entityType: "quotation", entityId: q.id });
       return pdfRes(res, buffer, `quotation-${q.quoteNo}-${localeOf(req.query.locale)}.pdf`);
     } catch (e) {
-      console.error("[pdf:quotation]", (e as Error).message);
+      console.error("[pdf:quotation]", (e as Error).message); void routeError(req, e, "pdf:quotation");
       return res.status(500).json({ error: "Could not generate document" });
     }
   });
@@ -528,7 +529,7 @@ function registerPdfRoutes(app: Express) {
       await audit(d, { actorUserId: actor.user.id, actorRole: "user", action: "pdf.contract", entityType: "contract", entityId: c.id, requestId: c.requestId });
       return pdfRes(res, buffer, `contract-${c.contractNo}-${localeOf(req.query.locale)}.pdf`);
     } catch (e) {
-      console.error("[pdf:contract]", (e as Error).message);
+      console.error("[pdf:contract]", (e as Error).message); void routeError(req, e, "pdf:contract");
       return res.status(500).json({ error: "Could not generate document" });
     }
   });
@@ -562,7 +563,7 @@ function registerPdfRoutes(app: Express) {
       await audit(d, { actorUserId: actor.user.id, actorRole: "user", action: "pdf.invoice", entityType: "invoice", entityId: inv.id, requestId: inv.requestId });
       return pdfRes(res, buffer, `invoice-${inv.invoiceNo}-${localeOf(req.query.locale)}.pdf`);
     } catch (e) {
-      console.error("[pdf:invoice]", (e as Error).message);
+      console.error("[pdf:invoice]", (e as Error).message); void routeError(req, e, "pdf:invoice");
       return res.status(500).json({ error: "Could not generate document" });
     }
   });
@@ -594,7 +595,7 @@ function registerPdfRoutes(app: Express) {
       );
       return pdfRes(res, buffer, `receipt-${rc.receiptNo}-${localeOf(req.query.locale)}.pdf`);
     } catch (e) {
-      console.error("[pdf:receipt]", (e as Error).message);
+      console.error("[pdf:receipt]", (e as Error).message); void routeError(req, e, "pdf:receipt");
       return res.status(500).json({ error: "Could not generate document" });
     }
   });
@@ -649,7 +650,7 @@ function registerScheduledRoutes(app: Express) {
       const result = await runSweep("scheduled");
       res.json({ ok: true, ...result });
     } catch (e) {
-      console.error("[scheduled] failed", (e as Error).message);
+      console.error("[scheduled] failed", (e as Error).message); void routeError(_req, e, "scheduled");
       res.status(500).json({ ok: false, error: "Sweep failed" });
     }
   });

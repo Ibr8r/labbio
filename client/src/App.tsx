@@ -6,6 +6,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
+import { reportError } from "./lib/errorReporter";
 import { Redirect, Route, Switch, useParams } from "wouter";
 import { fromLegacyNewRequest } from "./lib/requestLinks";
 import { AppShell } from "@/components/app/AppShell";
@@ -90,6 +91,7 @@ const Users = lazy(() => import("./pages/admin/Users"));
 const Catalog = lazy(() => import("./pages/admin/Catalog"));
 const Cms = lazy(() => import("./pages/admin/Cms"));
 const Audit = lazy(() => import("./pages/admin/Audit"));
+const AdminErrors = lazy(() => import("./pages/admin/AdminErrors"));
 const Flags = lazy(() => import("./pages/admin/Flags"));
 const AdminSettings = lazy(() => import("./pages/admin/Settings"));
 const AdminAI = lazy(() => import("./pages/admin/AI"));
@@ -127,6 +129,7 @@ class AppErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    reportError("render", error, info.componentStack ?? undefined);
     if (import.meta.env.DEV) {
       console.error("[UI render error]", error, info.componentStack);
     }
@@ -368,6 +371,7 @@ const AdminArea = area(function AdminRoutes() {
       <Route path="/admin/catalog/:id" component={Catalog} />
       <Route path="/admin/cms" component={Cms} />
       <Route path="/admin/audit" component={Audit} />
+      <Route path="/admin/errors" component={AdminErrors} />
       <Route path="/admin/flags" component={Flags} />
       <Route path="/admin/settings" component={AdminSettings} />
       <Route path="/admin/ai" component={AdminAI} />

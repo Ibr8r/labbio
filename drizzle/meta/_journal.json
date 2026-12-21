@@ -176,6 +176,13 @@
       "when": 1797850480216,
       "tag": "0024_tenders",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1797867218424,
+      "tag": "0025_error_events",
+      "breakpoints": true
     }
   ]
 }

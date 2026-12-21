@@ -1647,3 +1647,37 @@ export const tenderBidBonds = mysqlTable(
   },
   (t) => ({ uniq: uniqueIndex("tbb_tender_provider").on(t.tenderId, t.providerUserId) }),
 );
+
+/**
+ * Errors users ran into, grouped: one row per distinct error (fingerprint), with how often and when it happened.
+ * Written by the server (unexpected failures in API calls and routes) and by the browser (page crashes,
+ * script errors). Staff see them at /admin/errors and get one alert per new (or returning) error.
+ * Messages are scrubbed of emails and long numbers before they are stored.
+ */
+export const errorEvents = mysqlTable(
+  "error_events",
+  {
+    id: id(),
+    fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
+    source: mysqlEnum("source", ["server", "client"]).notNull(),
+    /** server: trpc, route, process · client: render, script, promise, chunk */
+    kind: varchar("kind", { length: 30 }).notNull(),
+    message: varchar("message", { length: 1000 }).notNull(),
+    stack: text("stack"),
+    /** page path (client) or route path (server) */
+    path: varchar("path", { length: 300 }),
+    /** tRPC procedure, when the error came from one */
+    procedure: varchar("procedure", { length: 120 }),
+    code: varchar("code", { length: 60 }),
+    userAgent: varchar("userAgent", { length: 300 }),
+    release: varchar("release", { length: 60 }),
+    lastUserId: int("lastUserId"),
+    count: int("count").default(1).notNull(),
+    status: mysqlEnum("status", ["open", "resolved", "ignored"]).default("open").notNull(),
+    resolvedBy: int("resolvedBy"),
+    resolvedAt: timestamp("resolvedAt"),
+    firstSeenAt: timestamp("firstSeenAt").defaultNow().notNull(),
+    lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
+  },
+  (t) => ({ fingerprint: uniqueIndex("ee_fingerprint").on(t.fingerprint), status: index("ee_status").on(t.status, t.lastSeenAt) }),
+);

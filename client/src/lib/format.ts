@@ -1,5 +1,7 @@
 import { TRPCClientError } from "@trpc/client";
 import type { Locale } from "@/i18n";
+import { dict } from "@/i18n/dict";
+import { serverErrorAr } from "@shared/serverErrors";
 
 const nfCache = new Map<string, Intl.NumberFormat>();
 function nf(locale: string, opts: Intl.NumberFormatOptions) {
@@ -143,21 +145,51 @@ const KNOWN_ERRORS: Array<[RegExp, string]> = [
   [/^Pick a service \(level 3\) or subcategory \(level 2\)/, "e.pickSubcategory"],
 ];
 
-/** Human error message for any thrown value. trpc error codes map to dictionary keys. */
-export function errMsg(e: unknown, t?: (k: string) => string): string {
-  const tr = (k: string, fallback: string) => (t ? t(k) : fallback);
+/** The page language (set on <html lang> by the i18n provider). */
+function pageLocale(): Locale {
+  return typeof document !== "undefined" && document.documentElement.lang === "en" ? "en" : "ar";
+}
+
+/** Input checks that failed before the server code ran come back as a JSON list of issues. */
+function isValidationList(msg: string): boolean {
+  if (!msg.startsWith("[")) return false;
+  try {
+    return Array.isArray(JSON.parse(msg));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Human error message for any thrown value, in the page language.
+ * Server messages are English; shared/serverErrors.ts holds their Arabic (a test keeps it complete).
+ * `t` is optional and kept for callers that pass it.
+ */
+export function errMsg(e: unknown, _t?: (k: string) => string): string {
+  const locale = pageLocale();
+  const tr = (k: string) => dict[locale].get(k) ?? dict.en.get(k) ?? k;
   if (e instanceof TRPCClientError) {
     const code = e.data?.code as string | undefined;
+    const msg = String(e.message ?? "").trim();
     for (const [re, key] of KNOWN_ERRORS) {
-      const m = re.exec(e.message ?? "");
-      if (m && t) return t(key).replace("{n}", m[1] ?? "");
+      const m = re.exec(msg);
+      if (m) return tr(key).replace("{n}", m[1] ?? "");
     }
-    if (code && ERR_MAP[code] && code !== "BAD_REQUEST") return tr(ERR_MAP[code], e.message);
-    if (code === "NOT_FOUND") return e.message || tr("e.notFound", "Not found");
-    return e.message || tr("e.generic", "Something went wrong");
+    if (code === "UNAUTHORIZED" || (code === "TOO_MANY_REQUESTS" && !serverErrorAr(msg))) return tr(ERR_MAP[code]);
+    if (code === "INTERNAL_SERVER_ERROR") return tr("e.server");
+    if (code === "BAD_REQUEST" && isValidationList(msg)) return tr("e.fields");
+    const ar = serverErrorAr(msg);
+    if (ar) return locale === "ar" ? ar : msg.replace(/^[A-Z_]+: /, "");
+    if (code === "FORBIDDEN") return tr("e.forbidden");
+    if (!code || /^(Failed to fetch|NetworkError|Load failed)/i.test(msg)) return tr("e.server");
+    return locale === "ar" ? tr("e.generic") : msg || tr("e.generic");
   }
-  if (e instanceof Error && e.message) return e.message;
-  return tr("e.generic", "Something went wrong");
+  if (e instanceof Error && e.message) {
+    const ar = serverErrorAr(e.message);
+    if (ar) return locale === "ar" ? ar : e.message;
+    return locale === "ar" && !/[\u0600-\u06FF]/.test(e.message) ? tr("e.generic") : e.message;
+  }
+  return tr("e.generic");
 }
 
 /** Truncate a ULID-ish id for display. */

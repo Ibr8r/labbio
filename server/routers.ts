@@ -24,9 +24,11 @@ import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { emailAuthRouter } from "./services/auth/emailOtp";
 import { intakeRouter } from "./services/intake";
+import { monitorRouter } from "./services/monitoring";
 
 export const appRouter = router({
   system: systemRouter,
+  monitor: monitorRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {

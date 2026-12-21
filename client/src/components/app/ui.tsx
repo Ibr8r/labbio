@@ -884,7 +884,7 @@ export function FileUploader({
   maxFiles?: number;
   maxFileSize?: number;
 }) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -893,13 +893,11 @@ export function FileUploader({
     if (!list || !list.length) return;
     const selected = Array.from(list);
     if (maxFiles != null && value.length + selected.length > maxFiles) {
-      toast.error(t("a.upload") + `: maximum ${maxFiles} files`);
+      toast.error(L(`الحد الأقصى ${maxFiles} ملفات`, `Maximum ${maxFiles} files`));
       return;
     }
     if (maxFileSize != null && selected.some(f => f.size > maxFileSize)) {
-      toast.error(
-        `Maximum file size is ${Math.round(maxFileSize / 1024 / 1024)} MB`
-      );
+      toast.error(L(`أقصى حجم للملف ${Math.round(maxFileSize / 1024 / 1024)} ميغابايت`, `Maximum file size is ${Math.round(maxFileSize / 1024 / 1024)} MB`));
       return;
     }
     setBusy(true);

@@ -10,6 +10,9 @@ import { startLogin } from "./const";
 import { I18nProvider, useI18n } from "./i18n";
 import { Toaster } from "./components/ui/sonner";
 import "./index.css";
+import { installErrorReporter } from "./lib/errorReporter";
+
+installErrorReporter();
 
 const queryClient = new QueryClient({
   defaultOptions: {
