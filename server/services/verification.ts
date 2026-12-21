@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { notify, staffUserIds, type DbOrTx } from "./core";
+import { VERIF_LATE_HOURS, typicalReviewHours, waitHours } from "../../shared/verificationWait";
 
 /**
  * One verification queue for every account that uploads documents.
@@ -23,6 +24,8 @@ export type QueueRow = {
   createdAt: Date;
   updatedAt: Date;
   docCounts: { total: number; pending: number };
+  /** Waiting for staff since (the oldest document not yet reviewed); null when not waiting for staff. */
+  waitingSince: Date | null;
 };
 
 /** Statuses an upload sends back for review. A suspension is lifted by staff only. */
@@ -38,29 +41,46 @@ export const verificationHref = (subject: "provider" | "organization", id: strin
 export function buildQueue(
   providers: Array<{ id: string; orgId: string | null; displayName: string; businessType: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
   orgs: Array<{ id: string; name: string; nameAr: string | null; type: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
-  docs: Array<{ id: string; providerProfileId: string | null; orgId: string | null; status: string }>,
+  docs: Array<{ id: string; providerProfileId: string | null; orgId: string | null; status: string; createdAt?: Date | null }>,
 ): QueueRow[] {
   const count = (pick: (d: (typeof docs)[number]) => boolean) => {
     const mine = docs.filter(pick);
     return { total: mine.length, pending: mine.filter((d) => d.status === "pending").length };
+  };
+  // only "pending" waits on staff (needs_information waits on the account); from the oldest unreviewed document
+  const since = (status: VerifStatus, updatedAt: Date, pick: (d: (typeof docs)[number]) => boolean): Date | null => {
+    if (status !== "pending") return null;
+    const times = docs.filter((d) => pick(d) && d.status === "pending" && d.createdAt).map((d) => new Date(d.createdAt!).getTime());
+    return times.length ? new Date(Math.min(...times)) : updatedAt;
   };
   const rows: QueueRow[] = [
     ...providers.map((p) => ({
       id: p.id, subject: "provider" as const, href: verificationHref("provider", p.id), displayName: p.displayName,
       accountType: providerAccountType(p.businessType), verificationStatus: p.verificationStatus, createdAt: p.createdAt, updatedAt: p.updatedAt,
       docCounts: count((d) => d.providerProfileId === p.id || (!!p.orgId && d.orgId === p.orgId)),
+      waitingSince: since(p.verificationStatus, p.updatedAt, (d) => d.providerProfileId === p.id || (!!p.orgId && d.orgId === p.orgId)),
     })),
     ...orgs.map((o) => ({
       id: o.id, subject: "organization" as const, href: verificationHref("organization", o.id), displayName: o.nameAr || o.name,
       accountType: (o.type === "supplier" ? "supplier" : o.type === "provider_company" ? "provider_company" : "buyer_company") as AccountType,
       verificationStatus: o.verificationStatus, createdAt: o.createdAt, updatedAt: o.updatedAt,
       docCounts: count((d) => d.orgId === o.id),
+      waitingSince: since(o.verificationStatus, o.updatedAt, (d) => d.orgId === o.id),
     })),
   ];
   return rows.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 }
 
-export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all"; subject: "all" | "provider" | "organization"; q?: string }) {
+/** Oldest wait first (accounts not waiting on staff after them, newest change first), or newest change first. */
+export function sortQueue(rows: QueueRow[], sort: "oldest" | "newest"): QueueRow[] {
+  if (sort === "newest") return rows;
+  const w = (r: QueueRow) => (r.waitingSince ? new Date(r.waitingSince).getTime() : Infinity);
+  return [...rows].sort((a, b) => w(a) - w(b) || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+}
+
+export const isLate = (r: QueueRow, now = Date.now()) => (waitHours(r.waitingSince, now) ?? 0) >= VERIF_LATE_HOURS;
+
+export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all"; subject: "all" | "provider" | "organization"; q?: string; sort?: "oldest" | "newest"; lateOnly?: boolean }) {
   const pStatus = input.status === "all" ? undefined : eq(s.providerProfiles.verificationStatus, input.status);
   const oStatus = input.status === "all" ? undefined : eq(s.organizations.verificationStatus, input.status);
   const providers = input.subject === "organization" ? [] : await d
@@ -74,14 +94,39 @@ export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all";
   const pIds = providers.map((p) => p.id);
   const oIds = [...new Set([...orgs.map((o) => o.id), ...providers.map((p) => p.orgId).filter((x): x is string => !!x)])];
   const docs = pIds.length || oIds.length
-    ? await d.select({ id: s.verificationDocuments.id, providerProfileId: s.verificationDocuments.providerProfileId, orgId: s.verificationDocuments.orgId, status: s.verificationDocuments.status })
+    ? await d.select({ id: s.verificationDocuments.id, providerProfileId: s.verificationDocuments.providerProfileId, orgId: s.verificationDocuments.orgId, status: s.verificationDocuments.status, createdAt: s.verificationDocuments.createdAt })
       .from(s.verificationDocuments)
       .where(or(pIds.length ? inArray(s.verificationDocuments.providerProfileId, pIds) : sql`0=1`, oIds.length ? inArray(s.verificationDocuments.orgId, oIds) : sql`0=1`))
     : [];
   let rows = buildQueue(providers, orgs, docs);
   const needle = input.q?.trim().toLowerCase();
   if (needle) rows = rows.filter((r) => r.displayName.toLowerCase().includes(needle));
-  return rows;
+  if (input.lateOnly) rows = rows.filter((r) => isLate(r));
+  return sortQueue(rows, input.sort ?? "oldest");
+}
+
+/** Real review times (hours from upload to decision) of documents reviewed in the last 30 days. */
+export async function recentReviewHours(d: DbOrTx, now = new Date()): Promise<number[]> {
+  const rows = await d.select({ createdAt: s.verificationDocuments.createdAt, reviewedAt: s.verificationDocuments.reviewedAt })
+    .from(s.verificationDocuments)
+    .where(and(inArray(s.verificationDocuments.status, ["approved", "rejected"]), sql`${s.verificationDocuments.reviewedAt} >= ${new Date(now.getTime() - 30 * 86400_000)}`))
+    .limit(2000);
+  return rows.filter((r) => r.reviewedAt && r.createdAt).map((r) => Math.max(0, (new Date(r.reviewedAt!).getTime() - new Date(r.createdAt).getTime()) / 3600_000));
+}
+
+/** For staff: how many wait, the longest wait, how many are late, and the usual review time. */
+export async function waitSummary(d: DbOrTx, now = new Date()) {
+  const rows = await loadQueue(d, { status: "pending", subject: "all", sort: "oldest" });
+  const hours = rows.map((r) => waitHours(r.waitingSince, now.getTime()) ?? 0);
+  const samples = await recentReviewHours(d, now);
+  return {
+    waiting: rows.length,
+    oldestHours: hours.length ? Math.max(...hours) : null,
+    late: hours.filter((h) => h >= VERIF_LATE_HOURS).length,
+    lateHours: VERIF_LATE_HOURS,
+    typicalHours: typicalReviewHours(samples),
+    samples: samples.length,
+  };
 }
 
 /** Staff who can review verification: legacy admins, super admins and supervisors. */

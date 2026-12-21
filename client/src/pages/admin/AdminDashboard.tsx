@@ -5,7 +5,7 @@ import { trpc } from "@/lib/trpc";
 import { fmtNum } from "@/lib/format";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
-import { CapGate, Age, StaffSectionLink, accountTypeLabel, appRoleLabel, compactTime, useCan, type PagedRow } from "./_shared";
+import { CapGate, Age, StaffSectionLink, VerificationWaitSummary, WaitBadge, accountTypeLabel, appRoleLabel, compactTime, useCan, type PagedRow } from "./_shared";
 
 const INTEGRATION_KEYS = ["paymentsOnline", "aiAssistant", "emailNotifications", "pushNotifications", "smsWhatsApp", "twoFactor"] as const;
 
@@ -33,7 +33,7 @@ function DashboardContent() {
     { key: "provider", header: L("الحساب", "Account"), cell: (r: PagedRow<"verificationQueue">) => <Link href={r.href} className="font-medium text-teal hover:underline">{r.displayName}</Link> },
     { key: "type", header: L("النوع", "Type"), cell: (r: PagedRow<"verificationQueue">) => accountTypeLabel(r.accountType, L) },
     { key: "status", header: t("a.status"), cell: (r: PagedRow<"verificationQueue">) => <StatusBadge kind="verif" status={r.verificationStatus} /> },
-    { key: "updated", header: L("آخر تحديث", "Last updated"), cell: (r: PagedRow<"verificationQueue">) => compactTime(r.updatedAt) },
+    { key: "wait", header: L("ينتظر منذ", "Waiting for"), cell: (r: PagedRow<"verificationQueue">) => <WaitBadge since={r.waitingSince} /> },
     { key: "docs", header: L("المستندات", "Documents"), cell: (r: PagedRow<"verificationQueue">) => <span>{t("a.total")} <Num>{r.docCounts.total}</Num> · {L("معلّق", "Pending")} <Num>{r.docCounts.pending}</Num></span> },
   ];
   const disputeColumns : Column<PagedRow<"dispute.list">>[] = [
@@ -74,6 +74,7 @@ function DashboardContent() {
     </div>
     <div className="grid min-w-0 gap-6 xl:grid-cols-2">
       <Section title={L("قائمة انتظار التوثيق", "Verification queue")} actions={canReview && <StaffSectionLink href="/admin/verification">{t("nav.verification")}</StaffSectionLink>}>
+        {canReview && <VerificationWaitSummary className="mb-4" />}
         {canReview ? <DataTable data={queue.data?.items} columns={verificationColumns} rowKey={(r) => r.id} isLoading={queue.isLoading} error={queue.error} onRetry={() => void queue.refetch()} empty={L("لا توجد ملفات توثيق بانتظار المراجعة.","No accounts are awaiting verification.")} dense initialPageSize={5} pageSizeOptions={[5]} /> : <p className="text-sm text-muted-foreground">{L("يلزم دور مشرف أو مدير منصة لمراجعة التوثيق.","A supervisor or super admin role is required to review verification.")}</p>}
         {queue.data && queue.data.total > queue.data.items.length && <div className="mt-3"><StaffSectionLink href="/admin/verification">{L("عرض بقية ملفات الانتظار","View the rest of the queue")}</StaffSectionLink></div>}
       </Section>

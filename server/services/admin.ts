@@ -14,7 +14,7 @@ import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
 import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
-import { loadQueue, providerDocsWhere } from "./verification";
+import { loadQueue, providerDocsWhere, waitSummary } from "./verification";
 
 const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string, unknown>>])[0][i]?.c ?? 0);
 
@@ -137,10 +137,15 @@ export const adminRouter = router({
   verificationQueue: staffProcedure("verification.review").input(pageInput.extend({
     status: z.enum(["pending", "needs_information", "verified", "rejected", "expired", "suspended", "not_submitted", "all"]).default("pending"),
     subject: z.enum(["all", "provider", "organization"]).default("all"),
+    sort: z.enum(["oldest", "newest"]).default("oldest"),
+    lateOnly: z.boolean().default(false),
   })).query(async ({ input }) => {
-    const rows = await loadQueue(db(), { status: input.status, subject: input.subject, q: input.q });
+    const rows = await loadQueue(db(), { status: input.status, subject: input.subject, q: input.q, sort: input.sort, lateOnly: input.lateOnly });
     return paged(rows.slice((input.page - 1) * input.pageSize, input.page * input.pageSize), rows.length, input);
   }),
+
+  /** Waiting accounts, the longest wait, how many passed the target, and the usual review time (last 30 days). */
+  verificationWait: staffProcedure("verification.review").query(async () => waitSummary(db())),
 
   verificationDetail: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26) })).query(async ({ input }) => {
     const d = db();

@@ -10,12 +10,18 @@ import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
-import { providerDocsWhere } from "./verification";
+import { providerDocsWhere, recentReviewHours } from "./verification";
+import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
 
 const localeInput = z.enum(["ar", "en"]);
 const emirate = z.string().max(8);
 
 export const meRouter = router({
+  /** How long a verification review usually takes: from real reviews of the last 30 days, else the target only. */
+  verificationWait: actorProcedure.query(async () => {
+    const samples = await recentReviewHours(db());
+    return { targetHours: VERIF_LATE_HOURS, typicalHours: typicalReviewHours(samples), samples: samples.length };
+  }),
   bootstrap: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     const d = db();

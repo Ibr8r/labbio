@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc";
 import { useMe } from "@/lib/me";
 import { useI18n } from "@/i18n";
 import { errMsg, fmtDate, fmtDateTime, fmtNum, fmtRel } from "@/lib/format";
+import { formatWait, waitHours, waitLevel } from "@shared/verificationWait";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ArrowDownLeft, ArrowUpRight, FileText, Info, Loader2, MessageSquare, ShieldCheck } from "lucide-react";
@@ -311,4 +312,33 @@ export function Age({ value }: { value: Date | string | null | undefined }) {
 
 export function StaffSectionLink({ href, children }: { href: string; children: ReactNode }) {
   return <Link href={href} className="inline-flex items-center gap-1 rounded-md text-sm font-medium text-teal hover:underline">{children}<ArrowUpRight className="size-3.5 rtl:rotate-180" /></Link>;
+}
+
+/** How long an account has waited for review: plain under 24 h, amber to 48 h, red (overdue) after. */
+export function WaitBadge({ since }: { since: string | Date | null | undefined }) {
+  const { L, locale } = useI18n();
+  const hours = waitHours(since);
+  if (hours == null) return <span className="text-muted-foreground">—</span>;
+  const level = waitLevel(hours);
+  const text = formatWait(hours, locale === "ar" ? "ar" : "en");
+  if (level === "ok") return <span data-wait="ok">{text}</span>;
+  return <Tag tone={level === "late" ? "red" : "amber"}><span data-wait={level}>{level === "late" ? L(`متأخر · ${text}`, `Overdue · ${text}`) : text}</span></Tag>;
+}
+
+/** Staff summary of the verification wait: how many wait, the longest wait, overdue count, usual review time. */
+export function VerificationWaitSummary({ className }: { className?: string }) {
+  const { L, locale } = useI18n();
+  const q = trpc.admin.verificationWait.useQuery(undefined, { refetchInterval: 60_000 });
+  if (!q.data) return null;
+  const w = q.data;
+  const fmt = (h: number) => formatWait(h, locale === "ar" ? "ar" : "en");
+  const item = (label: string, value: ReactNode, tone?: "late") => <div className={"rounded-xl border px-4 py-3 " + (tone === "late" ? "border-destructive/40 bg-destructive/5" : "border-border bg-card")}><p className="text-xs text-muted-foreground">{label}</p><p className={"mt-1 text-lg font-bold " + (tone === "late" ? "text-destructive" : "text-foreground")}>{value}</p></div>;
+  return (
+    <div className={"grid grid-cols-2 gap-3 lg:grid-cols-4 " + (className ?? "")} data-testid="verification-wait-summary">
+      {item(L("بانتظار المراجعة", "Waiting for review"), <Num>{w.waiting}</Num>)}
+      {item(L("أطول انتظار", "Longest wait"), w.oldestHours == null ? "—" : fmt(w.oldestHours), w.oldestHours != null && w.oldestHours >= w.lateHours ? "late" : undefined)}
+      {item(L(`متأخر (أكثر من ${w.lateHours} ساعة)`, `Overdue (over ${w.lateHours} h)`), <Link href="/admin/verification?late=1" className="hover:underline" data-testid="wait-late-link"><Num>{w.late}</Num></Link>, w.late ? "late" : undefined)}
+      {item(L("مدة المراجعة المعتادة (30 يوماً)", "Usual review time (30 days)"), w.typicalHours == null ? <span className="text-sm font-medium text-muted-foreground">{L(`مراجعات غير كافية (${w.samples})`, `Too few reviews (${w.samples})`)}</span> : fmt(w.typicalHours))}
+    </div>
+  );
 }

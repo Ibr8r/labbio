@@ -1,3 +1,5 @@
+import { isLate, loadQueue, verificationReviewers } from "./verification";
+import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
 import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { sweepFinalOfferRounds } from "./finalOffer";
@@ -59,7 +61,7 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -125,7 +127,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -174,6 +176,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 3b. published requests still without an offer: tell the buyer what to change, remind the matched providers, flag it to staff
   out.noOfferAlerts = await sweepNoOffers(now);
+
+  // 3c. verification reviews waiting past the target: remind reviewers once per wait
+  out.verificationLate = await sweepVerificationLate(now);
 
   // 4. quote expiry (only for open requests that are closed/finished — open requests keep offers valid until they close)
   const expired = await d.select().from(s.quotations).where(and(inArray(s.quotations.status, ["submitted", "revised", "shortlisted"]), isNotNull(s.quotations.validUntil), lte(s.quotations.validUntil, now)));
@@ -249,6 +254,32 @@ export async function sweepNoOffers(now = new Date()): Promise<number> {
       titleAr: `طلب بلا عروض: ${r.requestNo}`, titleEn: `Request without offers: ${r.requestNo}`,
       bodyAr: `${r.title.slice(0, 100)} · مزودون مطابقون: ${matched.length}`, bodyEn: `${r.title.slice(0, 100)} · matching providers: ${matched.length}`,
       link: "/admin/requests?zero=1", dedupeKey: `no-offers-staff:${r.id}`,
+    });
+    n++;
+  }
+  return n;
+}
+
+/** Once per waiting episode (keyed by when the wait began), however often the sweep runs. */
+export async function sweepVerificationLate(now = new Date()): Promise<number> {
+  const d = db();
+  const late = (await loadQueue(d, { status: "pending", subject: "all", sort: "oldest" })).filter((r) => isLate(r, now.getTime()));
+  if (!late.length) return 0;
+  const reviewers = await verificationReviewers(d);
+  if (!reviewers.length) return 0;
+  const keyOf = (r: (typeof late)[number]) => `verif-late:${r.id}:${new Date(r.waitingSince!).getTime()}`;
+  const sent = await d.select({ k: s.notifications.dedupeKey }).from(s.notifications).where(inArray(s.notifications.dedupeKey, late.map((r) => `${keyOf(r)}:${reviewers[0]}`)));
+  const done = new Set(sent.map((x) => x.k));
+  let n = 0;
+  for (const r of late) {
+    if (done.has(`${keyOf(r)}:${reviewers[0]}`)) continue;
+    const hours = Math.floor(waitHours(r.waitingSince, now.getTime()) ?? 0);
+    await notify(d, reviewers, {
+      type: "verification.late",
+      titleAr: `توثيق متأخر: ${r.displayName}`, titleEn: `Verification overdue: ${r.displayName}`,
+      bodyAr: `ينتظر المراجعة منذ ${formatWait(hours, "ar", "gen")}، أكثر من ${VERIF_LATE_HOURS} ساعة.`,
+      bodyEn: `Waiting for review for ${formatWait(hours, "en")}, past ${VERIF_LATE_HOURS} hours.`,
+      link: r.href, priority: "high", dedupeKey: keyOf(r),
     });
     n++;
   }

@@ -24,7 +24,7 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
-import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry } from "./services/workers";
+import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
@@ -3049,6 +3049,47 @@ suite("scenario 33: public service pages per emirate show real figures and reach
     expect(xml).toContain("/categories/scaffolding-rental/fujairah</loc>");
     expect(xml.split("/categories/scaffolding-rental/fujairah</loc>").length).toBe(2);
     void prov;
+  });
+});
+
+suite("scenario 34: verification waiting time — oldest first, overdue filter, one reminder, the usual time", () => {
+  it("measures the wait from the oldest unreviewed document and reminds reviewers once past 48 hours", async () => {
+    const mkPending = async (label: string, hoursAgo: number) => {
+      const u = await mkUser(`Wait ${label}`, "user", `wait-${label}-${Date.now()}@labbio.test`);
+      await caller(u).provider.saveProfile({ displayName: `Wait ${label} ${Date.now()}`, legalName: `Wait ${label} LLC`, businessType: "independent", licenseNo: `W-${Math.floor(Math.random() * 1e6)}`, licenseAuthority: "Dubai DED", experienceYears: 3, headline: "Waiting", categoryIds: [catIds["scaffolding-rental"]], emirateCodes: ["DXB"] });
+      const p = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)))[0];
+      await db().insert(s.verificationDocuments).values({ id: newId(), ownerUserId: u.id, providerProfileId: p.id, type: "trade_license", storageKey: `test/${p.id}`, displayName: "doc.pdf", mime: "application/pdf", size: 10, status: "pending", createdAt: new Date(Date.now() - hoursAgo * 3600_000) });
+      await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, p.id));
+      return { u, p };
+    };
+    const late = await mkPending("late", 60);
+    const fresh = await mkPending("fresh", 2);
+    const q = await adminC.admin.verificationQueue({ page: 1, pageSize: 100, status: "pending" });
+    const ids = q.items.map((r) => r.id);
+    expect(ids.indexOf(late.p.id)).toBeLessThan(ids.indexOf(fresh.p.id));
+    const lateRow = q.items.find((r) => r.id === late.p.id)!;
+    expect(Date.now() - new Date(lateRow.waitingSince!).getTime()).toBeGreaterThan(59 * 3600_000);
+    const lateOnly = await adminC.admin.verificationQueue({ page: 1, pageSize: 100, status: "pending", lateOnly: true });
+    expect(lateOnly.items.map((r) => r.id)).toContain(late.p.id);
+    expect(lateOnly.items.map((r) => r.id)).not.toContain(fresh.p.id);
+    const sum = await adminC.admin.verificationWait();
+    expect(sum.late).toBeGreaterThanOrEqual(1);
+    expect(sum.oldestHours!).toBeGreaterThan(59);
+    expect(sum.lateHours).toBe(48);
+    // reminder to reviewers: once, for the overdue one only
+    expect(await sweepVerificationLate(new Date())).toBeGreaterThanOrEqual(1);
+    const sent = () => db().select().from(s.notifications).where(and(eq(s.notifications.type, "verification.late"), eq(s.notifications.link, `/admin/verification/${late.p.id}`)));
+    const first = await sent();
+    expect(first.find((n) => n.userId === admin.id)).toMatchObject({ priority: "high", scope: "admin" });
+    await sweepVerificationLate(new Date());
+    expect((await sent()).length).toBe(first.length);
+    expect(await db().select().from(s.notifications).where(and(eq(s.notifications.type, "verification.late"), eq(s.notifications.link, `/admin/verification/${fresh.p.id}`)))).toHaveLength(0);
+    // the account sees the target (or the usual time once there are enough reviews)
+    const mine = await caller(fresh.u).me.verificationWait();
+    expect(mine.targetHours).toBe(48);
+    expect(mine.typicalHours === null ? mine.samples < 5 : mine.samples >= 5).toBe(true);
+    // staff only
+    await expect(caller(fresh.u).admin.verificationWait()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
 

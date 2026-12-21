@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { fmtDate } from "@/lib/format";
 import { fileUrl } from "@/lib/upload";
+import { trpc } from "@/lib/trpc";
+import { formatWait, waitHours } from "@shared/verificationWait";
 import { Field, FileUploader, Note, Num, PrivacyNote, Section, SimpleSelect, SkeletonRows, StatusBadge, Tag, useNow } from "@/components/app/ui";
 
 export const VERIFICATION_DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;
@@ -64,11 +66,25 @@ export function VerificationPanel({
     { type: "insurance", optional: true, hint: L("عند طلبها للخدمة أو النشاط.", "When the service or business needs it.") },
   ];
   const expiry = expiresAt ? new Date(expiresAt).getTime() : null;
+  // while staff review: since when, and how long a review usually takes (real reviews), or the target
+  const waitInfo = trpc.me.verificationWait.useQuery(undefined, { enabled: status === "pending", staleTime: 300_000 });
+  const pendingTimes = (docs ?? []).filter((d) => d.status === "pending").map((d) => new Date(d.createdAt).getTime()).filter(Number.isFinite);
+  const sentAt = pendingTimes.length ? Math.min(...pendingTimes) : null;
+  const waited = waitHours(sentAt ? new Date(sentAt) : null, now);
 
   return (
     <div className="space-y-5" data-testid="verification-panel">
       <Section title={L("حالة التوثيق", "Verification status")} actions={<StatusBadge kind="verif" status={status} />}>
         <p className="text-sm leading-relaxed text-muted-foreground" data-testid="verification-meaning">{meaning[status] ?? meaning.not_submitted}</p>
+        {status === "pending" && waitInfo.data && (
+          <div className="mt-3 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm leading-relaxed" data-testid="verification-wait">
+            {waited != null && <p className="font-medium text-foreground">{L(`أرسلت مستنداتك قبل ${formatWait(waited, "ar", "gen")}.`, `You sent your documents ${formatWait(waited, "en")} ago.`)}</p>}
+            <p className="text-muted-foreground">{waitInfo.data.typicalHours != null
+              ? L(`تستغرق المراجعة عادةً حوالي ${formatWait(waitInfo.data.typicalHours, "ar", "gen")} (محسوبة من آخر ${waitInfo.data.samples} مراجعة خلال 30 يوماً).`, `A review usually takes about ${formatWait(waitInfo.data.typicalHours, "en")} (from the last ${waitInfo.data.samples} reviews in 30 days).`)
+              : L(`هدفنا مراجعتها خلال ${waitInfo.data.targetHours} ساعة (${formatWait(waitInfo.data.targetHours, "ar", "nom")}). هذا هدف وليس مدة محسوبة بعد.`, `We aim to review within ${formatWait(waitInfo.data.targetHours, "en")}. This is a target, not a measured time yet.`)}</p>
+            {waited != null && waited >= waitInfo.data.targetHours && <p className="mt-1 text-amber-700 dark:text-amber-300">{L("تأخرت المراجعة عن هدفنا، ونبّهنا فريق المراجعة.", "The review is later than our target, and the review team has been reminded.")}</p>}
+          </div>
+        )}
         {note && status !== "verified" && (
           <Note tone="warn" className="mt-3" title={status === "rejected" ? L("سبب الرفض", "Reason for rejection") : L("ملاحظة المراجعة", "Review note")}>{note}</Note>
         )}
