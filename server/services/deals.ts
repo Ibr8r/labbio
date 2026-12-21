@@ -27,7 +27,7 @@ import {
   type Actor,
   type DbOrTx,
 } from "./core";
-import { isStaffFor } from "./core";
+import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
 import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
@@ -959,8 +959,8 @@ export const disputeRouter = router({
         if (["in_progress", "completed", "awarded", "partially_awarded"].includes((await loadRequest(tx, project.requestId)).status)) await tx.update(s.serviceRequests).set({ status: "disputed" }).where(eq(s.serviceRequests.id, project.requestId));
       }
       await notify(tx, [against], { type: "dispute.opened", titleEn: "A dispute was opened on your project", titleAr: "فُتح نزاع على مشروعك", bodyEn: `${disputeNo}: respond with your evidence within 7 days.`, bodyAr: `${disputeNo}: ردّ وأرفق أدلتك خلال 7 أيام.`, link: `/app/disputes/${id}`, priority: "high" });
-      const staff = await tx.select({ u: s.userRoles.userId }).from(s.userRoles).where(and(eq(s.userRoles.role, "supervisor"), eq(s.userRoles.status, "active")));
-      await notify(tx, staff.map((x) => x.u), { type: "dispute.opened.staff", titleEn: "New dispute needs review", titleAr: "نزاع جديد يحتاج مراجعة", bodyEn: disputeNo, bodyAr: disputeNo, link: `/admin/disputes/${id}`, priority: "high" });
+      // everyone who can manage disputes: supervisors, super admins and legacy admins
+      await notify(tx, await staffUserIds(tx, ["supervisor", "super_admin"]), { type: "dispute.opened.staff", titleEn: "New dispute needs review", titleAr: "نزاع جديد يحتاج مراجعة", bodyEn: disputeNo, bodyAr: disputeNo, link: `/admin/disputes/${id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "dispute.open", entityType: "dispute", entityId: id, requestId });
       return { id, disputeNo };
     });
@@ -1040,8 +1040,7 @@ export const supportRouter = router({
       await tx.insert(s.supportTickets).values({ id, ticketNo, userId: a.user.id, subject: input.subject, requestId: input.requestId ?? null, category: input.category ?? null, priority: input.priority, slaDueAt: new Date(Date.now() + sla * 3600_000) });
       const { sendMessage } = await import("./messaging");
       await sendMessage(tx, a, { ticketId: id, subject: input.subject }, input.message, "text");
-      const staff = await tx.select({ u: s.userRoles.userId }).from(s.userRoles).where(and(inArray(s.userRoles.role, ["support", "supervisor", "super_admin"]), eq(s.userRoles.status, "active")));
-      await notify(tx, staff.map((x) => x.u), { type: "ticket.created", titleEn: `New support ticket ${ticketNo}`, titleAr: `تذكرة دعم جديدة ${ticketNo}`, bodyEn: input.subject, bodyAr: input.subject, link: `/admin/tickets/${id}` });
+      await notify(tx, await staffUserIds(tx, ["support", "supervisor", "super_admin"]), { type: "ticket.created", titleEn: `New support ticket ${ticketNo}`, titleAr: `تذكرة دعم جديدة ${ticketNo}`, bodyEn: input.subject, bodyAr: input.subject, link: `/admin/tickets/${id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "ticket.create", entityType: "support_ticket", entityId: id, requestId: input.requestId ?? null });
       return { id, ticketNo };
     });

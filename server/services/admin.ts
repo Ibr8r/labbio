@@ -14,6 +14,7 @@ import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
 import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
+import { loadQueue, providerDocsWhere } from "./verification";
 
 const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string, unknown>>])[0][i]?.c ?? 0);
 
@@ -106,7 +107,7 @@ export const adminRouter = router({
     const [users, providers, pendingVerif, requests, published, quotes, awards, projects, completed, disputesOpen, ticketsOpen, outboxFailed, gmv, docsPending, convs] = await Promise.all([
       q(sql`SELECT COUNT(*) c FROM users`),
       q(sql`SELECT COUNT(*) c FROM provider_profiles`),
-      q(sql`SELECT COUNT(*) c FROM provider_profiles WHERE verificationStatus IN ('pending','needs_information')`),
+      q(sql`SELECT (SELECT COUNT(*) FROM provider_profiles WHERE verificationStatus IN ('pending','needs_information')) + (SELECT COUNT(*) FROM organizations o WHERE o.verificationStatus IN ('pending','needs_information') AND NOT EXISTS (SELECT 1 FROM provider_profiles pp WHERE pp.orgId = o.id)) c`),
       q(sql`SELECT COUNT(*) c FROM service_requests WHERE status <> 'draft'`),
       q(sql`SELECT COUNT(*) c FROM service_requests WHERE status='published'`),
       q(sql`SELECT COUNT(*) c FROM quotations WHERE status IN ('submitted','revised','shortlisted')`),
@@ -133,23 +134,19 @@ export const adminRouter = router({
   }),
 
   /* ---------------------------------------------------------- verification */
-  verificationQueue: staffProcedure("verification.review").input(pageInput.extend({ status: z.enum(["pending", "needs_information", "verified", "rejected", "expired", "suspended", "all"]).default("pending") })).query(async ({ input }) => {
-    const d = db();
-    const conds = [];
-    if (input.status !== "all") conds.push(eq(s.providerProfiles.verificationStatus, input.status));
-    const where = conds.length ? and(...conds) : undefined;
-    const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM provider_profiles WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
-    const rows = await d.select().from(s.providerProfiles).where(where).orderBy(desc(s.providerProfiles.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    const ids = rows.map((r) => r.id);
-    const docs = ids.length ? await d.select({ providerProfileId: s.verificationDocuments.providerProfileId, status: s.verificationDocuments.status }).from(s.verificationDocuments).where(inArray(s.verificationDocuments.providerProfileId, ids)) : [];
-    return paged(rows.map((p) => ({ ...p, docCounts: { total: docs.filter((x) => x.providerProfileId === p.id).length, pending: docs.filter((x) => x.providerProfileId === p.id && x.status === "pending").length } })), total, input);
+  verificationQueue: staffProcedure("verification.review").input(pageInput.extend({
+    status: z.enum(["pending", "needs_information", "verified", "rejected", "expired", "suspended", "not_submitted", "all"]).default("pending"),
+    subject: z.enum(["all", "provider", "organization"]).default("all"),
+  })).query(async ({ input }) => {
+    const rows = await loadQueue(db(), { status: input.status, subject: input.subject, q: input.q });
+    return paged(rows.slice((input.page - 1) * input.pageSize, input.page * input.pageSize), rows.length, input);
   }),
 
   verificationDetail: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26) })).query(async ({ input }) => {
     const d = db();
     const p = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, input.providerId)).limit(1))[0];
     if (!p) throw notFound("Provider");
-    const docs = await d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.providerProfileId, p.id)).orderBy(desc(s.verificationDocuments.createdAt));
+    const docs = await d.select().from(s.verificationDocuments).where(providerDocsWhere(p.id, p.orgId)).orderBy(desc(s.verificationDocuments.createdAt));
     const org = p.orgId ? (await d.select().from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0] ?? null : null;
     const user = (await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
     return { provider: p, org, user, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
@@ -166,10 +163,11 @@ export const adminRouter = router({
       const status = map[input.decision];
       const expires = input.decision === "approve" || input.decision === "reinstate" ? new Date(Date.now() + input.validMonths * 30 * 86400_000) : null;
       await tx.update(s.providerProfiles).set({ verificationStatus: status, verificationExpiresAt: expires, verificationNote: input.note || null, ...(input.decision === "suspend" ? { status: "suspended" as const } : input.decision === "reinstate" ? { status: "active" as const } : {}) }).where(eq(s.providerProfiles.id, p.id));
-      if (p.orgId && input.decision === "approve") await tx.update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, p.orgId));
-      if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: a.user.id, reviewedAt: new Date(), reviewNote: input.note || null }).where(and(eq(s.verificationDocuments.providerProfileId, p.id), eq(s.verificationDocuments.status, "pending")));
+      // one business, one verification: the linked company follows the provider's review
+      if (p.orgId && input.decision !== "suspend") await tx.update(s.organizations).set({ verificationStatus: status, verificationNote: status === "verified" ? null : input.note || null }).where(eq(s.organizations.id, p.orgId));
+      if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: a.user.id, reviewedAt: new Date(), reviewNote: input.note || null }).where(and(providerDocsWhere(p.id, p.orgId), eq(s.verificationDocuments.status, "pending")));
       const title = input.decision === "approve" ? { ar: "تم توثيق حسابك", en: "Your account is verified" } : input.decision === "reject" ? { ar: "رُفض التوثيق", en: "Verification rejected" } : input.decision === "needs_information" ? { ar: "مطلوب معلومات إضافية للتوثيق", en: "More information needed" } : input.decision === "suspend" ? { ar: "تم تعليق حسابك", en: "Your account is suspended" } : { ar: "أُعيد تنشيط حسابك", en: "Account reinstated" };
-      await notify(tx, [p.userId], { type: "verification.reviewed", titleAr: title.ar, titleEn: title.en, bodyAr: input.note, bodyEn: input.note, link: "/provider/verification", priority: input.decision === "approve" ? "normal" : "high" });
+      await notify(tx, [p.userId], { type: "verification.reviewed", titleAr: title.ar, titleEn: title.en, bodyAr: input.note, bodyEn: input.note, link: p.businessType === "supplier" && p.orgId ? `/supplier/verification?org=${encodeURIComponent(p.orgId)}` : "/provider/verification", priority: input.decision === "approve" ? "normal" : "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: `verification.${input.decision}`, entityType: "provider_profile", entityId: p.id, reason: input.note || null, before: { status: p.verificationStatus }, after: { status, expires } });
       invalidateMatchCache();
       return { status };
@@ -510,7 +508,7 @@ export const adminRouter = router({
     const t = (await d.select().from(s.supportTickets).where(eq(s.supportTickets.id, input.ticketId)).limit(1))[0];
     if (!t) throw notFound("Ticket");
     await d.update(s.supportTickets).set({ ...(input.status ? { status: input.status } : {}), ...(input.priority ? { priority: input.priority } : {}), ...(input.assignedToUserId !== undefined ? { assignedToUserId: input.assignedToUserId } : {}) }).where(eq(s.supportTickets.id, t.id));
-    if (input.status && ["resolved", "closed"].includes(input.status)) await notify(d, [t.userId], { type: "ticket.status", titleAr: `تحديث على التذكرة ${t.ticketNo}`, titleEn: `Ticket ${t.ticketNo} updated`, bodyAr: input.status === "resolved" ? "تم حل تذكرتك." : "تم إغلاق تذكرتك.", bodyEn: input.status === "resolved" ? "Your ticket was resolved." : "Your ticket was closed.", link: `/support/${t.id}` });
+    if (input.status && ["resolved", "closed"].includes(input.status)) await notify(d, [t.userId], { type: "ticket.status", titleAr: `تحديث على التذكرة ${t.ticketNo}`, titleEn: `Ticket ${t.ticketNo} updated`, bodyAr: input.status === "resolved" ? "تم حل تذكرتك." : "تم إغلاق تذكرتك.", bodyEn: input.status === "resolved" ? "Your ticket was resolved." : "Your ticket was closed.", link: `/app/support/${t.id}` });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "ticket.update", entityType: "support_ticket", entityId: t.id, after: input });
     return { ok: true };
   }),
@@ -750,6 +748,26 @@ export const adminRouter = router({
     db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
       .from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, input.orgId)).orderBy(desc(s.verificationDocuments.createdAt))),
 
+  /** A company reviewed on its own (no provider profile linked to it): its details, documents and the people who manage it. */
+  orgVerificationDetail: staffProcedure("verification.review").input(z.object({ orgId: z.string().max(26) })).query(async ({ input }) => {
+    const d = db();
+    const org = (await d.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
+    if (!org) throw notFound("Organization");
+    const [docs, managers, linked] = await Promise.all([
+      d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, org.id)).orderBy(desc(s.verificationDocuments.createdAt)),
+      d.select({ userId: s.organizationMembers.userId, role: s.organizationMembers.orgRole, name: s.users.name, email: s.users.email }).from(s.organizationMembers)
+        .innerJoin(s.users, eq(s.users.id, s.organizationMembers.userId))
+        .where(and(eq(s.organizationMembers.orgId, org.id), inArray(s.organizationMembers.orgRole, ["owner", "manager"]), eq(s.organizationMembers.status, "active"))),
+      d.select({ id: s.providerProfiles.id }).from(s.providerProfiles).where(eq(s.providerProfiles.orgId, org.id)).limit(1),
+    ]);
+    return {
+      org,
+      managers,
+      linkedProviderId: linked[0]?.id ?? null,
+      documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })),
+    };
+  }),
+
   setOrganizationStatus: staffProcedure("verification.review")
     .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400) }))
     .mutation(async ({ ctx, input }) => {
@@ -760,6 +778,10 @@ export const adminRouter = router({
         const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : input.decision === "reject" ? "rejected" : input.decision === "request_info" ? "needs_information" : "suspended";
         const nextStatus = input.decision === "suspend" ? "suspended" : input.decision === "reject" || input.decision === "request_info" ? org.status : "active";
         await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus, verificationNote: nextVerif === "verified" ? null : input.reason }).where(eq(s.organizations.id, org.id));
+        // the documents waiting for this decision follow it, as on a provider review
+        if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.reason }).where(and(eq(s.verificationDocuments.orgId, org.id), eq(s.verificationDocuments.status, "pending")));
+        // one business, one verification: a provider profile linked to this company follows the decision
+        if (input.decision !== "suspend") await tx.update(s.providerProfiles).set({ verificationStatus: nextVerif, verificationNote: nextVerif === "verified" ? null : input.reason, ...(nextVerif === "verified" ? { verificationExpiresAt: new Date(Date.now() + 12 * 30 * 86400_000) } : {}) }).where(and(eq(s.providerProfiles.orgId, org.id), sql`${s.providerProfiles.status} <> 'suspended'`));
         const owners = await tx
           .select({ userId: s.organizationMembers.userId })
           .from(s.organizationMembers)
@@ -772,7 +794,7 @@ export const adminRouter = router({
             titleEn: { suspend: `Organization ${org.nameEn || org.name} suspended`, reject: `Verification of ${org.nameEn || org.name} rejected`, request_info: `More information needed to verify ${org.nameEn || org.name}` }[input.decision as string] ?? `Organization ${org.nameEn || org.name} verified`,
             bodyAr: input.reason,
             bodyEn: input.reason,
-            link: org.type === "supplier" ? `/supplier/company?org=${encodeURIComponent(org.id)}` : `/company?org=${encodeURIComponent(org.id)}`,
+            link: org.type === "supplier" ? `/supplier/verification?org=${encodeURIComponent(org.id)}` : `/company/verification?org=${encodeURIComponent(org.id)}`,
             priority: input.decision === "approve" || input.decision === "reinstate" ? "normal" : "high",
           });
         }
@@ -838,7 +860,7 @@ export const adminRouter = router({
         titleEn: "Verification renewal reminder",
         bodyAr: msgAr,
         bodyEn: msgEn,
-        link: "/provider/verification",
+        link: p.businessType === "supplier" && p.orgId ? `/supplier/verification?org=${encodeURIComponent(p.orgId)}` : "/provider/verification",
         priority: "high",
       });
       await audit(d, {

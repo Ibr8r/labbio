@@ -132,7 +132,10 @@ function OrganizationsContent() {
             {o.providerProfile.displayName}
           </Link>
         ) : (
-          <span className="text-xs text-muted-foreground">—</span>
+          <Link href={`/admin/verification/org/${o.id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-teal hover:underline">
+            <ShieldCheck className="size-3.5" aria-hidden />
+            {L("مراجعة توثيق المنشأة", "Review company verification")}
+          </Link>
         ),
     },
     {

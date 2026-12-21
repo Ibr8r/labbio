@@ -1,7 +1,7 @@
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { ErrorState, Note, PageSkeleton, StatusBadge } from "@/components/app/ui";
-import { CompanyDocs } from "./CompanyFiles";
+import { VerificationPanel } from "@/components/app/VerificationPanel";
 import { CompanyHeader, OrgPublishingNote, orgCan, useOrg } from "./_shared";
 
 /**
@@ -12,7 +12,9 @@ import { CompanyHeader, OrgPublishingNote, orgCan, useOrg } from "./_shared";
 export default function CompanyVerification() {
   const { L } = useI18n();
   const { orgId, role, me } = useOrg();
+  const utils = trpc.useUtils();
   const query = trpc.org.get.useQuery({ orgId }, { enabled: Boolean(orgId) });
+  const docs = trpc.org.documents.useQuery({ orgId }, { enabled: Boolean(orgId) });
   if (me.isLoading || query.isLoading) return <PageSkeleton />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
@@ -33,8 +35,15 @@ export default function CompanyVerification() {
         </Note>
       )}
       <OrgPublishingNote org={org} className="mb-5" />
-      <CompanyDocs orgId={orgId} canManage={orgCan(role, "manage")} verificationStatus={org.verificationStatus} verificationNote={org.verificationNote} />
-      <p className="mt-4 text-xs text-muted-foreground">{L("التوثيق لا يُشترى ولا يُمنح تلقائياً.", "Verification cannot be bought or granted automatically.")}</p>
+      <VerificationPanel
+        status={org.verificationStatus}
+        note={org.verificationNote}
+        docs={docs.data}
+        loading={docs.isLoading}
+        canUpload={orgCan(role, "manage")}
+        orgId={orgId}
+        onUploaded={() => void Promise.all([utils.org.documents.invalidate({ orgId }), utils.org.get.invalidate({ orgId }), utils.me.bootstrap.invalidate(), utils.me.setupChecklist.invalidate(), utils.provider.docs.invalidate()])}
+      />
     </>
   );
 }

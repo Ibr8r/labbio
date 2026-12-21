@@ -236,6 +236,15 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
  * Same notification to both sides of a request, each with the link that exists in their own workspace
  * (buyer pages live under /app, provider pages under /provider).
  */
+/** Active staff holding any of these roles, plus legacy admins (who hold every capability). */
+export async function staffUserIds(tx: DbOrTx, roles: Array<"support" | "supervisor" | "super_admin">): Promise<number[]> {
+  const [admins, held] = await Promise.all([
+    tx.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.role, "admin"), eq(s.users.status, "active"))),
+    tx.select({ id: s.userRoles.userId }).from(s.userRoles).where(and(inArray(s.userRoles.role, roles), eq(s.userRoles.status, "active"))),
+  ]);
+  return [...new Set([...admins, ...held].map((x) => x.id))];
+}
+
 export async function notifySides(tx: DbOrTx, sides: { buyers: Array<number | null | undefined>; providers: Array<number | null | undefined> }, n: Omit<NotifyInput, "link">, links: { buyer: string; provider: string }) {
   const providers = new Set(sides.providers.filter((x): x is number => typeof x === "number"));
   await notify(tx, sides.buyers.filter((x) => typeof x === "number" && !providers.has(x)), { ...n, link: links.buyer });

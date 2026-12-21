@@ -79,6 +79,7 @@ const AdminOperations = lazy(() => import("./pages/admin/AdminOperations"));
 const AdminBroadcast = lazy(() => import("./pages/admin/AdminBroadcast"));
 const VerificationQueue = lazy(() => import("./pages/admin/VerificationQueue"));
 const VerificationDetail = lazy(() => import("./pages/admin/VerificationDetail"));
+const OrgVerificationDetail = lazy(() => import("./pages/admin/OrgVerificationDetail"));
 const AdminDisputes = lazy(() => import("./pages/admin/AdminDisputes"));
 const AdminTickets = lazy(() => import("./pages/admin/AdminTickets"));
 const Moderation = lazy(() => import("./pages/admin/Moderation"));
@@ -349,6 +350,7 @@ const AdminArea = area(function AdminRoutes() {
       <Route path="/admin/operations" component={AdminOperations} />
       <Route path="/admin/broadcast" component={AdminBroadcast} />
       <Route path="/admin/verification" component={VerificationQueue} />
+      <Route path="/admin/verification/org/:id" component={OrgVerificationDetail} />
       <Route path="/admin/verification/:id" component={VerificationDetail} />
       <Route path="/admin/disputes" component={AdminDisputes} />
       <Route path="/admin/disputes/:id" component={AdminDisputes} />

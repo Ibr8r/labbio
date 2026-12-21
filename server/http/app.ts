@@ -14,6 +14,7 @@ import { isMandatory } from "../services/email/categories";
 import { verifyUnsubscribe } from "../services/email/links";
 import { setEmailCategory } from "../services/email/prefs";
 import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
+import { afterVerificationUpload } from "../services/verification";
 
 /* ------------------------------------------------------------------ uploads */
 
@@ -328,8 +329,8 @@ export function registerAppRoutes(app: Express) {
           if (context === "verification") {
             const forOrgOnly = Boolean(verifOrgId && actor.provider?.orgId !== verifOrgId);
             await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
-            if (verifOrgId) await db().update(s.organizations).set({ verificationStatus: "pending" }).where(and(eq(s.organizations.id, verifOrgId), inArray(s.organizations.verificationStatus, ["not_submitted", "needs_information", "rejected", "expired"])));
-            if (!forOrgOnly && actor.provider && actor.provider.verificationStatus === "not_submitted") await db().update(s.providerProfiles).set({ verificationStatus: "pending" }).where(eq(s.providerProfiles.id, actor.provider.id));
+            // back to review and onto the reviewers' queue, whichever account (provider, company, merchant) uploaded it
+            await afterVerificationUpload(db(), { providerId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null });
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {

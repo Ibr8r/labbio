@@ -2379,15 +2379,34 @@ suite("scenario 19: bilingual company profile, duplicate prevention and organiza
     expect((await http(outsiderU, "/api/files", { method: "POST", body: fd2 })).status).toBeGreaterThanOrEqual(400);
     await expect(caller(outsiderU).org.documents({ orgId: coId })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await adminC.admin.organizationDocuments({ orgId: coId })).length).toBe(1);
+    // the company has no provider profile: it reaches the admin verification queue on its own, and reviewers are told
+    const queued = (await adminC.admin.verificationQueue({ page: 1, pageSize: 100, status: "pending", subject: "organization" } as never)) as { items: Array<{ id: string; subject: string; href: string; accountType: string; docCounts: { pending: number } }> };
+    expect(queued.items.find((r) => r.id === coId)).toMatchObject({ subject: "organization", href: `/admin/verification/org/${coId}`, accountType: "buyer_company", docCounts: { pending: 1 } });
+    const told = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, admin.id), eq(s.notifications.type, "verification.submitted"), eq(s.notifications.link, `/admin/verification/org/${coId}`)));
+    expect(told.length).toBe(1);
+    expect(told[0].scope).toBe("admin");
+    const detail = await adminC.admin.orgVerificationDetail({ orgId: coId });
+    expect(detail.documents).toHaveLength(1);
+    expect(detail.managers.map((m) => m.userId)).toContain(ownerU.id);
     // admin asks for info, then rejects with a reason, then approves
     await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "request_info", reason: "Please upload the VAT certificate" });
     row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
     expect(row).toMatchObject({ verificationStatus: "needs_information", verificationNote: "Please upload the VAT certificate" });
     await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "reject", reason: "Licence copy unreadable" });
     expect((await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0].verificationStatus).toBe("rejected");
+    expect((await oc.org.documents({ orgId: coId }))[0].status).toBe("rejected");
+    // a new upload after a rejection sends the company back to review
+    const fd3 = new FormData();
+    fd3.append("context", "verification");
+    fd3.append("docType", "trade_license");
+    fd3.append("orgId", coId);
+    fd3.append("files", new Blob([PNG], { type: "image/png" }), "licence-2.png");
+    expect((await http(ownerU, "/api/files", { method: "POST", body: fd3 })).status).toBe(200);
+    expect((await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0].verificationStatus).toBe("pending");
     await adminC.admin.setOrganizationStatus({ orgId: coId, decision: "approve", reason: "Documents verified" });
     row = (await db().select().from(s.organizations).where(eq(s.organizations.id, coId)))[0];
     expect(row).toMatchObject({ verificationStatus: "verified", verificationNote: null });
+    expect((await oc.org.documents({ orgId: coId })).map((d) => d.status).sort()).toEqual(["approved", "rejected"]);
     // non-identity edits keep verification; a licence change sends it back for review
     expect((await oc.org.update({ orgId: coId, aboutEn: "General contracting and fit-out" } as never)).reverificationRequired).toBe(false);
     const res = await oc.org.update({ orgId: coId, licenseNo: `${lic}-B` } as never);

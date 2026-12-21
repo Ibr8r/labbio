@@ -134,6 +134,14 @@ export function BusinessType({ value }: { value: string }) {
   return <>{L({ independent: "فرد مستقل", company: "شركة", supplier: "مورد" }[value] ?? value, { independent: "Independent", company: "Company", supplier: "Supplier" }[value] ?? value)}</>;
 }
 
+/** The kind of account a verification row is about. */
+export function accountTypeLabel(value: string, L: (ar: string, en: string) => string): string {
+  return L(
+    { provider_independent: "مزود خدمة فرد", provider_company: "شركة مزودة", supplier: "متجر / مورد", buyer_company: "شركة مشترية" }[value] ?? value,
+    { provider_independent: "Independent provider", provider_company: "Provider company", supplier: "Merchant / supplier", buyer_company: "Buyer company" }[value] ?? value,
+  );
+}
+
 export function appRoleLabel(role: string, L: (ar: string, en: string) => string): string {
   return L({ user: "مستخدم", admin: "مدير قديم", buyer_individual: "مشترٍ فرد", company_employee: "موظف شركة", provider_individual: "مزود فرد", provider_company: "مزود شركة", supplier: "مورد", support: "دعم", supervisor: "مشرف", super_admin: "مدير المنصة" }[role] ?? role, { user: "User", admin: "Legacy admin", buyer_individual: "Individual buyer", company_employee: "Company employee", provider_individual: "Individual provider", provider_company: "Company provider", supplier: "Supplier", support: "Support", supervisor: "Supervisor", super_admin: "Super admin" }[role] ?? role);
 }

@@ -10,6 +10,7 @@ import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
+import { providerDocsWhere } from "./verification";
 
 const localeInput = z.enum(["ar", "en"]);
 const emirate = z.string().max(8);
@@ -280,7 +281,7 @@ export const providerRouter = router({
   docs: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     if (!a.provider) return [];
-    const rows = await db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, status: s.verificationDocuments.status, reviewNote: s.verificationDocuments.reviewNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt }).from(s.verificationDocuments).where(eq(s.verificationDocuments.providerProfileId, a.provider.id)).orderBy(asc(s.verificationDocuments.createdAt));
+    const rows = await db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, status: s.verificationDocuments.status, reviewNote: s.verificationDocuments.reviewNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt, mine: sql<number>`${s.verificationDocuments.ownerUserId} = ${a.user.id}` }).from(s.verificationDocuments).where(providerDocsWhere(a.provider.id, a.provider.orgId)).orderBy(asc(s.verificationDocuments.createdAt));
     return rows;
   }),
 
