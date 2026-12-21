@@ -53,6 +53,8 @@ import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu, useCurrentAccount } from "./HeaderMenus";
+import { WorkspaceTour } from "./Tour";
+import { TOURS } from "@/lib/tours";
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
 type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
@@ -198,6 +200,7 @@ function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: str
           <Link
             key={item.to}
             href={item.to}
+            data-nav={item.to}
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
@@ -370,7 +373,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Wordmark inverted />
           </Link>
         </div>
-        <div className="px-3 pb-2">
+        <div className="px-3 pb-2" data-tour="switcher">
           <AccountSwitcher ws={ws} variant="sidebar" />
         </div>
         <div className="scroll-x flex-1 overflow-y-auto px-3 pb-4">
@@ -392,12 +395,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Menu className="size-5" />
           </Button>
           {/* on phones the account in use sits in the top bar, one tap from any page */}
-          <AccountSwitcher ws={ws} className="min-w-0 flex-1 lg:hidden" />
+          <div className="min-w-0 flex-1 lg:hidden" data-tour="switcher"><AccountSwitcher ws={ws} className="w-full min-w-0" /></div>
           <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
             <LocaleToggle className="hidden sm:inline-flex" />
             <ThemeToggle className="hidden sm:inline-flex" />
-            <NotificationsMenu ws={ws} />
-            <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} />
+            <span data-tour="notifications" className="inline-flex"><NotificationsMenu ws={ws} /></span>
+            <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} tour={Boolean(TOURS[ws])} />
           </div>
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-10">
@@ -407,19 +410,21 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
+      <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />
+
       {/* mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">
         {bottom.map((item) => {
           const I = item.icon;
           const active = isActive(path, item);
           return (
-            <Link key={item.to} href={item.to} className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", active ? "text-teal" : "text-muted-foreground")} aria-current={active ? "page" : undefined}>
+            <Link key={item.to} href={item.to} data-nav={item.to} className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", active ? "text-teal" : "text-muted-foreground")} aria-current={active ? "page" : undefined}>
               <span className="relative"><I className="size-5" aria-hidden />{item.badge && pending > 0 && <span className="num absolute -end-2.5 -top-1.5 min-w-4 rounded-full bg-amber-400 px-1 text-center text-[10px] font-bold leading-4 text-slate-950">{pending > 99 ? "99+" : pending}</span>}</span>
               <span className="max-w-full truncate px-1">{t(item.shortKey ?? item.labelKey)}</span>
             </Link>
           );
         })}
-        <button type="button" className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", moreActive ? "text-teal" : "text-muted-foreground")} aria-current={moreActive ? "page" : undefined} onClick={() => setSheet(true)}>
+        <button type="button" data-tour="more" className={cn("flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium", moreActive ? "text-teal" : "text-muted-foreground")} aria-current={moreActive ? "page" : undefined} onClick={() => setSheet(true)}>
           <MoreHorizontal className="size-5" aria-hidden />
           <span>{t("nav.more")}</span>
         </button>

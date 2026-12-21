@@ -15,6 +15,7 @@ import { trpc } from "@/lib/trpc";
 import { useMe, workspaceOf, type Workspace } from "@/lib/me";
 import { fmtRel } from "@/lib/format";
 import { Spinner } from "./ui";
+import { startTour } from "./Tour";
 
 export const WS_ICON: Record<Workspace, LucideIcon> = { buyer: Inbox, provider: Wrench, company: Building2, supplier: Truck, admin: ShieldCheck };
 export const WS_HOME: Record<Workspace, string> = { buyer: "/app", provider: "/provider", company: "/company", supplier: "/supplier", admin: "/admin" };
@@ -315,7 +316,7 @@ function notificationPath(link: string, workspace: Workspace): string {
 
 /* ------------------------------------------------------------------- menus */
 
-export function UserMenu({ name, email }: { name: string | null; email: string | null }) {
+export function UserMenu({ name, email, tour = false }: { name: string | null; email: string | null; tour?: boolean }) {
   const { t, L } = useI18n();
   const { logout, pending } = useAuthLogout();
   const me = useMe();
@@ -351,6 +352,7 @@ export function UserMenu({ name, email }: { name: string | null; email: string |
         <DropdownMenuItem asChild>
           <Link href="/account/phone">{L("رقم الموبايل", "Mobile number")}</Link>
         </DropdownMenuItem>
+        {tour && <DropdownMenuItem onClick={() => startTour()} data-testid="start-tour">{L("جولة سريعة في هذا الحساب", "Quick tour of this account")}</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={pending} onClick={() => void logout()}>
           <LogOut className="size-4 rtl:rotate-180" aria-hidden /> {t("nav.logout")}

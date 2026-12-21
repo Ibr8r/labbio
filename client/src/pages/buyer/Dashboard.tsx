@@ -51,7 +51,7 @@ export default function Dashboard() {
     ...(!hasRequests ? [{ key: "first-request", title: L("أنشئ أول طلب", "Create your first request"), hint: L("اكتب احتياجك بكلماتك، ونقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words; we suggest the category and only ask what is missing."), href: "/request", icon: <Plus className="size-5" aria-hidden /> }] : []),
   ];
   return <>
-    <PageHeader title={L("مرحباً بك في مساحة المشتري", "Welcome to your buyer workspace")} subtitle={t("app.tagline")} actions={<Button asChild><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
+    <PageHeader title={L("مرحباً بك في مساحة المشتري", "Welcome to your buyer workspace")} subtitle={t("app.tagline")} actions={<Button asChild data-tour="new-request"><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
     <NextActions title={L("الخطوات التالية", "Next steps")} description={L("إجراءات مختصرة مبنية على نشاط مساحة المشتري الحالي.", "Short actions based on your current buyer workspace activity.")} items={nextActions} />
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label={L("طلبات مفتوحة", "Open requests")} value={open.isLoading ? "…" : open.error ? "—" : <Num>{open.data?.total ?? 0}</Num>} hint={L("طلبات تقبل العروض الآن", "Requests accepting offers now")} icon={<ClipboardList className="size-5" aria-hidden />} tone="teal" />
