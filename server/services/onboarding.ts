@@ -13,6 +13,7 @@ import { setupChecklistProcedure } from "./setupChecklist";
 import { assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 import { providerDocsWhere, recentReviewHours } from "./verification";
 import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
+import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
 
 const localeInput = z.enum(["ar", "en"]);
 const emirate = z.string().max(8);
@@ -328,6 +329,8 @@ export const providerRouter = router({
     const decided = won + lost;
     const p = a.provider;
     const speed = (await responseStatsFor(d, [{ userId: a.user.id, responseMinutesSum: p.responseMinutesSum, responseCount: p.responseCount }])).get(a.user.id);
+    const since = new Date(Date.now() - LOSS_INSIGHT_DAYS * 86_400_000);
+    const lostRows = await d.select({ r: s.quotations.lossReasons }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), eq(s.quotations.status, "rejected"), sql`${s.quotations.decidedAt} >= ${since}`, sql`${s.quotations.decisionReason} = 'Another offer was selected'`));
     return {
       openOpportunities,
       activeQuotes,
@@ -342,6 +345,8 @@ export const providerRouter = router({
       responseMinutes: p.responseCount ? Math.round(p.responseMinutesSum / p.responseCount) : null,
       responseCount: p.responseCount,
       reply: { hours: speed?.replyHours ?? null, samples: speed?.replySamples ?? 0 },
+      /** Why the provider's offers lost to another offer in the last LOSS_INSIGHT_DAYS days (buyer-chosen codes, never identities). */
+      lossInsights: { days: LOSS_INSIGHT_DAYS, ...tallyLossReasons(lostRows.map((x) => x.r)) },
       verificationStatus: p.verificationStatus,
     };
   }),

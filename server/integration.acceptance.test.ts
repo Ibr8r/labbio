@@ -317,7 +317,7 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
   });
 
   it("award: buyer accepts the middle offer; award + contract + project + reveal are atomic", async () => {
-    const r = (await buyerC.award.accept({ quotationId: qIds[1], confirm: true, reason: "Best timeline" })) as unknown as { awardId: string; contractId: string; projectId: string; amount: string; requestStatus: string; allDone: boolean };
+    const r = (await buyerC.award.accept({ quotationId: qIds[1], confirm: true, reason: "Best timeline", lossReasons: ["timeline", "price", "timeline"] })) as unknown as { awardId: string; contractId: string; projectId: string; amount: string; requestStatus: string; allDone: boolean };
     award = r;
     expect(r.amount).toBe("1260.00");
     expect(r.requestStatus).toBe("awarded");
@@ -337,6 +337,23 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     const reveals = await db().select().from(s.identityReveals).where(eq(s.identityReveals.requestId, reqId));
     expect(reveals.some((x) => x.scope === "award_buyer_identity" && x.revealedUserId === buyer.id)).toBe(true);
     expect(reveals.some((x) => x.scope === "award_provider_identity" && x.revealedUserId === ac[1].u.id)).toBe(true);
+  });
+
+  it("not chosen: the other bidders get the buyer's reasons (codes only, no names), the winner gets none", async () => {
+    const lost = ((await ac[0].c.quote.mine({ page: 1, pageSize: 50 })) as { items: Array<{ id: string; status: string; lossReasons: string[] }> }).items.find((x) => x.id === qIds[0])!;
+    expect(lost.status).toBe("rejected");
+    expect(lost.lossReasons).toEqual(["price", "timeline"]);
+    const won = ((await ac[1].c.quote.mine({ page: 1, pageSize: 50 })) as { items: Array<{ id: string; lossReasons: string[] }> }).items.find((x) => x.id === qIds[1])!;
+    expect(won.lossReasons).toEqual([]);
+    const n = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[0].u.id), eq(s.notifications.type, "quote.not_selected")));
+    const body = n.map((x) => `${x.bodyAr} ${x.bodyEn}`).join(" ");
+    expect(body).toContain("السعر");
+    expect(body).toContain("Timeline");
+    expect(body).not.toContain(ac[1].displayName);
+    const dash = (await ac[0].c.provider.dashboard()) as { lossInsights: { explained: number; top: Array<{ code: string; count: number }> } };
+    expect(dash.lossInsights.explained).toBeGreaterThanOrEqual(1);
+    expect(dash.lossInsights.top.map((x) => x.code)).toEqual(expect.arrayContaining(["price", "timeline"]));
+    await expect(buyerC.award.accept({ quotationId: qIds[0], confirm: true, lossReasons: ["made_up" as never] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("reveals identity to both parties only after the award, and rejects a second award", async () => {

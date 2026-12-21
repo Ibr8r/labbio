@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { unpackLossReasons } from "../../shared/lossReasons";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -225,7 +226,7 @@ export const quoteRouter = router({
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM quotations WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select({ q: s.quotations, requestNo: s.serviceRequests.requestNo, requestTitle: s.serviceRequests.title, requestStatus: s.serviceRequests.status, buyerAlias: sql<string>`'Client'` }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId)).where(where).orderBy(desc(s.quotations.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     // the buyer's private evaluation (exclusion and its reason) never reaches the provider
-    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, ...q }, ...r }) => ({ ...q, requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
+    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, lossReasons, ...q }, ...r }) => ({ ...q, lossReasons: q.status === "rejected" ? unpackLossReasons(lossReasons) : [], requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
   }),
 
   /** Buyer: list offers on a request. Sealed-bid prices are withheld until the official close. */

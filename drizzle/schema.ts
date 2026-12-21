@@ -783,6 +783,8 @@ export const quotations = mysqlTable(
     submittedAt: timestamp("submittedAt"),
     decidedAt: timestamp("decidedAt"),
     decisionReason: varchar("decisionReason", { length: 500 }),
+    /** Why the buyer chose another offer: comma-joined codes from shared/lossReasons (no free text, no identities). */
+    lossReasons: varchar("lossReasons", { length: 120 }),
     withdrawnReason: varchar("withdrawnReason", { length: 500 }),
     shortlisted: boolean("shortlisted").default(false).notNull(),
     needsReconfirmation: boolean("needsReconfirmation").default(false).notNull(),

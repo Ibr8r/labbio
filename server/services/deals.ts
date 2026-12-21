@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
@@ -119,6 +120,8 @@ export const awardRouter = router({
         quotationId: z.string().max(26),
         reason: z.string().max(500).optional(),
         itemIds: z.array(z.string().max(26)).max(200).optional(),
+        /** Optional, from a fixed list: why the other offers were not chosen. Sent to those providers without any identity. */
+        lossReasons: z.array(z.enum(LOSS_REASONS)).max(LOSS_REASONS_MAX).optional(),
         confirm: z.literal(true),
       }),
     )
@@ -220,6 +223,8 @@ export const awardRouter = router({
         if (D(amount).lte(0)) throw badRequest("Award amount must be greater than zero");
 
         const now = new Date();
+        const lossReasons = packLossReasons(input.lossReasons);
+        const lossList = unpackLossReasons(lossReasons);
         const awardId = newId();
         const awardNo = await nextDocNo(tx, "LAB-AWD", now);
         await tx.insert(s.awards).values({ id: awardId, awardNo, requestId: r.id, quotationId: q.id, providerUserId: q.providerUserId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, amount, currency: r.currency, status: "active", reason: input.reason ?? null, decidedByUserId: a.user.id });
@@ -237,7 +242,7 @@ export const awardRouter = router({
           await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
           await tx
             .update(s.quotations)
-            .set({ status: "rejected", decidedAt: now, decisionReason: "Another offer was selected" })
+            .set({ status: "rejected", decidedAt: now, decisionReason: "Another offer was selected", lossReasons })
             .where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
         } else {
           await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
@@ -280,8 +285,10 @@ export const awardRouter = router({
         await notify(tx, buyerNotifs, { type: "award.created", titleAr: "تمت الترسية", titleEn: "Award confirmed", bodyEn: `You awarded ${r.requestNo}. Provider identity is now revealed to you.`, bodyAr: `تمت ترسية ${r.requestNo}. أصبحت هوية المزود ظاهرة لك.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `award-b:${awardId}` });
         // notify losing providers (alias only)
         const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
-        for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}. Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}. شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo } });
+        const whyEn = lossList.length ? ` Main reason: ${lossReasonText(lossList, "en")}.` : "";
+        const whyAr = lossList.length ? ` السبب الرئيسي: ${lossReasonText(lossList, "ar")}.` : "";
+        for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo, lossReasons } });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
         return { awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
       });

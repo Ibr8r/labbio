@@ -155,6 +155,13 @@
       "when": 1797843147834,
       "tag": "0021_provider_public_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1797846499996,
+      "tag": "0022_quote_loss_reasons",
+      "breakpoints": true
     }
   ]
 }

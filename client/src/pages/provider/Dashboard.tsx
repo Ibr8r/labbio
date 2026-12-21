@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { LossInsights } from "../buyer/LossReasons";
 import { ArrowRight, ClipboardList, FileCheck2, Gavel, Package, PenLine, Search, ShieldCheck, Star, Target, Timer, FileSearch } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { RESPONSE_FAST_HOURS, RESPONSE_MIN_SAMPLES, formatWithin, responseTier } from "@shared/responseTime";
@@ -74,6 +75,7 @@ export default function Dashboard() {
           <Section title={t("nav.verification")} description={L("التوثيق شرط للمطابقة وتقديم العروض.", "Verification is required for matching and submitting offers.")} actions={<Button asChild variant={verified ? "outline" : "default"}><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{verified ? L("ملفات التوثيق", "Verification documents") : L("أكمل التوثيق", "Complete verification")}</Link></Button>}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start"><StatusBadge kind="verif" status={provider.verificationStatus} /><p className="max-w-3xl text-sm text-muted-foreground">{verified ? L("حسابك موثّق. يمكنك تقديم العروض في التخصصات والمناطق المسجلة في ملفك، ما دام الحساب نشطاً والطلب مفتوحاً. يُراجع المزودون والمشاريع في موعد التوثيق المحدد.", "Your account is verified. You can submit offers for the specializations and areas in your profile while your account is active and the request is open. Staff review verification and required documents before expiry.") : L("لا يمكن تقديم العروض قبل اعتماد التوثيق. أكمل بيانات النشاط وارفع المستندات المطلوبة، ثم يتحقق منها فريق labbio.", "You cannot submit offers until verification is approved. Complete your business details and upload the required documents for labbio staff to review.")}</p></div>
           </Section>
+          <LossInsights data={s.lossInsights} />
         </>
       )}
 

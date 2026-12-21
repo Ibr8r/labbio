@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LossReasonTags } from "../buyer/LossReasons";
 import { Link, useLocation, useSearch } from "wouter";
 import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -30,7 +31,7 @@ export default function Quotes() {
       sortValue: (r) => r.requestTitle,
       cell: (r) => <div className="min-w-52 max-w-md"><p className="font-semibold">{r.requestTitle}</p><p className="mt-1 text-xs text-muted-foreground"><Num>{r.requestNo}</Num> · <Num>{r.quoteNo}</Num></p></div>,
     },
-    { key: "status", header: t("a.status"), cell: (r) => <StatusBadge kind="quote" status={r.status} />, searchValue: (r) => t(`st.quote.${r.status}`) },
+    { key: "status", header: t("a.status"), cell: (r) => <div className="space-y-1"><StatusBadge kind="quote" status={r.status} />{r.lossReasons.length > 0 && <div className="max-w-56"><p className="text-xs text-muted-foreground">{L("سبب عدم الاختيار:", "Why not chosen:")}</p><LossReasonTags codes={r.lossReasons} className="mt-1" /></div>}</div>, searchValue: (r) => t(`st.quote.${r.status}`) },
     { key: "total", header: t("m.total"), cell: (r) => <Money value={r.grandTotal} currency={r.currency} className="font-semibold" />, sortValue: (r) => Number(r.grandTotal) },
     { key: "submitted", header: L("تاريخ التقديم", "Submitted"), cell: (r) => fmtDateTime(r.submittedAt, locale), sortValue: (r) => r.submittedAt ? new Date(r.submittedAt).getTime() : null },
     { key: "valid", header: L("صالح حتى", "Valid until"), cell: (r) => fmtDate(r.validUntil, locale), sortValue: (r) => r.validUntil ? new Date(r.validUntil).getTime() : null },

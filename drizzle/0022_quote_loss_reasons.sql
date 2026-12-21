@@ -1,0 +1,1 @@
+ALTER TABLE `quotations` ADD `lossReasons` varchar(120);
