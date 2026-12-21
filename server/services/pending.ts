@@ -8,12 +8,16 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, db } from "./core";
+import { actorProcedure, db, type Actor } from "./core";
+import { orgCan } from "../domain/permissions";
+import { isStepApproverFor } from "./requests";
 import { billingSchedule, periodStarted } from "./maintenance";
+import { scopeFor } from "./notifyScope";
 
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "approve_plan" | "confirm_visit" | "pay_invoice"
-  | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period";
+  | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
+  | "approve_request";
 
 export type PendingItem = {
   key: string;
@@ -24,6 +28,10 @@ export type PendingItem = {
   ref: string | null;
   dueAt: Date | null;
   path: string;
+  /** A full link, for items outside the side's workspace (company approvals). */
+  href?: string;
+  /** The account it belongs to, keyed like notifications: "buyer", "company:<org>", "provider" or "supplier:<org>". */
+  account?: string;
   /** small kind-specific facts for the label (counts, amounts) */
   meta?: Record<string, string | number | boolean | null>;
 };
@@ -109,9 +117,51 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   return items.sort((a, b) => rank(a) - rank(b) || (a.dueAt?.getTime() ?? Infinity) - (b.dueAt?.getTime() ?? Infinity));
 }
 
+/**
+ * Put each item in its account, the same way notifications are: a client item of a company request goes to that
+ * company, a personal one to the personal account; provider work goes to the provider account, or to the merchant
+ * account when the competition profile is a merchant's.
+ */
+export async function withAccounts(userId: number, items: PendingItem[]): Promise<PendingItem[]> {
+  const d = db();
+  const cache = new Map();
+  const out: PendingItem[] = [];
+  for (const i of items) {
+    const link = i.side === "buyer" ? `/app/${i.path}` : "/provider";
+    const sc = await scopeFor(d, userId, link, cache);
+    out.push({ ...i, account: sc === "all" ? (i.side === "buyer" ? "buyer" : "provider") : sc });
+  }
+  return out;
+}
+
+/** Company approvals whose current step this member decides (not their own request when the policy forbids it). */
+export async function approvalsFor(a: Actor): Promise<PendingItem[]> {
+  const mine = a.memberships.filter((m) => m.org.type !== "supplier" && orgCan(m.role as never, "request.approve"));
+  if (!mine.length) return [];
+  const d = db();
+  const rows = await d.select({ ar: s.approvalRequests, title: s.serviceRequests.title, no: s.serviceRequests.requestNo, steps: s.approvalPolicies.steps, noSelf: s.approvalPolicies.preventSelfApproval })
+    .from(s.approvalRequests)
+    .leftJoin(s.serviceRequests, and(eq(s.approvalRequests.entityType, "service_request"), eq(s.serviceRequests.id, s.approvalRequests.entityId)))
+    .leftJoin(s.approvalPolicies, eq(s.approvalPolicies.id, s.approvalRequests.policyId))
+    .where(and(inArray(s.approvalRequests.orgId, mine.map((m) => m.orgId)), eq(s.approvalRequests.status, "pending"))).limit(LIMIT);
+  const out: PendingItem[] = [];
+  for (const r of rows) {
+    const m = mine.find((x) => x.orgId === r.ar.orgId)!;
+    if (r.noSelf && r.ar.requestedByUserId === a.user.id) continue;
+    if (!isStepApproverFor(r.steps, r.ar.currentStep, a.user.id, m.role)) continue;
+    out.push({ key: `ap:${r.ar.id}`, kind: "approve_request", side: "buyer", priority: "high", title: r.title ?? r.ar.entityId, ref: r.no ?? null, dueAt: null, path: "", href: `/company/approvals?org=${encodeURIComponent(r.ar.orgId)}`, account: `company:${r.ar.orgId}`, meta: r.ar.amount != null ? { amount: String(r.ar.amount), currency: "AED" } : undefined });
+  }
+  return out;
+}
+
 export const pendingRouter = router({
   list: actorProcedure.query(async ({ ctx }) => {
-    const items = await pendingFor(ctx.actor.user.id);
-    return { items, counts: { buyer: items.filter((i) => i.side === "buyer").length, provider: items.filter((i) => i.side === "provider").length, high: items.filter((i) => i.priority === "high").length } };
+    const userId = ctx.actor.user.id;
+    const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
+    const items = [...(await withAccounts(userId, await pendingFor(userId))), ...(await approvalsFor(ctx.actor))]
+      .sort((x, y) => rank(x) - rank(y) || (x.dueAt?.getTime() ?? Infinity) - (y.dueAt?.getTime() ?? Infinity));
+    const byAccount: Record<string, number> = {};
+    for (const i of items) byAccount[i.account!] = (byAccount[i.account!] ?? 0) + 1;
+    return { items, byAccount, counts: { buyer: items.filter((i) => i.side === "buyer").length, provider: items.filter((i) => i.side === "provider").length, high: items.filter((i) => i.priority === "high").length } };
   }),
 });

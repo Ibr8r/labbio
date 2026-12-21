@@ -52,7 +52,7 @@ import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { CancelCreate } from "./CancelCreate";
-import { AccountSwitcher, NotificationsMenu, UserMenu } from "./HeaderMenus";
+import { AccountSwitcher, NotificationsMenu, UserMenu, useCurrentAccount } from "./HeaderMenus";
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
 type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
@@ -96,6 +96,7 @@ const NAV: Record<Workspace, NavItem[]> = {
   ],
   company: [
     { to: "/company", labelKey: "nav.organization", icon: Building2, end: true, group: "work" },
+    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", group: "work" },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, group: "work" },
     { to: "/company/ai", labelKey: "nav.ai", icon: Sparkles, feature: "ai", group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
@@ -172,11 +173,11 @@ function ThemeToggle({ className }: { className?: string }) {
   );
 }
 
-/** Count of "waiting for you" items for the workspace's side (buyer or provider). */
+/** Count of "waiting for you" items in the account in use (personal, a company, provider or a merchant). */
 function usePendingCount(ws: Workspace, signedIn = true) {
-  const side = ws === "buyer" ? "buyer" : ws === "provider" || ws === "supplier" ? "provider" : null;
-  const q = trpc.pending.list.useQuery(undefined, { enabled: signedIn && side !== null, refetchInterval: 60_000, staleTime: 30_000 });
-  return side && q.data ? q.data.counts[side] : 0;
+  const cur = useCurrentAccount(ws);
+  const q = trpc.pending.list.useQuery(undefined, { enabled: signedIn && ws !== "admin", refetchInterval: 60_000, staleTime: 30_000 });
+  return cur && q.data ? q.data.byAccount[cur.key] ?? 0 : 0;
 }
 
 /** Nav items of a workspace without features that are switched off (no link to a page that would only refuse). */

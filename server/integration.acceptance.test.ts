@@ -377,11 +377,20 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(personal.items.some((n) => n.type === "approval.needed")).toBe(false);
     await approverC.notification.markAllRead({ scopes: ["buyer"] });
     expect((await approverC.notification.unreadByAccount())[`company:${orgId}`]).toBeGreaterThan(0);
+    // "waiting for you": the approver has it in the company account; the requester (self-approval barred) and finance do not
+    const wait = await approverC.pending.list();
+    const item = wait.items.find((i) => i.key === `ap:${ar.id}`);
+    expect(item?.kind).toBe("approve_request");
+    expect(item?.account).toBe(`company:${orgId}`);
+    expect(wait.byAccount[`company:${orgId}`]).toBeGreaterThan(0);
+    expect((await orgC.pending.list()).items.some((i) => i.key === `ap:${ar.id}`)).toBe(false);
+    expect((await financeC.pending.list()).items.some((i) => i.key === `ap:${ar.id}`)).toBe(false);
     await expect(orgC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/own request/i) });
     const dec = await approverC.request.decideApproval({ approvalRequestId: ar.id, decision: "approved", comment: "Approved" });
     expect(dec.status).toBe("approved");
     const req = (await orgC.request.get({ id: reqId }))!;
     expect(req.status).toBe("published");
+    expect((await approverC.pending.list()).items.some((i) => i.key === `ap:${ar.id}`)).toBe(false);
   });
 
   it("finance cannot publish a request (RBAC) while the owner can", async () => {
@@ -2193,10 +2202,13 @@ suite("scenario 17: 'waiting for you' gathers each side's next actions and clear
     const list = await bC.pending.list();
     expect(list.items.find((i) => i.kind === "decide_offers")).toMatchObject({ side: "buyer", path: `requests/${reqId}`, meta: { offers: 2 } });
     expect(list.counts.buyer).toBe(1);
+    // a personal request's item belongs to the personal account; a provider's work to the provider account
+    expect(list.items.find((i) => i.kind === "decide_offers")?.account).toBe("buyer");
+    expect(list.byAccount).toEqual({ buyer: 1 });
 
     const round = await bC.finalOffer.open({ requestId: reqId, quotationIds: [q1id, q2id], deadline: inDays(1) });
     expect(await kinds(bC)).not.toContain("buyer:decide_offers");
-    expect((await p1.c.pending.list()).items.find((i) => i.kind === "final_offer")).toMatchObject({ priority: "high", path: `quotes?quote=${q1id}` });
+    expect((await p1.c.pending.list()).items.find((i) => i.kind === "final_offer")).toMatchObject({ priority: "high", path: `quotes?quote=${q1id}`, account: "provider" });
     const mine = await p1.c.finalOffer.forMyQuote({ quotationId: q1id });
     await p1.c.finalOffer.submit({ quotationId: q1id, lines: [{ itemId: mine.items[0].id, unitPrice: "950" }], confirmFinal: true });
     expect(await kinds(p1.c)).not.toContain("provider:final_offer");

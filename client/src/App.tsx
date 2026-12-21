@@ -286,6 +286,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/new" component={CompanyNew} />
       <Route path="/company/members" component={Members} />
       <Route path="/company/approvals" component={Approvals} />
+      <Route path="/company/pending" component={Pending} />
       <Route path="/company/branches" component={Branches} />
       <Route path="/company/requests" component={CompanyRequests} />
       <Route path="/company/contracts" component={CompanyContracts} />

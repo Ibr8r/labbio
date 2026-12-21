@@ -16,6 +16,13 @@ import { contractPartnerIds } from "./favorites";
 const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
 const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
 
+/** Whether this member decides the approval's current step (the policy's step role or user; owner, or manager for "approver" steps; owner/manager without a policy). */
+export function isStepApproverFor(policySteps: unknown, currentStep: number, userId: number, role: string): boolean {
+  const steps = ((policySteps as Array<{ step: number; orgRole: string; userId?: number }> | undefined) ?? []).slice().sort((x, y) => x.step - y.step);
+  const cur = steps[currentStep - 1];
+  return cur ? (cur.userId ? cur.userId === userId : cur.orgRole === role || role === "owner" || (cur.orgRole === "approver" && ["manager", "owner"].includes(role))) : role === "owner" || role === "manager";
+}
+
 export const requestItemInput = z.object({
   id: z.string().max(26).optional(),
   description: z.string().trim().min(2).max(1000),
@@ -800,8 +807,7 @@ export const requestRouter = router({
       const policy = ar.policyId ? (await tx.select().from(s.approvalPolicies).where(eq(s.approvalPolicies.id, ar.policyId)))[0] : null;
       if (policy?.preventSelfApproval && ar.requestedByUserId === a.user.id) throw forbidden("You cannot approve your own request");
       const steps = (policy?.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }> | undefined)?.sort((x, y) => x.step - y.step) ?? [];
-      const cur = steps[ar.currentStep - 1];
-      const isStepApprover = cur ? (cur.userId ? cur.userId === a.user.id : cur.orgRole === mem.role || mem.role === "owner" || (cur.orgRole === "approver" && ["manager", "owner"].includes(mem.role))) : mem.role === "owner" || mem.role === "manager";
+      const isStepApprover = isStepApproverFor(policy?.steps, ar.currentStep, a.user.id, mem.role);
       if (!isStepApprover) throw forbidden("This step is assigned to another approver role");
       await tx.insert(s.approvalDecisions).values({ id: newId(), approvalRequestId: ar.id, step: ar.currentStep, approverUserId: a.user.id, decision: input.decision, comment: input.comment ?? null });
       const req = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ar.entityId)))[0];

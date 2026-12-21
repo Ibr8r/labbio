@@ -107,13 +107,14 @@ export function useSwitchAccount() {
   const qc = useQueryClient();
   const sw = trpc.me.switchWorkspace.useMutation();
   const [pending, setPending] = useState(false);
-  async function go(a: Account, from: Workspace) {
+  async function go(a: Account, from: Workspace, page?: string) {
     if (pending) return;
     setPending(true);
     try {
       if (a.orgId && (a.ws === "company" || a.ws === "supplier")) setActiveOrg(me.data?.user.id, a.ws, a.orgId);
       if (a.ws !== from) await sw.mutateAsync({ workspace: a.ws });
-      nav(a.orgId ? `${WS_HOME[a.ws]}?org=${encodeURIComponent(a.orgId)}` : WS_HOME[a.ws]);
+      const target = page ?? WS_HOME[a.ws];
+      nav(a.orgId ? `${target}?org=${encodeURIComponent(a.orgId)}` : target);
       // keep the sign-in itself; everything else is fetched again for the new account
       await qc.resetQueries({ predicate: (q) => { const k = JSON.stringify(q.queryKey); return !k.includes('"auth","me"'); } });
       toast.success(L(`أنت الآن في: ${a.title}`, `You're now in: ${a.title}`), { description: a.kind, duration: 2500 });
