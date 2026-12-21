@@ -652,6 +652,37 @@ export const requestInvitations = mysqlTable("request_invitations", {
   createdAt: created(),
 });
 
+/** Public clarifications: a provider asks about a request, the buyer answers once and every bidder sees it (the asker is never named). */
+export const requestQuestions = mysqlTable(
+  "request_questions",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    askedByUserId: int("askedByUserId").notNull(),
+    question: varchar("question", { length: 1000 }).notNull(),
+    answer: text("answer"),
+    answeredByUserId: int("answeredByUserId"),
+    answeredAt: timestamp("answeredAt"),
+    /** open: waiting for the buyer; answered: public to everyone who can see the request; hidden: set aside by the buyer, seen only by the asker. */
+    status: mysqlEnum("status", ["open", "answered", "hidden"]).default("open").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ req: index("rq_req_status").on(t.requestId, t.status), asker: index("rq_asker").on(t.askedByUserId) }),
+);
+
+/** Which providers opened a request (first and last time). Used to remind those who looked but did not send an offer. */
+export const requestViews = mysqlTable(
+  "request_views",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    firstViewedAt: timestamp("firstViewedAt").defaultNow().notNull(),
+    lastViewedAt: timestamp("lastViewedAt").defaultNow().notNull(),
+  },
+  (t) => ({ uniq: uniqueIndex("rv_req_provider").on(t.requestId, t.providerUserId) }),
+);
+
 export const savedSearches = mysqlTable("saved_searches", {
   id: id(),
   userId: int("userId").notNull(),

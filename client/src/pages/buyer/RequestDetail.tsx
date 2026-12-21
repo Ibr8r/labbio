@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { RequestQuestions, useOpenQuestionCount } from "../shared/RequestQuestions";
 import { noOfferAlertDue } from "@shared/noOffers";
-import { Link, useLocation, useParams } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Copy, EyeOff, Pencil, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
@@ -51,7 +52,10 @@ export default function RequestDetail() {
     },
     { enabled: Boolean(request.data?.status === "published" && request.data.categoryId && request.data.emirateCode && request.data.executionMode !== "remote"), staleTime: 60_000 },
   );
-  const [tab, setTab] = useState("overview");
+  const search = useSearch();
+  const [tab, setTab] = useState(() => new URLSearchParams(search).get("tab") || "overview");
+  const showQuestions = !!request.data && !["draft", "pending_approval"].includes(request.data.status);
+  const openQuestions = useOpenQuestionCount(id, showQuestions);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState("");
@@ -162,10 +166,11 @@ export default function RequestDetail() {
     {awarded && <RevealIdentities requestId={r.id} awards={awards.data} />}
     {awards.error && <ErrorState error={awards.error} onRetry={() => void awards.refetch()} />}
     {r.cancelledReason && <Note tone="warn" title={L("سبب الإلغاء", "Cancellation reason")}>{r.cancelledReason}</Note>}
-    <Tabs value={tab} onValueChange={setTab} dir={locale === "ar" ? "rtl" : "ltr"}><div className="scroll-x pb-1"><TabsList className="w-max min-w-full justify-start"><TabsTrigger value="overview">{L("نظرة عامة", "Overview")}</TabsTrigger><TabsTrigger value="offers">{t("nav.offers")}{offersCount != null && <span className="num text-xs">({offersCount})</span>}</TabsTrigger>{r.auction && <TabsTrigger value="auction">{L("المزاد", "Auction")}</TabsTrigger>}<TabsTrigger value="timeline">{L("الخط الزمني", "Timeline")}</TabsTrigger>{showApprovals && <TabsTrigger value="approvals">{L("الموافقات", "Approvals")}</TabsTrigger>}</TabsList></div>
+    <Tabs value={tab} onValueChange={setTab} dir={locale === "ar" ? "rtl" : "ltr"}><div className="scroll-x pb-1"><TabsList className="w-max min-w-full justify-start"><TabsTrigger value="overview">{L("نظرة عامة", "Overview")}</TabsTrigger><TabsTrigger value="offers">{t("nav.offers")}{offersCount != null && <span className="num text-xs">({offersCount})</span>}</TabsTrigger>{r.auction && <TabsTrigger value="auction">{L("المزاد", "Auction")}</TabsTrigger>}{showQuestions && <TabsTrigger value="questions" data-testid="tab-questions">{L("الأسئلة", "Questions")}{openQuestions > 0 && <span className="num rounded-full bg-amber-500 px-1.5 text-xs text-white">{openQuestions}</span>}</TabsTrigger>}<TabsTrigger value="timeline">{L("الخط الزمني", "Timeline")}</TabsTrigger>{showApprovals && <TabsTrigger value="approvals">{L("الموافقات", "Approvals")}</TabsTrigger>}</TabsList></div>
       <TabsContent value="overview" className="mt-4"><OverviewPanel request={r} categories={catalog.data} regions={regions.data} /></TabsContent>
       <TabsContent value="offers" className="mt-4"><OffersPanel request={r} canDecide={decide} auctionExpired={auctionExpired} /></TabsContent>
       {r.auction && <TabsContent value="auction" className="mt-4 space-y-5"><PrivacyNote>{L("أنت ترى ترتيب المزايدات وأسماء مستعارة فقط. يتحقق الخادم من وقت المزايدة والحد الأدنى للتحسين والتمديد التلقائي. انتهاء المزاد لا يعني ترسية تلقائية.", "You see ranked bids and anonymous aliases only. The server enforces bid timing, minimum decrements and automatic extensions. Auction expiry does not award automatically.")}</PrivacyNote><Note>{auctionExpired ? L("انتهى المزاد. القرار لك: افتح العروض واختر عرضاً صالحاً للترسية، أو اختر عدم الترسية وفق مسار دورة الحياة. لا تُرسّ المنصة تلقائياً.", "The auction has ended. The decision is yours: open Offers and select an eligible offer to award, or choose no award through the lifecycle. The platform awards nothing automatically.") : L("المزاد جارٍ وفق قواعد الطلب. قارن العروض أثناء المنافسة، لكن الترسية لا تتاح قبل انتهاء المزاد وفق وقت الخادم.", "The auction is running under the request rules. You can compare offers during competition, but awarding is unavailable until the server-authoritative end time.")}</Note>{auction.error && <ErrorState error={auction.error} onRetry={() => void auction.refetch()} />}<AuctionRoom requestId={r.id} /><Button variant="outline" onClick={() => setTab("offers")}>{L("الانتقال إلى العروض والترسية", "Go to offers and award")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button></TabsContent>}
+      {showQuestions && <TabsContent value="questions" className="mt-4"><RequestQuestions requestId={r.id} /></TabsContent>}
       <TabsContent value="timeline" className="mt-4"><TimelinePanel request={r} awards={awards.data} approvals={scopedApprovals} /></TabsContent>
       {showApprovals && <TabsContent value="approvals" className="mt-4"><ApprovalsPanel request={r} me={me.data ? { id: me.data.user.id, memberships: me.data.memberships.map((m) => ({ orgId: m.orgId, role: m.role })) } : undefined} /></TabsContent>}
     </Tabs>

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { AlertTriangle, ArrowLeftRight, ShieldCheck, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2, ClipboardCheck, FileSignature, Gavel, Hammer, PackageCheck, Receipt, RefreshCcw, Siren, Trophy, Wrench, type LucideIcon, SearchX } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, ShieldCheck, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2, ClipboardCheck, FileSignature, Gavel, Hammer, PackageCheck, Receipt, RefreshCcw, Siren, Trophy, Wrench, type LucideIcon, SearchX, MessageCircleQuestion } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { providerBase, workspaceOf } from "@/lib/me";
@@ -26,6 +26,7 @@ const KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => s
   callout: { icon: Siren, label: (L, i) => i.meta?.missed ? L("فات موعد الاستجابة لطلب طارئ", "Emergency call-out response missed") : L("طلب صيانة طارئ", "Emergency call-out"), action: (L) => L("الاستجابة", "Respond") },
   plan_declined: { icon: AlertTriangle, label: (L) => L("رفض العميل خطة الصيانة — عدّلها", "Client declined the maintenance plan — adjust it"), action: (L) => L("اقتراح من جديد", "Propose again") },
   no_offers: { icon: SearchX, label: (L) => L("طلبك لم يصله عرض بعد — وسّعه", "No offers yet — widen your request"), action: (L) => L("تحسين الطلب", "Improve request") },
+  answer_questions: { icon: MessageCircleQuestion, label: (L, i) => L(`أسئلة المزوّدين بانتظار جوابك (${i.meta?.count ?? ""})`, `Provider questions awaiting your answer (${i.meta?.count ?? ""})`), action: (L) => L("الإجابة", "Answer") },
   approve_request: { icon: ShieldCheck, label: (L) => L("طلب بانتظار موافقتك", "Request awaiting your approval"), action: (L) => L("مراجعة والموافقة", "Review & approve") },
   invoice_period: { icon: BadgeCheck, label: (L, i) => L(`فترة الصيانة #${i.meta?.period ?? ""} جاهزة للفوترة`, `Maintenance period #${i.meta?.period ?? ""} ready to invoice`), action: (L) => L("إصدار الفاتورة", "Issue invoice") },
 };

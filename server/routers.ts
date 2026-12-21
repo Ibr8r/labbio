@@ -1,4 +1,5 @@
 import { COOKIE_NAME } from "@shared/const";
+import { requestQaRouter } from "./services/requestQa";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
@@ -45,6 +46,7 @@ export const appRouter = router({
   provider: providerRouter,
   org: orgRouter,
   request: requestRouter,
+  requestQa: requestQaRouter,
   quote: quoteRouter,
   auction: auctionRouter,
   award: awardRouter,

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { RequestQuestions } from "../shared/RequestQuestions";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Gavel, Lock, MessageSquare, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -114,6 +115,7 @@ export default function OpportunityDetail() {
             <div className="flex items-start gap-3"><Lock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden /><div><p className="text-sm">{!verified ? L("تُتاح المرفقات الخاصة بعد اعتماد توثيق حسابك.", "Private attachments become available after your account is verified.") : L("لا توجد مرفقات خاصة على هذا الطلب.", "There are no private attachments on this request.")}</p></div></div>
           )}
         </Section>
+        <RequestQuestions requestId={id} />
         {auction && <Section title={L("قواعد المزاد العكسي", "Reverse auction rules")} actions={<StatusBadge kind="auction" status={auction.status} />}>
           <AuctionRulesNote auction={auction} />
           <KV className="mt-4" items={[

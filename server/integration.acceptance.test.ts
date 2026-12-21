@@ -24,7 +24,7 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
-import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
+import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { matchProviders } from "./services/requests";
 import { providerHead } from "./services/providerPages";
 import { monthOf, monthRange, monthsEnding } from "../shared/spendMonth";
@@ -3274,5 +3274,79 @@ suite("scenario 30: a published request with no offer is flagged once to its buy
     const before = (await forQuiet()).length;
     await sweepNoOffers(new Date());
     expect((await forQuiet()).length).toBe(before);
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 36: public questions on a request, and reminders to providers who looked without an offer", () => {
+  let reqId = "";
+  let viewer: Awaited<ReturnType<typeof newProvider>>;
+  let qid = "";
+  let qaBuyer: User, qaC: Caller;
+
+  it("a provider who can see the request asks; contact details and its own name are refused", async () => {
+    qaBuyer = await mkUser("QA buyer");
+    qaC = caller(qaBuyer);
+    reqId = (await publish(qaC, reqInput(catIds["air-conditioning-installation"], { title: "Q&A test: replace AC units in an office" }))).id;
+    viewer = await newProvider("qa", catIds["air-conditioning-installation"]);
+    const items = await reqItems(reqId);
+    await quoteFor(ac[0].c, reqId, [{ description: "Split AC", quantity: "2", unitPrice: "900", requestItemId: items[0].id }, { description: "Piping", quantity: "1", unitPrice: "100", requestItemId: items[1].id }]);
+    expect(await viewer.c.request.providerView({ id: reqId })).toBeTruthy();
+    await expect(viewer.c.requestQa.ask({ requestId: reqId, question: "Call me on 050 123 4567 to discuss" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(viewer.c.requestQa.ask({ requestId: reqId, question: `We are ${viewer.displayName}, is removal included?` })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    qid = (await viewer.c.requestQa.ask({ requestId: reqId, question: "Does the job include removing and disposing of the old units?" })).id;
+    // an unrelated buyer cannot read the questions
+    await expect(otherC.requestQa.list({ requestId: reqId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("the buyer sees the question without the asker and has it in 'waiting for you'; other bidders do not see it yet", async () => {
+    const b = await qaC.requestQa.list({ requestId: reqId });
+    expect(b.side).toBe("buyer");
+    expect(b.items).toHaveLength(1);
+    expect(b.items[0].status).toBe("open");
+    expect(JSON.stringify(b)).not.toContain(viewer.displayName);
+    expect(JSON.stringify(b)).not.toContain(String(viewer.u.id));
+    const pend = await qaC.pending.list();
+    expect(pend.items.some((i: { kind: string; path: string }) => i.kind === "answer_questions" && i.path.includes(reqId))).toBe(true);
+    const other = await ac[0].c.requestQa.list({ requestId: reqId });
+    expect(other.items).toHaveLength(0);
+    const mine = await viewer.c.requestQa.list({ requestId: reqId });
+    expect(mine.items[0]).toMatchObject({ mine: true, status: "open", answer: null });
+  });
+
+  it("the buyer's answer is published to every bidder, who are notified", async () => {
+    await expect(ac[0].c.requestQa.answer({ questionId: qid, answer: "Yes" })).rejects.toBeTruthy();
+    const res = await qaC.requestQa.answer({ questionId: qid, answer: "Yes, removal and disposal of the 3 old units is included." });
+    expect(res.notified).toBeGreaterThanOrEqual(2);
+    const seen = await ac[0].c.requestQa.list({ requestId: reqId });
+    expect(seen.items).toHaveLength(1);
+    expect(seen.items[0]).toMatchObject({ status: "answered", mine: false });
+    expect(seen.items[0].answer).toContain("removal and disposal");
+    const n = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[0].u.id), eq(s.notifications.type, "request.clarification")));
+    expect(n.length).toBeGreaterThanOrEqual(1);
+    const pend = await qaC.pending.list();
+    expect(pend.items.some((i: { kind: string; path: string }) => i.kind === "answer_questions" && i.path.includes(reqId))).toBe(false);
+  });
+
+  it("reminds, once, the provider who opened the request without sending an offer, when it closes within 24 hours", async () => {
+    const d = db();
+    const before = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].quotesDeadline;
+    await d.update(s.serviceRequests).set({ quotesDeadline: new Date(Date.now() + 10 * 3600_000) }).where(eq(s.serviceRequests.id, reqId));
+    try {
+      const reminders = () => d.select().from(s.notifications).where(and(eq(s.notifications.type, "request.quote_reminder"), sql`${s.notifications.link} LIKE ${`%${reqId}%`}`));
+      // just opened: still working on it, no reminder yet
+      await sweepQuoteReminders(new Date());
+      expect((await reminders()).filter((x) => x.userId === viewer.u.id)).toHaveLength(0);
+      await d.update(s.requestViews).set({ lastViewedAt: new Date(Date.now() - 3 * 3600_000) }).where(and(eq(s.requestViews.requestId, reqId), eq(s.requestViews.providerUserId, viewer.u.id)));
+      await sweepQuoteReminders(new Date());
+      const got = await reminders();
+      expect(got.filter((x) => x.userId === viewer.u.id)).toHaveLength(1);
+      expect(got.some((x) => x.userId === ac[0].u.id)).toBe(false); // already sent an offer
+      expect(got.some((x) => x.userId === qaBuyer.id)).toBe(false);
+      await sweepQuoteReminders(new Date());
+      expect((await reminders()).filter((x) => x.userId === viewer.u.id)).toHaveLength(1);
+    } finally {
+      await d.update(s.serviceRequests).set({ quotesDeadline: before }).where(eq(s.serviceRequests.id, reqId));
+    }
   });
 });

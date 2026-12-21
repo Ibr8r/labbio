@@ -7,6 +7,7 @@ import { sweepMaintenance } from "./maintenance";
 import { db, notify, notifySides, audit, newId, staffUserIds } from "./core";
 import { matchProviders } from "./requests";
 import { noOfferAlertDue } from "../../shared/noOffers";
+import { QUOTE_REMIND_BEFORE_MS, hoursLeft, quoteReminderWindow, viewerIsDue } from "../../shared/quoteReminder";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 
 /**
@@ -61,7 +62,7 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -127,7 +128,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -176,6 +177,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 3b. published requests still without an offer: tell the buyer what to change, remind the matched providers, flag it to staff
   out.noOfferAlerts = await sweepNoOffers(now);
+
+  // 3b2. providers who opened (or were invited to) a request closing within 24 hours and have not sent an offer
+  out.quoteReminders = await sweepQuoteReminders(now);
 
   // 3c. verification reviews waiting past the target: remind reviewers once per wait
   out.verificationLate = await sweepVerificationLate(now);
@@ -256,6 +260,46 @@ export async function sweepNoOffers(now = new Date()): Promise<number> {
       link: "/admin/requests?zero=1", dedupeKey: `no-offers-staff:${r.id}`,
     });
     n++;
+  }
+  return n;
+}
+
+/** Once per request and provider, however often the sweep runs: the notifications' de-duplication keys mark it done. */
+export async function sweepQuoteReminders(now = new Date()): Promise<number> {
+  const d = db();
+  const open = (await d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, buyerUserId: s.serviceRequests.buyerUserId, deadline: s.serviceRequests.quotesDeadline })
+    .from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), gt(s.serviceRequests.quotesDeadline, now), lte(s.serviceRequests.quotesDeadline, new Date(now.getTime() + QUOTE_REMIND_BEFORE_MS)))).limit(500))
+    .filter((r) => quoteReminderWindow(r.deadline, now));
+  if (!open.length) return 0;
+  const ids = open.map((r) => r.id);
+  const [views, invites, quotes, active] = await Promise.all([
+    d.select({ r: s.requestViews.requestId, u: s.requestViews.providerUserId, at: s.requestViews.lastViewedAt }).from(s.requestViews).where(inArray(s.requestViews.requestId, ids)),
+    d.select({ r: s.requestInvitations.requestId, u: s.requestInvitations.providerUserId }).from(s.requestInvitations).where(and(inArray(s.requestInvitations.requestId, ids), inArray(s.requestInvitations.status, ["sent", "accepted"]))),
+    d.select({ r: s.quotations.requestId, u: s.quotations.providerUserId, status: s.quotations.status }).from(s.quotations).where(inArray(s.quotations.requestId, ids)),
+    d.select({ u: s.providerProfiles.userId }).from(s.providerProfiles).where(eq(s.providerProfiles.status, "active")),
+  ]);
+  const activeSet = new Set(active.map((x) => x.u));
+  let n = 0;
+  for (const r of open) {
+    const sent = new Set(quotes.filter((q) => q.r === r.id && q.status !== "draft").map((q) => q.u));
+    const drafts = new Set(quotes.filter((q) => q.r === r.id && q.status === "draft").map((q) => q.u));
+    const who = new Set([
+      ...views.filter((v) => v.r === r.id && viewerIsDue(v.at, now)).map((v) => v.u),
+      ...invites.filter((i) => i.r === r.id).map((i) => i.u),
+    ]);
+    const targets = [...who].filter((u) => u !== r.buyerUserId && !sent.has(u) && activeSet.has(u));
+    if (!targets.length) continue;
+    const h = hoursLeft(r.deadline!, now);
+    const withDraft = targets.filter((u) => drafts.has(u));
+    const without = targets.filter((u) => !drafts.has(u));
+    const base = { type: "request.quote_reminder", link: `/provider/opportunities/${r.id}`, priority: "high" as const, dedupeKey: `quote-remind:${r.id}` };
+    if (without.length) await notify(d, without, { ...base,
+      titleAr: `يُغلق خلال ${h} ساعة ولم ترسل عرضك`, titleEn: `Closes in ${h}h and you have not sent an offer`,
+      bodyAr: `${r.no}: ${r.title.slice(0, 120)}. أرسل عرضك قبل الإغلاق إن كان يناسبك.`, bodyEn: `${r.no}: ${r.title.slice(0, 120)}. Send your offer before it closes if it suits you.` });
+    if (withDraft.length) await notify(d, withDraft, { ...base,
+      titleAr: `مسودة عرضك لم تُرسل، والطلب يُغلق خلال ${h} ساعة`, titleEn: `Your draft offer is not sent; the request closes in ${h}h`,
+      bodyAr: `${r.no}: ${r.title.slice(0, 120)}. المسودة لا يراها العميل حتى ترسلها.`, bodyEn: `${r.no}: ${r.title.slice(0, 120)}. The buyer cannot see a draft until you send it.` });
+    n += targets.length;
   }
   return n;
 }

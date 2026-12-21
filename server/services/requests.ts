@@ -296,6 +296,27 @@ export type ProviderRequestView = Omit<
   costCenterId: null;
 };
 
+/** What a provider may see of a request: matched, invited or already quoted. Unverified providers matched on a public request get a preview only. */
+export async function providerRequestAccess(d: DbOrTx, a: Actor, r: typeof s.serviceRequests.$inferSelect) {
+  const invited = !!a.provider && (await d.select({ id: s.requestInvitations.id }).from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r.id), eq(s.requestInvitations.providerUserId, a.user.id)))).length > 0;
+  const matches = a.provider && r.status === "published" ? await matchProviders(d, r) : [];
+  let hit = matches.find((m) => m.userId === a.user.id);
+  let previewOnly = false;
+  if (a.provider && !hit && r.status === "published" && r.visibility === "public" && a.provider.status === "active" && a.provider.verificationStatus !== "verified") {
+    const md = await loadMatchData(d);
+    const pmd: MatchData = { ...md, providers: md.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) };
+    hit = evaluateMatches(pmd, r).find((m) => m.userId === a.user.id);
+    if (hit) previewOnly = true;
+  }
+  const mine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
+  const canSee = !!a.provider && (Boolean(hit) || Boolean(mine) || invited);
+  return { invited, previewOnly, hit, mine, canSee };
+}
+
+export async function recordRequestView(d: DbOrTx, requestId: string, providerUserId: number) {
+  await d.execute(sql`INSERT INTO request_views (id, requestId, providerUserId, firstViewedAt, lastViewedAt) VALUES (${newId()}, ${requestId}, ${providerUserId}, NOW(), NOW()) ON DUPLICATE KEY UPDATE lastViewedAt = NOW()`);
+}
+
 export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed = false): ProviderRequestView {
   const { searchText: _st, buyerUserId: _bu, createdByUserId: _cu, costCenterId: _cc, ...rest } = r;
   return {
@@ -712,19 +733,10 @@ export const requestRouter = router({
     const d = db();
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
     if (!r) throw notFound("Request");
-    const invited = (await d.select().from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r.id), eq(s.requestInvitations.providerUserId, a.user.id)))).length > 0;
-    const matches = r.status === "published" ? await matchProviders(d, r) : [];
-    let hit = matches.find((m) => m.userId === a.user.id);
-    let previewOnly = false;
-    if (!hit && r.status === "published" && r.visibility === "public" && a.provider.status === "active" && a.provider.verificationStatus !== "verified") {
-      const md = await loadMatchData(d);
-      const pmd: MatchData = { ...md, providers: md.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) };
-      hit = evaluateMatches(pmd, r).find((m) => m.userId === a.user.id);
-      if (hit) previewOnly = true;
-    }
-    const mine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
-    const canSee = Boolean(hit) || Boolean(mine) || invited;
+    const { invited, previewOnly, mine, canSee } = await providerRequestAccess(d, a, r);
     if (!canSee) return null;
+    // remember that this provider looked (used to remind those who did not send an offer before the deadline)
+    if (!previewOnly && r.status === "published") await recordRequestView(d, r.id, a.user.id);
     const [items, fv, atts, auction] = await Promise.all([
       d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder)),
       d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id)),

@@ -18,7 +18,7 @@ import { noOfferAlertDue } from "../../shared/noOffers";
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "approve_plan" | "confirm_visit" | "pay_invoice"
   | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
-  | "approve_request" | "no_offers";
+  | "approve_request" | "no_offers" | "answer_questions";
 
 export type PendingItem = {
   key: string;
@@ -74,6 +74,13 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.serviceRequests.status, "published"), sql`NOT EXISTS (SELECT 1 FROM quotations q WHERE q.requestId = service_requests.id AND q.status NOT IN ('draft','withdrawn'))`, sql`NOT EXISTS (SELECT 1 FROM bids b WHERE b.requestId = service_requests.id)`))
     .limit(LIMIT);
   for (const r of bOpen) if (noOfferAlertDue(r.publishedAt, r.deadline, now)) items.push({ key: `bn:${r.id}`, kind: "no_offers", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `requests/${r.id}` });
+
+  // providers' public questions waiting for the buyer's answer (open requests only)
+  const bAsked = await d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, deadline: s.serviceRequests.quotesDeadline, open: sql<number>`COUNT(${s.requestQuestions.id})` })
+    .from(s.requestQuestions).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.requestQuestions.requestId))
+    .where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.requestQuestions.status, "open"), inArray(s.serviceRequests.status, ["published", "closed"])))
+    .groupBy(s.serviceRequests.id, s.serviceRequests.requestNo, s.serviceRequests.title, s.serviceRequests.quotesDeadline).limit(LIMIT);
+  for (const r of bAsked) items.push({ key: `bq:${r.id}`, kind: "answer_questions", side: "buyer", priority: "high", title: r.title, ref: r.no, dueAt: r.deadline, path: `requests/${r.id}?tab=questions`, meta: { count: Number(r.open) } });
 
   // final-offer invitations still unanswered
   const myQuotes = await d.select({ id: s.quotations.id, requestId: s.quotations.requestId, no: s.quotations.quoteNo }).from(s.quotations).where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.status} IN ${ACTIVE_Q}`)).limit(500);
