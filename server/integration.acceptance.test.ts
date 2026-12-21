@@ -2914,6 +2914,13 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
     const scaffoldQ = (chosen.questions as Array<{ key: string; type: string; options?: Array<{ value: string }> }>).find((q) => q.key === "field:scaffold_type");
     expect(scaffoldQ).toMatchObject({ type: "chips" });
     expect(scaffoldQ!.options!.map((o) => o.value)).toEqual(["Steel", "Timber", "Aluminium"]);
+    // only one category detail is needed to publish; the other required details are recommended
+    const fieldQs = (chosen.questions as Array<{ key: string; required: boolean; recommended?: boolean }>).filter((q) => q.key.startsWith("field:"));
+    expect(fieldQs.filter((q) => q.required).map((q) => q.key)).toEqual(["field:scaffold_type"]);
+    expect(fieldQs.filter((q) => q.recommended).length).toBeGreaterThan(0);
+    // a rental with no quantity in the text is not blocked on it (one unit unless the person says otherwise)
+    const rental = await anon.intake.understand({ text: "أحتاج تأجير سقالات لواجهة مبنى في دبي", categoryId: catIds["scaffolding-rental"] });
+    expect(rental.missing).not.toContain("quantity");
     // nothing was written
     expect(await anon.intake.understand({ text: "abc" })).toMatchObject({ candidates: [], categoryId: null, missing: expect.arrayContaining(["category", "emirate"]) });
   });
@@ -2989,6 +2996,22 @@ suite("scenario 31: a category list field accepts its options in either language
     const typeField = fields.find((f) => f.key === "scaffold_type")!;
     const saved = await db().select().from(s.requestFieldValues).where(and(eq(s.requestFieldValues.requestId, r.id), eq(s.requestFieldValues.fieldId, typeField.id)));
     expect(saved[0].value).toBe("Steel");
+  });
+});
+
+suite("scenario 32: the smart request uses the person's usual emirate when the text names none", () => {
+  it("takes the latest request's emirate for a signed-in buyer, and nothing for a guest", async () => {
+    const u = await mkUser("Usual emirate buyer", "user", `usual-em-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const text = "أحتاج صيانة مكيفات في البيت الأسبوع القادم";
+    expect((await c.intake.understand({ text })).facts.emirateCode ?? null).toBeNull();
+    await c.request.saveDraft(reqInput(catIds["it-support-and-hardware-maintenance"], { title: "Earlier request in Sharjah", emirateCode: "SHJ" }));
+    const r = await c.intake.understand({ text });
+    expect(r).toMatchObject({ emirateFrom: "usual", facts: { emirateCode: "SHJ" } });
+    expect(r.missing).not.toContain("emirate");
+    expect((r.questions as Array<{ key: string }>).some((q) => q.key === "emirate")).toBe(false);
+    // the text's own place wins
+    expect((await c.intake.understand({ text: "أحتاج صيانة مكيفات في دبي" })).facts.emirateCode).toBe("DXB");
   });
 });
 

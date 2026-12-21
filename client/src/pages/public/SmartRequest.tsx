@@ -56,7 +56,7 @@ function missingFor(d: SmartDraft, L: (ar: string, en: string) => string): Array
   if (!d.emirateCode) out.push({ key: "emirate", label: L("حدّد الإمارة", "Choose the emirate") });
   if (d.title.trim().length < 5) out.push({ key: "title", label: L("عنوان الطلب قصير جداً (5 أحرف على الأقل)", "The title is too short (at least 5 characters)") });
   if (descriptionOf(d, L).length < 20) out.push({ key: "description", label: L("أضف تفاصيل أكثر في الوصف (20 حرفاً على الأقل)", "Add a little more detail to the description (at least 20 characters)") });
-  if (d.requestType !== "service" && !(Number(d.quantity) > 0) && !d.items.length) out.push({ key: "quantity", label: L("حدّد الكمية المطلوبة", "Enter the quantity") });
+  if (d.requestType === "supply" && !(Number(d.quantity) > 0) && !d.items.length) out.push({ key: "quantity", label: L("حدّد الكمية المطلوبة", "Enter the quantity") });
   return out;
 }
 
@@ -181,7 +181,7 @@ function QuestionField({ q, d, update, emirates }: { q: Question; d: SmartDraft;
   const id = `q-${q.key.replace(/[^a-z0-9]/gi, "-")}`;
   return (
     <fieldset className="space-y-2.5">
-      <legend id={`${id}-l`} className="text-sm font-semibold text-foreground">{bi(q)}{q.required && <span className="text-destructive"> *</span>}</legend>
+      <legend id={`${id}-l`} className="text-sm font-semibold text-foreground">{bi(q)}{q.required && <span className="text-destructive"> *</span>}{q.recommended && <span className="ms-2 rounded-full bg-teal/10 px-2 py-0.5 text-[11px] font-medium text-teal-700 dark:text-teal-300">{L("مستحسن", "Recommended")}</span>}</legend>
       {q.type === "emirate" && <div className="flex flex-wrap gap-2">{emirates.map((e) => <Chip key={e.code} active={d.emirateCode === e.code} onClick={() => setForm(e.code)}>{bi(e)}</Chip>)}</div>}
       {q.type === "chips" && <div className="flex flex-wrap gap-2">{q.options?.map((o) => <Chip key={o.value} active={current === o.value} onClick={() => setForm(o.value)}>{bi(o)}</Chip>)}</div>}
       {q.type === "boolean" && <div className="flex flex-wrap gap-2"><Chip active={current === "true"} onClick={() => setForm("true")}>{L("نعم", "Yes")}</Chip><Chip active={current === "false"} onClick={() => setForm("false")}>{L("لا", "No")}</Chip></div>}
@@ -465,6 +465,7 @@ export default function SmartRequest() {
                   {emirates.map((e) => <option key={e.code} value={e.code}>{bi(e)}</option>)}
                 </select>
                 {d.city && <span className="ms-2 text-sm text-muted-foreground">{d.city}</span>}
+                {understood?.emirateFrom === "usual" && d.emirateCode === understood.facts.emirateCode && <p className="mt-1 text-xs text-muted-foreground" data-testid="emirate-usual">{L("من طلباتك السابقة — غيّرها إن لزم.", "From your earlier requests — change it if needed.")}</p>}
               </Fact>
               <Fact icon={Package} label={L("الكمية", "Quantity")}>
                 <span className="flex items-center gap-2"><Input type="number" min={0} inputMode="decimal" value={d.quantity} onChange={(e) => update({ quantity: e.target.value })} className="h-9 w-24" aria-label={L("الكمية", "Quantity")} placeholder="—" />{d.quantity && <span className="text-sm text-muted-foreground">{unitText(d.unit || "pcs")}</span>}</span>
@@ -479,7 +480,8 @@ export default function SmartRequest() {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="lg" className="h-12 bg-teal px-6 text-white hover:bg-teal-600" disabled={understand.isPending && !understood} onClick={() => update({ step: questions.length ? "questions" : "review" })}>{L("متابعة", "Continue")}<ArrowLeft className="size-4 ltr:rotate-180" aria-hidden /></Button>
+        <Button size="lg" className="h-12 bg-teal px-6 text-white hover:bg-teal-600" disabled={understand.isPending && !understood} onClick={() => update({ step: questions.length ? "questions" : "review" })}>{requiredOpen.length || !questions.length ? L("متابعة", "Continue") : L("أسئلة اختيارية سريعة", "Quick optional questions")}<ArrowLeft className="size-4 ltr:rotate-180" aria-hidden /></Button>
+        {questions.length > 0 && !requiredOpen.length && missing.length === 0 && <Button size="lg" variant="outline" className="h-12" data-testid="skip-to-review" onClick={() => update({ step: "review" })}>{L("تخطَّ وراجع الطلب", "Skip and review")}</Button>}
         <Button variant="ghost" onClick={() => update({ step: "write" })}><Pencil className="size-4" aria-hidden />{L("تعديل النص", "Edit the text")}</Button>
       </div>
     </section>
@@ -491,7 +493,7 @@ export default function SmartRequest() {
       <div className="surface space-y-6 p-4 sm:p-6">
         <div>
           <h2 id="q-h" className="text-lg font-semibold text-foreground">{L("أسئلة سريعة", "A few quick questions")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{L("فقط ما ينقص طلبك. الأسئلة غير الإلزامية يمكنك تخطيها.", "Only what your request is missing. Optional questions can be skipped.")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{L("فقط ما ينقص طلبك. المعلّم بـ * مطلوب للنشر، والباقي اختياري يساعد المزودين على التسعير.", "Only what your request is missing. Questions marked * are needed to publish; the rest are optional and help providers price.")}</p>
         </div>
         {questions.length ? questions.map((q) => <QuestionField key={q.key} q={q} d={d} update={update} emirates={emirates} />) : <p className="text-sm text-muted-foreground">{L("لا توجد أسئلة إضافية.", "No further questions.")}</p>}
       </div>

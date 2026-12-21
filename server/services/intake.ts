@@ -6,7 +6,7 @@
  * answer is validated and anything it cannot back up is dropped. An AI failure never blocks a request.
  * Nothing here writes to the database: drafts are saved through request.saveDraft (with clientRef) after sign-in.
  */
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { publicProcedure, router } from "../_core/trpc";
@@ -29,6 +29,8 @@ export type IntakeQuestion = {
   options?: ChoiceOption[];
   unit?: string;
   required: boolean;
+  /** Not needed to publish, but it helps providers price (a category detail beyond the first one). */
+  recommended?: boolean;
   /** "لا أعرف" / "تخطي" is offered for optional questions only */
   allowUnknown: boolean;
   /** where the answer goes: a request form field, or a category field (fieldId) */
@@ -99,7 +101,10 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
     const prefill = numeric && firstQty ? firstQty.qty : null;
     if (numeric && prefill != null && !f.required) continue; // already said in the text
     const options = fieldOptions(f.options);
-    q.push({ key: `field:${f.key}`, labelAr: f.labelAr, labelEn: f.labelEn, type: f.type === "boolean" ? "boolean" : options ? "chips" : numeric ? "number" : "text", options, required: f.required, allowUnknown: !f.required, target: { kind: "field", fieldId: f.id }, prefill });
+    // one must-answer question per category is enough to publish; the category's other required details are
+    // recommended (they help providers price) and can be added later in the professional form
+    const blocking = f.required && !q.some((x) => x.required && x.target.kind === "field");
+    q.push({ key: `field:${f.key}`, labelAr: f.labelAr, labelEn: f.labelEn, type: f.type === "boolean" ? "boolean" : options ? "chips" : numeric ? "number" : "text", options, required: blocking, recommended: f.required && !blocking, allowUnknown: !blocking, target: { kind: "field", fieldId: f.id }, prefill });
     if (q.length >= 3) break;
   }
 
@@ -113,7 +118,7 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
     if (!asked(/spec|مواصف/i)) q.push({ key: "specs", labelAr: "مواصفات أو ماركة مفضلة؟", labelEn: "Any specifications or preferred brand?", type: "text", required: false, allowUnknown: true, target: { kind: "form", field: "specs" } });
     if (!asked(/warrant|ضمان/i)) q.push({ key: "warranty", labelAr: "الضمان المطلوب", labelEn: "Warranty needed", type: "chips", options: [opt("0", "بدون", "None"), opt("12", "سنة", "1 year"), opt("24", "سنتان أو أكثر", "2+ years")], required: false, allowUnknown: true, target: { kind: "form", field: "warrantyMonths" } });
   } else if (facts.requestType === "rental") {
-    if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية؟", labelEn: "How many?", type: "number", unit: "pcs", required: true, allowUnknown: false, target: { kind: "form", field: "quantity" } });
+    if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية؟ (واحدة إن لم تحدد)", labelEn: "How many? (one if not set)", type: "number", unit: "pcs", required: false, allowUnknown: true, target: { kind: "form", field: "quantity" } });
   } else {
     const build = category && BUILD_PATHS.some((p) => category.path === p || category.path.startsWith(`${p}.`));
     if (build && !area) q.push({ key: "area", labelAr: "المساحة التقريبية (م²)", labelEn: "Approximate area (m²)", type: "number", unit: "m2", required: false, allowUnknown: true, target: { kind: "form", field: "area" } });
@@ -180,7 +185,16 @@ const understandInput = z.object({
   categoryId: z.string().max(26).optional(),
 });
 
-export async function understand(input: z.infer<typeof understandInput>) {
+/** The emirate a signed-in person usually asks in: their profile's, else their latest request's. */
+export async function usualEmirate(userId: number | null | undefined): Promise<string | null> {
+  if (!userId) return null;
+  const profile = (await db().select({ e: s.buyerProfiles.defaultEmirate }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, userId)).limit(1))[0]?.e;
+  if (profile && UAE_EMIRATES.some((x) => x.code === profile)) return profile;
+  const last = (await db().select({ e: s.serviceRequests.emirateCode }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, userId), isNotNull(s.serviceRequests.emirateCode))).orderBy(desc(s.serviceRequests.createdAt)).limit(1))[0]?.e;
+  return last && UAE_EMIRATES.some((x) => x.code === last) ? last : null;
+}
+
+export async function understand(input: z.infer<typeof understandInput>, opts: { usualEmirate?: string | null } = {}) {
   const all = await allCategories();
   const aliases = await categoryAliases();
   const facts = intakeFacts(input.text, all.map((c) => ({ ...c, aliases: aliases.get(c.id) })), input.kind as IntakeKind | undefined);
@@ -213,6 +227,10 @@ export async function understand(input: z.infer<typeof understandInput>) {
     }
   }
 
+  // not said in the text: the emirate the person usually asks in (shown, and changeable, on the summary)
+  let emirateFrom: "text" | "usual" | null = facts.emirateCode ? "text" : null;
+  if (!facts.emirateCode && opts.usualEmirate) { facts.emirateCode = opts.usualEmirate; emirateFrom = "usual"; }
+
   const category = categoryId ? all.find((c) => c.id === categoryId) ?? null : null;
   const fields: FieldRow[] = category
     ? await db().select({ id: s.categoryFields.id, key: s.categoryFields.key, type: s.categoryFields.type, labelAr: s.categoryFields.labelAr, labelEn: s.categoryFields.labelEn, required: s.categoryFields.required, options: s.categoryFields.options, sortOrder: s.categoryFields.sortOrder })
@@ -223,7 +241,7 @@ export async function understand(input: z.infer<typeof understandInput>) {
   const missing: string[] = [];
   if (!categoryId) missing.push("category");
   if (!facts.emirateCode) missing.push("emirate");
-  if (facts.requestType !== "service" && !facts.quantities.length) missing.push("quantity");
+  if (facts.requestType === "supply" && !facts.quantities.length) missing.push("quantity");
 
   return {
     facts: { ...facts, title, urgent, categories: undefined },
@@ -232,6 +250,7 @@ export async function understand(input: z.infer<typeof understandInput>) {
     questions,
     missing,
     source,
+    emirateFrom,
     capabilities: capabilities(),
   };
 }
@@ -240,7 +259,7 @@ export const intakeRouter = router({
   /** Public: a guest can see how their request is understood before signing in. Nothing is stored. */
   understand: publicProcedure.input(understandInput).mutation(async ({ ctx, input }) => {
     rateLimit(`intake:${clientIp(ctx.req) ?? "?"}`, 40, 60_000);
-    return understand(input);
+    return understand(input, { usualEmirate: await usualEmirate(ctx.user?.id) });
   }),
   capabilities: publicProcedure.query(() => capabilities()),
 });
