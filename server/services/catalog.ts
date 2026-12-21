@@ -6,7 +6,8 @@ import { db, flags, getSettings, optionalActorProcedure, pageInput, likeTerm } f
 import { FLAGS } from "../domain/constants";
 import { classifyText } from "../domain/classify";
 import { normalizeSearch } from "./catalogLinks";
-import { placeSection, resolveService } from "./servicePages";
+import { placeSection, resolveService, subtreeOf } from "./servicePages";
+import { publicProvidersFor } from "./providerPages";
 import { findPlace } from "../../shared/places";
 
 type Cat = typeof s.categories.$inferSelect;
@@ -104,7 +105,9 @@ export const catalogRouter = router({
     const fieldRows = await db().select().from(s.categoryFields).where(and(eq(s.categoryFields.categoryId, cat.id), eq(s.categoryFields.isActive, true))).orderBy(asc(s.categoryFields.sortOrder));
     // verified providers specialized in this category and the ones under it (real numbers; 0 = not shown as a promise)
     const sec = await placeSection(all, cat, place);
-    return { ...full, children, breadcrumb: crumb, fields: fieldRows, providerCount: sec.providerCount, emirates: sec.emirates, place: sec.place, nearby: sec.nearby };
+    // providers who published a page, for this service (and emirate)
+    const publicProviders = await publicProvidersFor(subtreeOf(all, cat).map((c) => c.id), place?.code ?? null);
+    return { ...full, children, breadcrumb: crumb, fields: fieldRows, providerCount: sec.providerCount, emirates: sec.emirates, place: sec.place, nearby: sec.nearby, publicProviders };
   }),
 
   /**

@@ -148,6 +148,13 @@
       "when": 1797798400725,
       "tag": "0020_notification_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "5",
+      "when": 1797843147834,
+      "tag": "0021_provider_public_profile",
+      "breakpoints": true
     }
   ]
 }

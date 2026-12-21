@@ -285,6 +285,17 @@ export const providerRouter = router({
     return { ...a.provider, categoryIds: cats.map((c) => c.categoryId), emirateCodes: areas.map((x) => x.emirateCode) };
   }),
 
+  /** Turn the opt-in public page on or off. Off by default; turning it on publishes the business name. */
+  setPublicProfile: actorProcedure.input(z.object({ on: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const d = db();
+    await d.update(s.providerProfiles).set({ publicProfile: input.on, publicProfileAt: input.on ? new Date() : a.provider.publicProfileAt }).where(eq(s.providerProfiles.id, a.provider.id));
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.on ? "provider.publicProfile.on" : "provider.publicProfile.off", entityType: "provider_profile", entityId: a.provider.id });
+    const live = input.on && a.provider.status === "active" && a.provider.verificationStatus === "verified";
+    return { on: input.on, live };
+  }),
+
   docs: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     if (!a.provider) return [];

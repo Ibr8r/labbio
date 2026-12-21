@@ -382,6 +382,9 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   responseMinutesSum: bigint("responseMinutesSum", { mode: "number" }).default(0).notNull(),
   responseCount: int("responseCount").default(0).notNull(),
   onboardedAt: timestamp("onboardedAt"),
+  /** Opt-in public page (/providers/:id). Off by default: the name stays private before award unless the provider chooses to publish it. */
+  publicProfile: boolean("publicProfile").default(false).notNull(),
+  publicProfileAt: timestamp("publicProfileAt"),
   createdAt: created(),
   updatedAt: updated(),
 });

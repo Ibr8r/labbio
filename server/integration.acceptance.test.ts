@@ -26,6 +26,8 @@ import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
 import { processOutbox, sweepDeadlines, sweepNoOffers, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { matchProviders } from "./services/requests";
+import { providerHead } from "./services/providerPages";
+import { applyHead } from "./services/servicePages";
 import { setEmailSenderForTests } from "./services/email/send";
 import { setSmsSenderForTests } from "./services/sms/send";
 import { invalidateFlags } from "./services/core";
@@ -3093,6 +3095,52 @@ suite("scenario 33: public service pages per emirate show real figures and reach
     expect(xml).toContain("/categories/scaffolding-rental/fujairah</loc>");
     expect(xml.split("/categories/scaffolding-rental/fujairah</loc>").length).toBe(2);
     void prov;
+  });
+});
+
+suite("scenario 35: opt-in public provider page — hidden by default, no contact details, gone when unverified", () => {
+  it("shows nothing until the provider publishes, then a page without contact details, listed on the service page and sitemap", async () => {
+    const cat = catIds["scaffolding-rental"];
+    const prov = await newProvider("PubPage", cat, ["RAK"]);
+    // off by default: no page, not on the service page, not in the sitemap
+    expect(await anon.providerPage.get({ id: prov.profileId })).toBeNull();
+    const before = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "ras-al-khaimah" }))!;
+    expect(before.publicProviders.some((x) => x.id === prov.profileId)).toBe(false);
+    expect(await (await fetch(`${base}/sitemap.xml`)).text()).not.toContain(`/providers/${prov.profileId}<`);
+    expect(await providerHead(`/providers/${prov.profileId}`, "https://labbio.example")).toBeNull();
+
+    const on = await prov.c.provider.setPublicProfile({ on: true });
+    expect(on).toEqual({ on: true, live: true });
+    const page = (await anon.providerPage.get({ id: prov.profileId }))!;
+    expect(page.nameAr).toBe(prov.displayName);
+    expect(page.services.map((x) => x.id)).toContain(cat);
+    expect(page.emirates).toEqual(["RAK"]);
+    const json = JSON.stringify(page).toLowerCase();
+    for (const secret of ["licen", "phone", "email", "@labbio.test", "+971", "userid", "address", "website"]) expect(json).not.toContain(secret);
+    const listed = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "ras-al-khaimah" }))!;
+    expect(listed.publicProviders.find((x) => x.id === prov.profileId)?.nameEn).toBe(prov.displayName);
+    const other = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "fujairah" }))!;
+    expect(other.publicProviders.some((x) => x.id === prov.profileId)).toBe(false);
+    expect(await (await fetch(`${base}/sitemap.xml`)).text()).toContain(`/providers/${prov.profileId}</loc>`);
+    // the HTML shell carries the page's own title and stays out of search engines (SEO_INDEX is off in tests)
+    const head = (await providerHead(`/providers/${prov.profileId}`, "https://labbio.example"))!;
+    expect(head.title.startsWith(`${prov.displayName} — مزود موثّق`)).toBe(true);
+    expect(head.canonical).toBe(`https://labbio.example/providers/${prov.profileId}`);
+    expect(head.index).toBe(false);
+    expect(applyHead("<head><title>x</title></head>", head)).toContain('<meta name="robots" content="noindex" />');
+
+    // a suspended verification takes the page down at once
+    await db().update(s.providerProfiles).set({ verificationStatus: "suspended" }).where(eq(s.providerProfiles.id, prov.profileId));
+    expect(await anon.providerPage.get({ id: prov.profileId })).toBeNull();
+    await db().update(s.providerProfiles).set({ verificationStatus: "verified" }).where(eq(s.providerProfiles.id, prov.profileId));
+    // and the provider can hide it again
+    await prov.c.provider.setPublicProfile({ on: false });
+    expect(await anon.providerPage.get({ id: prov.profileId })).toBeNull();
+    // only a provider can switch it
+    const bu = await mkUser("Public page buyer", "user", `pub-buyer-${Date.now()}@labbio.test`);
+    await expect(caller(bu).provider.setPublicProfile({ on: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const audits = await db().select({ action: s.auditLogs.action }).from(s.auditLogs).where(eq(s.auditLogs.entityId, prov.profileId));
+    expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(["provider.publicProfile.on", "provider.publicProfile.off"]));
   });
 });
 

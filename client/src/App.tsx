@@ -18,6 +18,7 @@ import { PageSkeleton } from "@/components/app/ui";
 import Home from "./pages/public/Home";
 const Categories = lazy(() => import("./pages/public/Categories"));
 const CategoryDetail = lazy(() => import("./pages/public/CategoryDetail"));
+const ProviderPublic = lazy(() => import("./pages/public/ProviderPublic"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Business = lazy(() => import("./pages/public/Business"));
 const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
@@ -187,6 +188,7 @@ function area(Inner: ComponentType) {
 const HomePage = pub(Home);
 const CategoriesPage = pub(Categories);
 const CategoryDetailPage = pub(CategoryDetail);
+const ProviderPublicPage = pub(ProviderPublic);
 const HowItWorksPage = pub(HowItWorks);
 const BusinessPage = pub(Business);
 const ProviderJoinPage = pub(ProviderJoin);
@@ -415,6 +417,7 @@ export default function App() {
       <Route path="/how-it-works" component={HowItWorksPage} />
       <Route path="/business" component={BusinessPage} />
       <Route path="/providers/join" component={ProviderJoinPage} />
+      <Route path="/providers/:id" component={ProviderPublicPage} />
       <Route path="/suppliers/join" component={SupplierJoinPage} />
       <Route path="/suppliers">{() => <Redirect to="/suppliers/join" />}</Route>
       <Route path="/help" component={HelpPage} />

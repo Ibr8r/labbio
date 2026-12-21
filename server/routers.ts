@@ -3,6 +3,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import { catalogRouter, cmsRouter } from "./services/catalog";
+import { providerPageRouter } from "./services/providerPages";
 import { meRouter, buyerRouter, providerRouter, orgRouter } from "./services/onboarding";
 import { requestRouter } from "./services/requests";
 import { quoteRouter } from "./services/quotes";
@@ -34,6 +35,7 @@ export const appRouter = router({
     email: emailAuthRouter,
   }),
   catalog: catalogRouter,
+  providerPage: providerPageRouter,
   intake: intakeRouter,
   cms: cmsRouter,
   me: meRouter,

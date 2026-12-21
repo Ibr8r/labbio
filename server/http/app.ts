@@ -16,6 +16,7 @@ import { setEmailCategory } from "../services/email/prefs";
 import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf } from "../pdf/documents";
 import { afterVerificationUpload } from "../services/verification";
 import { sitemapServicePaths } from "../services/servicePages";
+import { sitemapProviderPaths } from "../services/providerPages";
 
 /* ------------------------------------------------------------------ uploads */
 
@@ -622,6 +623,8 @@ async function registerSeoRoutes(app: Express) {
         ...pages.filter((p) => p.kind !== "faq").map((p) => `/page/${p.slug}`),
         // a service in an emirate gets listed once a verified provider serves it there
         ...(await sitemapServicePaths()),
+        // providers who chose to publish a page
+        ...(await sitemapProviderPaths()),
       ];
       const unique = [...new Set(urls)];
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${unique.map((u) => `  <url><loc>${base()}${u}</loc></url>`).join("\n")}\n</urlset>`;

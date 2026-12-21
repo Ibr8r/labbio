@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, Field, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, SimpleSelect, SkeletonRows, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { useProviderCatalog, type RouterInputs } from "./_shared";
+import { PublicPageCard } from "./PublicPageCard";
 
 type BusinessType = "independent" | "company" | "supplier";
 const BUSINESS_TYPES: readonly BusinessType[] = ["independent", "company", "supplier"];
@@ -162,6 +163,7 @@ export default function Profile() {
             </div>
             <p className="mt-4 text-xs text-muted-foreground">{L("التقييمات والخبرة والمشاريع المكتملة حقائق من سجلك. لا يُنشأ تقييم عند غياب المراجعات، ولا تُستبدل شارة التوثيق بالدفع.", "Reviews, experience and completed projects come from your record. No rating is invented when there are no reviews, and verification cannot be bought.")}</p>
           </Section>
+          {profile && <PublicPageCard profile={profile} />}
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
         </aside>
       </div>

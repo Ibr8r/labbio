@@ -6,6 +6,7 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
 import { applyHead, serviceHead } from "../services/servicePages";
+import { providerHead } from "../services/providerPages";
 
 /** The public address the page is served at (for canonical links). */
 function siteBase(req: express.Request): string {
@@ -16,7 +17,7 @@ function siteBase(req: express.Request): string {
 /** The HTML shell with this address's own title/description/robots (service pages), never failing the page. */
 export async function shellFor(req: express.Request, html: string): Promise<string> {
   let head = null;
-  try { head = await serviceHead(new URL(req.originalUrl, "http://local").pathname, siteBase(req)); } catch (e) { console.warn("[seo] head failed", (e as Error).message); }
+  try { const path = new URL(req.originalUrl, "http://local").pathname; head = (await serviceHead(path, siteBase(req))) ?? (await providerHead(path, siteBase(req))); } catch (e) { console.warn("[seo] head failed", (e as Error).message); }
   return applyHead(html, head);
 }
 
