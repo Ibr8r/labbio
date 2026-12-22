@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtRel } from "@/lib/format";
 import { useMe } from "@/lib/me";
+import { RequestOwnerTag } from "@/components/app/RequestOwnerTag";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
@@ -38,7 +39,7 @@ export default function RequestsList() {
   const categories = (catalog.data ?? []).filter((c) => (c.level === 2 || c.level === 3) && c.isActive).map((c) => ({ value: c.id, label: locale === "ar" ? c.nameAr : c.nameEn }));
   const columns: Column<RequestRow>[] = [
     { key: "requestNo", header: L("رقم الطلب", "Request no."), cell: (r) => <span className="num whitespace-nowrap text-xs text-muted-foreground">{r.requestNo}</span>, sortValue: (r) => r.requestNo, csv: (r) => r.requestNo },
-    { key: "title", header: L("الطلب", "Request"), cell: (r) => <div className="min-w-56"><Link href={`/app/requests/${r.id}`} className="font-semibold text-foreground hover:text-teal">{r.title}</Link><div className="mt-1 max-w-xs"><CategoryCrumb categoryId={r.categoryId} categories={catalog.data} /></div></div>, sortValue: (r) => r.title, searchValue: (r) => r.title },
+    { key: "title", header: L("الطلب", "Request"), cell: (r) => <div className="min-w-56"><Link href={`/app/requests/${r.id}`} className="font-semibold text-foreground hover:text-teal">{r.title}</Link><div className="mt-1"><RequestOwnerTag orgId={r.buyerOrgId} /></div><div className="mt-1 max-w-xs"><CategoryCrumb categoryId={r.categoryId} categories={catalog.data} /></div></div>, sortValue: (r) => r.title, searchValue: (r) => r.title },
     { key: "mode", header: L("آلية المنافسة", "Competition"), cell: (r) => <div className="flex flex-col items-start gap-1.5"><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} /></div>, sortValue: (r) => r.competitionMode, searchValue: (r) => `${t(`mode.${r.competitionMode}`)} ${t(`vis.${r.visibility}`)}` },
     { key: "status", header: t("a.status"), cell: (r) => <StatusBadge kind="request" status={r.status} />, sortValue: (r) => r.status, searchValue: (r) => t(`st.request.${r.status}`) },
     { key: "offers", header: t("nav.offers"), cell: (r) => <Num>{r.quotesCount}</Num>, sortValue: (r) => r.quotesCount, searchValue: (r) => r.quotesCount },
@@ -48,7 +49,7 @@ export default function RequestsList() {
     { key: "again", header: <span className="sr-only">{t("a.actions")}</span>, cell: (r) => REPEATABLE_STATUSES.includes(r.status) ? <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><RepeatRequestButton id={r.id} variant="ghost" className="whitespace-nowrap" /></span> : null },
   ];
   return <>
-    <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request"><Plus className="size-4" aria-hidden />{t("nav.postRequest")}</Link></Button>} />
+    <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request?for=me"><Plus className="size-4" aria-hidden />{L("طلب شخصي جديد", "New personal request")}</Link></Button>} />
     <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <SimpleSelect value={status} onChange={(v) => { setStatus(v); reset(); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((s) => ({ value: s, label: t(`st.request.${s}`) }))]} ariaLabel={t("a.status")} />
       <SimpleSelect value={categoryId} onChange={(v) => { setCategoryId(v); reset(); }} options={[{ value: "", label: L("كل الفئات", "All categories") }, ...categories]} ariaLabel={L("تصفية حسب الفئة", "Filter by category")} />

@@ -10,7 +10,7 @@ import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO } from "@shared/requestTypes
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Building2, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, User, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { findPlace } from "@shared/places";
 import { trpc } from "@/lib/trpc";
@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog, Note, Spinner } from "@/components/app/ui";
 import { roleLabel } from "@/pages/company/_shared";
+import { newRequestHref } from "@/lib/requestLinks";
 import { DraftFileList, SmartRequestBox } from "@/components/smart/SmartRequestBox";
 import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind } from "@/lib/guestDraft";
 import { useDebounced } from "@/pages/buyer/_shared";
@@ -231,6 +232,8 @@ export default function SmartRequest() {
   // from a service page in one emirate: the request starts in that emirate (the person can change it)
   const emirateParam = findPlace(params.get("emirate"))?.code ?? null;
   const inviteParam = params.get("invite") === "favorites";
+  // ?for=me comes from the personal workspace: a personal request, nothing to ask
+  const forMe = !orgParam && params.get("for") === "me";
   const isMobile = useIsMobile();
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const boot = trpc.me.bootstrap.useQuery(undefined, { enabled: !!me.data, retry: false });
@@ -241,7 +244,8 @@ export default function SmartRequest() {
 
   const [d, setD] = useState<SmartDraft | null>(() => {
     const x = loadDraft();
-    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "", ...(tenderMode ? { tender: true } : {}) };
+    if (forMe && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), buyerOrgId: "", tender: false, decided: true };
+    if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "", decided: Boolean(orgParam) || x?.decided, ...(tenderMode ? { tender: true } : {}) };
     return x;
   });
   // company purchase: the company's branches, cost centers and what its approval policy will ask for
@@ -258,6 +262,7 @@ export default function SmartRequest() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "publish" | "professional" | "tender">(null);
   // the company flow starts by choosing what kind of purchase this is
+  const [showChooser, setShowChooser] = useState(false);
   const [firstType, setFirstType] = useState<"single" | "items" | "tender">(tenderMode ? "tender" : "single");
   const [boq, setBoq] = useState<{ key: string; items: Array<{ description: string; quantity: string; unit: string; specs: string; keep: boolean }>; errors: string[] } | null>(null);
   const resumed = useRef(false);
@@ -389,14 +394,16 @@ export default function SmartRequest() {
   // back from sign-in: the same draft; save / continue run by themselves, publishing still waits for a click
   useEffect(() => {
     if (!resume || resumed.current || !d || me.isLoading) return;
-    if (!me.data) return;
+    if (!me.data || !boot.data) return;
+    // a person who can buy for a company first says who this is for
+    if (!d.decided && !d.buyerOrgId && boot.data.memberships.some((m) => m.type === "buyer_company" && ORG_ROLES_THAT_REQUEST.includes(m.role))) return;
     resumed.current = true;
     const action = d.pendingAction;
     update({ pendingAction: null });
     if (action === "save" || action === "professional" || action === "tender") void persist(action);
     else if (action === "publish") { update({ step: "review" }); toast.message(L("تم تسجيل دخولك. راجع طلبك ثم اضغط «تأكيد ونشر الطلب».", "You're signed in. Review your request, then press «Confirm and publish».")); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resume, me.isLoading, me.data, d?.clientRef]);
+  }, [resume, me.isLoading, me.data, boot.data, d?.clientRef, d?.decided, d?.buyerOrgId]);
 
   /** a bill of quantities chosen right here: kept on this device like any attachment, then read */
   async function addBoqFile(file: File) {
@@ -433,17 +440,72 @@ export default function SmartRequest() {
     setD(emptyDraft(kindParam));
   }
 
+  /* ---- who is this request for? Asked once, before anything else, of a person who can buy for a company */
+  const myOrgs = (boot.data?.memberships ?? []).filter((m) => m.type === "buyer_company" && ORG_ROLES_THAT_REQUEST.includes(m.role));
+  const orgLabel = (m: (typeof myOrgs)[number]) => (locale === "ar" ? m.nameAr : m.nameEn) || m.name;
+  const startedClear = Boolean(orgParam || forMe || (d && d.step !== "write" && (d.decided || d.buyerOrgId)));
+  const needChoice = showChooser || (!!me.data && !!boot.data && myOrgs.length > 0 && !startedClear);
+  function choose(orgId: string | null) {
+    setShowChooser(false);
+    if (!d || d.step === "write") {
+      // a fresh start: the address says who it is for, so a reload or a back step keeps it
+      navigate(newRequestHref({ org: orgId, kind: orgId ? "procurement" : kindParam === "procurement" ? null : kindParam, cat: catParam, emirate: emirateParam, invite: inviteParam ? "favorites" : null, forMe: !orgId }), { replace: true });
+      if (d) update(orgId ? { buyerOrgId: orgId, decided: true } : { buyerOrgId: "", decided: true, tender: false });
+      return;
+    }
+    // a request already described: the same draft moves over, nothing is retyped
+    if (orgId) update({ buyerOrgId: orgId, decided: true, companyType: d.companyType ?? (d.items.length ? "items" : "single"), step: d.step === "review" ? "company" : d.step });
+    else update({ buyerOrgId: "", decided: true, tender: false, branchId: "", costCenterId: "", internalRef: "", competitionMode: "rfq", step: d.step === "company" || d.step === "audience" ? "review" : d.step });
+  }
+  if (me.data && boot.isLoading && !orgParam && !forMe) {
+    return <div className="container max-w-3xl py-16 text-center"><Spinner /></div>;
+  }
+  if (needChoice) {
+    const fresh = !d || d.step === "write";
+    return (
+      <div className="container max-w-3xl py-8 sm:py-12" data-testid="who-for">
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{L("لمن هذا الطلب؟", "Who is this request for?")}</h1>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{fresh ? L("اختر قبل أن تبدأ: طلبك الشخصي منفصل تماماً عن طلبات شركتك.", "Choose before you start: your personal requests are kept apart from your company's.") : L("طلبك محفوظ كما هو، اختر لمن يكون.", "Your request is kept as it is; choose who it is for.")}</p>
+        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <button type="button" data-testid="who-me" onClick={() => choose(null)} className="group rounded-2xl border-2 border-border bg-card p-5 text-start transition hover:border-teal">
+            <span className="grid size-11 place-items-center rounded-xl bg-teal/10 text-teal"><User className="size-5" aria-hidden /></span>
+            <span className="mt-3 block text-lg font-semibold text-foreground">{L("لي شخصياً", "For me")}</span>
+            <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">{L("لبيتك أو استخدامك الخاص. باسمك ولا علاقة لشركتك به.", "For your home or own use. In your name, nothing to do with your company.")}</span>
+            <span className="mt-3 inline-block rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">{L("3 خطوات سريعة", "3 quick steps")}</span>
+          </button>
+          {myOrgs.map((m) => (
+            <button key={m.orgId} type="button" data-testid="who-org" onClick={() => choose(m.orgId)} className="group rounded-2xl border-2 border-navy/20 bg-navy/[0.03] p-5 text-start transition hover:border-navy dark:border-teal/30 dark:bg-teal/5 dark:hover:border-teal">
+              <span className="grid size-11 place-items-center rounded-xl bg-navy text-white dark:bg-teal"><Building2 className="size-5" aria-hidden /></span>
+              <span className="mt-3 block text-lg font-semibold text-foreground">{L("لشركتي", "For my company")}: {orgLabel(m)}</span>
+              <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">{L("باسم الشركة، يمر بموافقاتها ويُحسب على فرعها ومركز تكلفتها.", "In the company's name, through its approvals, charged to its branch and cost center.")}</span>
+              <span className="mt-3 inline-block rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">{L("5 خطوات", "5 steps")}</span>
+            </button>
+          ))}
+        </div>
+        {showChooser && <button type="button" className="mt-5 text-sm text-muted-foreground underline underline-offset-4" onClick={() => setShowChooser(false)}>{L("رجوع دون تغيير", "Back without changing")}</button>}
+      </div>
+    );
+  }
+  const identityOrg = orgParam ?? (d?.buyerOrgId || null);
+  const identityBar = me.data ? (
+    <IdentityBar
+      company={identityOrg ? (myOrgs.find((m) => m.orgId === identityOrg) ? orgLabel(myOrgs.find((m) => m.orgId === identityOrg)!) : orgName(identityOrg)) : null}
+      onChange={myOrgs.length ? () => setShowChooser(true) : undefined}
+    />
+  ) : null;
+
   /* ---- step: write (no draft yet) */
   if (!d || d.step === "write") {
     return (
       <div className="container max-w-3xl py-8 sm:py-12">
+        {identityBar}
         {orgParam && <Steps step="write" company tender={firstType === "tender"} />}
         <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{orgParam && firstType === "tender" ? L("مناقصة جديدة: صف المشروع", "New tender: describe the project") : orgParam ? L("طلب شراء للشركة", "Company purchase request") : kindParam === "supply" ? L("طلب توريد", "Supply request") : kindParam === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("اطلب خدمة", "Request a service")}</h1>
         {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{orgParam ? L("اختر نوع الشراء، ثم صف ما تحتاجه بكلماتك. بعدها تحدد الفرع ومركز التكلفة ومن يقدّم العروض.", "Choose the kind of purchase, then describe what you need. Next you set the branch, cost center and who may offer.") : L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
         {orgParam && <CompanyTypeChoice value={firstType} onChange={setFirstType} canTender={orgMayTender(orgParam)} />}
         {inviteParam && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
-        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => { const next = orgParam ? { ...x, companyType: firstType, tender: firstType === "tender", requestType: firstType === "items" ? ("supply" as const) : x.requestType } : x; if (next !== x) saveDraft(next); setD(next); }} />
+        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => { const next = orgParam ? { ...x, decided: true, companyType: firstType, tender: firstType === "tender", requestType: firstType === "items" ? ("supply" as const) : x.requestType } : forMe ? { ...x, buyerOrgId: "", decided: true } : x; if (next !== x) saveDraft(next); setD(next); }} />
         <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );
@@ -742,11 +804,10 @@ export default function SmartRequest() {
       {!companyFlow && budgetRow}
       {!companyFlow && audienceRow}
       {companyFlow && companySummary}
-      {!companyFlow && me.data && (orgs.length > 0 || d.kind === "procurement") && (
+      {!companyFlow && me.data && !orgs.length && d.kind === "procurement" && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground" data-testid="to-company">
-          <Building2 className="size-3.5 text-teal" aria-hidden />{L("تطلب لشركتك؟", "Buying for your company?")}
-          {orgs.length ? orgs.map((o) => <button key={o.orgId} type="button" className="font-medium text-teal underline underline-offset-4" onClick={() => update({ buyerOrgId: o.orgId, companyType: d.items.length ? "items" : "single", tender: false, step: "company" })}>{L(`حوّله لطلب ${(o.nameAr || o.name)}`, `Make it a ${(o.nameEn || o.name)} request`)}</button>)
-            : <Link href="/company/new" className="font-medium text-teal underline underline-offset-4">{L("أنشئ حساب شركة", "Create a company account")}</Link>}
+          <Building2 className="size-3.5 text-teal" aria-hidden />{L("طلبات الشركات تحتاج حساب شركة.", "Company requests need a company account.")}
+          <Link href="/company/new" className="font-medium text-teal underline underline-offset-4">{L("أنشئ حساب شركة", "Create a company account")}</Link>
         </p>
       )}
       <ReviewRow icon={ShieldCheck} title={L("الخصوصية", "Privacy")}>
@@ -765,7 +826,7 @@ export default function SmartRequest() {
       {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
       {requiredOpen.length > 0 && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400" data-testid="answer-before-publish">{L("بقي سؤال لم تُجب عنه:", "A question is still unanswered:")} {requiredOpen.map((q) => bi(q)).join("، ")}. <button type="button" className="font-medium underline" onClick={() => update({ step: "understand" })}>{L("أجب عنه", "Answer it")}</button></p>}
       {isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("tender")}>{busy === "tender" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
-      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{needsApproval ? L("إرسال للموافقة", "Send for approval") : L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>}
+      <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => { if (!me.data) void persist("publish"); else setConfirmOpen(true); }}>{busy === "publish" && <Spinner />}{needsApproval ? L("إرسال للموافقة", "Send for approval") : companyFlow ? L("نشر باسم الشركة", "Publish for the company") : me.data ? L("نشر طلبي", "Publish my request") : L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>}
       <div className={cn("grid gap-1.5", companyFlow ? "grid-cols-3" : "grid-cols-2", " sm:flex sm:flex-1 sm:flex-wrap sm:gap-2")}>
         <Button variant="ghost" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => update({ step: "understand" })} disabled={!!busy}><Pencil className="hidden size-4 sm:block" aria-hidden />{L("تعديل الطلب", "Edit request")}</Button>
         <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("save")} disabled={!!busy}>{busy === "save" && <Spinner />}{L("حفظ كمسودة", "Save as draft")}</Button>
@@ -780,9 +841,10 @@ export default function SmartRequest() {
   return (
     <div className="container max-w-3xl py-6 pb-28 sm:py-10">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-foreground sm:text-2xl">{d.kind === "supply" ? L("طلب توريد", "Supply request") : d.kind === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("طلبك", "Your request")}</h1>
+        <h1 className="text-xl font-bold text-foreground sm:text-2xl">{companyFlow ? L("طلب شراء للشركة", "Company purchase request") : d.kind === "supply" ? L("طلب توريد", "Supply request") : L("طلبك", "Your request")}</h1>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={startOver}><Trash2 className="size-4" aria-hidden />{L("ابدأ من جديد", "Start over")}</Button>
       </div>
+      {identityBar}
       <Steps step={d.step} company={companyFlow} tender={isTender} />
       {d.step === "review" && isMobile ? (
         <section aria-labelledby="rev-h" className="space-y-4">
@@ -806,7 +868,7 @@ export default function SmartRequest() {
         </Dialog>
       )}
 
-      <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} title={needsApproval ? L("إرسال للموافقة؟", "Send for approval?") : L("نشر الطلب؟", "Publish the request?")} description={needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("سيصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Your request will reach matching providers and offers will start arriving. You can cancel it later, before award.")} confirmLabel={needsApproval ? L("إرسال الآن", "Send now") : L("نشر الآن", "Publish now")} pending={busy === "publish"} onConfirm={() => persist("publish")} />
+      <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} title={needsApproval ? L("إرسال للموافقة؟", "Send for approval?") : companyFlow ? L(`نشر الطلب باسم ${orgName(d.buyerOrgId) || L("الشركة", "the company")}؟`, `Publish for ${orgName(d.buyerOrgId) || "the company"}?`) : L("نشر طلبك الشخصي؟", "Publish your personal request?")} description={needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("سيصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Your request will reach matching providers and offers will start arriving. You can cancel it later, before award.")} confirmLabel={needsApproval ? L("إرسال الآن", "Send now") : L("نشر الآن", "Publish now")} pending={busy === "publish"} onConfirm={() => persist("publish")} />
 
       {boq && (
         <Dialog open onOpenChange={(o) => !o && setBoq(null)}>
@@ -824,6 +886,21 @@ export default function SmartRequest() {
           </DialogContent>
         </Dialog>
       )}
+    </div>
+  );
+}
+
+/** Always on top of the request: whose request this is, with a way to change it. */
+function IdentityBar({ company, onChange }: { company: string | null; onChange?: () => void }) {
+  const { L } = useI18n();
+  return (
+    <div data-testid="identity-bar" data-kind={company ? "company" : "personal"} className={cn("mb-5 flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm", company ? "bg-navy text-white dark:bg-teal/20 dark:text-foreground" : "border border-teal/30 bg-teal/5 text-foreground")}>
+      <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", company ? "bg-white/15" : "bg-teal/15 text-teal")}>{company ? <Building2 className="size-4" aria-hidden /> : <User className="size-4" aria-hidden />}</span>
+      <span className="min-w-0 flex-1 leading-snug">
+        <span className="block font-semibold">{company ? L(`طلب باسم شركة ${company}`, `Request for ${company}`) : L("طلب شخصي باسمك", "A personal request in your name")}</span>
+        <span className={cn("block text-xs", company ? "text-white/75 dark:text-muted-foreground" : "text-muted-foreground")}>{company ? L("يمر بموافقات الشركة ويُحسب على فرعها ومركز تكلفتها.", "Goes through the company's approvals, charged to its branch and cost center.") : L("لا علاقة لشركتك به ولا يظهر في طلباتها.", "Nothing to do with your company; not in its requests.")}</span>
+      </span>
+      {onChange && <button type="button" data-testid="identity-change" onClick={onChange} className={cn("shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium underline-offset-4 hover:underline", company ? "text-white" : "text-teal")}>{L("غيّر", "Change")}</button>}
     </div>
   );
 }

@@ -56,6 +56,8 @@ export type SmartDraft = {
   tender?: boolean;
   /** company purchase request: what was chosen first, and where the request sits inside the company (absent on older drafts) */
   companyType?: "single" | "items" | "tender";
+  /** the person said who the request is for (themselves or a company), or where they started made it clear */
+  decided?: boolean;
   branchId?: string;
   costCenterId?: string;
   internalRef?: string;

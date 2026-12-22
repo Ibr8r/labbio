@@ -6,6 +6,8 @@ describe("one way to create a request", () => {
     expect(newRequestHref()).toBe("/request");
     expect(newRequestHref({ cat: "C1" })).toBe("/request?cat=C1");
     expect(newRequestHref({ invite: "favorites" })).toBe("/request?invite=favorites");
+    expect(newRequestHref({ forMe: true })).toBe("/request?for=me");
+    expect(newRequestHref({ forMe: true, org: "O1" })).toBe("/request?org=O1");
   });
   it("forwards the old address with what it carried", () => {
     expect(fromLegacyNewRequest("")).toBe("/request");
