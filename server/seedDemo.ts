@@ -179,16 +179,16 @@ async function demoArabicOnce() {
   log("demo accounts set to Arabic");
 }
 
-/** The four demo buyers of a fresh demo database: personal buyer account ready, Arabic, nothing else. */
+/** The demo buyers of a fresh demo database (buyer1..buyer5): personal buyer account ready, Arabic, nothing else. */
 export async function seedFreshBuyers() {
   const d = db();
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 5; i++) {
     const u = await upsertUser(`مشتري ${i}`, `buyer${i}@demo.labbio.test`);
     await d.execute(sql`INSERT INTO user_settings (userId, locale) VALUES (${u.id}, 'ar') ON DUPLICATE KEY UPDATE userId=userId`);
     const prof = await d.select({ id: s.buyerProfiles.userId }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1);
     if (!prof[0]) await caller(u).buyer.completeOnboarding({ fullName: `مشتري ${i}`, emirateCode: "DXB" } as never);
   }
-  log("fresh demo: admin + buyer1..buyer4@demo.labbio.test");
+  log("fresh demo: admin + buyer1..buyer5@demo.labbio.test");
 }
 
 export async function seedDemo() {
