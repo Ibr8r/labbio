@@ -495,12 +495,14 @@ export function Note({
   icon,
   className,
   title,
+  "data-testid": testId,
 }: {
   children: ReactNode;
   tone?: "info" | "privacy" | "warn" | "success" | "legal";
   icon?: ReactNode;
   className?: string;
   title?: ReactNode;
+  "data-testid"?: string;
 }) {
   const cls = {
     info: "border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-100",
@@ -525,6 +527,7 @@ export function Note({
   return (
     <div
       role="note"
+      data-testid={testId}
       className={cn(
         "flex gap-3 rounded-lg border px-4 py-3 text-sm",
         cls,
