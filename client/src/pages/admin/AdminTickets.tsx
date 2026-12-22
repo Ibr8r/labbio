@@ -82,6 +82,7 @@ function TicketDetail({ id }: { id: string }) {
       { k: L("تاريخ الاستحقاق المسجل","Recorded due date"), v: <span>{compactTime(detail.slaDueAt)}{due !== null && due < Date.now() && !closed && <span className="ms-2 text-destructive">{L("تجاوز الموعد المسجل","Recorded due time has passed")}</span>}</span> },
     ]} /></Section>
     <Note tone="info">{L("الموعد المسجل بيانات أولوية عند إنشاء التذكرة، وليس التزام خدمة مثبتاً أو اتفاق مستوى خدمة رسمياً. لا تُحسب SLA جديدة في المتصفح.","The recorded due date is priority data from ticket creation, not a proven service commitment or formal SLA. No new SLA is calculated in the browser.")}</Note>
+    {detail.category === "account_deletion" && <DeletionPanel ticketId={detail.id} />}
     <StaffMessageThread key={detail.id} target={{ ticketId: detail.id }} closed={closed} onSent={() => { void query.refetch(); void utils.admin.tickets.invalidate(); }} />
     <Note tone="info"><p>{L("الرد الموظفي يستخدم messaging.send داخل محادثة التذكرة الموجودة. قد يغيّر الخادم الحالة من مفتوحة إلى قيد المعالجة ويسند التذكرة عند أول رد.","Staff replies use messaging.send in the existing ticket conversation. The server may change an open ticket to in progress and assign it on the first reply.")}</p></Note>
     <ConfirmDialog open={editOpen} onOpenChange={(open) => { if (!mutation.isPending) setEditOpen(open); }} title={L("تعديل بيانات التذكرة","Update ticket details")} description={<Num>{detail.ticketNo}</Num>} pending={mutation.isPending} confirmDisabled={!hasChange || !otherValid || mutation.isPending} onConfirm={() => { if (!hasChange || !otherValid || mutation.isPending) return; mutation.mutate({ ticketId: detail.id, ...(nextStatus ? { status: nextStatus as typeof STATUSES[number] } : {}), ...(nextPriority ? { priority: nextPriority as typeof PRIORITIES[number] } : {}), ...(assignee !== "unchanged" ? { assignedToUserId: assignee === "unassigned" ? null : assignee === "self" ? selfId : Number(otherAssignee) } : {}) }); }}>
@@ -95,6 +96,38 @@ function TicketDetail({ id }: { id: string }) {
       {!hasChange && <p className="text-sm text-muted-foreground">{L("اختر تغييراً واحداً على الأقل لتفعيل التحديث.","Choose at least one change to enable the update.")}</p>}
     </ConfirmDialog>
   </div>;
+}
+
+/** An account deletion request: what still blocks it, and carrying it out (staff with users.manage). */
+function DeletionPanel({ ticketId }: { ticketId: string }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  // staff without users.manage get FORBIDDEN here and see no panel
+  const q = trpc.admin.deletionCheck.useQuery({ ticketId }, { retry: false });
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const run = trpc.admin.executeDeletion.useMutation({
+    onSuccess: () => { toast.success(L("نُفّذ حذف الحساب", "The account was deleted")); setOpen(false); void q.refetch(); void utils.support.get.invalidate({ id: ticketId }); void utils.admin.tickets.invalidate(); },
+    onError: (error) => toast.error(errMsg(error, t)),
+  });
+  if (q.isLoading || q.error || !q.data) return null;
+  const d = q.data;
+  const names: Record<string, string> = { requests: L("طلبات مفتوحة", "Open requests"), contracts: L("عقود غير منتهية", "Unfinished contracts"), projects: L("مشاريع جارية", "Running projects"), disputes: L("نزاعات مفتوحة", "Open disputes"), invoices: L("فواتير غير مسددة", "Unpaid invoices"), companies: L("شركات يعمل فيها غيره (تحتاج نقل ملكية)", "Companies with other members (ownership hand-over needed)") };
+  const ticketOpen = ["open", "in_progress", "pending_user"].includes(d.ticketStatus);
+  return <>
+    <Section title={L("طلب حذف الحساب", "Account deletion request")} description={L("التنفيذ يغلق الحساب ويسجّل خروجه من كل الأجهزة ويحذف الاسم والبريد والموبايل وبيانات التواصل في طلباته. العقود والفواتير والعروض والرسائل وسجل التدقيق تبقى.", "Carrying it out closes the account, signs it out everywhere and removes the name, email, mobile and request contact details. Contracts, invoices, offers, messages and the audit trail stay.")}>
+      <div className="space-y-3" data-testid="deletion-panel">
+        <p className="text-sm">{L("الحساب", "Account")} <Num>{d.user.accountNo ?? d.user.id}</Num> · {d.user.name ?? "—"}</p>
+        {d.deleted ? <Note tone="info">{L("نُفّذ الحذف لهذا الحساب.", "This account has been deleted.")}</Note>
+          : d.blockers.length ? <Note tone="warn" title={L("لا يمكن التنفيذ الآن", "Cannot be carried out yet")}><ul className="list-disc ps-5">{d.blockers.map((b) => <li key={b.kind}>{names[b.kind] ?? b.kind}: <Num>{b.count}</Num></li>)}</ul></Note>
+          : <Note tone="info">{L("لا أعمال مفتوحة. يمكن تنفيذ الحذف.", "No open work. The deletion can be carried out.")}</Note>}
+        {!d.deleted && <Button variant="destructive" data-testid="execute-deletion" disabled={!ticketOpen || d.blockers.length > 0 || run.isPending} onClick={() => { setOpen(true); setReason(""); }}>{L("تنفيذ الحذف", "Carry out the deletion")}</Button>}
+      </div>
+      <ConfirmDialog open={open} onOpenChange={(v) => { if (!run.isPending) setOpen(v); }} title={L("تنفيذ حذف الحساب؟", "Carry out the account deletion?")} description={L("لا يمكن التراجع عن هذا.", "This cannot be undone.")} destructive pending={run.isPending} confirmDisabled={reason.trim().length < 3} confirmLabel={L("تنفيذ الحذف", "Carry out the deletion")} onConfirm={() => run.mutate({ ticketId, reason: reason.trim() })}>
+        <Field label={L("سبب الإجراء (للتدقيق)", "Reason (for the audit)")} htmlFor="del-exec-reason"><Input id="del-exec-reason" value={reason} maxLength={400} onChange={(e) => setReason(e.target.value)} /></Field>
+      </ConfirmDialog>
+    </Section>
+  </>;
 }
 
 function TicketsContent() {

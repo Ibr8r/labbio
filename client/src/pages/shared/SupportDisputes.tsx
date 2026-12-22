@@ -22,7 +22,7 @@ function useCaseLabels() {
   return {
     reason: (r: string) => ({ non_delivery: L("عدم التسليم", "Non-delivery"), quality: L("جودة العمل", "Quality"), scope_dispute: L("خلاف على النطاق", "Scope dispute"), late: L("تأخر التنفيذ", "Late execution"), payment: L("دفع", "Payment"), other: L("سبب آخر", "Other") }[r] ?? L("نوع النزاع", "Dispute")),
     priority: (p: string) => ({ low: L("منخفضة", "Low"), normal: L("عادية", "Normal"), high: L("عالية", "High"), urgent: L("حرجة", "Urgent") }[p] ?? L("عادية", "Normal")),
-    category: (c: string | null) => c ? ({ payment: L("الدفع والفواتير", "Payments & invoices"), project: L("مشروع", "Project"), privacy: L("الخصوصية", "Privacy"), technical: L("مشكلة تقنية", "Technical issue"), other: L("موضوع آخر", "Other") }[c] ?? L("أخرى", "Other")) : L("غير مصنّفة", "Uncategorized"),
+    category: (c: string | null) => c ? ({ payment: L("الدفع والفواتير", "Payments & invoices"), project: L("مشروع", "Project"), privacy: L("الخصوصية", "Privacy"), account_deletion: L("حذف الحساب", "Account deletion"), technical: L("مشكلة تقنية", "Technical issue"), other: L("موضوع آخر", "Other") }[c] ?? L("أخرى", "Other")) : L("غير مصنّفة", "Uncategorized"),
     ticketStatus: (s: string) => t(`st.ticket.${s}`),
   };
 }

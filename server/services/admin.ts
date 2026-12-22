@@ -7,6 +7,7 @@ import { limitsFor } from "./accountLimits";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
+import { privacyAdminProcedures } from "./privacy";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
@@ -112,6 +113,7 @@ async function sameLicence(d: ReturnType<typeof db>, licenseNo: string | null | 
 }
 
 export const adminRouter = router({
+  ...privacyAdminProcedures,
   aiStatus: staffProcedure("ai.manage").query(async () => {
     const configured = getAiProvider();
     try {

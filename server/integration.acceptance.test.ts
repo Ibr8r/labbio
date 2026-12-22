@@ -101,7 +101,7 @@ async function approveProvider(providerId: string, note = "Integration test appr
 async function newProvider(label: string, catId: string, emirates = ["DXB", "AUH"], displayName = `IT Provider ${label} ${Date.now()}`) {
   const u = await mkUser(`Prov ${label}`, "user", `prov-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@labbio.test`);
   const c = caller(u);
-  await c.provider.saveProfile({ displayName, legalName: `${displayName} LLC`, businessType: "independent", licenseNo: `LIC-${Math.floor(Math.random() * 1e6)}`, licenseAuthority: "Dubai DED", experienceYears: 6, headline: "Test provider", categoryIds: [catId], emirateCodes: emirates });
+  await c.provider.saveProfile({ displayName, legalName: `${displayName} LLC`, businessType: "independent", licenseNo: `LIC-${Date.now()}-${Math.floor(Math.random() * 1e6)}`, licenseAuthority: "Dubai DED", experienceYears: 6, headline: "Test provider", categoryIds: [catId], emirateCodes: emirates });
   const p = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)))[0];
   await adminC.admin.reviewVerification({ providerId: p.id, decision: "approve", note: "Integration test approval", validMonths: 12 });
   invalidateMatchCache();
@@ -4438,5 +4438,61 @@ suite("scenario 48: signed-in devices", () => {
     expect(rows.every((r) => r.revokedReason === "account_closed")).toBe(true);
     await adminC.admin.setUserStatus({ userId: u.id, status: "active", reason: "Reopened for the check" });
     expect((await ctxFor(a.cookie)).ctx.user).toBeNull();
+  });
+});
+
+suite("scenario 49: download my data and account deletion", () => {
+  it("exports the person's data without secrets, takes a deletion request, and staff carry it out once open work is done", async () => {
+    const u = await mkUser("Privacy Person", "user", `privacy-${Date.now()}@labbio.test`);
+    const me = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const r = await publish(await me(), reqInput(catIds["air-conditioning-installation"]));
+    const { startSession } = await import("./services/auth/sessions");
+    await startSession({ req: { headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Safari/604.1" } } as never, res: { cookie: () => undefined } as never, user: u, method: "email_otp" });
+
+    // download my data
+    const out = await (await me()).privacy.exportData();
+    expect(out.data.account[0]).toMatchObject({ id: u.id, email: u.email });
+    expect(out.data.account[0]).not.toHaveProperty("openId");
+    expect(out.data.requests.some((x) => (x as { id: string }).id === r.id)).toBe(true);
+    expect(out.data.signedInDevices.length).toBeGreaterThan(0);
+    expect(JSON.stringify(out)).not.toMatch(/inviteTokenHash|codeHash|storageKey/);
+    expect((await (await me()).privacy.status()).lastExportAt).not.toBeNull();
+
+    // the request is open work: the deletion request goes in, staff cannot carry it out yet
+    const st = await (await me()).privacy.status();
+    expect(st.blockers).toEqual([{ kind: "requests", count: 1 }]);
+    const ask = await (await me()).privacy.requestDeletion({ confirm: true, reason: "Moving away" });
+    expect(ask.ticketNo).toBeTruthy();
+    await expect((await me()).privacy.requestDeletion({ confirm: true })).rejects.toThrow("You already asked to delete this account");
+    const ticket = (await db().select().from(s.supportTickets).where(eq(s.supportTickets.id, ask.id)))[0];
+    expect(ticket).toMatchObject({ category: "account_deletion", priority: "high", userId: u.id, status: "open" });
+    // withdraw, then ask again
+    await (await me()).privacy.cancelDeletion();
+    expect((await (await me()).privacy.status()).deletionRequest).toBeNull();
+    const again = await (await me()).privacy.requestDeletion({ confirm: true });
+
+    // staff
+    await expect((await me()).admin.executeDeletion({ ticketId: again.id, reason: "Not staff" })).rejects.toThrow();
+    const check = await adminC.admin.deletionCheck({ ticketId: again.id });
+    expect(check.blockers).toEqual([{ kind: "requests", count: 1 }]);
+    await expect(adminC.admin.executeDeletion({ ticketId: again.id, reason: "Owner asked" })).rejects.toThrow("The account still has open work");
+    await db().update(s.serviceRequests).set({ status: "cancelled" }).where(eq(s.serviceRequests.id, r.id));
+    expect((await adminC.admin.deletionCheck({ ticketId: again.id })).blockers).toEqual([]);
+    const numberBefore = (await db().select().from(s.users).where(eq(s.users.id, u.id)))[0].accountNo;
+    expect(numberBefore).toBeTruthy();
+    await adminC.admin.executeDeletion({ ticketId: again.id, reason: "Owner asked, nothing open" });
+
+    const after = (await db().select().from(s.users).where(eq(s.users.id, u.id)))[0];
+    expect(after).toMatchObject({ status: "closed", email: null, phone: null, name: "حساب محذوف", loginMethod: "deleted" });
+    expect(after.accountNo).toBe(numberBefore);
+    // the request itself is kept, without the contact details
+    const req = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r.id)))[0];
+    expect(req).toMatchObject({ contactName: null, contactPhone: null, contactEmail: null, buyerUserId: u.id });
+    expect((await db().select().from(s.userSessions).where(eq(s.userSessions.userId, u.id))).every((x) => x.revokedAt)).toBe(true);
+    expect((await db().select().from(s.supportTickets).where(eq(s.supportTickets.id, again.id)))[0].status).toBe("resolved");
+    expect((await adminC.admin.deletionCheck({ ticketId: again.id })).deleted).toBe(true);
+    await expect(adminC.admin.executeDeletion({ ticketId: again.id, reason: "Twice" })).rejects.toThrow("This deletion request is no longer open");
+    const logged = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, String(u.id)), eq(s.auditLogs.action, "account.deleted")));
+    expect(logged.length).toBe(1);
   });
 });

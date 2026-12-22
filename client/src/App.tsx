@@ -210,12 +210,14 @@ const NotFoundPage = pub(NotFound);
 const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
 const PhoneSettings = lazy(() => import("./pages/shared/PhoneSettings"));
 const DeviceSettings = lazy(() => import("./pages/shared/DeviceSettings"));
+const PrivacySettings = lazy(() => import("./pages/shared/PrivacySettings"));
 const AccountArea = area(function AccountRoutes() {
   return (
     <Switch>
       <Route path="/account/notifications" component={NotificationSettings} />
       <Route path="/account/phone" component={PhoneSettings} />
       <Route path="/account/devices" component={DeviceSettings} />
+      <Route path="/account/privacy" component={PrivacySettings} />
       <Route path="/account/types" component={AccountTypes} />
       <Route>
         <Redirect to="/account/notifications" />
