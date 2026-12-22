@@ -33,6 +33,7 @@ await conn.query("SET SESSION TRANSACTION READ ONLY");
 await conn.query("START TRANSACTION READ ONLY");
 const db = (await conn.query("SELECT DATABASE() AS d"))[0][0].d;
 
+const REVIEWED = existsSync(path.join(root, "drizzle/reviewed.json")) ? JSON.parse(readFileSync(path.join(root, "drizzle/reviewed.json"), "utf8")) : {};
 const DANGER = /\b(DROP\s+(TABLE|COLUMN|INDEX|DATABASE)|TRUNCATE|DELETE\s+FROM|RENAME\s+(TABLE|COLUMN)|MODIFY\s+COLUMN|CHANGE\s+COLUMN|ALTER\s+COLUMN)\b/i;
 
 async function tables() {
@@ -67,7 +68,11 @@ if (cmd === "status") {
   for (const e of pending) {
     const sql = readFileSync(path.join(root, "drizzle", `${e.tag}.sql`), "utf8");
     const stmts = sql.split("--> statement-breakpoint").map((s) => s.trim()).filter(Boolean);
-    const danger = stmts.filter((s) => DANGER.test(s));
+    // an index change a person reviewed (drizzle/reviewed.json) passes; a table, column or row never does
+    const reviewed = new Set((REVIEWED[e.tag] ?? []).map((r) => r.statement.trim()));
+    const indexOnly = (s) => /^ALTER TABLE\s+`[^`]+`\s+DROP INDEX\s+`[^`]+`;?$/i.test(s.trim());
+    const accepted = stmts.filter((s) => DANGER.test(s) && indexOnly(s) && reviewed.has(s.trim()) && stmts.some((x) => /\bADD\s+(CONSTRAINT\s+`[^`]+`\s+)?UNIQUE\b|\bCREATE\s+(UNIQUE\s+)?INDEX\b/i.test(x)));
+    const danger = stmts.filter((s) => DANGER.test(s) && !accepted.includes(s));
     // data backfills are fine but are listed, so a person reads them (ON UPDATE timestamps, row counts)
     const backfill = stmts.filter((s) => /^(UPDATE|INSERT)\b/i.test(s));
     // a new NOT NULL column without a default fails on a table that already has rows
@@ -76,6 +81,7 @@ if (cmd === "status") {
     console.log(`pending ${e.tag}: ${stmts.length} statements${backfill.length ? ` · ${backfill.length} data backfill` : ""}${danger.length ? ` · ${danger.length} DESTRUCTIVE` : ""}${notNullNoDefault.length ? ` · ${notNullNoDefault.length} NOT NULL without default` : ""}`);
     for (const s of [...danger, ...notNullNoDefault]) console.log(`   ! ${s.slice(0, 160)}`);
     for (const s of backfill) console.log(`   · ${s.replace(/\s+/g, " ").slice(0, 160)}`);
+    for (const s of accepted) console.log(`   ✓ reviewed (index only): ${s.slice(0, 140)}`);
   }
   if (!pending.length) console.log("no pending migrations");
   console.log(bad ? `RESULT: ${bad} statement(s) need review before migrating` : "RESULT: pending migrations only add tables, columns and indexes");

@@ -1,0 +1,9 @@
+{
+  "_doc": "Statements a person reviewed that the release check would otherwise stop. Only index changes (DROP INDEX) can be listed: never a table, column or row. Each entry names the migration, the exact statement and why no data is lost.",
+  "0028_competition_profiles": [
+    {
+      "statement": "ALTER TABLE `provider_profiles` DROP INDEX `provider_profiles_userId_unique`;",
+      "reason": "One competition profile per person becomes one per person and account (service provider, each merchant). The same migration first adds the unique index pp_user_slot (userId, slot), so the old one-column index is replaced, not lost; no row or column is touched."
+    }
+  ]
+}
