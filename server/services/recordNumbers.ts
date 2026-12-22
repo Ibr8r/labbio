@@ -8,43 +8,53 @@
  * only numbered while it still has none, so two runs never give one record two numbers or two records one number.
  */
 import { sql } from "drizzle-orm";
-import { nextDocNo, nextSeqNo } from "../domain/docnum";
+import { formatAccountNo, nextAccountNo, nextDocNo } from "../domain/docnum";
 import { db } from "./core";
 
-type Target = { table: string; col: string; where?: string; prefix: string; yearly?: boolean };
+/** Every kind of account shares one digits-only sequence (00307, 00308, …). */
+export const ACCOUNT_TABLES = [
+  { table: "users", col: "accountNo" },
+  { table: "organizations", col: "orgNo" },
+  { table: "provider_profiles", col: "providerNo" },
+] as const;
 
-export const NUMBERED: Target[] = [
-  { table: "users", col: "accountNo", prefix: "LAB-ACC" },
-  { table: "organizations", col: "orgNo", where: "type = 'buyer_company'", prefix: "LAB-COM" },
-  { table: "organizations", col: "orgNo", where: "type = 'provider_company'", prefix: "LAB-PCO" },
-  { table: "organizations", col: "orgNo", where: "type = 'supplier'", prefix: "LAB-MER" },
-  { table: "provider_profiles", col: "providerNo", prefix: "LAB-PRV" },
-  { table: "auctions", col: "auctionNo", prefix: "LAB-AUC", yearly: true },
-  { table: "tenders", col: "tenderNo", prefix: "LAB-TND", yearly: true },
+/** Records numbered per year with their own prefix. */
+export const YEARLY: Array<{ table: string; col: string; prefix: string }> = [
+  { table: "auctions", col: "auctionNo", prefix: "LAB-AUC" },
+  { table: "tenders", col: "tenderNo", prefix: "LAB-TND" },
 ];
 
-/** Prefix of a company account number by its type. */
-export const ORG_PREFIX = { buyer_company: "LAB-COM", provider_company: "LAB-PCO", supplier: "LAB-MER" } as const;
+/** An account still without a digits-only number: none yet, or one from the first letter style (LAB-ACC-…). */
+const needsAccountNo = (col: string) => `(\`${col}\` IS NULL OR \`${col}\` NOT REGEXP '^[0-9]+$')`;
 
 let running: Promise<number> | null = null;
 
-/** Number every record that has no number yet (oldest first). Returns how many were numbered. */
+/** Number every record that has no number yet (oldest first, accounts in one shared order). Returns how many were numbered. */
 export function assignRecordNumbers(limit = 500): Promise<number> {
   // one run at a time in this process; a call during a run waits for it and then runs again
   const run = async () => {
     let n = 0;
-    for (const t of NUMBERED) {
-      const [rows] = (await db().execute(sql.raw(`SELECT id, createdAt FROM \`${t.table}\` WHERE \`${t.col}\` IS NULL${t.where ? ` AND ${t.where}` : ""} ORDER BY createdAt, id LIMIT ${Number(limit)}`))) as unknown as [Array<{ id: string | number; createdAt: Date | string | null }>];
-      for (const r of rows) {
-        const done = await db().transaction(async (tx) => {
-          const no = t.yearly ? await nextDocNo(tx, t.prefix, r.createdAt ? new Date(r.createdAt) : new Date()) : await nextSeqNo(tx, t.prefix);
-          const [res] = (await tx.execute(sql`UPDATE ${sql.raw(`\`${t.table}\``)} SET ${sql.raw(`\`${t.col}\``)} = ${no} WHERE id = ${r.id} AND ${sql.raw(`\`${t.col}\``)} IS NULL`)) as unknown as [{ affectedRows?: number }];
-          // numbered meanwhile by another run: give the counter back
-          if (!res.affectedRows) throw new NumberTaken();
-          return true;
-        }).catch((e) => { if (e instanceof NumberTaken) return false; throw e; });
-        if (done) n++;
-      }
+    const give = async (table: string, col: string, id: string | number, take: (tx: never) => Promise<string>, cond: string) => {
+      const done = await db().transaction(async (tx) => {
+        const no = await take(tx as never);
+        const [res] = (await tx.execute(sql`UPDATE ${sql.raw(`\`${table}\``)} SET ${sql.raw(`\`${col}\``)} = ${no} WHERE id = ${id} AND ${sql.raw(cond)}`)) as unknown as [{ affectedRows?: number }];
+        // numbered meanwhile by another run: give the counter back
+        if (!res.affectedRows) throw new NumberTaken();
+        return true;
+      }).catch((e) => { if (e instanceof NumberTaken) return false; throw e; });
+      if (done) n++;
+    };
+    // accounts: all kinds together in creation order, so numbers follow the order accounts were opened
+    const pending: Array<{ table: string; col: string; id: string | number; at: number }> = [];
+    for (const t of ACCOUNT_TABLES) {
+      const [rows] = (await db().execute(sql.raw(`SELECT id, createdAt FROM \`${t.table}\` WHERE ${needsAccountNo(t.col)} ORDER BY createdAt, id LIMIT ${Number(limit)}`))) as unknown as [Array<{ id: string | number; createdAt: Date | string | null }>];
+      for (const r of rows) pending.push({ table: t.table, col: t.col, id: r.id, at: r.createdAt ? new Date(r.createdAt).getTime() : 0 });
+    }
+    pending.sort((a, b) => a.at - b.at);
+    for (const r of pending) await give(r.table, r.col, r.id, (tx) => nextAccountNo(tx), needsAccountNo(r.col));
+    for (const t of YEARLY) {
+      const [rows] = (await db().execute(sql.raw(`SELECT id, createdAt FROM \`${t.table}\` WHERE \`${t.col}\` IS NULL ORDER BY createdAt, id LIMIT ${Number(limit)}`))) as unknown as [Array<{ id: string | number; createdAt: Date | string | null }>];
+      for (const r of rows) await give(t.table, t.col, r.id, (tx) => nextDocNo(tx, t.prefix, r.createdAt ? new Date(r.createdAt) : new Date()), `\`${t.col}\` IS NULL`);
     }
     return n;
   };
@@ -59,10 +69,10 @@ class NumberTaken extends Error {}
 export async function ensureAccountNo(userId: number): Promise<string | null> {
   const read = async () => ((await db().execute(sql`SELECT accountNo FROM users WHERE id = ${userId}`)) as unknown as [Array<{ accountNo: string | null }>])[0][0]?.accountNo ?? null;
   const have = await read();
-  if (have) return have;
+  if (have && /^\d+$/.test(have)) return have;
   await db().transaction(async (tx) => {
-    const no = await nextSeqNo(tx, "LAB-ACC");
-    const [res] = (await tx.execute(sql`UPDATE users SET accountNo = ${no} WHERE id = ${userId} AND accountNo IS NULL`)) as unknown as [{ affectedRows?: number }];
+    const no = await nextAccountNo(tx);
+    const [res] = (await tx.execute(sql`UPDATE users SET accountNo = ${no} WHERE id = ${userId} AND ${sql.raw(needsAccountNo("accountNo"))}`)) as unknown as [{ affectedRows?: number }];
     if (!res.affectedRows) throw new NumberTaken();
   }).catch((e) => { if (!(e instanceof NumberTaken)) throw e; });
   return read();
@@ -70,11 +80,13 @@ export async function ensureAccountNo(userId: number): Promise<string | null> {
 
 /**
  * Staff look-up of any platform number: what it is, its title, and where it opens in the admin panel.
- * Matches the whole number (case and spaces ignored), so "lab-req-2026-000012" finds LAB-REQ-2026-000012.
+ * Matches the whole number (case and spaces ignored), so "lab-req-2026-000012" finds LAB-REQ-2026-000012; an
+ * account number may be typed without its leading zeros ("307" finds 00307).
  */
 export async function findByNumber(raw: string): Promise<Array<{ kind: string; number: string; title: string; href: string }>> {
-  const no = raw.trim().toUpperCase().replace(/\s+/g, "");
-  if (no.length < 5) return [];
+  let no = raw.trim().toUpperCase().replace(/\s+/g, "");
+  if (/^\d+$/.test(no)) no = formatAccountNo(Number(no));
+  else if (no.length < 5) return [];
   const one = async (q: ReturnType<typeof sql>) => ((await db().execute(q)) as unknown as [Array<Record<string, unknown>>])[0];
   const enc = encodeURIComponent;
   const out: Array<{ kind: string; number: string; title: string; href: string }> = [];

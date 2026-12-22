@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { nextSeqNo } from "../domain/docnum";
-import { ORG_PREFIX } from "./recordNumbers";
+import { nextAccountNo } from "../domain/docnum";
 import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -216,7 +215,7 @@ export const providerRouter = router({
     let profile = a.provider;
     if (!profile) {
       const id = newId();
-      await d.transaction(async (tx) => { await tx.insert(s.providerProfiles).values({ id, providerNo: await nextSeqNo(tx, "LAB-PRV"), userId: a.user.id, ...vals, onboardedAt: new Date() }); });
+      await d.transaction(async (tx) => { await tx.insert(s.providerProfiles).values({ id, providerNo: await nextAccountNo(tx), userId: a.user.id, ...vals, onboardedAt: new Date() }); });
       profile = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, id)))[0];
       await ensureRole(a.user.id, input.businessType === "independent" ? "provider_individual" : input.businessType === "supplier" ? "supplier" : "provider_company", input.orgId ?? null);
     } else {
@@ -381,7 +380,7 @@ export const orgRouter = router({
       const orgId = newId();
       await d.transaction(async (tx) => {
         await assertNoDuplicateOrg(tx, { type: input.type, licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
-        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextSeqNo(tx, ORG_PREFIX[input.type]), ...profile, type: input.type, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: input.type, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: input.type === "supplier" ? "supplier" : "company_employee", orgId, status: "active" });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: input.type } });

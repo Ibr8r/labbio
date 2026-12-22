@@ -19,7 +19,7 @@ export type QueueRow = {
   subject: "provider" | "organization";
   href: string;
   displayName: string;
-  /** Account number (LAB-PRV / LAB-COM / LAB-PCO / LAB-MER), once given. */
+  /** Account number (digits, e.g. 00307), once given. */
   refNo?: string | null;
   accountType: AccountType;
   verificationStatus: VerifStatus;
