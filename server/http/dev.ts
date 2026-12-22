@@ -1,5 +1,5 @@
 import type { Express } from "express";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { sdk } from "../_core/sdk";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
@@ -15,7 +15,8 @@ export function registerDevRoutes(app: Express) {
   const enabled = () => !isProd() && process.env.LABBIO_ENABLE_DEMO_LOGIN === "true";
   app.get("/api/dev/demo-users", async (_req, res) => {
     if (!enabled()) return res.status(404).json({ error: "Not found" });
-    const rows = await db().select({ email: s.users.email, name: s.users.name }).from(s.users).where(eq(s.users.loginMethod, "demo")).limit(30);
+    // a stable order (admin, then the buyers, then the rest) so every seeded buyer is on the list
+    const rows = await db().select({ email: s.users.email, name: s.users.name }).from(s.users).where(eq(s.users.loginMethod, "demo")).orderBy(asc(s.users.email)).limit(60);
     res.json({ users: rows });
   });
   // Demo deployments only: relay downloads from the in-memory storage stub, so a hosted demo
