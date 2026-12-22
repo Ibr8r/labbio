@@ -4207,3 +4207,86 @@ suite("scenario 46: verification once — documents with the company, inherited 
     expect((await upload(u, { docType: "other" })).status).toBe(400);
   });
 });
+
+suite("scenario 47: licence renewal reminders and the new accounts board", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const upload = async (u: User, fields: Record<string, string>) => {
+    const fd = new FormData();
+    fd.append("context", "verification");
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    fd.append("files", new Blob([PNG], { type: "image/png" }), "doc.png");
+    return (await http(u, "/api/files", { method: "POST", body: fd })).status;
+  };
+  const notes = async (userId: number, type: string) => db().select().from(s.notifications).where(and(eq(s.notifications.userId, userId), eq(s.notifications.type, type)));
+
+  it("reminds 60 days ahead through the company only, and stops once the renewed licence is sent", async () => {
+    const u = await mkUser("Renew Owner", "user", `renew-${Date.now()}@labbio.test`);
+    const fresh = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const co = await (await fresh()).org.create({ ...biz("Renewal Trading Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    await upload(u, { docType: "trade_license", orgId: co.id });
+    await upload(u, { docType: "identity", orgId: co.id });
+    const m = (await (await fresh()).supplier.register({ fromOrgId: co.id, categoryIds: [catIds["air-conditioning-installation"]] } as never)) as { orgId: string };
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Documents verified" });
+    await db().update(s.verificationDocuments).set({ status: "approved" }).where(eq(s.verificationDocuments.orgId, co.id));
+
+    // 50 days left: one reminder (60-day stage), for the company, mentioning the account that follows it
+    await db().update(s.organizations).set({ licenseExpiresAt: inDays(50) }).where(eq(s.organizations.id, co.id));
+    await (await import("./services/verification")).syncDerivedVerification(db(), co.id);
+    await sweepVerificationExpiry();
+    await sweepVerificationExpiry();
+    const first = await notes(u.id, "org.licence_expiring");
+    expect(first).toHaveLength(1);
+    expect(first[0].titleAr).toContain("شهرين");
+    expect(first[0].bodyAr).toContain("حساب آخر مفتوح منها");
+    expect(first[0].link).toBe(`/company/verification?org=${co.id}`);
+    // the merchant's own profile is not reminded separately
+    expect(await notes(u.id, "verification.expiring")).toHaveLength(0);
+
+    // uploads are open again in the window; once the renewed licence is sent the 30-day reminder is skipped
+    expect(await upload(u, { docType: "trade_license", orgId: co.id })).toBe(200);
+    expect((await db().select().from(s.organizations).where(eq(s.organizations.id, co.id)))[0].verificationStatus).toBe("verified");
+    await db().update(s.organizations).set({ licenseExpiresAt: inDays(20) }).where(eq(s.organizations.id, co.id));
+    await sweepVerificationExpiry();
+    expect(await notes(u.id, "org.licence_expiring")).toHaveLength(1);
+    expect(m.orgId).toBeTruthy();
+  });
+
+  it("the board places accounts by stage, hides accounts opened from a company, and reminds once a day", async () => {
+    const u = await mkUser("Board Owner", "user", `board-${Date.now()}@labbio.test`);
+    const fresh = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const co = await (await fresh()).org.create({ ...biz("Board Stuck Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    const board = async (stage: "documents" | "review" | "info" | "renewal") => adminC.admin.accountsBoard({ stage, days: 30, q: "Board Stuck" });
+
+    const docs = await board("documents");
+    const row = docs.items.find((r) => r.id === co.id)!;
+    expect(row).toMatchObject({ kind: "organization", accountType: "buyer_company", verificationStatus: "not_submitted", owner: { id: u.id }, docs: { total: 0, pending: 0 }, lastRemindedAt: null });
+    expect(docs.summary.stages.documents).toBeGreaterThanOrEqual(1);
+
+    // a reminder reaches the owner, once a day; staff who lack the capability cannot send it
+    expect(await adminC.admin.remindAccount({ kind: "organization", id: co.id })).toMatchObject({ sent: true, stage: "documents" });
+    expect(await adminC.admin.remindAccount({ kind: "organization", id: co.id })).toMatchObject({ sent: false, reason: "already_today" });
+    const got = await notes(u.id, "verification.reminder");
+    expect(got).toHaveLength(1);
+    expect(got[0].link).toBe(`/company/verification?org=${co.id}`);
+    expect((await board("documents")).items.find((r) => r.id === co.id)!.lastRemindedAt).not.toBeNull();
+    await expect(caller(u).admin.remindAccount({ kind: "organization", id: co.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // documents sent: it moves to review (nothing to remind), a merchant opened from it is not listed
+    await upload(u, { docType: "trade_license", orgId: co.id });
+    await upload(u, { docType: "identity", orgId: co.id });
+    const m = (await (await fresh()).supplier.register({ fromOrgId: co.id, categoryIds: [catIds["air-conditioning-installation"]] } as never)) as { orgId: string };
+    const review = await board("review");
+    expect(review.items.find((r) => r.id === co.id)).toMatchObject({ derived: 1, docs: { total: 2, pending: 2 } });
+    expect(review.items.some((r) => r.id === m.orgId)).toBe(false);
+    expect(await adminC.admin.remindAccount({ kind: "organization", id: co.id })).toMatchObject({ sent: false, reason: "nothing_to_do" });
+    expect(await adminC.admin.remindAccount({ kind: "organization", id: m.orgId })).toMatchObject({ sent: false, reason: "not_found" });
+
+    // more information requested → info; verified with the licence ending in 40 days → renewal
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "request_info", reason: "Clearer licence copy" });
+    expect((await board("info")).items.some((r) => r.id === co.id)).toBe(true);
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Documents verified" });
+    await db().update(s.organizations).set({ licenseExpiresAt: inDays(40) }).where(eq(s.organizations.id, co.id));
+    expect((await board("renewal")).items.some((r) => r.id === co.id)).toBe(true);
+    expect((await board("info")).items.some((r) => r.id === co.id)).toBe(false);
+  });
+});

@@ -6,6 +6,7 @@ import { normalizeRegNo } from "./companyProfile";
 import { limitsFor } from "./accountLimits";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
+import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
@@ -163,6 +164,27 @@ export const adminRouter = router({
   })).query(async ({ input }) => {
     const rows = await loadQueue(db(), { status: input.status, subject: input.subject, q: input.q, sort: input.sort, lateOnly: input.lateOnly });
     return paged(rows.slice((input.page - 1) * input.pageSize, input.page * input.pageSize), rows.length, input);
+  }),
+
+  /** New accounts on their way to verification: who stopped at the documents, who waits for staff or for more information, whose licence is due. */
+  accountsBoard: staffProcedure("verification.review").input(z.object({
+    days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+    stage: z.enum(["documents", "review", "info", "renewal"]).default("documents"),
+    q: z.string().trim().max(120).optional(),
+  })).query(async ({ input }) => {
+    const rows = await loadAccountsBoard(db());
+    const needle = input.q?.toLowerCase();
+    const items = rows.filter((r) => r.stage === input.stage && (!needle || r.name.toLowerCase().includes(needle) || (r.altName ?? "").toLowerCase().includes(needle) || (r.refNo ?? "").includes(needle) || (r.owner?.accountNo ?? "").includes(needle)));
+    // renewals: the nearest expiry first; the rest: the longest wait first
+    if (input.stage === "renewal") items.sort((a, b) => (a.expiresAt?.getTime() ?? 0) - (b.expiresAt?.getTime() ?? 0));
+    return { summary: boardSummary(rows, input.days), items: items.slice(0, 300), total: items.length };
+  }),
+
+  remindAccount: staffProcedure("verification.review").input(z.object({ kind: z.enum(["organization", "provider"]), id: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const r = await remindAccount(d, input);
+    if (r.sent) await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "verification.remind", entityType: input.kind, entityId: input.id, after: { stage: r.stage, recipients: r.recipients } });
+    return r;
   }),
 
   /** Waiting accounts, the longest wait, how many passed the target, and the usual review time (last 30 days). */

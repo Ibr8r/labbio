@@ -43,7 +43,7 @@ import {
   Undo2,
   BarChart3,
   type LucideIcon,
-  BellRing, FileSignature } from "lucide-react";
+  BellRing, FileSignature, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -143,6 +143,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/organizations", labelKey: "nav.organizations", icon: Building2 },
     { to: "/admin/operations", labelKey: "nav.operations", icon: Workflow },
     { to: "/admin/broadcast", labelKey: "nav.broadcast", icon: Megaphone },
+    { to: "/admin/accounts", labelKey: "nav.newAccounts", icon: UserPlus },
     { to: "/admin/verification", labelKey: "nav.verification", icon: ShieldCheck },
     { to: "/admin/disputes", labelKey: "nav.disputes", icon: Scale },
     { to: "/admin/tickets", labelKey: "nav.tickets", icon: Ticket },

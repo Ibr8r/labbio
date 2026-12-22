@@ -70,6 +70,8 @@ export function VerificationPanel({
   const expiry = expiresAt ? new Date(expiresAt).getTime() : null;
   // verification is done once: after approval the documents are locked until the renewal window
   const locked = uploadsLocked(status, expiresAt, now);
+  // in the renewal window: has a renewed licence already been sent for this expiry?
+  const renewalSent = !!expiry && (docs ?? []).some((d) => d.type === "trade_license" && d.status === "pending" && new Date(d.createdAt).getTime() > expiry - RENEWAL_WINDOW_DAYS * 86_400_000);
   // while staff review: since when, and how long a review usually takes (real reviews), or the target
   const waitInfo = trpc.me.verificationWait.useQuery(undefined, { enabled: status === "pending", staleTime: 300_000 });
   const pendingTimes = (docs ?? []).filter((d) => d.status === "pending").map((d) => new Date(d.createdAt).getTime()).filter(Number.isFinite);
@@ -97,6 +99,15 @@ export function VerificationPanel({
             {L("صالح حتى", "Valid until")} {fmtDate(expiresAt!, locale)}
           </p>
         )}
+        {status === "verified" && expiry && !locked && (renewalSent ? (
+          <Note tone="info" className="mt-3" title={L("التجديد قيد المراجعة", "Renewal under review")} data-testid="renewal-sent">
+            {L("استلمنا الرخصة المجدّدة وهي بانتظار المراجعة. يبقى حسابك موثّقاً حتى تاريخ انتهاء الرخصة الحالية.", "We received the renewed licence and it is waiting for review. Your account stays verified until the current licence expires.")}
+          </Note>
+        ) : (
+          <Note tone="warn" className="mt-3" title={L("حان تجديد الرخصة", "Time to renew the licence")} data-testid="renewal-open">
+            {L(`تنتهي الرخصة في ${fmtDate(expiresAt!, locale)}. رفع الوثائق مفتوح الآن: ارفع الرخصة المجدّدة أدناه، وحدّث تاريخ انتهائها في ملف الحساب، حتى لا يتوقف التوثيق.`, `The licence ends on ${fmtDate(expiresAt!, "en")}. Uploads are open now: upload the renewed licence below and update its expiry date in the account profile, so verification does not stop.`)}
+          </Note>
+        ))}
       </Section>
 
       <Section title={L("المستندات المطلوبة", "Documents needed")} description={L("يراجعها موظف من labbio يدوياً، ولا تُقرأ آلياً.", "A labbio staff member reviews them by hand; they are not read automatically.")}>

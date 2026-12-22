@@ -1,7 +1,8 @@
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
 import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
-import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { RENEWAL_WINDOW_DAYS } from "../../shared/verificationLock";
 import * as s from "../../drizzle/schema";
 import { sweepFinalOfferRounds } from "./finalOffer";
 import { sweepMaintenance } from "./maintenance";
@@ -73,7 +74,7 @@ const dayKey = (d: Date) => d.toISOString().slice(0, 10);
 const fmtDay = (d: Date, locale: "ar" | "en") => d.toLocaleDateString(locale === "ar" ? "ar-AE" : "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dubai" });
 
 /**
- * Verification and licence expiry. Reminders go 30 and 7 days before (once per expiry date, so a renewal
+ * Verification and licence expiry. Reminders go 60 (when uploads open again for the renewal), 30 and 7 days before (once per expiry date, so a renewal
  * with a new date reminds again). On the day: a provider account's verification and a company's
  * verification (when its trade licence lapses) become "expired", and the people concerned are told.
  * Idempotent: every write is guarded by the current status and every notice has a dedupe key.
@@ -81,16 +82,24 @@ const fmtDay = (d: Date, locale: "ar" | "en") => d.toLocaleDateString(locale ===
 export async function sweepVerificationExpiry(now = new Date()) {
   const d = db();
   const out = { providersExpired: 0, licencesExpired: 0, reminders: 0 };
-  const in30 = new Date(now.getTime() + 30 * DAY);
-  const stage = (at: Date) => (at.getTime() - now.getTime() <= 7 * DAY ? 7 : 30);
+  const inWindow = new Date(now.getTime() + RENEWAL_WINDOW_DAYS * DAY);
+  const stage = (at: Date) => { const left = at.getTime() - now.getTime(); return left <= 7 * DAY ? 7 : left <= 30 * DAY ? 30 : 60; };
+  const within = (n: number, ar: boolean) => (n === 7 ? (ar ? "أسبوع" : "a week") : n === 30 ? (ar ? "شهر" : "a month") : (ar ? "شهرين" : "two months"));
+  // renewed documents already sent and waiting for staff: no more reminders for this expiry
+  const renewalSent = async (where: { providerId?: string; orgId?: string }, at: Date) => !!(await d.select({ id: s.verificationDocuments.id }).from(s.verificationDocuments)
+    .where(and(where.providerId ? eq(s.verificationDocuments.providerProfileId, where.providerId) : eq(s.verificationDocuments.orgId, where.orgId!), eq(s.verificationDocuments.type, "trade_license"), eq(s.verificationDocuments.status, "pending"),
+      gt(s.verificationDocuments.createdAt, new Date(at.getTime() - RENEWAL_WINDOW_DAYS * DAY)))).limit(1))[0];
 
   // providers: reminders
   const provs = await d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, at: s.providerProfiles.verificationExpiresAt }).from(s.providerProfiles)
-    .where(and(eq(s.providerProfiles.verificationStatus, "verified"), isNotNull(s.providerProfiles.verificationExpiresAt), lte(s.providerProfiles.verificationExpiresAt, in30), sql`${s.providerProfiles.verificationExpiresAt} >= ${now}`));
+    .where(and(eq(s.providerProfiles.verificationStatus, "verified"), isNotNull(s.providerProfiles.verificationExpiresAt), lte(s.providerProfiles.verificationExpiresAt, inWindow), sql`${s.providerProfiles.verificationExpiresAt} >= ${now}`,
+      // an account opened from a company is reminded through that company's licence
+      sql`NOT EXISTS (SELECT 1 FROM organizations so WHERE so.id = provider_profiles.orgId AND so.sourceOrgId IS NOT NULL)`));
   for (const p of provs) {
     const at = p.at!;
     const n = stage(at);
-    await notify(d, [p.userId], { type: "verification.expiring", titleAr: `توثيق حسابك ينتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Your verification expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `ينتهي التوثيق في ${fmtDay(at, "ar")}. ارفع المستندات المجدّدة حتى لا يتوقف تقديم العروض.`, bodyEn: `Verification ends on ${fmtDay(at, "en")}. Upload renewed documents so you can keep quoting.`, link: verificationLink(p.slot), priority: n === 7 ? "high" : "normal", dedupeKey: `vexp${n}:${p.id}:${dayKey(at)}` });
+    if (await renewalSent({ providerId: p.id }, at)) continue;
+    await notify(d, [p.userId], { type: "verification.expiring", titleAr: `توثيق حسابك ينتهي خلال ${within(n, true)}`, titleEn: `Your verification expires within ${within(n, false)}`, bodyAr: `ينتهي التوثيق في ${fmtDay(at, "ar")}. رفع المستندات المجدّدة مفتوح الآن: ارفعها حتى لا يتوقف تقديم العروض.`, bodyEn: `Verification ends on ${fmtDay(at, "en")}. Uploads are open now: send the renewed documents so you can keep quoting.`, link: verificationLink(p.slot), priority: n === 7 ? "high" : "normal", dedupeKey: `vexp${n}:${p.id}:${dayKey(at)}` });
     out.reminders++;
   }
   // providers: expiry
@@ -109,11 +118,16 @@ export async function sweepVerificationExpiry(now = new Date()) {
     .where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.status, "active"), inArray(s.organizationMembers.orgRole, ["owner", "manager"])))).map((m) => m.userId);
   const orgLink = (o: { id: string; type: string }) => (o.type === "supplier" ? `/supplier/verification?org=${o.id}` : `/company/verification?org=${o.id}`);
   const soon = await d.select({ id: s.organizations.id, type: s.organizations.type, name: s.organizations.name, at: s.organizations.licenseExpiresAt }).from(s.organizations)
-    .where(and(eq(s.organizations.status, "active"), isNotNull(s.organizations.licenseExpiresAt), lte(s.organizations.licenseExpiresAt, in30), sql`${s.organizations.licenseExpiresAt} >= ${now}`));
+    // accounts opened from a company carry its licence: the company is reminded, for all of them
+    .where(and(eq(s.organizations.status, "active"), isNull(s.organizations.sourceOrgId), isNotNull(s.organizations.licenseExpiresAt), lte(s.organizations.licenseExpiresAt, inWindow), sql`${s.organizations.licenseExpiresAt} >= ${now}`));
   for (const o of soon) {
     const at = o.at!;
     const n = stage(at);
-    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Trade licence expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. حدّث تاريخ الرخصة وارفع الرخصة المجدّدة.`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Update the date and upload the renewed licence.`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
+    if (await renewalSent({ orgId: o.id }, at)) continue;
+    const derived = (await d.select({ n: sql<number>`count(*)` }).from(s.organizations).where(and(eq(s.organizations.sourceOrgId, o.id), eq(s.organizations.status, "active"))))[0]?.n ?? 0;
+    const alsoAr = Number(derived) ? ` يتبعها توثيق ${Number(derived) === 1 ? "حساب آخر مفتوح منها" : `${derived} حسابات مفتوحة منها`} (مزوّد خدمة أو تاجر).` : "";
+    const alsoEn = Number(derived) ? ` ${derived} account(s) opened from it (service provider or merchant) follow this verification.` : "";
+    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${within(n, true)}`, titleEn: `Trade licence expires within ${within(n, false)}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. رفع الرخصة المجدّدة مفتوح الآن في صفحة التوثيق، وحدّث تاريخها في ملف المنشأة.${alsoAr}`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Uploading the renewed licence is open now on the verification page; update its date in the company profile.${alsoEn}`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
     out.reminders++;
   }
   const lapsedOrgs = await d.select({ id: s.organizations.id, type: s.organizations.type, name: s.organizations.name, at: s.organizations.licenseExpiresAt }).from(s.organizations)
@@ -210,7 +224,7 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   out.visitsMissed = amc.visitsMissed;
   out.maintenancePlansEnded = amc.plansEnded;
 
-  // 5. verification expiry: reminders 30 and 7 days ahead, then expiry (provider accounts and company licences)
+  // 5. verification expiry: reminders 60, 30 and 7 days ahead, then expiry (provider accounts and company licences)
   const ver = await sweepVerificationExpiry(now);
   out.verificationsExpired = ver.providersExpired;
   out.licencesExpired = ver.licencesExpired;
