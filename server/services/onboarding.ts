@@ -137,6 +137,8 @@ const providerProfileInput = z.object({
   categoryIds: z.array(z.string().max(26)).max(60).default([]),
   emirateCodes: z.array(z.string().max(8)).max(10).default([]),
   orgId: z.string().max(26).optional(),
+  /** A provider company created in the same step (name in both languages, emirate, licence expiry; licence no. and authority above). */
+  newCompany: z.object({ nameAr: z.string().trim().min(2).max(200), nameEn: z.string().trim().min(2).max(200), emirateCode: emirate, licenseExpiresAt: z.coerce.date() }).optional(),
 });
 
 const specialtiesInput = z.object({
@@ -179,9 +181,27 @@ export const providerRouter = router({
     const a = ctx.actor;
     const d = db();
     rateLimit(`prov-save:${a.user.id}`, 30, 60_000);
-    if (input.businessType !== "independent" && !input.orgId) throw badRequest("A provider company/supplier must be linked to a company workspace (create the company first)");
     let linkedOrg: (typeof a.memberships)[number]["org"] | null = null;
-    if (input.orgId) {
+    // a company provider without a provider company yet: create it here, from the same form (one step, not two)
+    if (input.businessType === "company" && !input.orgId && input.newCompany && !a.serviceProvider) {
+      const nc = input.newCompany;
+      const biz = { nameAr: nc.nameAr, nameEn: nc.nameEn, emirateCode: nc.emirateCode, licenseNo: input.licenseNo, licenseAuthority: input.licenseAuthority, licenseExpiresAt: nc.licenseExpiresAt, legalName: input.legalName };
+      assertNewBusinessRequirements(biz);
+      rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
+      const profile = companyProfileValues(biz as never, { isCreate: true });
+      const orgId = newId();
+      await d.transaction(async (tx) => {
+        await assertNoDuplicateOrg(tx, { type: "provider_company", licenseNo: input.licenseNo });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: "provider_company", countryCode: "AE", emirateCode: nc.emirateCode, legalName: input.legalName ?? null, createdByUserId: a.user.id } as never);
+        await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
+        await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "company_employee", orgId, status: "active" });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: "provider_company", from: "provider.saveProfile" } });
+      });
+      linkedOrg = (await d.select().from(s.organizations).where(eq(s.organizations.id, orgId)))[0];
+      input = { ...input, orgId };
+    }
+    if (input.businessType !== "independent" && !input.orgId) throw badRequest("A provider company/supplier must be linked to a company workspace (create the company first)");
+    if (input.orgId && !linkedOrg) {
       const m = orgMembership(a, input.orgId);
       if (!m || !["owner", "manager"].includes(m.role)) throw forbidden("Only the company owner or manager can edit the provider profile");
       if (m.org.type === "buyer_company") throw badRequest("Not a provider organization");
@@ -200,6 +220,12 @@ export const providerRouter = router({
       if (!input.categoryIds.length) throw badRequest("Choose at least one specialty");
       if (!input.emirateCodes.length) throw badRequest("Choose at least one service area");
       if (input.businessType === "independent" && (!normalizeRegNo(input.licenseNo) || !input.licenseAuthority?.trim())) throw badRequest("Enter your trade licence or freelance permit number and its issuing authority");
+    }
+    // an independent's licence or freelance permit belongs to one person: another person cannot register with it
+    const lic = input.businessType === "independent" ? normalizeRegNo(input.licenseNo) : "";
+    if (lic) {
+      const taken = (await d.select({ id: s.providerProfiles.id }).from(s.providerProfiles).where(and(eq(s.providerProfiles.businessType, "independent"), sql`${s.providerProfiles.userId} <> ${a.user.id}`, sql`UPPER(REPLACE(REPLACE(REPLACE(REPLACE(${s.providerProfiles.licenseNo}, ' ', ''), '-', ''), '/', ''), '.', '')) = ${lic}`)).limit(1))[0];
+      if (taken) throw badRequest("This licence or freelance permit number is already registered by another provider");
     }
     // a company provider carries its company's legal name and licence unless it gives its own
     if (linkedOrg) input = { ...input, legalName: input.legalName || linkedOrg.legalName || linkedOrg.nameEn || linkedOrg.name, licenseNo: input.licenseNo || linkedOrg.licenseNo || undefined, licenseAuthority: input.licenseAuthority || linkedOrg.licenseAuthority || undefined };

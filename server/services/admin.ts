@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
+import { normalizeRegNo } from "./companyProfile";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
@@ -90,6 +91,24 @@ async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: Bro
   return [...new Set(filteredProvs.map((p) => p.userId))].filter((id) => activeSet.has(id));
 }
 
+/**
+ * Other accounts registered with the same licence number (any business type, and independents): staff check the
+ * licence covers each activity, since one owner may run a provider and a merchant on one licence.
+ */
+async function sameLicence(d: ReturnType<typeof db>, licenseNo: string | null | undefined, except: { orgId?: string | null; providerId?: string | null }) {
+  const lic = normalizeRegNo(licenseNo);
+  if (!lic) return [];
+  const norm = (col: unknown) => sql`UPPER(REPLACE(REPLACE(REPLACE(REPLACE(${col}, ' ', ''), '-', ''), '/', ''), '.', '')) = ${lic}`;
+  const [orgs, indep] = await Promise.all([
+    d.select({ id: s.organizations.id, no: s.organizations.orgNo, type: s.organizations.type, name: s.organizations.name }).from(s.organizations).where(norm(s.organizations.licenseNo)).limit(10),
+    d.select({ id: s.providerProfiles.id, no: s.providerProfiles.providerNo, name: s.providerProfiles.displayName }).from(s.providerProfiles).where(and(eq(s.providerProfiles.businessType, "independent"), norm(s.providerProfiles.licenseNo))).limit(10),
+  ]);
+  return [
+    ...orgs.filter((o) => o.id !== except.orgId).map((o) => ({ kind: o.type as string, no: o.no, name: o.name, href: `/admin/verification/org/${o.id}` })),
+    ...indep.filter((p) => p.id !== except.providerId).map((p) => ({ kind: "independent", no: p.no, name: p.name, href: `/admin/verification/${p.id}` })),
+  ];
+}
+
 export const adminRouter = router({
   aiStatus: staffProcedure("ai.manage").query(async () => {
     const configured = getAiProvider();
@@ -155,7 +174,8 @@ export const adminRouter = router({
     const docs = await d.select().from(s.verificationDocuments).where(providerDocsWhere(p.id, p.orgId)).orderBy(desc(s.verificationDocuments.createdAt));
     const org = p.orgId ? (await d.select().from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0] ?? null : null;
     const user = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
-    return { provider: p, org, user, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
+    const sharedLicence = await sameLicence(d, p.licenseNo ?? org?.licenseNo, { orgId: p.orgId, providerId: p.id });
+    return { provider: p, org, user, sharedLicence, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
   }),
 
   reviewVerification: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26), decision: z.enum(["approve", "reject", "needs_information", "suspend", "reinstate"]), note: z.string().max(1000), validMonths: z.number().int().min(1).max(60).default(12) })).mutation(async ({ ctx, input }) => {
@@ -863,6 +883,7 @@ export const adminRouter = router({
       org,
       managers,
       linkedProviderId: linked[0]?.id ?? null,
+      sharedLicence: await sameLicence(d, org.licenseNo, { orgId: org.id, providerId: linked[0]?.id }),
       documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })),
     };
   }),

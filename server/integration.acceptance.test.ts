@@ -3966,6 +3966,43 @@ suite("scenario 44: a service provider and each of their merchants compete with 
     expect(forReq.some((n) => (n.link ?? "").startsWith("/provider/"))).toBe(true);
     expect(forReq.some((n) => (n.link ?? "").startsWith("/supplier/") && (n.link ?? "").includes(`org=${m.orgId}`))).toBe(true);
 
+    // conflict of interest: a member of the buying company cannot quote on its request from any account
+    const coOwner = await mkUser("Twin Co Buyer");
+    const coC = caller(coOwner);
+    const buyCo = (await coC.org.create({ ...biz("Twin Buyer Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never)) as { id: string };
+    const coReq = await publish(caller((await d.select().from(s.users).where(eq(s.users.id, coOwner.id)))[0]), reqInput(catId, { title: `Twin company request ${Date.now()}`, buyerOrgId: buyCo.id }));
+    await d.insert(s.organizationMembers).values({ id: newId(), orgId: buyCo.id, userId: u.id, orgRole: "employee", status: "active" } as never);
+    const coLines = (await reqItems(coReq.id)).map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "900", requestItemId: i.id }));
+    await expect(as("provider").quote.saveDraft({ requestId: coReq.id, pricingModel: "fixed", taxInclusive: false, items: coLines } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("company you belong to") });
+
+    // one offer per business: a colleague in the same merchant cannot add a second offer
+    const mate = await mkUser("Twin Merchant Colleague");
+    await d.insert(s.organizationMembers).values({ id: newId(), orgId: m.orgId, userId: mate.id, orgRole: "manager", status: "active" } as never);
+    await d.insert(s.providerProfiles).values({ id: newId(), userId: mate.id, slot: `merchant:${m.orgId}`, displayName: "Twin Trading", businessType: "supplier", orgId: m.orgId, experienceYears: 1, verificationStatus: "verified", verificationExpiresAt: inDays(300) } as never);
+    const mateC = appRouter.createCaller({ user: mate, req: { headers: { "x-labbio-account": `supplier:${m.orgId}` } } as never, res: {} as never });
+    await expect(mateC.quote.saveDraft({ requestId: req.id, pricingModel: "fixed", taxInclusive: false, items: lines } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("colleague") });
+
+    // an independent's licence belongs to one person
+    const other = caller(await mkUser("Licence Copier"));
+    await expect(other.provider.saveProfile({ displayName: "Copier", legalName: "Copier", businessType: "independent", licenseNo: service.licenseNo, licenseAuthority: "DED", experienceYears: 2, categoryIds: [catId], emirateCodes: ["DXB"] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // a merchant owner becomes a company service provider in one step: the provider company is created with the profile
+    const owner2 = await mkUser("One Step Owner");
+    const o2 = caller(owner2);
+    await o2.supplier.register({ ...biz("One Step Trading"), emirateCode: "DXB", categoryIds: [catId] } as never);
+    const lic2 = `CN-${Date.now()}`;
+    const saved = await caller((await d.select().from(s.users).where(eq(s.users.id, owner2.id)))[0]).provider.saveProfile({ displayName: "One Step Contracting", legalName: "One Step Contracting LLC", businessType: "company", licenseNo: lic2, licenseAuthority: "DED", experienceYears: 3, categoryIds: [catId], emirateCodes: ["DXB"], newCompany: { nameAr: "خطوة واحدة للمقاولات", nameEn: "One Step Contracting", emirateCode: "DXB", licenseExpiresAt: inDays(400) } } as never);
+    const sp = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, saved.id)))[0];
+    expect(sp.slot).toBe("service");
+    const spOrg = (await d.select().from(s.organizations).where(eq(s.organizations.id, sp.orgId!)))[0];
+    expect(spOrg).toMatchObject({ type: "provider_company", nameEn: "One Step Contracting" });
+    expect(spOrg.orgNo).toMatch(/^\d{5,}$/);
+    expect((await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, owner2.id))).map((p) => p.slot).sort()).toEqual(expect.arrayContaining(["service"]));
+
+    // staff see when one licence carries two accounts
+    const shared = await adminC.admin.orgVerificationDetail({ orgId: m.orgId });
+    expect(shared.sharedLicence).toEqual([]);
+
     // staff see both profiles of the person
     const accts = (await adminC.admin.userAccounts({ userId: u.id } as never)) as { provider: { id: string } | null; organizations: Array<{ orgId: string; providerNo: string | null }> };
     expect(accts.provider?.id).toBe(service.id);

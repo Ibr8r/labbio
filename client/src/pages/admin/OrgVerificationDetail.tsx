@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SharedLicence } from "./SharedLicence";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -42,7 +43,7 @@ function OrgVerificationContent() {
   if (query.isLoading) return <PageSkeleton />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
-  const { org, managers, documents, linkedProviderId } = query.data;
+  const { org, managers, documents, linkedProviderId, sharedLicence } = query.data;
   const name = org.nameAr || org.name;
   const busy = decide.isPending || reviewDoc.isPending;
   const typeLabel = { buyer_company: L("شركة مشترية", "Buyer company"), provider_company: L("شركة مزودة", "Provider company"), supplier: L("متجر / مورد", "Merchant / supplier") }[org.type];
@@ -74,6 +75,7 @@ function OrgVerificationContent() {
 
   return <div className="space-y-6">
     <PageHeader title={L("مراجعة توثيق منشأة", "Review company verification")} subtitle={name} back={<Link href="/admin/verification" className="inline-flex items-center gap-2 text-sm text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{t("nav.verification")}</Link>} badge={<StatusBadge kind="verif" status={org.verificationStatus} />} />
+    <SharedLicence items={sharedLicence} />
     {linkedProviderId && <Note tone="info">{L("هذه المنشأة مرتبطة بملف مزود، ومراجعتها الأساسية من ملفه.", "This company is linked to a provider profile; its main review is on that profile.")} <Link href={`/admin/verification/${linkedProviderId}`} className="font-medium text-teal underline">{L("فتح ملف المزود", "Open the provider profile")}</Link></Note>}
     <div className="grid min-w-0 gap-6 xl:grid-cols-[1.6fr_1fr]">
       <Section title={L("بيانات المنشأة", "Company details")}><KV items={[

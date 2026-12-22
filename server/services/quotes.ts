@@ -68,6 +68,13 @@ export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string
   if (r.status !== "published") throw badRequest(`Request is not open for offers (status: ${r.status})`);
   if (r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The offers deadline has passed");
   if (r.buyerUserId === actor.user.id) throw badRequest("You cannot quote on your own request");
+  // conflict of interest: a member of the buying company never competes on its requests, from any of their accounts
+  if (r.buyerOrgId && actor.memberships.some((m) => m.orgId === r.buyerOrgId)) throw badRequest("You cannot quote on a request from a company you belong to");
+  // one offer per company or merchant: a colleague's live offer in the same business is that business's offer
+  if (p.orgId) {
+    const colleague = (await tx.select({ id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, requestId), eq(s.quotations.providerOrgId, p.orgId), sql`${s.quotations.providerUserId} <> ${actor.user.id}`, sql`${s.quotations.status} <> 'withdrawn'`)).limit(1))[0];
+    if (colleague) throw badRequest("Your business already has an offer on this request from a colleague. One offer per business per request.");
+  }
   const matches = await matchProviders(tx, r);
   const hit = matches.find((m) => m.profileId === p.id);
   if (!hit) throw forbidden("You are not eligible for this request (category, service area, verification or invitation)");

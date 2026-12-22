@@ -24,9 +24,11 @@ const validBusinessType = (value: unknown, fallback: BusinessType = "independent
 type ProfileForm = {
   displayName: string; legalName: string; businessType: BusinessType; orgId: string; licenseNo: string; licenseAuthority: string;
   experienceYears: string; headline: string; bio: string; capacityNote: string; businessHours: string; categoryIds: string[]; emirateCodes: string[];
+  /** A provider company made in the same step, when the person has none yet. */
+  coNameAr: string; coNameEn: string; coEmirate: string; coExpires: string;
 };
 type ProfileInput = RouterInputs["provider"]["saveProfile"];
-const initialForm = (): ProfileForm => ({ displayName: "", legalName: "", businessType: "independent", orgId: "", licenseNo: "", licenseAuthority: "", experienceYears: "0", headline: "", bio: "", capacityNote: "", businessHours: "", categoryIds: [], emirateCodes: [] });
+const initialForm = (): ProfileForm => ({ displayName: "", legalName: "", businessType: "independent", orgId: "", licenseNo: "", licenseAuthority: "", experienceYears: "0", headline: "", bio: "", capacityNote: "", businessHours: "", categoryIds: [], emirateCodes: [], coNameAr: "", coNameEn: "", coEmirate: "", coExpires: "" });
 const displayText = (value: unknown) => value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 const normalizeText = (value: string | null | undefined) => (value ?? "").trim();
 
@@ -62,10 +64,13 @@ export default function Profile() {
   const experience = /^\d+$/.test(form.experienceYears) && Number(form.experienceYears) <= 80;
   const categoriesValid = form.categoryIds.length <= 60;
   const independent = form.businessType === "independent";
-  const licenceMissing = isNew && independent && (form.licenseNo.replace(/[\s\-/.]/g, "").length < 3 || !form.licenseAuthority.trim());
+  // a new company provider without a provider company creates it from this form (its licence is then required here)
+  const newCompany = isNew && form.businessType === "company" && !eligibleOrgs.length;
+  const licenceMissing = isNew && (independent || newCompany) && (form.licenseNo.replace(/[\s\-/.]/g, "").length < 3 || !form.licenseAuthority.trim());
   const specialtiesMissing = isNew && (!form.categoryIds.length || !form.emirateCodes.length);
   const catOptions = useMemo(() => catalog.categoryOptions().filter((o) => !catQuery || o.label.toLowerCase().includes(catQuery.toLowerCase())).slice(0, 80), [catalog, catQuery]);
-  const orgValid = form.businessType === "independent" || (Boolean(form.orgId) && orgEligible && ["owner", "manager"].includes(selectedOrg?.role ?? ""));
+  const newCompanyValid = form.coNameAr.trim().length >= 2 && form.coNameEn.trim().length >= 2 && Boolean(form.coEmirate) && /^\d{4}-\d{2}-\d{2}$/.test(form.coExpires) && form.licenseNo.replace(/[\s\-/.]/g, "").length >= 3 && Boolean(form.licenseAuthority.trim());
+  const orgValid = form.businessType === "independent" || (newCompany ? newCompanyValid : Boolean(form.orgId) && orgEligible && ["owner", "manager"].includes(selectedOrg?.role ?? ""));
   const ready = !profileQ.isLoading && !profileQ.error && Boolean(me.data);
   const save = trpc.provider.saveProfile.useMutation({
     onError: (error) => toast.error(errMsg(error, t)),
@@ -89,7 +94,7 @@ export default function Profile() {
       displayName: profile.displayName, legalName: profile.legalName ?? "", businessType: validBusinessType(profile.businessType), orgId: profile.orgId ?? "",
       licenseNo: profile.licenseNo ?? "", licenseAuthority: profile.licenseAuthority ?? "", experienceYears: String(profile.experienceYears),
       headline: profile.headline ?? "", bio: profile.bio ?? "", capacityNote: profile.capacityNote ?? "", businessHours: displayText(profile.businessHours),
-      categoryIds: profile.categoryIds, emirateCodes: profile.emirateCodes,
+      categoryIds: profile.categoryIds, emirateCodes: profile.emirateCodes, coNameAr: "", coNameEn: "", coEmirate: "", coExpires: "",
     } : { ...initialForm(), ...(merchantOrgId ? { businessType: "supplier" as const, orgId: merchantOrgId, displayName: me.data.memberships.find((m) => m.orgId === merchantOrgId)?.name ?? "" } : presetOrg && me.data.memberships.some((m) => m.orgId === presetOrg && m.type === "provider_company") ? { businessType: "company" as const, orgId: presetOrg, displayName: me.data.memberships.find((m) => m.orgId === presetOrg)?.name ?? "" } : {}) });
     setLastStatus(profile?.verificationStatus ?? null);
   }, [me.data?.user.id, profileQ.isLoading, profileQ.error, profile, merchantOrgId]);
@@ -115,7 +120,8 @@ export default function Profile() {
     const businessType = validBusinessType(form.businessType, validBusinessType(profile?.businessType));
     const payload: ProfileInput = {
       displayName: form.displayName.trim(), legalName: form.legalName.trim() || undefined, businessType,
-      orgId: businessType === "independent" ? undefined : form.orgId || undefined,
+      orgId: businessType === "independent" || newCompany ? undefined : form.orgId || undefined,
+      newCompany: newCompany ? { nameAr: form.coNameAr.trim(), nameEn: form.coNameEn.trim(), emirateCode: form.coEmirate, licenseExpiresAt: new Date(`${form.coExpires}T00:00:00`) } : undefined,
       licenseNo: form.licenseNo.trim() || undefined, licenseAuthority: form.licenseAuthority.trim() || undefined,
       experienceYears: Number(form.experienceYears), headline: form.headline.trim() || undefined, bio: form.bio.trim() || undefined,
       capacityNote: form.capacityNote.trim() || undefined, businessHours: form.businessHours.trim() || undefined,
@@ -143,12 +149,20 @@ export default function Profile() {
               <Field label={L("الاسم المعروض", "Display name")} htmlFor="provider-display-name" required error={displayNameError} hint={L("اسم خاص للمراجعة؛ لا يظهر للمشترين قبل الترسية.", "A private review name; hidden from buyers before award.")}><Input id="provider-display-name" value={form.displayName} maxLength={200} required onChange={(e) => update("displayName", e.target.value)} disabled={save.isPending} /></Field>
               <Field label={L("نوع المزود", "Provider type")} htmlFor="provider-business-type" required><SimpleSelect id="provider-business-type" value={form.businessType} onChange={(value) => { if (BUSINESS_TYPES.includes(value as BusinessType)) update("businessType", value as BusinessType); }} options={merchantWs || form.businessType === "supplier" ? [{ value: "supplier", label: L("تاجر ومورّد", "Merchant & supplier") }] : [{ value: "independent", label: L("مستقل (فرد)", "Independent (individual)") }, { value: "company", label: L("شركة", "Company") }]} ariaLabel={L("نوع المزود", "Provider type")} disabled={save.isPending || merchantWs} /></Field>
               <Field label={L("الاسم القانوني", "Legal name")} htmlFor="provider-legal-name" hint={independent ? L("اسم النشاط كما يظهر في الرخصة أو التصريح.", "The business name on the licence or permit.") : L("إن تُرك فارغاً يُستخدم اسم الشركة المرتبطة.", "Left empty, the linked company's name is used.")}><Input id="provider-legal-name" value={form.legalName} maxLength={300} onChange={(e) => update("legalName", e.target.value)} disabled={save.isPending} /></Field>
-              <Field label={independent ? L("رقم الرخصة التجارية أو تصريح العمل الحر", "Trade licence or freelance permit no.") : L("رقم الرخصة التجارية", "Trade licence no.")} htmlFor="provider-license-no" required={isNew && independent} error={licenseNoError} hint={independent ? undefined : L("إن تُرك فارغاً تُستخدم رخصة الشركة المرتبطة.", "Left empty, the linked company's licence is used.")}><Input id="provider-license-no" value={form.licenseNo} maxLength={60} onChange={(e) => update("licenseNo", e.target.value)} disabled={save.isPending} /></Field>
-              <Field label={L("جهة إصدار الترخيص", "Licence authority")} htmlFor="provider-license-authority" required={isNew && independent} error={licenseAuthError}><Input id="provider-license-authority" value={form.licenseAuthority} maxLength={120} placeholder={L("مثال: DED أو DM أو ADGM — اكتب الجهة الصحيحة", "e.g. DED, DM or ADGM — enter the issuing authority")} onChange={(e) => update("licenseAuthority", e.target.value)} disabled={save.isPending} /></Field>
+              <Field label={independent ? L("رقم الرخصة التجارية أو تصريح العمل الحر", "Trade licence or freelance permit no.") : L("رقم الرخصة التجارية", "Trade licence no.")} htmlFor="provider-license-no" required={isNew && (independent || newCompany)} error={licenseNoError} hint={independent || newCompany ? undefined : L("إن تُرك فارغاً تُستخدم رخصة الشركة المرتبطة.", "Left empty, the linked company's licence is used.")}><Input id="provider-license-no" value={form.licenseNo} maxLength={60} onChange={(e) => update("licenseNo", e.target.value)} disabled={save.isPending} /></Field>
+              <Field label={L("جهة إصدار الترخيص", "Licence authority")} htmlFor="provider-license-authority" required={isNew && (independent || newCompany)} error={licenseAuthError}><Input id="provider-license-authority" value={form.licenseAuthority} maxLength={120} placeholder={L("مثال: DED أو DM أو ADGM — اكتب الجهة الصحيحة", "e.g. DED, DM or ADGM — enter the issuing authority")} onChange={(e) => update("licenseAuthority", e.target.value)} disabled={save.isPending} /></Field>
               <Field label={L("سنوات الخبرة", "Years of experience")} htmlFor="provider-experience" required error={yearsError}><Input id="provider-experience" type="text" inputMode="numeric" dir="ltr" className="num text-start" value={form.experienceYears} maxLength={2} onChange={(e) => update("experienceYears", e.target.value.replace(/[٠-٩]/g, (n) => String("٠١٢٣٤٥٦٧٨٩".indexOf(n))).replace(/[^0-9]/g, ""))} disabled={save.isPending} required /></Field>
-              {form.businessType !== "independent" && <Field label={L("مساحة الشركة المرتبطة", "Linked company workspace")} htmlFor="provider-org" required className="sm:col-span-2" error={orgError} hint={L("شركة مزوّد خدمة أنت مالكها أو مديرها (شركات الشراء لا تُربط هنا).", "A service-provider company you own or manage (buyer companies are not linked here).")}><SimpleSelect id="provider-org" value={form.orgId} onChange={(value) => update("orgId", value)} options={orgOptions} placeholder={L("اختر مساحة الشركة", "Select company workspace")} ariaLabel={L("مساحة الشركة المرتبطة", "Linked company workspace")} disabled={save.isPending || !orgOptions.length} /></Field>}
+              {form.businessType !== "independent" && !newCompany && <Field label={L("مساحة الشركة المرتبطة", "Linked company workspace")} htmlFor="provider-org" required className="sm:col-span-2" error={orgError} hint={L("شركة مزوّد خدمة أنت مالكها أو مديرها (شركات الشراء لا تُربط هنا).", "A service-provider company you own or manage (buyer companies are not linked here).")}><SimpleSelect id="provider-org" value={form.orgId} onChange={(value) => update("orgId", value)} options={orgOptions} placeholder={L("اختر مساحة الشركة", "Select company workspace")} ariaLabel={L("مساحة الشركة المرتبطة", "Linked company workspace")} disabled={save.isPending || !orgOptions.length} /></Field>}
             </div>
-            {form.businessType === "company" && !eligibleOrgs.length && <Note tone="warn" className="mt-4">{L("لا توجد لديك شركة مزوّد خدمة. أنشئها أولاً (الاسم والرخصة التجارية)، وستعود هنا تلقائياً لإكمال الملف.", "You have no service-provider company yet. Create it first (name and trade licence) and you will come back here to finish the profile.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href="/company/new?type=provider_company">{L("إنشاء شركة المزوّد", "Create the provider company")}</Link></Button></Note>}
+            {newCompany && <div className="mt-4 space-y-3 rounded-lg border p-4" data-testid="new-provider-company">
+              <p className="text-sm text-muted-foreground">{L("ستُنشأ شركة الخدمات مع هذا الملف بخطوة واحدة، بالرخصة وجهة الإصدار أعلاه. أكمل بيانات الشركة:", "Your provider company is created together with this profile, using the licence and authority above. Complete the company details:")}</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label={L("اسم الشركة بالعربية", "Company name (Arabic)")} htmlFor="co-name-ar" required error={attempted && form.coNameAr.trim().length < 2 ? L("اكتب اسم الشركة بالعربية.", "Enter the Arabic name.") : null}><Input id="co-name-ar" dir="rtl" value={form.coNameAr} maxLength={200} onChange={(e) => update("coNameAr", e.target.value)} disabled={save.isPending} /></Field>
+                <Field label={L("اسم الشركة بالإنجليزية", "Company name (English)")} htmlFor="co-name-en" required error={attempted && form.coNameEn.trim().length < 2 ? L("اكتب اسم الشركة بالإنجليزية.", "Enter the English name.") : null}><Input id="co-name-en" dir="ltr" value={form.coNameEn} maxLength={200} onChange={(e) => update("coNameEn", e.target.value)} disabled={save.isPending} /></Field>
+                <Field label={L("إمارة الشركة", "Company emirate")} htmlFor="co-emirate" required error={attempted && !form.coEmirate ? L("اختر الإمارة.", "Choose the emirate.") : null}><SimpleSelect id="co-emirate" value={form.coEmirate} onChange={(v) => update("coEmirate", v)} options={catalog.regionOptions()} placeholder={L("اختر الإمارة", "Choose the emirate")} ariaLabel={L("إمارة الشركة", "Company emirate")} disabled={save.isPending} /></Field>
+                <Field label={L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="co-expires" required error={attempted && !/^\d{4}-\d{2}-\d{2}$/.test(form.coExpires) ? L("أدخل تاريخ انتهاء الرخصة.", "Enter the licence expiry date.") : null}><Input id="co-expires" type="date" dir="ltr" value={form.coExpires} onChange={(e) => update("coExpires", e.target.value)} disabled={save.isPending} /></Field>
+              </div>
+            </div>}
             {form.businessType !== "independent" && eligibleOrgs.length > 0 && !orgEligible && <Note tone="warn" className="mt-4">{L("المساحة المحفوظة غير متاحة بصلاحية المالك أو المدير. اختر مساحة مؤهلة أو عدّل صلاحيتك مع مالكها.", "The saved workspace is not available with owner or manager access. Select an eligible workspace or ask its owner to update your access.")}</Note>}
           </Section>
           <Section title={L("كيف تعرّف المشترين بنفسك؟", "How do you describe your work?")}>
