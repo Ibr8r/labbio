@@ -400,6 +400,8 @@ export const quoteRouter = router({
     const wars = rows.filter((q, i) => active[i] && q.warrantyMonths != null).map((q) => q.warrantyMonths!);
     const maxWar = wars.length ? Math.max(...wars) : null;
     const wSum = criteria.reduce((s2, c) => s2 + c.weight, 0) || 1;
+    const { providerTracksFor, trackKey } = await import("./providerTrack");
+    const tracks = await providerTracksFor(d, rows.map((q) => ({ userId: q.providerUserId, orgId: q.providerOrgId ?? null })));
     const speed = await responseStatsFor(d, rows.map((q) => { const p = pMap.get(q.providerProfileId)!; return { userId: q.providerUserId, responseMinutesSum: p.responseMinutesSum, responseCount: p.responseCount }; }));
     const offers = rows.map((q, i) => {
       const p = pMap.get(q.providerProfileId)!;
@@ -415,6 +417,8 @@ export const quoteRouter = router({
         timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
         verification: p.verificationStatus, rating: rating === null ? null : Math.round(rating * 10) / 10, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears,
         response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },
+        /** finished projects: completion, on-time delivery, disputes lost (rates only from 3 projects; identity stays hidden) */
+        track: tracks.get(trackKey({ userId: q.providerUserId, orgId: q.providerOrgId ?? null }))!,
         pricingModel: q.pricingModel, isAuctionBid: Boolean(bidByQuote.get(q.id)),
         submittedAt: q.submittedAt, updatedAt: q.updatedAt, version: q.version, revised: q.status === "revised" || q.version > 1,
         attachmentsCount: Number(attCounts.find((x) => x.q === q.id)?.n ?? 0),

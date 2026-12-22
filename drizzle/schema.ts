@@ -1498,6 +1498,8 @@ export const cmsPages = mysqlTable("cms_pages", {
   /** Legal drafts require professional review before launch. */
   needsLegalReview: boolean("needsLegalReview").default(true).notNull(),
   sortOrder: int("sortOrder").default(0).notNull(),
+  /** Terms and privacy: the version people have to accept. Staff raise it when a change needs everyone's consent again. */
+  acceptVersion: int("acceptVersion").default(1).notNull(),
   updatedAt: updated(),
 });
 
@@ -1750,4 +1752,19 @@ export const userSessions = mysqlTable(
     revokedReason: varchar("revokedReason", { length: 30 }),
   },
   (t) => ({ user: index("us_user").on(t.userId, t.revokedAt) }),
+);
+
+/** Who accepted which version of the terms and the privacy policy, and when. Never edited: a new version is a new row. */
+export const termsAcceptances = mysqlTable(
+  "terms_acceptances",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    /** cms_pages.slug: terms · privacy */
+    slug: varchar("slug", { length: 120 }).notNull(),
+    version: int("version").notNull(),
+    ipMasked: varchar("ipMasked", { length: 64 }),
+    acceptedAt: timestamp("acceptedAt").defaultNow().notNull(),
+  },
+  (t) => ({ once: uniqueIndex("ta_user_slug_version").on(t.userId, t.slug, t.version) }),
 );

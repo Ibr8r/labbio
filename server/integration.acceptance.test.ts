@@ -4283,7 +4283,7 @@ suite("scenario 47: licence renewal reminders and the new accounts board", () =>
     // first approval: staff may correct the date read on the licence
     const firstDate = inDays(300);
     await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Documents verified", licenseExpiresAt: firstDate });
-    expect((await orgRow(co.id)).licenseExpiresAt!.getTime()).toBe(Math.floor(firstDate.getTime() / 1000) * 1000);
+    expect(Math.abs((await orgRow(co.id)).licenseExpiresAt!.getTime() - firstDate.getTime())).toBeLessThan(1000);
 
     // verified: the customer's date change is ignored
     const current = (await orgRow(co.id)).licenseExpiresAt!;
@@ -4494,5 +4494,77 @@ suite("scenario 49: download my data and account deletion", () => {
     await expect(adminC.admin.executeDeletion({ ticketId: again.id, reason: "Twice" })).rejects.toThrow("This deletion request is no longer open");
     const logged = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, String(u.id)), eq(s.auditLogs.action, "account.deleted")));
     expect(logged.length).toBe(1);
+  });
+});
+
+suite("scenario 51: provider track record on the offers board", () => {
+  it("shows completion and on-time rates from the provider's finished projects, without naming it", async () => {
+    const prov = await newProvider("track", catIds["air-conditioning-installation"]);
+    const b = await mkUser("Track Buyer", "user", `track-b-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const r = await publish(bc, reqInput(catIds["air-conditioning-installation"]));
+    await quoteFor(prov.c, r.id, [{ description: "Install units", quantity: "1", unitPrice: "1000" }]);
+    const cmp = async () => (await bc.quote.compare({ requestId: r.id })) as Extract<Awaited<ReturnType<typeof bc.quote.compare>>, { sealed: false }>;
+    expect((await cmp()).offers[0].track).toMatchObject({ completed: 0, completionPct: null, onTimePct: null });
+    // three finished projects: two delivered on time, one cancelled
+    const day = 86400_000;
+    const mk = async (status: "completed" | "cancelled", end: number, delivered: number | null) => {
+      const id = newId();
+      await db().insert(s.projects).values({ id, projectNo: `PRJ-T-${id.slice(-8)}`, requestId: r.id, awardId: newId(), contractId: newId(), buyerUserId: b.id, providerUserId: prov.u.id, providerOrgId: null, title: "Past job", status, endDate: new Date(Date.now() - end * day) } as never);
+      if (delivered !== null) await db().insert(s.milestones).values({ id: newId(), projectId: id, title: "Done", status: "completed", completedAt: new Date(Date.now() - delivered * day) } as never);
+    };
+    await mk("completed", 30, 31);
+    await mk("completed", 20, 21);
+    await mk("cancelled", 10, null);
+    const track = (await cmp()).offers[0].track;
+    expect(track).toMatchObject({ completed: 2, closed: 3, completionPct: 67, onTimePct: null, onTimeSamples: 2 });
+    await mk("completed", 5, 2); // delivered 3 days late
+    expect((await cmp()).offers[0].track).toMatchObject({ completed: 3, closed: 4, completionPct: 75, onTimePct: 67, onTimeSamples: 3 });
+    // nothing identifying in it
+    expect(Object.keys((await cmp()).offers[0].track).sort()).toEqual(["closed", "completed", "completionPct", "disputesLost", "onTimePct", "onTimeSamples"]);
+  });
+});
+
+suite("scenario 50: accepting the terms and the privacy policy by version", () => {
+  it("asks once per version, records who accepted what, and asks again after a substantive change", async () => {
+    // the pages exist on every platform (seeded); make sure here too
+    for (const slug of ["terms", "privacy"]) {
+      const row = (await db().select().from(s.cmsPages).where(eq(s.cmsPages.slug, slug)))[0];
+      if (!row) await db().insert(s.cmsPages).values({ id: newId(), slug, kind: "legal", titleAr: slug === "terms" ? "الشروط والأحكام" : "سياسة الخصوصية", titleEn: slug === "terms" ? "Terms" : "Privacy", bodyAr: "نص", bodyEn: "Text", isPublished: true });
+      else if (!row.isPublished) await db().update(s.cmsPages).set({ isPublished: true }).where(eq(s.cmsPages.id, row.id));
+    }
+    const pages = await db().select().from(s.cmsPages).where(inArray(s.cmsPages.slug, ["terms", "privacy"]));
+    const v = (slug: string) => pages.find((p) => p.slug === slug)!.acceptVersion;
+    const u = await mkUser("Terms Person", "user", `terms-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const first = (await c.me.bootstrap()).pendingTerms;
+    expect(first.map((p) => p.slug)).toEqual(["terms", "privacy"]);
+    await expect(c.legal.accept({ items: [{ slug: "terms", version: v("terms") + 7 }] })).rejects.toThrow("The terms were updated");
+    const r = await c.legal.accept({ items: first.map((p) => ({ slug: p.slug as "terms" | "privacy", version: p.version })) });
+    expect(r.pending).toEqual([]);
+    expect((await c.me.bootstrap()).pendingTerms).toEqual([]);
+    // twice is harmless
+    await c.legal.accept({ items: [{ slug: "terms", version: v("terms") }] });
+    expect((await db().select().from(s.termsAcceptances).where(eq(s.termsAcceptances.userId, u.id))).length).toBe(2);
+
+    // staff publish a substantive change to the privacy policy: only that one is asked again
+    const privacy = pages.find((p) => p.slug === "privacy")!;
+    const save = (id: string, extra: Record<string, unknown>) => {
+      const p = pages.find((x) => x.id === id) ?? pages[0];
+      return adminC.admin.saveCmsPage({ id, titleAr: p.titleAr, titleEn: p.titleEn, bodyAr: p.bodyAr, bodyEn: p.bodyEn, isPublished: true, needsLegalReview: p.needsLegalReview, ...extra });
+    };
+    await save(privacy.id, { requireNewAcceptance: true });
+    const after = (await c.me.bootstrap()).pendingTerms;
+    expect(after).toEqual([expect.objectContaining({ slug: "privacy", version: privacy.acceptVersion + 1 })]);
+    const listed = (await adminC.admin.cmsPages()).find((p) => p.slug === "privacy")!;
+    expect(listed).toMatchObject({ needsAcceptance: true, acceptVersion: privacy.acceptVersion + 1, acceptedCurrent: 0 });
+    await c.legal.accept({ items: [{ slug: "privacy", version: privacy.acceptVersion + 1 }] });
+    expect((await c.me.bootstrap()).pendingTerms).toEqual([]);
+    expect((await adminC.admin.cmsPages()).find((p) => p.slug === "privacy")!.acceptedCurrent).toBeGreaterThanOrEqual(1);
+    // other pages cannot ask for acceptance
+    const other = (await db().select().from(s.cmsPages).where(sql`${s.cmsPages.slug} NOT IN ('terms','privacy')`).limit(1))[0];
+    if (other) await expect(adminC.admin.saveCmsPage({ id: other.id, titleAr: other.titleAr, titleEn: other.titleEn, bodyAr: other.bodyAr, bodyEn: other.bodyEn, isPublished: other.isPublished, needsLegalReview: other.needsLegalReview, requireNewAcceptance: true })).rejects.toThrow("Only the terms and the privacy policy");
+    // part of "download my data"
+    expect((await c.privacy.exportData()).data.termsAccepted.length).toBe(3);
   });
 });

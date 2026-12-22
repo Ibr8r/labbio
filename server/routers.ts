@@ -25,6 +25,7 @@ import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { emailAuthRouter } from "./services/auth/emailOtp";
 import { endCurrentSession, sessionsRouter } from "./services/auth/sessions";
 import { privacyRouter } from "./services/privacy";
+import { legalRouter } from "./services/legal";
 import { intakeRouter } from "./services/intake";
 import { monitorRouter } from "./services/monitoring";
 
@@ -44,6 +45,7 @@ export const appRouter = router({
     sessions: sessionsRouter,
   }),
   privacy: privacyRouter,
+  legal: legalRouter,
   catalog: catalogRouter,
   providerPage: providerPageRouter,
   spend: spendRouter,

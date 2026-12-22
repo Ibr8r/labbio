@@ -58,6 +58,8 @@ export const meRouter = router({
       merchantProfiles: a.providers.filter((p) => p.slot.startsWith("merchant:")).map((p) => ({ orgId: p.slot.slice(9), id: p.id, providerNo: p.providerNo, status: p.status, verificationStatus: p.verificationStatus })),
       memberships: members,
       pendingInvites,
+      /** Terms / privacy versions still to accept: the app asks before going on. */
+      pendingTerms: a.user.id > 0 ? await (await import("./legal")).pendingTerms(d, a.user.id) : [],
       settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer" },
       capabilities: {
         canBuy: true,

@@ -571,13 +571,24 @@ export const adminRouter = router({
   }),
 
   /* ------------------------------------------------------------------- CMS */
-  cmsPages: staffProcedure("settings.manage").query(async () => db().select().from(s.cmsPages).orderBy(s.cmsPages.sortOrder)),
-  saveCmsPage: staffProcedure("settings.manage").input(z.object({ id: z.string().max(26), titleAr: z.string().min(2).max(200), titleEn: z.string().min(2).max(200), bodyAr: z.string().max(100000), bodyEn: z.string().max(100000), isPublished: z.boolean(), needsLegalReview: z.boolean() })).mutation(async ({ ctx, input }) => {
+  cmsPages: staffProcedure("settings.manage").query(async () => {
+    const d = db();
+    const pages = await d.select().from(s.cmsPages).orderBy(s.cmsPages.sortOrder);
+    // terms / privacy: how many people accepted the current version
+    const counts = await d.select({ slug: s.termsAcceptances.slug, version: s.termsAcceptances.version, n: sql<number>`COUNT(*)` }).from(s.termsAcceptances).groupBy(s.termsAcceptances.slug, s.termsAcceptances.version);
+    const { ACCEPT_SLUGS } = await import("./legal");
+    return pages.map((p) => ({ ...p, needsAcceptance: (ACCEPT_SLUGS as readonly string[]).includes(p.slug), acceptedCurrent: Number(counts.find((c) => c.slug === p.slug && c.version === p.acceptVersion)?.n ?? 0) }));
+  }),
+  saveCmsPage: staffProcedure("settings.manage").input(z.object({ id: z.string().max(26), titleAr: z.string().min(2).max(200), titleEn: z.string().min(2).max(200), bodyAr: z.string().max(100000), bodyEn: z.string().max(100000), isPublished: z.boolean(), needsLegalReview: z.boolean(), requireNewAcceptance: z.boolean().optional() })).mutation(async ({ ctx, input }) => {
     const d = db();
     const p = (await d.select().from(s.cmsPages).where(eq(s.cmsPages.id, input.id)).limit(1))[0];
     if (!p) throw notFound("Page");
-    await d.update(s.cmsPages).set({ titleAr: input.titleAr, titleEn: input.titleEn, bodyAr: input.bodyAr, bodyEn: input.bodyEn, isPublished: input.isPublished, needsLegalReview: input.needsLegalReview }).where(eq(s.cmsPages.id, p.id));
-    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "cms.update", entityType: "cms_page", entityId: p.id, after: { titleEn: input.titleEn, isPublished: input.isPublished } });
+    const { ACCEPT_SLUGS } = await import("./legal");
+    // a substantive change to the terms or the privacy policy: everyone accepts the new version at their next visit
+    const bump = Boolean(input.requireNewAcceptance) && (ACCEPT_SLUGS as readonly string[]).includes(p.slug);
+    if (input.requireNewAcceptance && !bump) throw badRequest("Only the terms and the privacy policy ask for acceptance");
+    await d.update(s.cmsPages).set({ titleAr: input.titleAr, titleEn: input.titleEn, bodyAr: input.bodyAr, bodyEn: input.bodyEn, isPublished: input.isPublished, needsLegalReview: input.needsLegalReview, ...(bump ? { acceptVersion: p.acceptVersion + 1 } : {}) }).where(eq(s.cmsPages.id, p.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "cms.update", entityType: "cms_page", entityId: p.id, after: { titleEn: input.titleEn, isPublished: input.isPublished, ...(bump ? { acceptVersion: p.acceptVersion + 1 } : {}) } });
     return { ok: true };
   }),
   faq: staffProcedure("settings.manage").query(async () => db().select().from(s.faqEntries).orderBy(s.faqEntries.sortOrder)),

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { TermsGate } from "./TermsGate";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { syncRequestAccount } from "@/lib/requestAccount";
@@ -407,6 +408,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background">
+      <TermsGate />
       <a href="#main" className="skip-link">
         {L("تخطَّ إلى المحتوى", "Skip to content")}
       </a>

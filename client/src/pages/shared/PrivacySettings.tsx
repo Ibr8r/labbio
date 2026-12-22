@@ -15,6 +15,7 @@ export default function PrivacySettings() {
   const { L, locale } = useI18n();
   const utils = trpc.useUtils();
   const q = trpc.privacy.status.useQuery();
+  const accepted = trpc.legal.mine.useQuery();
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState("");
   const [typed, setTyped] = useState("");
@@ -55,6 +56,19 @@ export default function PrivacySettings() {
           <Button data-testid="export-data" disabled={exp.isPending} onClick={() => exp.mutate()}><Download className="size-4" />{exp.isPending ? L("جارٍ التجهيز…", "Preparing…") : L("تنزيل بياناتي", "Download my data")}</Button>
           {d.lastExportAt && <span className="text-sm text-muted-foreground">{L("آخر تنزيل", "Last download")} {fmtDateTime(d.lastExportAt, locale)}</span>}
         </div>
+      </Section>
+
+      <Section title={L("الشروط التي وافقت عليها", "Terms you accepted")}>
+        {accepted.data?.length ? (
+          <ul className="space-y-1 text-sm" data-testid="terms-accepted">
+            {accepted.data.map((a) => (
+              <li key={`${a.slug}:${a.version}`}>
+                <Link href={`/page/${a.slug}`} className="text-teal underline underline-offset-4">{a.slug === "terms" ? L("الشروط والأحكام", "Terms and conditions") : L("سياسة الخصوصية", "Privacy policy")}</Link>
+                {" · "}{L("النسخة", "version")} {a.version} · {fmtDateTime(a.acceptedAt, locale)}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-muted-foreground">{L("لا توجد موافقات مسجّلة.", "No acceptances recorded.")}</p>}
       </Section>
 
       <Section title={L("حذف الحساب", "Delete account")}>

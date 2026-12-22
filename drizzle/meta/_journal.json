@@ -239,6 +239,13 @@
       "when": 1797960268934,
       "tag": "0033_user_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "5",
+      "when": 1797962565160,
+      "tag": "0034_terms_acceptances",
+      "breakpoints": true
     }
   ]
 }

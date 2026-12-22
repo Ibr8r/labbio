@@ -51,6 +51,7 @@ const EXPORT_SOURCES: Array<[string, keyof typeof s, string]> = [
   ["files", "attachments", "ownerUserId"],
   ["subscriptions", "subscriptions", "userId"],
   ["signedInDevices", "userSessions", "userId"],
+  ["termsAccepted", "termsAcceptances", "userId"],
   ["reportsMade", "moderationReports", "reporterUserId"],
   ["activityLog", "auditLogs", "actorUserId"],
 ];

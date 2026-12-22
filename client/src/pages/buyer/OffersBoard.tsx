@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { EmptyState, Money, Note, Num, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { ResponseSpeed, responseText } from "@/components/app/ResponseSpeed";
+import { TrackRecord, trackText } from "@/components/app/TrackRecord";
 import { aliasText, evaluationLabel, pricingLabel, type Compare, type RequestFull } from "./_shared";
 
 type Data = Extract<Compare, { sealed: false }>;
@@ -146,6 +147,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
             <span>{t(`st.quote.${o.status}`)}</span>
             <ResponseSpeed speed={o.response} />
           </p>
+          <TrackRecord track={o.track} className="mt-1" />
         </div>
       </div>
       <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted" title={selectDisabled && !selected ? L(`حتى ${MAX_COMPARE} عروض للمقارنة`, `Up to ${MAX_COMPARE} offers`) : undefined}>
@@ -241,6 +243,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
   const bTax = bestOf(offers.map((o) => Number(o.taxTotal)), "min");
   const bTl = bestOf(offers.map((o) => o.timelineDays), "min");
   const bWar = bestOf(offers.map((o) => o.warrantyMonths), "max");
+  const bTrack = bestOf(offers.map((o) => o.track.completionPct), "max");
   const bRate = bestOf(offers.map((o) => (o.reviewCount ? o.rating : null)), "max");
   const bCov = bestOf(offers.map((o) => o.coverage.pct), "max");
   const bVal = bestOf(offers.map((o) => o.valueScore), "max");
@@ -255,6 +258,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
     { key: "warranty", label: L("الضمان", "Warranty"), values: offers.map((o) => ({ node: o.warrantyMonths == null ? "—" : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>, raw: String(o.warrantyMonths), best: o.warrantyMonths === bWar })) },
     { key: "coverage", label: L("مطابقة البنود والمواصفات", "Item & spec match"), values: offers.map((o) => ({ node: <CoverageMeter o={o} compact />, raw: String(o.coverage.pct), best: o.coverage.pct === bCov })) },
     { key: "rating", label: L("التقييم والخبرة", "Rating & experience"), values: offers.map((o) => ({ node: <>{o.reviewCount ? <>★ <Num>{o.rating}</Num> (<Num>{o.reviewCount}</Num>)</> : L("لا تقييمات", "No reviews")}<br /><span className="text-xs text-muted-foreground"><Num>{o.experienceYears ?? "—"}</Num> {L("سنة خبرة", "yrs")} · <Num>{o.completedCount}</Num> {L("مكتمل", "done")}</span></>, raw: `${o.rating}-${o.experienceYears}-${o.completedCount}`, best: o.reviewCount > 0 && o.rating === bRate })) },
+    { key: "track", label: L("سجل التنفيذ على labbio", "labbio track record"), values: offers.map((o) => ({ node: <span className="text-xs">{trackText(o.track, L)}</span>, raw: trackText(o.track, L), best: o.track.completionPct != null && o.track.completionPct === bTrack })) },
     { key: "speed", label: L("سرعة الاستجابة", "Responsiveness"), values: offers.map((o) => ({ node: <span className="text-xs">{responseText(o.response, L, locale)}</span>, raw: responseText(o.response, L, locale) })) },
     { key: "value", label: L("درجة القيمة (أوزانك)", "Value score (your weights)"), values: offers.map((o) => ({ node: <><Num>{o.valueScore.toFixed(1)}</Num> / 100</>, raw: String(o.valueScore), best: o.valueScore === bVal })) },
     { key: "payment", label: L("شروط الدفع", "Payment terms"), values: offers.map((o) => ({ node: txt(o.paymentTerms), raw: txt(o.paymentTerms) })) },

@@ -278,6 +278,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Create your company account first, then open the service-provider or merchant account from it": "أنشئ حساب شركتك أولاً، ثم افتح منه حساب مزوّد الخدمة أو التاجر",
   "Add the trade licence to your company first": "أضف الرخصة التجارية لشركتك أولاً",
   "Use the same trade licence as your company": "استخدم نفس الرخصة التجارية لشركتك",
+  "The terms were updated: read the new version and accept again": "حُدّثت الشروط: اقرأ النسخة الجديدة ووافق عليها من جديد",
+  "Only the terms and the privacy policy ask for acceptance": "الموافقة تُطلب على الشروط وسياسة الخصوصية فقط",
   "You already asked to delete this account": "طلبت حذف هذا الحساب سابقاً، وطلبك قيد المراجعة",
   "This deletion request is no longer open": "طلب الحذف هذا لم يعد مفتوحاً",
   "You cannot delete your own account here": "لا يمكنك حذف حسابك من هنا",
