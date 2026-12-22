@@ -4272,6 +4272,50 @@ suite("scenario 47: licence renewal reminders and the new accounts board", () =>
     expect(m.orgId).toBeTruthy();
   });
 
+  it("staff set the renewed licence date on approval; the customer cannot move it once verified", async () => {
+    const u = await mkUser("Renewal Date Owner", "user", `rdate-${Date.now()}@labbio.test`);
+    const fresh = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const orgRow = async (id: string) => (await db().select().from(s.organizations).where(eq(s.organizations.id, id)))[0];
+    const co = await (await fresh()).org.create({ ...biz("Renewal Date Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    await upload(u, { docType: "trade_license", orgId: co.id });
+    await upload(u, { docType: "identity", orgId: co.id });
+    const m = (await (await fresh()).supplier.register({ fromOrgId: co.id, categoryIds: [catIds["air-conditioning-installation"]] } as never)) as { orgId: string };
+    // first approval: staff may correct the date read on the licence
+    const firstDate = inDays(300);
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Documents verified", licenseExpiresAt: firstDate });
+    expect((await orgRow(co.id)).licenseExpiresAt!.getTime()).toBe(Math.floor(firstDate.getTime() / 1000) * 1000);
+
+    // verified: the customer's date change is ignored
+    const current = (await orgRow(co.id)).licenseExpiresAt!;
+    await (await fresh()).org.update({ orgId: co.id, licenseExpiresAt: inDays(900) } as never);
+    expect((await orgRow(co.id)).licenseExpiresAt!.getTime()).toBe(current.getTime());
+
+    // the renewal window opens; the renewed licence is sent
+    await db().update(s.organizations).set({ licenseExpiresAt: inDays(30) }).where(eq(s.organizations.id, co.id));
+    await (await import("./services/verification")).syncDerivedVerification(db(), co.id);
+    expect(await upload(u, { docType: "trade_license", orgId: co.id })).toBe(200);
+    const approve = (licenseExpiresAt?: Date) => adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Renewed licence verified", ...(licenseExpiresAt ? { licenseExpiresAt } : {}) });
+    await expect(approve()).rejects.toThrow("Enter the expiry date of the renewed licence");
+    await expect(approve(new Date(Date.now() - 86400_000))).rejects.toThrow("The licence expiry date must be in the future");
+    await expect(approve(inDays(10))).rejects.toThrow("The renewed licence must end after the current one");
+    const renewed = inDays(395);
+    await approve(renewed);
+    const row = await orgRow(co.id);
+    expect(row.verificationStatus).toBe("verified");
+    expect(Math.abs(row.licenseExpiresAt!.getTime() - renewed.getTime())).toBeLessThan(1000);
+    expect((await db().select().from(s.verificationDocuments).where(and(eq(s.verificationDocuments.orgId, co.id), eq(s.verificationDocuments.status, "pending")))).length).toBe(0);
+    // the merchant opened from it follows: same licence date, its profile valid until then
+    expect((await orgRow(m.orgId)).licenseExpiresAt!.getTime()).toBe(row.licenseExpiresAt!.getTime());
+    const mProf = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.orgId, m.orgId)))[0];
+    expect(mProf).toMatchObject({ verificationStatus: "verified" });
+    expect(mProf.verificationExpiresAt!.getTime()).toBe(row.licenseExpiresAt!.getTime());
+    // out of the renewal stage, uploads locked again, the owner told it was a renewal
+    expect((await adminC.admin.accountsBoard({ stage: "renewal", days: 30 })).items.some((r) => r.id === co.id)).toBe(false);
+    expect(await upload(u, { docType: "trade_license", orgId: co.id })).toBe(400);
+    const told = await notes(u.id, "organization.status");
+    expect(told.some((n) => n.titleAr.includes("تجديد رخصة"))).toBe(true);
+  });
+
   it("the board places accounts by stage, hides accounts opened from a company, and reminds once a day", async () => {
     const u = await mkUser("Board Owner", "user", `board-${Date.now()}@labbio.test`);
     const fresh = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);

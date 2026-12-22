@@ -189,10 +189,12 @@ function isWebUrl(v: string) {
   try { const u = new URL(v); return ["http:", "https:"].includes(u.protocol) && Boolean(u.hostname); } catch { return false; }
 }
 
-export function OrgProfileForm({ value, onChange, errors, regions, regionsLoading, regionError, retryRegions, disabled, showType = true, mode = "edit" }: {
+export function OrgProfileForm({ value, onChange, errors, regions, regionsLoading, regionError, retryRegions, disabled, showType = true, mode = "edit", licenceDateLocked = false }: {
   value: OrgFormValues; onChange: (v: OrgFormValues) => void; errors: Record<string, string>;
   regions: Array<{ value: string; label: string }>; regionsLoading?: boolean; regionError?: unknown; retryRegions?: () => void;
   disabled?: boolean; showType?: boolean; mode?: "create" | "edit";
+  /** Verified (or opened from a company): the licence date is set by labbio staff when they approve the renewed licence. */
+  licenceDateLocked?: boolean;
 }) {
   const { L } = useI18n();
   const field = (key: keyof OrgFormValues) => (e: ChangeEvent<HTMLInputElement>) => onChange({ ...value, [key]: e.target.value });
@@ -220,7 +222,7 @@ export function OrgProfileForm({ value, onChange, errors, regions, regionsLoadin
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label={L("رقم الرخصة التجارية", "Trade licence no.")} htmlFor="org-lic" required={mode === "create"} error={errors.licenseNo}><Input id="org-lic" dir="ltr" className="text-start" value={value.licenseNo} onChange={field("licenseNo")} maxLength={60} disabled={disabled} /></Field>
         <Field label={L("جهة الإصدار", "Issuing authority")} htmlFor="org-lic-auth" required={mode === "create"} error={errors.licenseAuthority}><Input id="org-lic-auth" value={value.licenseAuthority} onChange={field("licenseAuthority")} maxLength={120} placeholder={L("مثال: دائرة التنمية الاقتصادية", "e.g. Department of Economic Development")} disabled={disabled} /></Field>
-        <Field label={L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-lic-exp" required={mode === "create"} error={errors.licenseExpiresAt}><Input id="org-lic-exp" type="date" dir="ltr" className="text-start" value={value.licenseExpiresAt} onChange={field("licenseExpiresAt")} disabled={disabled} /></Field>
+        <Field label={L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-lic-exp" required={mode === "create"} error={errors.licenseExpiresAt} hint={licenceDateLocked ? L("يحدّثه فريق labbio عند اعتماد الرخصة المجدّدة: ارفعها من صفحة التوثيق.", "Updated by labbio staff when they approve the renewed licence: upload it on the verification page.") : undefined}><Input id="org-lic-exp" type="date" dir="ltr" className="text-start" value={value.licenseExpiresAt} onChange={field("licenseExpiresAt")} disabled={disabled || licenceDateLocked} data-testid="licence-date" /></Field>
         <Field label={L("اسم الشخص المسؤول", "Responsible person")} htmlFor="org-cp"><Input id="org-cp" value={value.contactPersonName} onChange={field("contactPersonName")} maxLength={200} disabled={disabled} autoComplete="name" /></Field>
         <Field label={L("المسمى الوظيفي", "Job title")} htmlFor="org-cp-title"><Input id="org-cp-title" value={value.contactPersonTitle} onChange={field("contactPersonTitle")} maxLength={120} disabled={disabled} autoComplete="organization-title" /></Field>
         <Field label={L("المدينة", "City")} htmlFor="org-city"><Input id="org-city" value={value.city} onChange={field("city")} maxLength={120} disabled={disabled} autoComplete="address-level2" /></Field>

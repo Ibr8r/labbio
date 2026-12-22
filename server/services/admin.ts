@@ -931,22 +931,34 @@ export const adminRouter = router({
   }),
 
   setOrganizationStatus: staffProcedure("verification.review")
-    .input(z.object({ orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400) }))
+    .input(z.object({
+      orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400),
+      /** The trade licence expiry as read on the document. Required to approve a renewal (a verified or expired company). */
+      licenseExpiresAt: z.coerce.date().optional(),
+    }))
     .mutation(async ({ ctx, input }) => {
       const d = db();
       return d.transaction(async (tx) => {
         const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
         if (!org) throw notFound("Organization");
         if (org.sourceOrgId && !["suspend", "reinstate"].includes(input.decision)) throw badRequest("This account follows its company's verification. Review the company instead");
+        // renewal: approving a company that is (or was) verified sets the licence date read on the renewed licence;
+        // the customer can no longer move it themselves once verified
+        const renewal = input.decision === "approve" && (org.verificationStatus === "verified" || org.verificationStatus === "expired");
+        const newExpiry = input.decision === "approve" ? input.licenseExpiresAt : undefined;
+        if (renewal && !newExpiry) throw badRequest("Enter the expiry date of the renewed licence");
+        if (newExpiry && newExpiry.getTime() <= Date.now()) throw badRequest("The licence expiry date must be in the future");
+        if (renewal && newExpiry && org.licenseExpiresAt && newExpiry.getTime() <= org.licenseExpiresAt.getTime()) throw badRequest("The renewed licence must end after the current one");
         const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : input.decision === "reject" ? "rejected" : input.decision === "request_info" ? "needs_information" : "suspended";
         const nextStatus = input.decision === "suspend" ? "suspended" : input.decision === "reject" || input.decision === "request_info" ? org.status : "active";
-        await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus, verificationNote: nextVerif === "verified" ? null : input.reason }).where(eq(s.organizations.id, org.id));
+        await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus, verificationNote: nextVerif === "verified" ? null : input.reason, ...(newExpiry ? { licenseExpiresAt: newExpiry } : {}) }).where(eq(s.organizations.id, org.id));
+        const expiry = newExpiry ?? org.licenseExpiresAt;
         // verification once: the provider company / merchant opened from this company follow it; a reinstated one takes its company's state again
         await syncDerivedVerification(tx, org.sourceOrgId ?? org.id);
         // the documents waiting for this decision follow it, as on a provider review
         if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.reason }).where(and(eq(s.verificationDocuments.orgId, org.id), eq(s.verificationDocuments.status, "pending")));
         // one business, one verification: a provider profile linked to this company follows the decision
-        if (input.decision !== "suspend") await tx.update(s.providerProfiles).set({ verificationStatus: nextVerif, verificationNote: nextVerif === "verified" ? null : input.reason, ...(nextVerif === "verified" ? { verificationExpiresAt: new Date(Date.now() + 12 * 30 * 86400_000) } : {}) }).where(and(eq(s.providerProfiles.orgId, org.id), sql`${s.providerProfiles.status} <> 'suspended'`));
+        if (input.decision !== "suspend") await tx.update(s.providerProfiles).set({ verificationStatus: nextVerif, verificationNote: nextVerif === "verified" ? null : input.reason, ...(nextVerif === "verified" ? { verificationExpiresAt: expiry && expiry.getTime() > Date.now() ? expiry : new Date(Date.now() + 12 * 30 * 86400_000) } : {}) }).where(and(eq(s.providerProfiles.orgId, org.id), sql`${s.providerProfiles.status} <> 'suspended'`));
         const owners = await tx
           .select({ userId: s.organizationMembers.userId })
           .from(s.organizationMembers)
@@ -955,8 +967,8 @@ export const adminRouter = router({
         if (recipientIds.length) {
           await notify(tx, recipientIds, {
             type: "organization.status",
-            titleAr: { suspend: `تم تعليق المنظمة ${org.nameAr || org.name}`, reject: `رُفض توثيق ${org.nameAr || org.name}`, request_info: `مطلوب معلومات إضافية لتوثيق ${org.nameAr || org.name}` }[input.decision as string] ?? `تم اعتماد المنظمة ${org.nameAr || org.name}`,
-            titleEn: { suspend: `Organization ${org.nameEn || org.name} suspended`, reject: `Verification of ${org.nameEn || org.name} rejected`, request_info: `More information needed to verify ${org.nameEn || org.name}` }[input.decision as string] ?? `Organization ${org.nameEn || org.name} verified`,
+            titleAr: { suspend: `تم تعليق المنظمة ${org.nameAr || org.name}`, reject: `رُفض توثيق ${org.nameAr || org.name}`, request_info: `مطلوب معلومات إضافية لتوثيق ${org.nameAr || org.name}` }[input.decision as string] ?? (renewal ? `تم اعتماد تجديد رخصة ${org.nameAr || org.name}` : `تم اعتماد المنظمة ${org.nameAr || org.name}`),
+            titleEn: { suspend: `Organization ${org.nameEn || org.name} suspended`, reject: `Verification of ${org.nameEn || org.name} rejected`, request_info: `More information needed to verify ${org.nameEn || org.name}` }[input.decision as string] ?? (renewal ? `${org.nameEn || org.name}'s licence renewal approved` : `Organization ${org.nameEn || org.name} verified`),
             bodyAr: input.reason,
             bodyEn: input.reason,
             link: org.type === "supplier" ? `/supplier/verification?org=${encodeURIComponent(org.id)}` : `/company/verification?org=${encodeURIComponent(org.id)}`,
@@ -970,8 +982,8 @@ export const adminRouter = router({
           entityType: "organization",
           entityId: org.id,
           reason: input.reason,
-          before: { status: org.status, verificationStatus: org.verificationStatus },
-          after: { status: nextStatus, verificationStatus: nextVerif },
+          before: { status: org.status, verificationStatus: org.verificationStatus, licenseExpiresAt: org.licenseExpiresAt },
+          after: { status: nextStatus, verificationStatus: nextVerif, ...(newExpiry ? { licenseExpiresAt: newExpiry, renewal } : {}) },
         });
         invalidateMatchCache();
         return { ok: true, status: nextStatus, verificationStatus: nextVerif };

@@ -487,7 +487,8 @@ export const orgRouter = router({
         nameAr: input.nameAr ?? before.nameAr ?? undefined, nameEn: input.nameEn ?? before.nameEn ?? undefined,
         aboutAr: input.aboutAr ?? before.aboutAr ?? undefined, aboutEn: input.aboutEn ?? before.aboutEn ?? undefined,
         licenseNo: input.licenseNo ?? before.licenseNo ?? undefined, licenseAuthority: input.licenseAuthority ?? before.licenseAuthority ?? undefined,
-        licenseExpiresAt: input.licenseExpiresAt ?? before.licenseExpiresAt ?? undefined,
+        // once verified, the licence date is set by labbio staff when they approve the renewed licence
+        licenseExpiresAt: before.verificationStatus === "verified" || before.sourceOrgId ? before.licenseExpiresAt ?? undefined : input.licenseExpiresAt ?? before.licenseExpiresAt ?? undefined,
         contactPersonName: input.contactPersonName ?? before.contactPersonName ?? undefined, contactPersonTitle: input.contactPersonTitle ?? before.contactPersonTitle ?? undefined,
         city: input.city ?? before.city ?? undefined, addressLine: input.addressLine ?? before.addressLine ?? undefined,
         website: input.website,

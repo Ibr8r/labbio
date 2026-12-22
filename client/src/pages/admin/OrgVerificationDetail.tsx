@@ -18,6 +18,11 @@ type Decision = "approve" | "reject" | "request_info" | "suspend" | "reinstate";
 type DocumentDecision = "approved" | "rejected" | "quarantined";
 
 /** Review of a company or merchant that has no provider profile: same documents, same decisions, as a provider review. */
+const dateInput = (v: Date | string | null | undefined) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : "";
+};
+
 function OrgVerificationContent() {
   const { id } = useParams<{ id: string }>();
   const { t, L } = useI18n();
@@ -27,6 +32,7 @@ function OrgVerificationContent() {
   const history = trpc.admin.audit.useQuery({ page: 1, pageSize: 20, entityType: "organization", entityId: id }, { enabled: canAudit && Boolean(id) });
   const [dialog, setDialog] = useState<Decision | null>(null);
   const [reason, setReason] = useState("");
+  const [licenceDate, setLicenceDate] = useState("");
   const [docDialog, setDocDialog] = useState<{ document: Document; decision: DocumentDecision } | null>(null);
   const [docNote, setDocNote] = useState("");
   const refresh = () => Promise.all([utils.admin.orgVerificationDetail.invalidate({ orgId: id }), utils.admin.verificationQueue.invalidate(), utils.admin.dashboard.invalidate(), utils.admin.audit.invalidate(), utils.admin.organizations.invalidate()]);
@@ -46,6 +52,9 @@ function OrgVerificationContent() {
   const { org, managers, documents, linkedProviderId, sharedLicence, verificationSource } = query.data;
   const name = org.nameAr || org.name;
   const busy = decide.isPending || reviewDoc.isPending;
+  // a company that is (or was) verified: approving means approving its renewed licence, with the date read on it
+  const renewal = org.verificationStatus === "verified" || org.verificationStatus === "expired";
+  const renewalWaiting = documents.some((d) => d.status === "pending");
   const typeLabel = { buyer_company: L("شركة مشترية", "Buyer company"), provider_company: L("شركة مزودة", "Provider company"), supplier: L("متجر / مورد", "Merchant / supplier") }[org.type];
 
   const docColumns: Column<Document>[] = [
@@ -103,7 +112,7 @@ function OrgVerificationContent() {
     <Section title={L("قرار التوثيق", "Verification decision")} description={L("كل قرار يُسجَّل في التدقيق ويصل إشعار به لمالك المنشأة.", "Every decision is audited and the company owner is notified.")}>
       <div className="flex flex-wrap gap-2" data-testid="org-verification-actions">
         {!verificationSource && <>
-        <Button disabled={busy || org.verificationStatus === "verified"} onClick={() => { setDialog("approve"); setReason(L("روجعت المستندات واعتُمدت.", "Documents reviewed and approved.")); }}><ShieldCheck className="size-4" />{L("اعتماد التوثيق", "Approve verification")}</Button>
+        <Button data-testid="approve-org" disabled={busy || (org.verificationStatus === "verified" && !renewalWaiting)} onClick={() => { setDialog("approve"); setLicenceDate(renewal ? "" : dateInput(org.licenseExpiresAt)); setReason(renewal ? L("روجعت الرخصة المجدّدة واعتُمدت.", "Renewed licence reviewed and approved.") : L("روجعت المستندات واعتُمدت.", "Documents reviewed and approved.")); }}><ShieldCheck className="size-4" />{renewal ? L("اعتماد التجديد", "Approve renewal") : L("اعتماد التوثيق", "Approve verification")}</Button>
         <Button variant="outline" disabled={busy} onClick={() => { setDialog("reject"); setReason(""); }}>{t("a.reject")}</Button>
         <Button variant="outline" disabled={busy} onClick={() => { setDialog("request_info"); setReason(""); }}>{L("طلب معلومات إضافية", "Request information")}</Button>
         </>}
@@ -115,7 +124,11 @@ function OrgVerificationContent() {
     {canAudit && <Section title={L("سجل المراجعات السابقة", "Previous review history")}>
       <DataTable data={history.data?.items} columns={historyColumns} rowKey={(r) => r.id} isLoading={history.isLoading} error={history.error} onRetry={() => void history.refetch()} initialPageSize={10} exportName="org-verification-history" empty={L("لا توجد مراجعات مسجلة.", "No previous reviews are recorded.")} />
     </Section>}
-    <ReasonDialog open={Boolean(dialog)} onOpenChange={(open) => { if (!open && !decide.isPending) setDialog(null); }} title={dialog ? titles[dialog] : ""} description={name} reason={reason} setReason={setReason} pending={decide.isPending} destructive={dialog === "reject" || dialog === "suspend"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!dialog) return; if (reason.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } decide.mutate({ orgId: org.id, decision: dialog, reason: reason.trim() }); }} />
+    <ReasonDialog open={Boolean(dialog)} onOpenChange={(open) => { if (!open && !decide.isPending) setDialog(null); }} title={dialog === "approve" && renewal ? L("اعتماد تجديد الرخصة", "Approve licence renewal") : dialog ? titles[dialog] : ""} description={name} reason={reason} setReason={setReason} pending={decide.isPending} destructive={dialog === "reject" || dialog === "suspend"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!dialog) return; if (reason.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } if (dialog === "approve" && renewal && !licenceDate) { toast.error(L("أدخل تاريخ انتهاء الرخصة المجدّدة.", "Enter the renewed licence's expiry date.")); return; } decide.mutate({ orgId: org.id, decision: dialog, reason: reason.trim(), ...(dialog === "approve" && licenceDate ? { licenseExpiresAt: new Date(`${licenceDate}T00:00:00`) } : {}) }); }}>
+      {dialog === "approve" && <Field label={renewal ? L("تاريخ انتهاء الرخصة المجدّدة", "Renewed licence expiry date") : L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-approve-lic-exp" required={renewal} hint={renewal ? L("كما يظهر في الرخصة المجدّدة. يُحدَّث للشركة وللحسابات المفتوحة منها، ولا يستطيع العميل تغييره بعد ذلك.", "As shown on the renewed licence. It is set for the company and the accounts opened from it; the customer cannot change it afterwards.") : L("تحقق منه مقابل الرخصة المرفوعة، وعدّله إن اختلف.", "Check it against the uploaded licence and correct it if it differs.")}>
+        <Input id="org-approve-lic-exp" type="date" dir="ltr" className="text-start" value={licenceDate} onChange={(e) => setLicenceDate(e.target.value)} />
+      </Field>}
+    </ReasonDialog>
     <ReasonDialog open={Boolean(docDialog)} onOpenChange={(open) => { if (!open && !reviewDoc.isPending) setDocDialog(null); }} title={docDialog ? (docDialog.decision === "approved" ? L("اعتماد المستند", "Approve document") : docDialog.decision === "rejected" ? L("رفض المستند", "Reject document") : L("عزل المستند", "Quarantine document")) : ""} description={docDialog ? docTypeLabel(docDialog.document.type, L) : undefined} required={docDialog?.decision !== "approved"} max={500} reason={docNote} setReason={setDocNote} pending={reviewDoc.isPending} destructive={docDialog?.decision !== "approved"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!docDialog) return; if (docDialog.decision !== "approved" && docNote.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } reviewDoc.mutate({ documentId: docDialog.document.id, decision: docDialog.decision, note: docNote.trim() || undefined }); }}>
       {docDialog?.decision === "approved" && <Field label={L("ملاحظة المراجعة", "Review note")} htmlFor="org-doc-note" hint={t("a.optional")}><Input id="org-doc-note" value={docNote} maxLength={500} onChange={(e) => setDocNote(e.target.value)} /></Field>}
     </ReasonDialog>

@@ -105,7 +105,7 @@ export function VerificationPanel({
           </Note>
         ) : (
           <Note tone="warn" className="mt-3" title={L("حان تجديد الرخصة", "Time to renew the licence")} data-testid="renewal-open">
-            {L(`تنتهي الرخصة في ${fmtDate(expiresAt!, locale)}. رفع الوثائق مفتوح الآن: ارفع الرخصة المجدّدة أدناه، وحدّث تاريخ انتهائها في ملف الحساب، حتى لا يتوقف التوثيق.`, `The licence ends on ${fmtDate(expiresAt!, "en")}. Uploads are open now: upload the renewed licence below and update its expiry date in the account profile, so verification does not stop.`)}
+            {L(`تنتهي الرخصة في ${fmtDate(expiresAt!, locale)}. رفع الوثائق مفتوح الآن: ارفع الرخصة المجدّدة أدناه حتى لا يتوقف التوثيق. يحدّث فريق labbio تاريخها الجديد عند اعتمادها.`, `The licence ends on ${fmtDate(expiresAt!, "en")}. Uploads are open now: upload the renewed licence below so verification does not stop. labbio staff set its new date when they approve it.`)}
           </Note>
         ))}
       </Section>
