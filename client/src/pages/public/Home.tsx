@@ -31,7 +31,7 @@ function Hero() {
           <p className="mx-auto mt-3 max-w-2xl text-base leading-relaxed text-slate-300 sm:mt-4 sm:text-lg">{L("صف احتياجك، وقارن السعر والمدة والضمان. القرار لك.", "Describe what you need, then compare price, timeline and warranty. You decide.")}</p>
         </div>
         <div className="mx-auto mt-6 max-w-3xl sm:mt-8">
-          <SmartRequestBox />
+          <SmartRequestBox askWho />
           <ul className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-slate-200 sm:text-sm">
             {promises.map((p) => <li key={p} className="inline-flex items-center gap-1.5"><Check className="size-4 text-turquoise" aria-hidden />{p}</li>)}
           </ul>

@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Check, FileText, Image as ImageIcon, Paperclip, Sheet, X } from "lucide-react";
+import { ArrowLeft, Building2, Check, User, FileText, Image as ImageIcon, Paperclip, Sheet, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/app/ui";
 import { VoiceRecorder } from "./VoiceRecorder";
+import { ORG_ROLES_THAT_REQUEST } from "@/lib/orgRoles";
 import { deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type DraftFile, type SmartDraft, type SmartKind } from "@/lib/guestDraft";
 
 /** The same file types the upload endpoint accepts (checked again on the server by their content). */
@@ -45,7 +46,7 @@ export function DraftFileList({ files, uploaded, onRemove }: { files: DraftFile[
  * The smart request box: describe the need in your own words (or by voice), attach files, start.
  * Nothing is sent to the server here; the draft lives on this device and the request page takes it from there.
  */
-export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus, onStarted }: { kind?: SmartKind | null; buyerOrgId?: string | null; preset?: Partial<Pick<SmartDraft, "categoryId" | "invite" | "emirateCode">>; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
+export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus, onStarted, askWho }: { askWho?: boolean; kind?: SmartKind | null; buyerOrgId?: string | null; preset?: Partial<Pick<SmartDraft, "categoryId" | "invite" | "emirateCode">>; className?: string; autoFocus?: boolean; onStarted?: (d: SmartDraft) => void }) {
   const { L, locale } = useI18n();
   const [, navigate] = useLocation();
   const id = useId();
@@ -58,6 +59,10 @@ export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus
   });
   const [voice, setVoice] = useState<{ blob: Blob; seconds: number } | null>(null);
   const [fileError, setFileError] = useState("");
+  // on the home page, a person who can buy for a company says right here who the request is for
+  const boot = trpc.me.bootstrap.useQuery(undefined, { enabled: Boolean(askWho && me.data), retry: false, staleTime: 60_000 });
+  const myOrgs = askWho ? (boot.data?.memberships ?? []).filter((m) => m.type === "buyer_company" && ORG_ROLES_THAT_REQUEST.includes(m.role)) : [];
+  const [who, setWho] = useState<string | null>(null); // "me" or a company id
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -105,12 +110,14 @@ export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus
 
   async function start() {
     if (!ready || busy) return;
+    if (myOrgs.length && !who) { setError(L("اختر أولاً لمن هذا الطلب: لك شخصياً أم لشركتك.", "First choose who this request is for: you or your company.")); return; }
     setBusy(true);
     setError("");
-    const d: SmartDraft = { ...draft, ...preset, text: text.trim(), step: "understand", kind: kind ?? draft.kind, buyerOrgId: buyerOrgId ?? draft.buyerOrgId };
+    const chosen = myOrgs.length && who ? (who === "me" ? { buyerOrgId: "", decided: true, tender: false } : { buyerOrgId: who, decided: true, kind: "procurement" as const, companyType: "single" as const }) : {};
+    const d: SmartDraft = { ...draft, ...preset, text: text.trim(), step: "understand", kind: kind ?? draft.kind, buyerOrgId: buyerOrgId ?? draft.buyerOrgId, ...chosen };
     if (!saveDraft(d)) setError(L("لا يمكن حفظ المسودة على هذا الجهاز؛ سنكمل بدون حفظ.", "The draft cannot be stored on this device; continuing without saving."));
     onStarted?.(d);
-    navigate("/request");
+    navigate(myOrgs.length && who ? (who === "me" ? "/request?for=me" : `/request?org=${who}`) : "/request");
   }
 
   return (
@@ -119,6 +126,15 @@ export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus
       onSubmit={(e) => { e.preventDefault(); void start(); }}
       aria-labelledby={`${id}-label`}
     >
+      {myOrgs.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1 pt-0.5" role="radiogroup" aria-label={L("لمن هذا الطلب؟", "Who is this request for?")} data-testid="box-who">
+          <span className="me-1 text-xs font-medium text-muted-foreground">{L("لمن الطلب؟", "For whom?")}</span>
+          <button type="button" role="radio" aria-checked={who === "me"} data-testid="box-who-me" onClick={() => { setWho("me"); setError(""); }} className={cn("inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition", who === "me" ? "border-teal bg-teal text-white" : "border-border text-foreground hover:border-teal")}><User className="size-3.5" aria-hidden />{L("لي شخصياً", "For me")}</button>
+          {myOrgs.map((m) => (
+            <button key={m.orgId} type="button" role="radio" aria-checked={who === m.orgId} data-testid="box-who-org" onClick={() => { setWho(m.orgId); setError(""); }} className={cn("inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition", who === m.orgId ? "border-navy bg-navy text-white dark:border-teal dark:bg-teal" : "border-border text-foreground hover:border-navy dark:hover:border-teal")}><Building2 className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{L("لشركتي", "My company")}: {(locale === "ar" ? m.nameAr : m.nameEn) || m.name}</span></button>
+          ))}
+        </div>
+      )}
       <label id={`${id}-label`} htmlFor={`${id}-text`} className="sr-only">{L("صف احتياجك", "Describe what you need")}</label>
       <textarea
         id={`${id}-text`}

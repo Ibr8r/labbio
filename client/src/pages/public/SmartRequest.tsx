@@ -32,7 +32,7 @@ type Understood = NonNullable<ReturnType<typeof trpc.intake.understand.useMutati
 type Question = Understood["questions"][number];
 type Emirate = { code: string; ar: string; en: string };
 
-const ORG_ROLES_THAT_REQUEST = ["owner", "manager", "procurement", "project_manager", "employee"];
+import { ORG_ROLES_THAT_REQUEST } from "@/lib/orgRoles";
 const ORG_ROLES_THAT_PUBLISH = ["owner", "manager", "procurement"];
 const UNIT_LABEL: Record<string, [string, string]> = { pcs: ["قطعة", "pcs"], m2: ["م²", "m²"], m3: ["م³", "m³"], m: ["متر", "m"], ton: ["طن", "ton"], kg: ["كغ", "kg"], lot: ["بند", "lot"] };
 const todayPlus = (days: number) => new Date(Date.now() + 4 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
