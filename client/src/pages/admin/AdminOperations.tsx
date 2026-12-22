@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Activity, AlertTriangle, RefreshCw, ShieldAlert, TrendingUp, Wrench } from "lucide-react";
+import { AlertTriangle, RefreshCw, ShieldAlert, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -8,6 +8,7 @@ import { errMsg, fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatCard, Tag } from "@/components/app/ui";
+import { PlatformFunnel } from "./PlatformFunnel";
 import { CapGate, ServerPager, compactTime, useCan, type PagedRow } from "./_shared";
 
 type OutboxRow = PagedRow<"outboxList">;
@@ -138,14 +139,12 @@ function OperationsContent() {
     },
   ];
 
-  const f = data.funnel;
-  const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "0%");
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("nav.operations")}
-        subtitle={L("قمع التحويل الحي، فجوات العرض والطلب، رادار حماية الخصوصية، وإدارة صندوق الإرسال وصيانة النظام.", "Live conversion funnel, supply-demand gaps, anti-leak privacy monitor, outbox queue, and safe maintenance tasks.")}
+        subtitle={L("قمع التحويل حسب الفترة، فجوات العرض والطلب، رادار حماية الخصوصية، وإدارة صندوق الإرسال وصيانة النظام.", "Conversion funnel by period, supply-demand gaps, anti-leak privacy monitor, outbox queue, and safe maintenance tasks.")}
         actions={
           canSettings && (
             <div className="flex flex-wrap gap-2">
@@ -162,17 +161,10 @@ function OperationsContent() {
         }
       />
 
-      <Section title={L("قمع التحويل الحي للسوق", "Live marketplace conversion funnel")}>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <StatCard label={L("1. طلبات معتمدة/منشورة", "1. Submitted requests")} value={<Num>{fmtNum(f.publishedOrBeyond)}</Num>} icon={<Activity className="size-5" />} />
-          <StatCard label={L("2. تلقّت عروضاً", "2. Received offers")} value={<Num>{fmtNum(f.withQuotes)}</Num>} hint={pct(f.withQuotes, f.publishedOrBeyond)} icon={<TrendingUp className="size-5" />} tone="teal" />
-          <StatCard label={L("3. تمت الترسية", "3. Awarded")} value={<Num>{fmtNum(f.awarded)}</Num>} hint={pct(f.awarded, f.withQuotes)} icon={<TrendingUp className="size-5" />} />
-          <StatCard label={L("4. عقود نشطة/مكتملة", "4. Active contracts")} value={<Num>{fmtNum(f.activeContracts)}</Num>} hint={pct(f.activeContracts, f.awarded)} icon={<TrendingUp className="size-5" />} tone="gold" />
-          <StatCard label={L("5. مشاريع مكتملة", "5. Completed projects")} value={<Num>{fmtNum(f.completedProjects)}</Num>} hint={pct(f.completedProjects, f.activeContracts)} icon={<TrendingUp className="size-5" />} tone="teal" />
-        </div>
-      </Section>
+      <PlatformFunnel />
 
       <Section
+        id="gaps"
         title={L("خريطة فجوات العرض والطلب", "Supply vs. demand gaps")}
         description={L("التصنيفات التي عليها طلبات فعلية مقارنة بعدد المزودين الموثقين النشطين (بشمول الفئات الأب والفرع) لتوجيه استقطاب الشركات والموردين.", "Categories with real requests compared to active verified providers (including parent/child hierarchy) to guide onboarding.")}
       >

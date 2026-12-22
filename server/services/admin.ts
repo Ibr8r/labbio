@@ -1067,6 +1067,12 @@ export const adminRouter = router({
     }),
 
   /* -------------------------------------- operations, gaps, anti-leak */
+  /** The conversion funnel for 7 / 30 / 90 days or since launch (0): sign-ups → active, requests → offer → award → completed. */
+  funnel: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(0)]).default(30) })).query(async ({ input }) => {
+    const { platformFunnel } = await import("./funnel");
+    return platformFunnel(db(), input.days);
+  }),
+
   operationsOverview: staffProcedure("reports.view").query(async () => {
     const d = db();
     const q = async (sqlq: ReturnType<typeof sql>) => num(await d.execute(sqlq));

@@ -4497,6 +4497,36 @@ suite("scenario 49: download my data and account deletion", () => {
   });
 });
 
+suite("scenario 52: the platform funnel for staff", () => {
+  it("counts sign-ups that went on to use labbio and requests by how far they got, within the period", async () => {
+    const admin = caller(await mkUser("Funnel Admin", "admin", `funnel-a-${Date.now()}@labbio.test`));
+    const before = await admin.admin.funnel({ days: 7 });
+    const count = (f: typeof before, k: string) => f.stages.find((s) => s.key === k)!.count;
+    // one new buyer who posts, one who only signs up, and a provider who offers
+    const b = await mkUser("Funnel Buyer", "user", `funnel-b-${Date.now()}@labbio.test`);
+    await mkUser("Funnel Idle", "user", `funnel-i-${Date.now()}@labbio.test`);
+    const prov = await newProvider("funnel", catIds["air-conditioning-installation"]);
+    const r = await publish(caller(b), reqInput(catIds["air-conditioning-installation"]));
+    await publish(caller(b), reqInput(catIds["air-conditioning-installation"]));
+    await quoteFor(prov.c, r.id, [{ description: "Install", quantity: "1", unitPrice: "900" }]);
+    const after = await admin.admin.funnel({ days: 7 });
+    expect(count(after, "signedUp") - count(before, "signedUp")).toBeGreaterThanOrEqual(3);
+    expect(count(after, "active") - count(before, "active")).toBeGreaterThanOrEqual(2);
+    expect(count(after, "posted") - count(before, "posted")).toBe(2);
+    expect(count(after, "gotOffer") - count(before, "gotOffer")).toBe(1);
+    expect(after.firstOffer.samples - before.firstOffer.samples).toBe(1);
+    expect(after.firstOffer.medianHours).not.toBeNull();
+    // each rate is of the stage before
+    const got = after.stages.find((s) => s.key === "gotOffer")!;
+    expect(got.pct).toBe(Math.round((got.count / count(after, "posted")) * 100));
+    // staff accounts are not counted as sign-ups; the period filter works
+    const all = await admin.admin.funnel({ days: 0 });
+    expect(count(all, "posted")).toBeGreaterThanOrEqual(count(after, "posted"));
+    // only staff with reports
+    await expect(caller(b).admin.funnel({ days: 30 })).rejects.toThrow();
+  });
+});
+
 suite("scenario 51: provider track record on the offers board", () => {
   it("shows completion and on-time rates from the provider's finished projects, without naming it", async () => {
     const prov = await newProvider("track", catIds["air-conditioning-installation"]);
