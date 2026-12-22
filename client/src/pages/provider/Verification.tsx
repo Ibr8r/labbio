@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { VerificationPanel } from "@/components/app/VerificationPanel";
 import { useI18n } from "@/i18n";
@@ -12,7 +13,7 @@ export default function Verification() {
   const { t, L } = useI18n();
   const me = useMe();
   const utils = trpc.useUtils();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const profile = trpc.provider.profile.useQuery(undefined, { enabled: Boolean(provider) });
   const docs = trpc.provider.docs.useQuery(undefined, { enabled: Boolean(provider) });
 

@@ -99,8 +99,8 @@ function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void 
   const stateTag = (st: string) => st === "suspended" ? <Tag tone="red">{L("موقوف من الإدارة", "Suspended by staff")}</Tag> : st === "paused" ? <Tag tone="gold">{L("أوقفه المالك مؤقتاً", "Paused by owner")}</Tag> : <Tag tone="green">{L("يعمل", "Running")}</Tag>;
   const rows = d ? [
     ...(d.personal.onboarded || d.personal.status === "suspended" ? [{ account: "buyer", no: d.user.accountNo, label: L("الحساب الشخصي (مشترٍ فرد)", "Personal account (individual buyer)"), sub: "", state: d.personal.status }] : []),
-    ...(d.provider ? [{ account: "provider", no: d.provider.providerNo, label: L("ملف المزوّد / المنافسة", "Provider / competition profile"), sub: d.provider.displayName, state: d.provider.status }] : []),
-    ...d.organizations.map((o) => ({ account: `org:${o.orgId}`, no: o.orgNo, label: (locale === "ar" ? o.nameAr : o.nameEn) || o.name, sub: typeLabel(o.type), state: o.state })),
+    ...(d.provider ? [{ account: "provider", no: d.provider.providerNo, label: L("حساب مزوّد الخدمة", "Service-provider account"), sub: d.provider.displayName, state: d.provider.status }] : []),
+    ...d.organizations.map((o) => ({ account: `org:${o.orgId}`, no: o.orgNo, label: (locale === "ar" ? o.nameAr : o.nameEn) || o.name, sub: o.providerNo ? `${typeLabel(o.type)} · ${L("ملف المنافسة", "Competition profile")} ${o.providerNo}` : typeLabel(o.type), state: o.state })),
   ] : [];
   return <>
     <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}><DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">

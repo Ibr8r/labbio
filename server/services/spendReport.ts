@@ -35,9 +35,9 @@ export async function spendReport(orgId: string, month: string, now = new Date()
 
   const [awardRows, invoiceRows, paymentRows, openRows, posted] = await Promise.all([
     d.select({
-      id: s.awards.id, awardNo: s.awards.awardNo, requestId: s.awards.requestId, amount: s.awards.amount, currency: s.awards.currency, createdAt: s.awards.createdAt, providerUserId: s.awards.providerUserId,
+      id: s.awards.id, awardNo: s.awards.awardNo, requestId: s.awards.requestId, amount: s.awards.amount, currency: s.awards.currency, createdAt: s.awards.createdAt, providerUserId: s.awards.providerUserId, providerProfileId: s.quotations.providerProfileId,
       budget: s.serviceRequests.budget, categoryId: s.serviceRequests.categoryId, branchId: s.serviceRequests.branchId, createdByUserId: s.serviceRequests.createdByUserId, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title,
-    }).from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
+    }).from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId)).leftJoin(s.quotations, eq(s.quotations.id, s.awards.quotationId))
       .where(and(eq(s.awards.buyerOrgId, orgId), eq(s.awards.status, "active"), gte(s.awards.createdAt, trendStart), lt(s.awards.createdAt, end))),
     d.select({ total: s.invoices.total, currency: s.invoices.currency, issuedAt: s.invoices.issuedAt }).from(s.invoices)
       .where(and(eq(s.invoices.buyerOrgId, orgId), inArray(s.invoices.type, [...BILLABLE]), sql`${s.invoices.status} NOT IN ('draft','cancelled')`, isNotNull(s.invoices.issuedAt), gte(s.invoices.issuedAt, trendStart), lt(s.invoices.issuedAt, end))),
@@ -64,7 +64,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
   const [cats, branchRows, provRows, userRows, savings] = await Promise.all([
     allCategories(),
     (() => { const ids = [...new Set(monthAwards.map((a) => a.branchId).filter((x): x is string => !!x))]; return ids.length ? d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(and(inArray(s.branches.id, ids), eq(s.branches.orgId, orgId))) : Promise.resolve([]); })(),
-    (() => { const ids = [...new Set(monthAwards.map((a) => a.providerUserId))]; return ids.length ? d.select({ userId: s.providerProfiles.userId, displayName: s.providerProfiles.displayName, orgName: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn })
+    (() => { const ids = [...new Set(monthAwards.map((a) => a.providerUserId))]; return ids.length ? d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, displayName: s.providerProfiles.displayName, orgName: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn })
       .from(s.providerProfiles).leftJoin(s.organizations, eq(s.organizations.id, s.providerProfiles.orgId)).where(inArray(s.providerProfiles.userId, ids)) : Promise.resolve([]); })(),
     (() => { const ids = [...new Set(monthAwards.map((a) => a.createdByUserId))]; return ids.length ? d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, ids)) : Promise.resolve([]); })(),
     computeSavings(d, monthAwards),
@@ -77,10 +77,11 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     const br = branchRows.find((b) => b.id === a.branchId);
     addTo(byBranch, br?.id ?? "-", br?.name ?? "بدون فرع", br?.name ?? "No branch", amt);
     // awarded providers are revealed to the buyer: their name is the buyer's to see here
-    const pv = provRows.find((p) => p.userId === a.providerUserId);
+    // the profile that won (a person's merchant and service profiles are different businesses)
+    const pv = provRows.find((p) => p.id === a.providerProfileId) ?? provRows.find((p) => p.userId === a.providerUserId);
     const pAr = pv?.nameAr || pv?.orgName || pv?.displayName || "—";
     const pEn = pv?.nameEn || pv?.orgName || pv?.displayName || "—";
-    addTo(byProvider, String(a.providerUserId), pAr, pEn, amt);
+    addTo(byProvider, a.providerProfileId ?? String(a.providerUserId), pAr, pEn, amt);
     const u = userRows.find((x) => x.id === a.createdByUserId);
     addTo(byRequester, String(a.createdByUserId), u?.name || "عضو", u?.name || "Member", amt);
     return { awardNo: a.awardNo, requestId: a.requestId, requestNo: a.requestNo, title: a.title, date: a.createdAt, amount: r2(amt), categoryAr: cat?.nameAr ?? null, categoryEn: cat?.nameEn ?? null, branch: br?.name ?? null, providerAr: pAr, providerEn: pEn };

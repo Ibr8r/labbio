@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { useQueries } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import { ChevronLeft, ChevronRight, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
@@ -18,7 +19,7 @@ export default function Auctions() {
   const [, nav] = useLocation();
   const me = useMe();
   const utils = trpc.useUtils();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const catalog = useProviderCatalog();
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);

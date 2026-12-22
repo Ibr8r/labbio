@@ -3900,3 +3900,75 @@ suite("scenario 43: every account and record has its own reference number staff 
     expect(byOrgNo.items.length).toBe(1);
   });
 });
+
+suite("scenario 44: a service provider and each of their merchants compete with separate profiles", () => {
+  it("creating a merchant gives it its own profile; the account header picks the profile; one offer per person per request; notifications and lists stay in their account", async () => {
+    const d = db();
+    const catId = catIds["air-conditioning-installation"];
+    const { u, c } = await newProvider("Twin", catId, ["DXB"]);
+    const as = (account: string) => appRouter.createCaller({ user: u, req: { headers: { "x-labbio-account": account } } as never, res: {} as never });
+
+    // the person registers a merchant: it gets its own profile; the service profile stays as it was
+    const m = (await c.supplier.register({ ...biz("Twin Trading"), emirateCode: "DXB", categoryIds: [catId] } as never)) as { orgId: string };
+    const profiles = await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id));
+    expect(profiles.map((p) => p.slot).sort()).toEqual([`merchant:${m.orgId}`, "service"]);
+    const service = profiles.find((p) => p.slot === "service")!;
+    const merchant = profiles.find((p) => p.slot !== "service")!;
+    expect(merchant.businessType).toBe("supplier");
+    expect(merchant.orgId).toBe(m.orgId);
+    expect(merchant.providerNo).toMatch(/^\d{5,}$/);
+    expect(merchant.providerNo).not.toBe(service.providerNo);
+    await adminC.admin.reviewVerification({ providerId: merchant.id, decision: "approve", note: "Integration test approval", validMonths: 12 });
+    invalidateMatchCache();
+
+    // bootstrap: the provider account is the service profile, the merchant's profile is listed with the merchant
+    const boot = await caller(u).me.bootstrap();
+    expect(boot.provider?.id).toBe(service.id);
+    expect(boot.merchantProfiles.map((p) => p.id)).toEqual([merchant.id]);
+    // each account reads its own profile
+    expect((await as("provider").provider.profile())?.id).toBe(service.id);
+    expect((await as(`supplier:${m.orgId}`).provider.profile())?.id).toBe(merchant.id);
+    // a merchant account of someone else's merchant gives no profile
+    expect(await as("supplier:01NOTMINE00000000000000000").provider.profile()).toBeNull();
+    // the service profile save cannot take the merchant over, and a merchant cannot become a provider company
+    await expect(c.provider.saveProfile({ displayName: "Twin Trading", businessType: "company", orgId: m.orgId, experienceYears: 3, categoryIds: [catId], emirateCodes: ["DXB"] } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // a request both profiles match: both accounts see it; the person makes one offer, from one account
+    const twinBuyer = caller(await mkUser("Twin Buyer"));
+    const req = await publish(twinBuyer, reqInput(catId, { title: `Twin request ${Date.now()}` }));
+    const lines = (await reqItems(req.id)).map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "1000", requestItemId: i.id }));
+    const asMerchant = as(`supplier:${m.orgId}`);
+    const asProvider = as("provider");
+    const oppsM = (await asMerchant.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; otherAccountOffer: boolean; myQuoteStatus: string | null }> };
+    expect(oppsM.items.some((r) => r.id === req.id)).toBe(true);
+    const qid = await quoteFor(asMerchant, req.id, lines);
+    const quote = (await d.select().from(s.quotations).where(eq(s.quotations.id, qid)))[0];
+    expect(quote.providerProfileId).toBe(merchant.id);
+    expect(quote.providerOrgId).toBe(m.orgId);
+    // from the provider account: marked as an offer from the other account, and no second offer
+    const oppsP = (await asProvider.request.opportunities({ page: 1, pageSize: 100 })) as typeof oppsM;
+    expect(oppsP.items.find((r) => r.id === req.id)).toMatchObject({ otherAccountOffer: true, myQuoteStatus: null });
+    expect((await asProvider.request.providerView({ id: req.id })) as { otherAccountOffer: boolean; myQuoteId: string | null }).toMatchObject({ otherAccountOffer: true, myQuoteId: null });
+    await expect(asProvider.quote.saveDraft({ requestId: req.id, pricingModel: "fixed", taxInclusive: false, items: lines } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await d.select().from(s.quotations).where(eq(s.quotations.requestId, req.id))).filter((q) => q.providerUserId === u.id)).toHaveLength(1);
+    // the provider account cannot withdraw the merchant's offer
+    await expect(asProvider.quote.withdraw({ quotationId: qid } as never)).rejects.toBeTruthy();
+
+    // lists: the offer is in the merchant's list only
+    const mineM = (await asMerchant.quote.mine({ page: 1, pageSize: 50 } as never)) as { items: Array<{ id: string }> };
+    const mineP = (await asProvider.quote.mine({ page: 1, pageSize: 50 } as never)) as { items: Array<{ id: string }> };
+    expect(mineM.items.map((x) => x.id)).toContain(qid);
+    expect(mineP.items.map((x) => x.id)).not.toContain(qid);
+
+    // notifications: the new-request notice reached each account with its own link
+    const notes = await d.select().from(s.notifications).where(and(eq(s.notifications.userId, u.id), eq(s.notifications.type, "request.matched")));
+    const forReq = notes.filter((n) => (n.link ?? "").includes(req.id));
+    expect(forReq.some((n) => (n.link ?? "").startsWith("/provider/"))).toBe(true);
+    expect(forReq.some((n) => (n.link ?? "").startsWith("/supplier/") && (n.link ?? "").includes(`org=${m.orgId}`))).toBe(true);
+
+    // staff see both profiles of the person
+    const accts = (await adminC.admin.userAccounts({ userId: u.id } as never)) as { provider: { id: string } | null; organizations: Array<{ orgId: string; providerNo: string | null }> };
+    expect(accts.provider?.id).toBe(service.id);
+    expect(accts.organizations.find((o) => o.orgId === m.orgId)?.providerNo).toBe(merchant.providerNo);
+  });
+});

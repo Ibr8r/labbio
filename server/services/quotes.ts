@@ -69,7 +69,7 @@ export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string
   if (r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The offers deadline has passed");
   if (r.buyerUserId === actor.user.id) throw badRequest("You cannot quote on your own request");
   const matches = await matchProviders(tx, r);
-  const hit = matches.find((m) => m.userId === actor.user.id);
+  const hit = matches.find((m) => m.profileId === p.id);
   if (!hit) throw forbidden("You are not eligible for this request (category, service area, verification or invitation)");
   await assertTenderMayQuote(tx, actor, r, false);
   return r;
@@ -103,6 +103,17 @@ async function computeAndValidate(input: QuoteDraftInput, tx: DbOrTx) {
   }
 }
 
+/**
+ * One offer per person on a request, whichever of their accounts makes it (service provider or a merchant):
+ * an offer started from one account is continued only there.
+ */
+export function assertSameProfile(a: Actor, q: { providerProfileId: string } | null | undefined) {
+  if (q && q.providerProfileId !== a.provider?.id) throw badRequest("You already have an offer on this request from your other account. One offer per person per request: continue it from that account.");
+}
+
+/** The quotation belongs to this person and to the account that is open. */
+export const ownsQuote = (a: Actor, q: { providerUserId: number; providerProfileId: string }) => q.providerUserId === a.user.id && q.providerProfileId === a.provider?.id;
+
 /** Returns the stored quotation row for a provider (draft or submitted) on a request. */
 async function findQuote(tx: DbOrTx, requestId: string, providerUserId: number) {
   return (await tx.select().from(s.quotations).where(and(eq(s.quotations.requestId, requestId), eq(s.quotations.providerUserId, providerUserId))))[0] ?? null;
@@ -111,6 +122,7 @@ async function findQuote(tx: DbOrTx, requestId: string, providerUserId: number) 
 async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision: boolean) {
   const r = await assertCanQuote(tx, a, input.requestId);
   const existing = await findQuote(tx, r.id, a.user.id);
+  assertSameProfile(a, existing);
   const editable = revision ? ["submitted", "revised", "shortlisted"] : ["draft"];
   if (existing && !editable.includes(existing.status)) {
     throw badRequest(existing.status === "draft" || !["submitted", "revised", "shortlisted"].includes(existing.status) ? `Quotation is ${existing.status} and cannot be edited` : "This offer was already submitted; send a revision instead");
@@ -147,7 +159,7 @@ async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision
 
 async function submitQuote(tx: DbOrTx, a: Actor, quotationId: string) {
   const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, quotationId)))[0];
-  if (!q || q.providerUserId !== a.user.id) throw notFound("Quotation");
+  if (!q || !ownsQuote(a, q)) throw notFound("Quotation");
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
   if (!r) throw notFound("Request");
   if (!["draft", "submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Quotation is ${q.status}`);
@@ -199,6 +211,7 @@ export const quoteRouter = router({
     const { confirmAccuracy: _c, ...draft } = input;
     return db().transaction(async (tx) => {
       const existing = await findQuote(tx, input.requestId, a.user.id);
+      assertSameProfile(a, existing);
       if (!existing || !["submitted", "revised", "shortlisted"].includes(existing.status)) throw badRequest("There is no submitted offer to revise");
       // an offer the buyer set aside can still be revised: the exclusion is private to the buyer, and the revision may change their mind
       const r = (await tx.select({ mode: s.serviceRequests.competitionMode }).from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)))[0];
@@ -214,7 +227,7 @@ export const quoteRouter = router({
     const d = db();
     return d.transaction(async (tx) => {
       const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
-      if (!q || q.providerUserId !== a.user.id) throw notFound("Quotation");
+      if (!q || !ownsQuote(a, q)) throw notFound("Quotation");
       const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
       if (r.competitionMode === "auction") throw badRequest("In an auction use the bid withdrawal request; a confirmed bid cannot be raised or silently removed");
       try { assertTransition(QUOTE_SM, q.status as never, "withdrawn", "provider"); } catch (e) { if (e instanceof TransitionError) throw badRequest(e.message); throw e; }
@@ -229,7 +242,8 @@ export const quoteRouter = router({
   mine: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    const conds = [eq(s.quotations.providerUserId, a.user.id)];
+    // the open account's offers only (a merchant's offers stay in the merchant account)
+    const conds = [eq(s.quotations.providerUserId, a.user.id), a.provider ? eq(s.quotations.providerProfileId, a.provider.id) : sql`1=0`];
     if (input.status) conds.push(eq(s.quotations.status, input.status as never));
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM quotations WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);

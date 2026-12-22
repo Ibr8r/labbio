@@ -11,6 +11,7 @@ import { I18nProvider, useI18n } from "./i18n";
 import { Toaster } from "./components/ui/sonner";
 import "./index.css";
 import { installErrorReporter } from "./lib/errorReporter";
+import { requestAccountHeader } from "./lib/requestAccount";
 
 installErrorReporter();
 
@@ -61,18 +62,19 @@ const trpcClient = trpc.createClient({
       headers() {
         // Preview fallback: when the browser blocks iframe cookies (Safari ITP / private mode / WebView)
         // the runtime mirrors the session into sessionStorage; forward it as a Bearer token.
+        const acc = requestAccountHeader();
         try {
           const raw = sessionStorage.getItem("manus-cookie");
           if (raw) {
             const prefix = `${COOKIE_NAME}=`;
             const pair = raw.split(";").find((s) => s.trim().startsWith(prefix));
             const token = pair?.trim().slice(prefix.length);
-            if (token) return { Authorization: `Bearer ${token}` };
+            if (token) return { ...acc, Authorization: `Bearer ${token}` };
           }
         } catch {
           /* sessionStorage unavailable */
         }
-        return {};
+        return acc;
       },
       fetch(input, init) {
         return globalThis.fetch(input, { ...(init ?? {}), credentials: "include" });

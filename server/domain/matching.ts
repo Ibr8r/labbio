@@ -5,6 +5,8 @@
  */
 export type MatchProvider = {
   userId: number;
+  /** The competition profile (a person can hold a service profile and one per merchant). */
+  profileId?: string;
   verificationStatus: string;
   status: string;
   categoryIds: string[];
@@ -79,30 +81,30 @@ export function normalizeUnit(u: string | null | undefined): string | null {
   return NORMALIZED_UNITS.get(k) ?? k;
 }
 
-export type MatchResult = { userId: number; eligible: boolean; reasons: string[]; score: number };
+export type MatchResult = { userId: number; profileId?: string; eligible: boolean; reasons: string[]; score: number };
 
 export const MATCH_WEIGHTS = { category: 30, rating: 25, completed: 20, response: 15, newProviderBoost: 10 };
 
 export function evaluateProvider(req: MatchRequest, p: MatchProvider): MatchResult {
   const reasons: string[] = [];
-  if (p.status !== "active") return { userId: p.userId, eligible: false, reasons: ["provider_suspended"], score: 0 };
+  if (p.status !== "active") return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["provider_suspended"], score: 0 };
   const rules = { ...DEFAULT_MATCH_RULES, ...(req.rules ?? {}) };
-  if (rules.requireVerified && p.verificationStatus !== "verified") return { userId: p.userId, eligible: false, reasons: ["not_verified"], score: 0 };
+  if (rules.requireVerified && p.verificationStatus !== "verified") return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["not_verified"], score: 0 };
   const catMatch = req.categoryAncestors.find((c) => p.categoryIds.includes(c));
-  if (!catMatch) return { userId: p.userId, eligible: false, reasons: ["category_not_offered"], score: 0 };
+  if (!catMatch) return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["category_not_offered"], score: 0 };
   // specialties in the request's category subtree (exact first)
   const specs = (p.specialties ?? []).filter((sp) => req.categoryAncestors.includes(sp.categoryId));
   const need = neededOfferType(req.requestType);
   const fitting = need ? specs.filter((sp) => !sp.offerTypes || sp.offerTypes.length === 0 || sp.offerTypes.includes(need)) : specs;
-  if (p.specialties && specs.length && !fitting.length) return { userId: p.userId, eligible: false, reasons: ["offer_type_not_offered"], score: 0 };
+  if (p.specialties && specs.length && !fitting.length) return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["offer_type_not_offered"], score: 0 };
   if (req.budget != null && fitting.length && fitting.every((sp) => sp.minOrderValue != null && req.budget! < sp.minOrderValue)) {
-    return { userId: p.userId, eligible: false, reasons: ["below_minimum_order"], score: 0 };
+    return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["below_minimum_order"], score: 0 };
   }
   if (req.executionMode !== "remote" && req.emirateCode && !p.emirates.includes(req.emirateCode)) {
-    return { userId: p.userId, eligible: false, reasons: ["outside_service_area"], score: 0 };
+    return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["outside_service_area"], score: 0 };
   }
   if (req.invitedUserIds && !req.invitedUserIds.includes(p.userId)) {
-    return { userId: p.userId, eligible: false, reasons: ["not_invited"], score: 0 };
+    return { userId: p.userId, profileId: p.profileId, eligible: false, reasons: ["not_invited"], score: 0 };
   }
   let score = MATCH_WEIGHTS.category;
   reasons.push(catMatch === req.categoryId ? "exact_category" : "parent_category");
@@ -131,7 +133,7 @@ export function evaluateProvider(req: MatchRequest, p: MatchProvider): MatchResu
     else if (short) { score -= rules.capacityPenalty; reasons.push("capacity_below_quantity"); }
   }
   score = Math.max(0, score);
-  return { userId: p.userId, eligible: true, reasons, score: Math.round(score * 100) / 100 };
+  return { userId: p.userId, profileId: p.profileId, eligible: true, reasons, score: Math.round(score * 100) / 100 };
 }
 
 export function rankProviders(req: MatchRequest, providers: MatchProvider[]): MatchResult[] {

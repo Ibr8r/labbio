@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
-import { actorProcedure, db, notFound, orgMembership, type Actor } from "./core";
+import { actorProcedure, db, merchantSlot, notFound, orgMembership, type Actor } from "./core";
 
 /**
  * "Complete your account": what each workspace still needs, read from the data that already exists
@@ -71,8 +71,7 @@ async function providerFacts(profileId: string) {
 }
 
 /** Provider (independent or company provider): base is /provider, or /supplier for a merchant's profile. */
-async function providerChecklist(a: Actor, base: "/provider" | "/supplier"): Promise<Checklist | null> {
-  const p = a.provider;
+async function providerChecklist(a: Actor, base: "/provider" | "/supplier", p = a.provider): Promise<Checklist | null> {
   if (!p) return null;
   const f = await providerFacts(p.id);
   const verified = p.verificationStatus === "verified";
@@ -138,7 +137,8 @@ async function supplierChecklist(a: Actor, orgId: string): Promise<Checklist> {
   const o = m.org;
   const q = (path: string) => `${path}?org=${encodeURIComponent(orgId)}`;
   const d = db();
-  const p = a.provider && a.provider.orgId === orgId ? a.provider : null;
+  // the merchant's own competition profile (never the person's service-provider profile)
+  const p = a.providers.find((x) => x.slot === merchantSlot(orgId)) ?? null;
   const [docs, members, products, stock, pf] = await Promise.all([
     orgDocs(orgId),
     memberCount(orgId),
@@ -168,7 +168,7 @@ async function supplierChecklist(a: Actor, orgId: string): Promise<Checklist> {
 export const setupChecklistProcedure = actorProcedure
   .input(z.object({ workspace: z.enum(["provider", "company", "supplier"]), orgId: z.string().max(26).optional() }))
   .query(async ({ ctx, input }): Promise<Checklist | null> => {
-    if (input.workspace === "provider") return providerChecklist(ctx.actor, ctx.actor.provider?.businessType === "supplier" ? "/supplier" : "/provider");
+    if (input.workspace === "provider") return providerChecklist(ctx.actor, "/provider", ctx.actor.serviceProvider);
     if (!input.orgId) return null;
     return input.workspace === "company" ? companyChecklist(ctx.actor, input.orgId) : supplierChecklist(ctx.actor, input.orgId);
   });

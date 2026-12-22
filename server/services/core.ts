@@ -10,7 +10,7 @@ import { DEFAULT_PAGE_SIZE, FLAGS, MAX_PAGE_SIZE, type AppRole, type OrgRole } f
 import { categoryOf, emailDedupeKey } from "./email/categories";
 import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
 import { newId } from "../domain/ids";
-import { scopeFor } from "./notifyScope";
+import { providerLinkFor, scopeFor } from "./notifyScope";
 
 export { newId };
 type GetDbResult = ReturnType<typeof getDbSync>;
@@ -34,14 +34,40 @@ export type Actor = {
   user: User;
   roles: Array<{ role: AppRole; orgId: string | null }>;
   memberships: Array<{ orgId: string; role: OrgRole; org: typeof s.organizations.$inferSelect }>;
+  /**
+   * The competition profile that acts on this request: the merchant's own profile in a merchant account
+   * ("supplier:<orgId>"), otherwise the person's service-provider profile. Offers, bids and opportunities use it.
+   */
   provider: typeof s.providerProfiles.$inferSelect | null;
+  /** The person's service-provider profile (independent or provider company), whichever account is open. */
+  serviceProvider: typeof s.providerProfiles.$inferSelect | null;
+  /** Every competition profile the person holds: the service one and one per merchant. */
+  providers: Array<typeof s.providerProfiles.$inferSelect>;
   buyerProfile: typeof s.buyerProfiles.$inferSelect | null;
   settings: typeof s.userSettings.$inferSelect | null;
   staff: boolean;
   platformAdmin: boolean;
 };
 
-export async function loadActor(user: User): Promise<Actor> {
+/** The account a request acts for, as the client sends it ("provider", "supplier:<orgId>", …). */
+export function accountHeader(req: { headers?: Record<string, unknown> } | undefined): string | undefined {
+  const v = req?.headers?.["x-labbio-account"];
+  const s1 = Array.isArray(v) ? v[0] : v;
+  return typeof s1 === "string" && /^(buyer|provider|company:[0-9A-Z]{26}|supplier:[0-9A-Z]{26})$/.test(s1) ? s1 : undefined;
+}
+
+export const merchantSlot = (orgId: string) => `merchant:${orgId}`;
+
+/** Which profile competes for this account: a merchant account uses only its own profile; elsewhere the service profile. */
+export function pickProvider(providers: Actor["providers"], account?: string): Actor["provider"] {
+  const service = providers.find((p) => p.slot === "service") ?? null;
+  if (account?.startsWith("supplier:")) return providers.find((p) => p.slot === merchantSlot(account.slice(9))) ?? null;
+  if (account === "provider") return service;
+  // no account given (older clients, scripts): the service profile, or the person's only profile
+  return service ?? (providers.length === 1 ? providers[0] : null);
+}
+
+export async function loadActor(user: User, account?: string): Promise<Actor> {
   const d = db();
   // every person has an account number from their first signed-in request
   if (!/^\d+$/.test(user.accountNo ?? "") && user.id > 0) user = { ...user, accountNo: await (await import("./recordNumbers")).ensureAccountNo(user.id) };
@@ -52,7 +78,7 @@ export async function loadActor(user: User): Promise<Actor> {
       .from(s.organizationMembers)
       .innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
       .where(and(eq(s.organizationMembers.userId, user.id), eq(s.organizationMembers.status, "active"))),
-    d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, user.id)).limit(1),
+    d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, user.id)).orderBy(s.providerProfiles.createdAt),
     d.select().from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, user.id)).limit(1),
     d.select().from(s.userSettings).where(eq(s.userSettings.userId, user.id)).limit(1),
   ]);
@@ -62,7 +88,9 @@ export async function loadActor(user: User): Promise<Actor> {
     user,
     roles: roleList,
     memberships: dedupeMemberships(mems).map((m) => ({ orgId: m.m.orgId, role: m.m.orgRole as OrgRole, org: m.org })),
-    provider: prov[0] ?? null,
+    provider: pickProvider(prov, account),
+    serviceProvider: prov.find((p) => p.slot === "service") ?? null,
+    providers: prov,
     buyerProfile: buyer[0] ?? null,
     settings: settings[0] ?? null,
     staff,
@@ -111,14 +139,14 @@ export function dedupeMemberships<T extends { m: { orgId: string; orgRole: strin
 
 /** tRPC protected procedure that also loads the full actor (roles, memberships, profiles). */
 export const actorProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-  const actor = await loadActor(ctx.user);
+  const actor = await loadActor(ctx.user, accountHeader(ctx.req as never));
   if (actor.user.status !== "active") throw forbidden("Account is suspended or closed");
   return next({ ctx: { ...ctx, actor } });
 });
 
 /** Public procedure with optional actor (null when not signed in). */
 export const optionalActorProcedure = publicProcedure.use(async ({ ctx, next }) => {
-  const actor = ctx.user ? await loadActor(ctx.user).catch(() => null) : null;
+  const actor = ctx.user ? await loadActor(ctx.user, accountHeader(ctx.req as never)).catch(() => null) : null;
   return next({ ctx: { ...ctx, actor: actor && actor.user.status === "active" ? actor : null } });
 });
 
@@ -203,7 +231,17 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
   if (!ids.length) return;
   const people = new Map();
   const scopes = new Map<number, string>();
-  for (const userId of ids) scopes.set(userId, n.scope ?? (await scopeFor(tx as never, userId, n.link, people)));
+  const links = new Map<number, string>();
+  for (const userId of ids) {
+    // provider-side links open in the account that owns the record (a merchant's offers in that merchant account)
+    if (!n.scope && n.link?.startsWith("/provider")) {
+      const r = await providerLinkFor(tx as never, userId, n.link, people);
+      scopes.set(userId, r.scope);
+      links.set(userId, r.link);
+      continue;
+    }
+    scopes.set(userId, n.scope ?? (await scopeFor(tx as never, userId, n.link, people)));
+  }
   const rows = ids.map((userId) => ({
     id: newId(),
     scope: scopes.get(userId) ?? null,
@@ -213,7 +251,7 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
     titleEn: n.titleEn.slice(0, 300),
     bodyAr: n.bodyAr?.slice(0, 600) ?? null,
     bodyEn: n.bodyEn?.slice(0, 600) ?? null,
-    link: n.link ?? null,
+    link: links.get(userId) ?? n.link ?? null,
     priority: n.priority ?? ("normal" as const),
     dedupeKey: n.dedupeKey ? `${n.dedupeKey}:${userId}` : null,
   }));

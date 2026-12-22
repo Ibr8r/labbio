@@ -208,8 +208,8 @@ export const adminRouter = router({
     const rows = await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, email: s.users.email, phone: s.users.phone, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     const roles = ids.length ? await d.select().from(s.userRoles).where(inArray(s.userRoles.userId, ids)) : [];
-    const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
-    return paged(rows.map((u) => ({ ...u, roles: roles.filter((r) => r.userId === u.id).map((r) => ({ role: r.role, orgId: r.orgId, status: r.status })), provider: provs.find((p) => p.userId === u.id) ?? null })), total, input);
+    const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, slot: s.providerProfiles.slot, providerNo: s.providerProfiles.providerNo, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
+    return paged(rows.map((u) => ({ ...u, roles: roles.filter((r) => r.userId === u.id).map((r) => ({ role: r.role, orgId: r.orgId, status: r.status })), provider: provs.find((p) => p.userId === u.id && p.slot === "service") ?? provs.find((p) => p.userId === u.id) ?? null, providers: provs.filter((p) => p.userId === u.id) })), total, input);
   }),
 
   setUserStatus: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), status: z.enum(["active", "suspended", "closed"]), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
@@ -237,7 +237,7 @@ export const adminRouter = router({
     if (!u) throw notFound("User");
     const [buyer, prov, mems] = await Promise.all([
       d.select({ status: s.buyerProfiles.status, onboardedAt: s.buyerProfiles.onboardedAt }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1),
-      d.select({ id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, displayName: s.providerProfiles.displayName, status: s.providerProfiles.status, businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1),
+      d.select({ id: s.providerProfiles.id, slot: s.providerProfiles.slot, providerNo: s.providerProfiles.providerNo, displayName: s.providerProfiles.displayName, status: s.providerProfiles.status, businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)),
       d.select({ orgId: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, type: s.organizations.type, status: s.organizations.status, pausedAt: s.organizations.pausedAt, role: s.organizationMembers.orgRole })
         .from(s.organizationMembers).innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
         .where(and(eq(s.organizationMembers.userId, u.id), eq(s.organizationMembers.status, "active"))),
@@ -245,8 +245,9 @@ export const adminRouter = router({
     return {
       user: u,
       personal: { status: buyer[0]?.status ?? "active", onboarded: Boolean(buyer[0]?.onboardedAt) },
-      provider: prov[0] ?? null,
-      organizations: mems.map((m) => ({ ...m, state: orgState(m) })),
+      // the service-provider account; a merchant's own competition profile is listed with that merchant
+      provider: prov.find((p) => p.slot === "service") ?? null,
+      organizations: mems.map((m) => ({ ...m, state: orgState(m), providerNo: prov.find((p) => p.slot === `merchant:${m.orgId}`)?.providerNo ?? null })),
     };
   }),
 
@@ -273,7 +274,7 @@ export const adminRouter = router({
           entityType = "buyer_profile"; entityId = String(u.id); link = "/app";
           titleAr = on ? "أُعيد تفعيل حسابك الشخصي" : "تم إيقاف حسابك الشخصي"; titleEn = on ? "Your personal account is active again" : "Your personal account is suspended";
         } else if (input.account === "provider") {
-          const p = (await tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1))[0];
+          const p = (await tx.select().from(s.providerProfiles).where(and(eq(s.providerProfiles.userId, u.id), eq(s.providerProfiles.slot, "service"))).limit(1))[0];
           if (!p) throw notFound("Provider");
           before = p.status;
           await tx.update(s.providerProfiles).set({ status: input.status }).where(eq(s.providerProfiles.id, p.id));

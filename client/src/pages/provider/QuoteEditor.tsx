@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Paperclip, Save, Send, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -42,7 +43,7 @@ export default function QuoteEditor() {
   const { t, L, locale } = useI18n();
   const [, nav] = useLocation();
   const me = useMe();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const catalog = useProviderCatalog();
   const requestQ = trpc.request.providerView.useQuery({ id: requestId }, { enabled: Boolean(requestId) && Boolean(provider), retry: false });
   const request = requestQ.data;

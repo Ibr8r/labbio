@@ -83,9 +83,11 @@ export function ModeBadge({ mode }: { mode: string }) {
   return <Tag tone={mode === "auction" ? "gold" : mode === "sealed" ? "blue" : "neutral"}>{t(`mode.${mode}`)}</Tag>;
 }
 
-export function MyQuoteStatus({ status, invited }: { status: string | null | undefined; invited?: boolean }) {
+export function MyQuoteStatus({ status, invited, otherAccount }: { status: string | null | undefined; invited?: boolean; otherAccount?: boolean }) {
   const { t, L } = useI18n();
   if (status) return <StatusBadge kind="quote" status={status} />;
+  // one offer per person per request: it was made from the person's other account (provider or a merchant)
+  if (otherAccount) return <Tag tone="neutral">{L("عرض من حسابك الآخر", "Offer from your other account")}</Tag>;
   return <Tag tone={invited ? "teal" : "neutral"}>{invited ? L("بدعوة", "Invited") : L("لم يُقدّم عرض", "Not quoted")}</Tag>;
 }
 

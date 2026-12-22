@@ -12,7 +12,7 @@ import { actorProcedure, db, type Actor } from "./core";
 import { orgCan } from "../domain/permissions";
 import { isStepApproverFor } from "./requests";
 import { billingSchedule, periodStarted } from "./maintenance";
-import { scopeFor } from "./notifyScope";
+import { providerLinkFor, scopeFor } from "./notifyScope";
 import { noOfferAlertDue } from "../../shared/noOffers";
 
 export type PendingKind =
@@ -193,16 +193,16 @@ export async function tenderPendingFor(userId: number, now = new Date()): Promis
 
 /**
  * Put each item in its account, the same way notifications are: a client item of a company request goes to that
- * company, a personal one to the personal account; provider work goes to the provider account, or to the merchant
- * account when the competition profile is a merchant's.
+ * company, a personal one to the personal account; provider work goes to the account that owns it (the service
+ * provider, or the merchant whose offer, contract or project it is).
  */
 export async function withAccounts(userId: number, items: PendingItem[]): Promise<PendingItem[]> {
   const d = db();
   const cache = new Map();
   const out: PendingItem[] = [];
   for (const i of items) {
-    const link = i.side === "buyer" ? `/app/${i.path}` : "/provider";
-    const sc = await scopeFor(d, userId, link, cache);
+    // provider work: the account that owns the offer, contract or project (a merchant's stays in that merchant)
+    const sc = i.side === "buyer" ? await scopeFor(d, userId, `/app/${i.path}`, cache) : (await providerLinkFor(d, userId, `/provider/${i.path}`, cache)).scope;
     out.push({ ...i, account: sc === "all" ? (i.side === "buyer" ? "buyer" : "provider") : sc });
   }
   return out;

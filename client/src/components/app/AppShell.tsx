@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
+import { syncRequestAccount } from "@/lib/requestAccount";
 import {
   Building2,
   CreditCard,
@@ -53,7 +55,7 @@ import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { CancelCreate } from "./CancelCreate";
-import { AccountSwitcher, NotificationsMenu, UserMenu, useCurrentAccount } from "./HeaderMenus";
+import { AccountSwitcher, NotificationsMenu, UserMenu, useAccountKey, useCurrentAccount } from "./HeaderMenus";
 import { WorkspaceTour } from "./Tour";
 import { TOURS } from "@/lib/tours";
 
@@ -248,9 +250,7 @@ function SignInCard({ next }: { next: string }) {
   );
 }
 
-/** Provider pages that have a merchant counterpart: a merchant's competition profile works there, inside its own account. */
-const MERCHANT_TWIN = /^\/provider(\/(pending|opportunities|auctions|quote|quotes|projects|contracts|invoices|disputes|support|messages|verification|profile|specialties)(\/.*)?)?$/;
-/** Merchant pages that compete on requests with the person's single competition profile. */
+/** Merchant pages where the merchant competes on requests: they need the merchant's own competition profile. */
 const MERCHANT_BIDDING = /^\/supplier\/(opportunities|auctions|quote|quotes)(\/|$)/;
 
 function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactNode; path: string }) {
@@ -260,23 +260,18 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
   const merchant = useCurrentAccount("supplier");
   const companyAcc = useCurrentAccount("company");
   const d = me.data;
-  const prof = d?.provider as { businessType?: string; orgId?: string | null; displayName?: string } | null | undefined;
-  const merchantOrg = prof?.businessType === "supplier" && prof.orgId && d?.memberships.some((m) => m.orgId === prof.orgId && m.type === "supplier") ? prof.orgId : null;
-  // the competition profile belongs to a merchant: its provider pages are the merchant's, so open them there
-  const twin = ws === "provider" && merchantOrg && MERCHANT_TWIN.test(path) ? `${path.replace(/^\/provider/, "/supplier")}${window.location.search ? `${window.location.search}&` : "?"}org=${merchantOrg}` : null;
-  useEffect(() => { if (twin) nav(twin, { replace: true }); }, [twin, nav]);
-  if (!d || twin) return null;
+  if (!d) return null;
   const companyOrg = d.memberships.find((m) => m.orgId === companyAcc?.orgId);
-  if (ws === "supplier" && prof && MERCHANT_BIDDING.test(path) && merchant?.orgId && prof.orgId !== merchant.orgId)
+  // a merchant competes with its own profile: until it has one, its offer pages explain how to set it up
+  const merchantProfile = merchant?.orgId ? (d.merchantProfiles ?? []).find((p) => p.orgId === merchant.orgId) : undefined;
+  if (ws === "supplier" && MERCHANT_BIDDING.test(path) && merchant?.orgId && !merchantProfile)
     return (
       <div className="mx-auto max-w-xl py-12">
-        <Note tone="info" title={L("المنافسة على الطلبات تتم من ملف واحد", "Offers come from one competition profile")}>
-          <p className="mb-4">{merchantOrg
-            ? L("ملف المنافسة لديك مرتبط بتاجر آخر. انتقل إليه من قائمة الحسابات لتقديم العروض باسمه.", "Your competition profile is linked to another merchant. Switch to it from the accounts menu to make offers in its name.")
-            : L("لكل شخص ملف منافسة واحد، وملفك هو حساب مزوّد الخدمة. تُقدَّم العروض والمزايدات من هناك حتى لا تختلط عروض هذا التاجر بعروض حسابك. الكتالوج والمخزون والطلبات والفواتير تبقى هنا.", "Each person has one competition profile, and yours is your service-provider account. Offers and bids are made from there so this merchant's offers never mix with your account's. Catalog, stock, orders and invoices stay here.")}</p>
+        <Note tone="info" title={L("أكمل ملف المنافسة لهذا التاجر", "Complete this merchant's competition profile")}>
+          <p className="mb-4">{L("يقدّم كل تاجر عروضه باسمه ومن ملف منافسة خاص به، منفصل عن حساب مزوّد الخدمة. اختر ما يورّده التاجر ومناطق التوريد لتصلك الطلبات المطابقة.", "Each merchant makes offers in its own name from its own competition profile, separate from the service-provider account. Choose what this merchant supplies and where, to receive matching requests.")}</p>
           <div className="flex flex-wrap gap-2">
-            {!merchantOrg && <Button asChild><Link href={path.replace(/^\/supplier/, "/provider")}>{L("فتح في حساب المزوّد", "Open in the provider account")}</Link></Button>}
-            <Button asChild variant="outline"><Link href="/supplier">{L("لوحة التاجر", "Merchant dashboard")}</Link></Button>
+            <Button asChild><Link href={`/supplier/profile?org=${merchant.orgId}`}>{L("إعداد ملف المنافسة", "Set up the competition profile")}</Link></Button>
+            <Button asChild variant="outline"><Link href={`/supplier?org=${merchant.orgId}`}>{L("لوحة التاجر", "Merchant dashboard")}</Link></Button>
           </div>
         </Note>
       </div>
@@ -364,6 +359,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const me = useMe();
   const { t, L, dir } = useI18n();
   const ws = workspaceOf(path);
+  // provider and merchant pages act as their own account's competition profile (sent with every call)
+  const accountKey = useAccountKey();
+  syncRequestAccount(ws === "provider" ? "provider" : ws === "supplier" ? accountKey : undefined, useQueryClient());
   const [sheet, setSheet] = useState(false);
   const pending = usePendingCount(ws, Boolean(me.data));
   useNoIndex(true);

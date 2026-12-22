@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import Decimal from "decimal.js";
@@ -77,7 +78,7 @@ function ProviderBids({ requestId, s, historyLabel }: { requestId: string; s: Pr
   const [attempt, setAttempt] = useState<{ amount: string; key: string } | null>(null);
   const [error, setError] = useState("");
   const running = s.status === "running";
-  const profile = me.data?.provider;
+  const profile = useActingProvider();
   const providerReason = me.isLoading ? L("جارٍ التحقق من ملف مقدم الخدمة.","Checking the provider profile.") : !profile ? L("أنشئ ملف مقدم خدمة أولاً.","Create a provider profile first.") : profile.status !== "active" ? L("حساب مقدم الخدمة موقوف.","The provider account is suspended.") : profile.verificationStatus !== "verified" ? L("يلزم التحقق من حساب مقدم الخدمة قبل المزايدة.","Provider verification is required before bidding.") : !running ? s.status === "scheduled" ? L("لم يبدأ المزاد بعد.","The auction has not started.") : s.status === "cancelled" ? L("أُلغي المزاد.","The auction was cancelled.") : L("انتهى تقديم المزايدات؛ يقرر المشتري ولا ترسية تلقائية.","Bidding has ended; the buyer decides and nothing is awarded automatically.") : undefined;
   const bid = trpc.auction.bid.useMutation({ onSuccess: () => { toast.success(L("تم تأكيد المزايدة. حدّثنا ترتيبك وعروضك.","Bid confirmed. Your rank and bid history have been refreshed.")); void utils.auction.state.invalidate({ requestId }); void utils.quote.invalidate(); setAttempt(null); setAmount(""); setError(""); }, onError: e => { const mapped = bidServerError(e, L); setError(mapped); toast.error(mapped); } });
   function validate(value: string): string | undefined {

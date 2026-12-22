@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { RequestQuestions } from "../shared/RequestQuestions";
 import TenderProviderPanel, { TenderBlockers, useTenderForProvider } from "./TenderProviderPanel";
 import { Link, useLocation, useParams } from "wouter";
@@ -23,7 +24,7 @@ export default function OpportunityDetail() {
   // private clarification thread between this provider and the buyer (other providers never see it)
   const askBuyer = trpc.messaging.open.useMutation({ onSuccess: (res) => nav(`${providerBase()}/messages/${res.id}`), onError: (e) => toast.error(errMsg(e, t)) });
   const me = useMe();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const catalog = useProviderCatalog();
   const request = trpc.request.providerView.useQuery({ id }, { enabled: Boolean(id) && Boolean(provider), retry: false });
   const r = request.data;
@@ -35,8 +36,9 @@ export default function OpportunityDetail() {
   const auctionPublished = Boolean(auction && r?.status === "published" && auction.status !== "cancelled");
   const tender = useTenderForProvider(id, Boolean(r?.isTender));
   const tenderBlocked = Boolean(r?.isTender && !tender.data?.canQuote);
-  const canCreateOffer = Boolean(open && verified && !r?.myQuoteId && !tenderBlocked);
-  const blockedReason = tenderBlocked ? L("أكمل متطلبات المناقصة أولاً", "Complete the tender requirements first") : !open ? L("الطلب مغلق للعروض أو انتهى موعده", "The request is closed or its deadline has passed") : !verified ? t("pv.verifiedOnly") : undefined;
+  const otherAccount = Boolean(r?.otherAccountOffer);
+  const canCreateOffer = Boolean(open && verified && !r?.myQuoteId && !tenderBlocked && !otherAccount);
+  const blockedReason = otherAccount ? L("لديك عرض على هذا الطلب من حسابك الآخر", "You have an offer on this request from your other account") : tenderBlocked ? L("أكمل متطلبات المناقصة أولاً", "Complete the tender requirements first") : !open ? L("الطلب مغلق للعروض أو انتهى موعده", "The request is closed or its deadline has passed") : !verified ? t("pv.verifiedOnly") : undefined;
   const values = new Map((r?.fieldValues ?? []).map((v) => [v.fieldId, v.value]));
   const visibleFields = (fields.data?.fields ?? []).filter((f) => { const v = values.get(f.id); return v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0); });
   const lineColumns: Column<ProviderRequest["items"][number]>[] = [
@@ -64,6 +66,7 @@ export default function OpportunityDetail() {
       {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
         {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
         {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}
+        {otherAccount && <Note tone="info" data-testid="other-account-offer">{L("قدّمت عرضاً على هذا الطلب من حسابك الآخر (مزوّد الخدمة أو أحد التجار). لكل شخص عرض واحد على الطلب الواحد، فتابعه من ذلك الحساب.", "You made an offer on this request from your other account (service provider or one of your merchants). One offer per person per request: follow it from that account.")}</Note>}
         {r?.isTender && tender.data && <TenderBlockers v={tender.data} />}
         <PrivacyNote>{L("نعرض نطاق العمل والميزانية المصرّح بها فقط. بيانات هوية المشتري وعنوانه الخاص وبيانات الاتصال مخفية حتى الترسية.", "Only the scope and permitted budget are shown. Buyer identity, private address and contact details remain hidden until award.")}</PrivacyNote>
         <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>

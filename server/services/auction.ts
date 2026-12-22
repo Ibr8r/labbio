@@ -5,7 +5,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, notifySides, rateLimit, type DbOrTx } from "./core";
 import { checkBid, effectiveStatus, rankBids, type AuctionState } from "../domain/auction";
 import { nextDocNo } from "../domain/docnum";
-import { assertCanQuote, assertBuyerAccess } from "./quotes";
+import { assertCanQuote, assertBuyerAccess, assertSameProfile } from "./quotes";
 import { aliasFor } from "../domain/ids";
 
 async function loadAuction(tx: DbOrTx, requestId: string) {
@@ -81,6 +81,7 @@ export const auctionRouter = router({
       if (!res.ok) throw badRequest(`${res.code}: ${res.message}`);
       const prov = a.provider!;
       const existingQ = (await tx.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0] ?? null;
+      assertSameProfile(a, existingQ);
       let quotationId = existingQ?.id;
       const seqRow = (await tx.execute(sql`SELECT seq FROM bids WHERE auctionId = ${auLocked.id} ORDER BY seq DESC LIMIT 1 FOR UPDATE`)) as unknown as [Array<{ seq: number }>];
       const seq = Number(seqRow[0]?.[0]?.seq ?? 0) + 1;

@@ -19,8 +19,9 @@ export default function CompanyVerification() {
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
   const org = query.data;
-  const provider = me.data?.provider;
-  const linked = provider && provider.orgId === orgId;
+  // the competition profile of this business: a merchant's own, or the provider company's service profile
+  const provider = (me.data?.merchantProfiles ?? []).find((p) => p.orgId === orgId) ?? (me.data?.provider?.orgId === orgId ? me.data.provider : undefined);
+  const linked = Boolean(provider);
   return (
     <>
       <CompanyHeader
@@ -28,7 +29,7 @@ export default function CompanyVerification() {
         title={L("التوثيق", "Verification")}
         subtitle={L("مكان واحد لمستندات المنشأة: ارفع الرخصة وهوية المسؤول مرة واحدة، ويراجعها فريق labbio.", "One place for your company documents: upload the licence and the responsible person's ID once, and labbio staff review them.")}
       />
-      {linked && provider.verificationStatus !== org.verificationStatus && (
+      {linked && provider && provider.verificationStatus !== org.verificationStatus && (
         <Note tone="info" className="mb-5">
           {L("أهلية تقديم العروض لحسابك:", "Your eligibility to quote:")} <StatusBadge kind="verif" status={provider.verificationStatus} />{" "}
           {L("المستندات المرفوعة هنا تُحتسب لحسابك أيضاً.", "Documents uploaded here count for your account as well.")}

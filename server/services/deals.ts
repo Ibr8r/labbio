@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { partyProfileIs } from "./partyProfile";
 import { accountInput, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
 import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
@@ -393,7 +394,7 @@ export const contractRouter = router({
     const changes = await d.select().from(s.changeOrders).where(eq(s.changeOrders.projectId, p?.id ?? "_"));
     const signatures = await d.select({ side: s.contractSignatures.side, typedName: s.contractSignatures.typedName, method: s.contractSignatures.method, documentHash: s.contractSignatures.documentHash, signedAt: s.contractSignatures.signedAt, signerUserId: s.contractSignatures.signerUserId }).from(s.contractSignatures).where(eq(s.contractSignatures.contractId, c.id));
     const awarded = await first(d.select().from(s.awards).where(eq(s.awards.id, c.awardId)));
-    const prov = await first(d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, c.providerUserId)));
+    const prov = await first(d.select().from(s.providerProfiles).where(partyProfileIs(c.providerUserId, c.providerOrgId)));
     const buyer = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.buyerUserId)));
     const provUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.providerUserId)));
     // identities are revealed once a contract exists: both companies' bilingual names, licence and TRN
@@ -507,7 +508,7 @@ export const projectRouter = router({
       d.select().from(s.invoices).where(eq(s.invoices.projectId, p.id)).orderBy(desc(s.invoices.createdAt)),
       d.select().from(s.reviews).where(eq(s.reviews.projectId, p.id)),
       d.select().from(s.disputes).where(eq(s.disputes.projectId, p.id)),
-      first(d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, p.providerUserId))),
+      first(d.select().from(s.providerProfiles).where(partyProfileIs(p.providerUserId, p.providerOrgId))),
       d.select({ id: s.conversations.id }).from(s.conversations).where(eq(s.conversations.projectId, p.id)),
     ]);
     const buyerUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, p.buyerUserId)));
@@ -631,7 +632,7 @@ export const projectRouter = router({
       await tx.update(s.projects).set({ progress: 100, endDate: new Date() }).where(eq(s.projects.id, p.id));
       const c = await loadContract(tx, p.contractId);
       await tx.update(s.contracts).set({ status: "completed" }).where(eq(s.contracts.id, c.id));
-      await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(eq(s.providerProfiles.userId, p.providerUserId));
+      await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(partyProfileIs(p.providerUserId, p.providerOrgId));
       const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));
       const allDone = siblings.every((x) => x.id === p.id || x.status === "completed");
       if (allDone) await tx.update(s.serviceRequests).set({ status: "completed" }).where(eq(s.serviceRequests.id, p.requestId));
@@ -776,7 +777,7 @@ export const billingRouter = router({
       d.select().from(s.payments).where(eq(s.payments.invoiceId, inv.id)).orderBy(desc(s.payments.createdAt)),
       inv.projectId ? loadProject(d, inv.projectId) : null,
     ]);
-    const prov = await first(d.select({ id: s.providerProfiles.userId, displayName: s.providerProfiles.displayName, legalName: s.providerProfiles.legalName }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, inv.providerUserId)));
+    const prov = await first(d.select({ id: s.providerProfiles.userId, displayName: s.providerProfiles.displayName, legalName: s.providerProfiles.legalName }).from(s.providerProfiles).where(partyProfileIs(inv.providerUserId, inv.providerOrgId)));
     const refunds = pays.length ? await d.select().from(s.refunds).where(inArray(s.refunds.paymentId, pays.map((p) => p.id))).orderBy(desc(s.refunds.createdAt)) : [];
     return { ...inv, side, items, payments: pays, refunds, project: p ? { id: p.id, projectNo: p.projectNo } : null, providerName: prov?.displayName ?? null, taxInvoiceBy: "provider", disclaimer: "labbio does not issue tax invoices, does not process or hold payments and does not act as an escrow agent." };
   }),
@@ -904,7 +905,7 @@ export const reviewRouter = router({
         if (isDup(e)) throw badRequest("You already reviewed this project");
         throw e;
       }
-      if (side === "buyer") await tx.update(s.providerProfiles).set({ ratingSum: sql`${s.providerProfiles.ratingSum} + ${input.rating}`, reviewCount: sql`${s.providerProfiles.reviewCount} + 1` }).where(eq(s.providerProfiles.userId, target));
+      if (side === "buyer") await tx.update(s.providerProfiles).set({ ratingSum: sql`${s.providerProfiles.ratingSum} + ${input.rating}`, reviewCount: sql`${s.providerProfiles.reviewCount} + 1` }).where(partyProfileIs(target, p.providerOrgId));
       await notify(tx, [target], { type: "review.new", titleEn: "New review", titleAr: "تقييم جديد", bodyEn: `You received a ${input.rating}-star review on ${p.projectNo}.`, bodyAr: `حصلت على تقييم ${input.rating} نجوم على ${p.projectNo}.`, link: side === "buyer" ? `/provider/projects/${p.id}` : `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "review.create", entityType: "review", entityId: id, after: { projectId: p.id, rating: input.rating } });
       return { id };

@@ -39,26 +39,23 @@ export default function SupplierRegister() {
   });
   function submit() {
     const e = validateOrgForm(f, L, { isCreate: true, requireLicense: true });
-    if (!hasProvider && !cats.length) e.cats = L("اختر فئة واحدة على الأقل مما تورّده", "Choose at least one category you supply");
+    if (!cats.length) e.cats = L("اختر فئة واحدة على الأقل مما تورّده", "Choose at least one category you supply");
     setErrors(e);
     if (Object.keys(e).length) { toast.error(L("تحقق من الحقول المطلوبة", "Check the required fields")); revealFirstError(); return; }
     const p = orgPayload(f);
     reg.mutate({ ...p, emirateCode: f.emirateCode, categoryIds: cats, emirateCodes: areas });
   }
-  const hasProvider = Boolean(me.data?.provider);
   const dirty = JSON.stringify(f) !== JSON.stringify({ ...emptyOrgForm(), type: "supplier" }) || cats.length > 0 || areas.length > 0;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader title={L("حساب تاجر ومورّد", "Merchant & supplier account")} subtitle={L("أنشئ منشأتك التجارية بنفس حسابك الحالي. ستحصل على لوحة مستقلة للكتالوج والمخزون والطلبات والفواتير، وتنافس على طلبات الشراء والمزادات بهوية مخفية حتى الترسية.", "Create your trading business with your current sign-in. You get a separate workspace for catalog, stock, orders and invoices, and compete on purchase requests and auctions anonymously until award.")} />
-      {me.data?.provider && <Note tone="info" className="mb-4">{me.data.provider.businessType === "supplier"
-        ? L("ملف المنافسة لديك مرتبط بتاجر موجود، ولكل شخص ملف منافسة واحد: يعمل التاجر الجديد بالكتالوج والمخزون والطلبات والفواتير، وتبقى العروض من التاجر الأول.", "Your competition profile is linked to an existing merchant, and each person has one: the new merchant runs catalog, stock, orders and invoices, and offers stay with the first merchant.")
-        : L("لديك ملف مزوّد خدمة، وهو ملف المنافسة الوحيد لك: يعمل التاجر بالكتالوج والمخزون والطلبات والفواتير، وتُقدَّم العروض من حساب المزوّد حتى لا تختلط.", "You have a service-provider profile, which is your one competition profile: the merchant runs catalog, stock, orders and invoices, and offers are made from the provider account so nothing mixes.")}</Note>}
+      {me.data?.provider && <Note tone="info" className="mb-4">{L("سيحصل التاجر على ملف منافسة خاص به يقدّم منه عروضه باسمه، منفصلاً عن حساب مزوّد الخدمة. يبقى لكل شخص عرض واحد على الطلب الواحد من أحد حساباته.", "The merchant gets its own competition profile and makes offers in its own name, separate from the service-provider account. A person still makes one offer per request, from one of their accounts.")}</Note>}
       <Section title={L("بيانات المنشأة", "Business details")} description={L("الاسم بالعربية والإنجليزية إلزامي ويظهر حسب لغة الواجهة في العقود وأوامر الشراء بعد الترسية.", "Arabic and English names are required; after award they appear by interface language on contracts and purchase orders.")}>
         <OrgProfileForm value={f} onChange={(v) => { setF(v); setErrors({}); }} errors={errors} regions={cat.regionOptions()} regionsLoading={cat.isLoading} disabled={reg.isPending} showType={false} mode="create" />
       </Section>
-      {!hasProvider && <Section title={<>{L("ما تورّده وأين", "What you supply and where")} <span className="text-destructive" aria-hidden>*</span></>} description={L("اختر فئة واحدة على الأقل؛ تُستخدم لمطابقتك مع طلبات الشراء. مناطق التوريد اختيارية (الافتراضي إمارة المنشأة). يمكن تعديلها لاحقاً.", "Choose at least one category; it matches you with purchase requests. Supply areas are optional (default: the business's emirate). You can change them later.")}>
+      {<Section title={<>{L("ما تورّده وأين", "What you supply and where")} <span className="text-destructive" aria-hidden>*</span></>} description={L("اختر فئة واحدة على الأقل؛ تُستخدم لمطابقتك مع طلبات الشراء. مناطق التوريد اختيارية (الافتراضي إمارة المنشأة). يمكن تعديلها لاحقاً.", "Choose at least one category; it matches you with purchase requests. Supply areas are optional (default: the business's emirate). You can change them later.")}>
         <Input className="mb-3" placeholder={L("بحث في التصنيفات", "Search categories")} value={q} onChange={(e) => setQ(e.target.value)} />
         {errors.cats && <p role="alert" className="mb-2 text-sm text-destructive">{errors.cats}</p>}
         {cats.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{L(`المختار: ${cats.length}`, `Selected: ${cats.length}`)}</p>}

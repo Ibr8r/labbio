@@ -6,7 +6,10 @@ import * as s from "../../drizzle/schema";
 import { sweepFinalOfferRounds } from "./finalOffer";
 import { sweepMaintenance } from "./maintenance";
 import { db, notify, notifySides, audit, newId, staffUserIds } from "./core";
-import { matchProviders } from "./requests";
+import { matchProviders, notifyMatched, profileBase } from "./requests";
+
+/** A profile's verification page: the merchant's own (with its account) or the service provider's. */
+const verificationLink = (slot: string) => { const { base, org } = profileBase(slot); return `${base}/verification${org ? `?org=${org}` : ""}`; };
 import { noOfferAlertDue } from "../../shared/noOffers";
 import { QUOTE_REMIND_BEFORE_MS, hoursLeft, quoteReminderWindow, viewerIsDue } from "../../shared/quoteReminder";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
@@ -82,22 +85,22 @@ export async function sweepVerificationExpiry(now = new Date()) {
   const stage = (at: Date) => (at.getTime() - now.getTime() <= 7 * DAY ? 7 : 30);
 
   // providers: reminders
-  const provs = await d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, at: s.providerProfiles.verificationExpiresAt }).from(s.providerProfiles)
+  const provs = await d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, at: s.providerProfiles.verificationExpiresAt }).from(s.providerProfiles)
     .where(and(eq(s.providerProfiles.verificationStatus, "verified"), isNotNull(s.providerProfiles.verificationExpiresAt), lte(s.providerProfiles.verificationExpiresAt, in30), sql`${s.providerProfiles.verificationExpiresAt} >= ${now}`));
   for (const p of provs) {
     const at = p.at!;
     const n = stage(at);
-    await notify(d, [p.userId], { type: "verification.expiring", titleAr: `توثيق حسابك ينتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Your verification expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `ينتهي التوثيق في ${fmtDay(at, "ar")}. ارفع المستندات المجدّدة حتى لا يتوقف تقديم العروض.`, bodyEn: `Verification ends on ${fmtDay(at, "en")}. Upload renewed documents so you can keep quoting.`, link: "/provider/verification", priority: n === 7 ? "high" : "normal", dedupeKey: `vexp${n}:${p.id}:${dayKey(at)}` });
+    await notify(d, [p.userId], { type: "verification.expiring", titleAr: `توثيق حسابك ينتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Your verification expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `ينتهي التوثيق في ${fmtDay(at, "ar")}. ارفع المستندات المجدّدة حتى لا يتوقف تقديم العروض.`, bodyEn: `Verification ends on ${fmtDay(at, "en")}. Upload renewed documents so you can keep quoting.`, link: verificationLink(p.slot), priority: n === 7 ? "high" : "normal", dedupeKey: `vexp${n}:${p.id}:${dayKey(at)}` });
     out.reminders++;
   }
   // providers: expiry
-  const lapsed = await d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId }).from(s.providerProfiles)
+  const lapsed = await d.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot }).from(s.providerProfiles)
     .where(and(eq(s.providerProfiles.verificationStatus, "verified"), isNotNull(s.providerProfiles.verificationExpiresAt), sql`${s.providerProfiles.verificationExpiresAt} < ${now}`));
   for (const p of lapsed) {
     const [res] = await d.execute(sql`UPDATE provider_profiles SET verificationStatus='expired' WHERE id=${p.id} AND verificationStatus='verified'`);
     if (!Number((res as { affectedRows?: number }).affectedRows ?? 0)) continue;
     out.providersExpired++;
-    await notify(d, [p.userId], { type: "verification.expired", titleAr: "انتهى توثيق حسابك", titleEn: "Your verification has expired", bodyAr: "لا يمكنك تقديم عروض جديدة حتى تُجدّد المستندات ويعتمدها الفريق.", bodyEn: "You cannot submit new offers until renewed documents are approved.", link: "/provider/verification", priority: "high", dedupeKey: `vexpired:${p.id}` });
+    await notify(d, [p.userId], { type: "verification.expired", titleAr: "انتهى توثيق حسابك", titleEn: "Your verification has expired", bodyAr: "لا يمكنك تقديم عروض جديدة حتى تُجدّد المستندات ويعتمدها الفريق.", bodyEn: "You cannot submit new offers until renewed documents are approved.", link: verificationLink(p.slot), priority: "high", dedupeKey: `vexpired:${p.id}` });
   }
   await d.execute(sql`UPDATE verification_documents SET status='expired' WHERE status='approved' AND expiresAt IS NOT NULL AND expiresAt < ${now}`);
 
@@ -251,11 +254,11 @@ export async function sweepNoOffers(now = new Date()): Promise<number> {
       link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `no-offers:${r.id}`,
     });
     const matched = await matchProviders(d, r);
-    await notify(d, matched.map((m) => m.userId), {
+    await notifyMatched(d, matched, r.id, {
       type: "request.matched_reminder",
       titleAr: "فرصة مطابقة ما زالت بلا عروض", titleEn: "A matching opportunity still has no offers",
       bodyAr: r.title.slice(0, 120), bodyEn: r.title.slice(0, 120),
-      link: `/provider/opportunities/${r.id}`, dedupeKey: `match-remind:${r.id}`,
+      dedupeKey: `match-remind:${r.id}`,
     });
     await notify(d, staff, {
       type: "request.no_offers.staff",

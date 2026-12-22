@@ -6,7 +6,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { responseStatsFor } from "./responseTime";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, merchantSlot, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
@@ -50,13 +50,15 @@ export const meRouter = router({
       staff: a.staff,
       platformAdmin: a.platformAdmin,
       buyerProfile: a.buyerProfile,
-      provider: a.provider,
+      /** The service-provider account (independent or provider company). A merchant's own profile is in merchantProfiles. */
+      provider: a.serviceProvider,
+      merchantProfiles: a.providers.filter((p) => p.slot.startsWith("merchant:")).map((p) => ({ orgId: p.slot.slice(9), id: p.id, providerNo: p.providerNo, status: p.status, verificationStatus: p.verificationStatus })),
       memberships: members,
       pendingInvites,
       settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer" },
       capabilities: {
         canBuy: true,
-        canProvide: Boolean(a.provider && a.provider.status === "active"),
+        canProvide: Boolean(a.serviceProvider && a.serviceProvider.status === "active"),
         canCompany: a.memberships.some((m) => m.org.type === "buyer_company"),
         canSupply: a.memberships.some((m) => m.org.type === "supplier"),
         staff: a.staff,
@@ -84,7 +86,7 @@ export const meRouter = router({
   /** Workspace switch: only allowed to a workspace the actor actually has. */
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
-    if (input.workspace === "provider" && !a.provider) throw forbidden("No provider profile");
+    if (input.workspace === "provider" && !a.serviceProvider) throw forbidden("No provider profile");
     if (input.workspace === "company" && !a.memberships.some((m) => m.org.type === "buyer_company")) throw forbidden("No company membership");
     if (input.workspace === "supplier" && !a.memberships.some((m) => m.org.type === "supplier")) throw forbidden("Supplier organization membership required");
     if (input.workspace === "admin" && !a.staff) throw forbidden("Staff only");
@@ -183,9 +185,16 @@ export const providerRouter = router({
       const m = orgMembership(a, input.orgId);
       if (!m || !["owner", "manager"].includes(m.role)) throw forbidden("Only the company owner or manager can edit the provider profile");
       if (m.org.type === "buyer_company") throw badRequest("Not a provider organization");
+      // a merchant's profile is its own; the service-provider account belongs to a provider company (or is independent)
+      const merchantOrg = m.org.type === "supplier";
+      if (input.businessType === "supplier" && !merchantOrg) throw badRequest("Not a merchant");
+      if (input.businessType !== "supplier" && merchantOrg) throw badRequest("A merchant has its own competition profile in its merchant account; choose a provider company");
       linkedOrg = m.org;
     }
-    if (!a.provider) {
+    // which profile this is: the merchant's own, or the person's service-provider profile (a person may hold both)
+    const slot = input.businessType === "supplier" ? merchantSlot(input.orgId!) : "service";
+    const current = a.providers.find((p) => p.slot === slot) ?? null;
+    if (!current) {
       // a new provider says what it does and where, and shows its licence: the company's licence for a company,
       // the person's trade licence or freelance permit for an independent
       if (!input.categoryIds.length) throw badRequest("Choose at least one specialty");
@@ -212,10 +221,10 @@ export const providerRouter = router({
       businessHours: input.businessHours ?? null,
       orgId: input.orgId ?? null,
     };
-    let profile = a.provider;
+    let profile = current;
     if (!profile) {
       const id = newId();
-      await d.transaction(async (tx) => { await tx.insert(s.providerProfiles).values({ id, providerNo: await nextAccountNo(tx), userId: a.user.id, ...vals, onboardedAt: new Date() }); });
+      await d.transaction(async (tx) => { await tx.insert(s.providerProfiles).values({ id, providerNo: await nextAccountNo(tx), userId: a.user.id, slot, ...vals, onboardedAt: new Date() }); });
       profile = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, id)))[0];
       await ensureRole(a.user.id, input.businessType === "independent" ? "provider_individual" : input.businessType === "supplier" ? "supplier" : "provider_company", input.orgId ?? null);
     } else {

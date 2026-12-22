@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { CHOOSABLE_REQUEST_TYPES } from "@shared/requestTypes";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Info, RotateCcw, ShieldCheck } from "lucide-react";
@@ -16,7 +17,7 @@ export default function Opportunities() {
   const { t, L } = useI18n();
   const [, nav] = useLocation();
   const me = useMe();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const profileQ = trpc.provider.profile.useQuery(undefined, { enabled: Boolean(provider) });
   const catalog = useProviderCatalog();
   const [page, setPage] = useState(1);
@@ -58,7 +59,7 @@ export default function Opportunities() {
       key: "match", header: L("ملاءمة المزود", "Provider match"), sortValue: (r) => r.matchScore,
       cell: (r) => <TooltipProvider><Tooltip><TooltipTrigger asChild><button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-sm font-semibold text-teal hover:bg-accent focus-visible:bg-accent" aria-label={L("عوامل المطابقة", "Matching factors")} onClick={(e) => e.stopPropagation()}><Info className="size-3.5" aria-hidden /><Num>{fmtNum(r.matchScore)}</Num></button></TooltipTrigger><TooltipContent side="top" className="max-w-sm"><p className="mb-2 font-semibold">{L("لماذا تظهر لك هذه الفرصة؟", "Why does this opportunity match you?")}</p><MatchReasons reasons={r.matchReasons} /></TooltipContent></Tooltip></TooltipProvider>,
     },
-    { key: "mine", header: L("عرضي", "My offer"), cell: (r) => <MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /> },
+    { key: "mine", header: L("عرضي", "My offer"), cell: (r) => <MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} otherAccount={r.otherAccountOffer} /> },
   ];
 
   return (

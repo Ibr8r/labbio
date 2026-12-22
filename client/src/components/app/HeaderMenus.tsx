@@ -12,7 +12,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { useMe, workspaceOf, type Workspace } from "@/lib/me";
+import { providerBase, useMe, workspaceOf, type Workspace } from "@/lib/me";
 import { fmtRel } from "@/lib/format";
 import { Spinner } from "./ui";
 import { startTour } from "./Tour";
@@ -42,12 +42,6 @@ const ROLE_AR: Record<string, [string, string]> = {
   finance: ["المالية", "Finance"], approver: ["معتمد", "Approver"], employee: ["موظف", "Employee"], reader: ["قراءة فقط", "Read only"],
 };
 
-/** The merchant whose competition profile this is, when the provider profile belongs to one of the user's merchant businesses. */
-function merchantOrgOf(d: { provider?: unknown; memberships: Array<{ orgId: string; type: string }> } | null | undefined): string | null {
-  const p = d?.provider as { businessType?: string; orgId?: string | null } | null | undefined;
-  return p?.businessType === "supplier" && p.orgId && d!.memberships.some((m) => m.type === "supplier" && m.orgId === p.orgId) ? p.orgId : null;
-}
-
 /** One account the user can act as: their personal (buyer) account, their provider profile, each company, each merchant business, or platform admin. */
 export type Account = { key: string; ws: Workspace; orgId?: string; title: string; kind: string };
 
@@ -71,7 +65,8 @@ export function useAccounts(): Account[] {
       seen.add(m.orgId);
       out.push({ key: `company:${m.orgId}`, ws: "company", orgId: m.orgId, title: orgName(m), kind: `${t("ws.company")} · ${role(m.role)}${orgFlag(m)}` });
     }
-    if (d.provider && !merchantOrgOf(d)) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: `${t("ws.provider")}${d.provider.status !== "active" ? STOP : ""}` });
+    // the service-provider account (each merchant competes with its own profile inside its merchant account)
+    if (d.provider) out.push({ key: "provider", ws: "provider", title: (d.provider as { displayName?: string }).displayName || t("ws.provider"), kind: `${t("ws.provider")}${d.provider.status !== "active" ? STOP : ""}` });
     for (const m of d.memberships) {
       if (m.type !== "supplier" || seen.has(m.orgId)) continue;
       seen.add(m.orgId);
@@ -87,9 +82,6 @@ export function useCurrentAccount(ws: Workspace): Account | undefined {
   const accounts = useAccounts();
   const me = useMe();
   const [search] = useSearchParams();
-  // a merchant's competition profile is the merchant account: its provider pages belong to it
-  const merchant = ws === "provider" ? merchantOrgOf(me.data) : null;
-  if (merchant) return accounts.find((a) => a.key === `supplier:${merchant}`);
   if (ws !== "company" && ws !== "supplier") return accounts.find((a) => a.ws === ws);
   const own = accounts.filter((a) => a.ws === ws).map((a) => ({ ...a, orgId: a.orgId! }));
   return pickOrg(own, search.get("org"), getActiveOrg(me.data?.user.id, ws));
@@ -404,3 +396,16 @@ function useAuthLogout() {
   };
 }
 
+
+/**
+ * The competition profile acting in the open account: in a merchant account that merchant's own profile, elsewhere the
+ * service-provider profile. Each competes in its own name; the server picks the same one from the account header.
+ */
+export function useActingProvider() {
+  const me = useMe();
+  const merchant = useCurrentAccount("supplier");
+  const d = me.data;
+  if (!d) return null;
+  if (providerBase() === "/supplier") return (d.merchantProfiles ?? []).find((p) => p.orgId === merchant?.orgId) ?? null;
+  return d.provider ?? null;
+}

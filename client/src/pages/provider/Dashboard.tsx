@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { LossInsights } from "../buyer/LossReasons";
 import { ArrowRight, ClipboardList, FileCheck2, Gavel, Package, PenLine, Search, ShieldCheck, Star, Target, Timer, FileSearch } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -18,7 +19,7 @@ export default function Dashboard() {
   const { t, L, locale } = useI18n();
   const [, nav] = useLocation();
   const me = useMe();
-  const provider = me.data?.provider;
+  const provider = useActingProvider();
   const catalog = useProviderCatalog();
   const stats = trpc.provider.dashboard.useQuery(undefined, { enabled: Boolean(provider) });
   const opportunities = trpc.request.opportunities.useQuery({ page: 1, pageSize: 5 }, { enabled: Boolean(provider) });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useActingProvider } from "@/components/app/HeaderMenus";
 import { Link } from "wouter";
 import { ChevronDown, ChevronLeft, ChevronRight, MapPin, Save, Search, Star, Tags, X } from "lucide-react";
 import { toast } from "sonner";
@@ -33,10 +34,11 @@ export default function Specialties() {
   const { t, L, bi, locale } = useI18n();
   const me = useMe();
   const base = providerBase();
-  const supplier = base === "/supplier" || me.data?.provider?.businessType === "supplier";
+  const supplier = base === "/supplier";
+  const acting = useActingProvider();
   const catalog = useProviderCatalog();
   const utils = trpc.useUtils();
-  const q = trpc.provider.specialties.useQuery(undefined, { enabled: Boolean(me.data?.provider) });
+  const q = trpc.provider.specialties.useQuery(undefined, { enabled: Boolean(acting) });
   const [specs, setSpecs] = useState<Spec[]>([]);
   const [areas, setAreas] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -125,7 +127,7 @@ export default function Specialties() {
   }
 
   if (!me.data) return <PageSkeleton />;
-  if (!me.data.provider)
+  if (!acting)
     return (
       <EmptyState
         title={L("أكمل ملفك أولاً", "Complete your profile first")}

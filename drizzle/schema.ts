@@ -368,7 +368,12 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   id: id(),
   /** Provider account number (LAB-PRV-000123): staff-facing; buyers still see only the alias before award. */
   providerNo: varchar("providerNo", { length: 32 }).unique(),
-  userId: int("userId").notNull().unique(),
+  userId: int("userId").notNull(),
+  /**
+   * Which of the person's competition profiles this is: "service" (their service-provider account, independent or a
+   * provider company) or "merchant:<orgId>" (a merchant's own profile). One of each per person; they never share offers.
+   */
+  slot: varchar("slot", { length: 40 }).default("service").notNull(),
   /** Legal/display name: PRIVATE before award. Never serialized to buyers/competitors pre-award. */
   displayName: varchar("displayName", { length: 200 }).notNull(),
   legalName: varchar("legalName", { length: 300 }),
@@ -398,7 +403,7 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   publicProfileAt: timestamp("publicProfileAt"),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({ userSlot: uniqueIndex("pp_user_slot").on(t.userId, t.slot) }));
 
 export const providerCategories = mysqlTable(
   "provider_categories",

@@ -18,7 +18,7 @@ import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, newId, no
 import { computeQuote, D, round2 } from "../domain/money";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderViewer, tenderHidesPrice } from "./tenderCore";
-import { assertBuyerAccess } from "./quotes";
+import { assertBuyerAccess, ownsQuote } from "./quotes";
 
 const ACTIVE_QUOTE = ["submitted", "revised", "shortlisted"] as const;
 export const MAX_ROUNDS = 3;
@@ -146,7 +146,7 @@ export const finalOfferRouter = router({
   forMyQuote: actorProcedure.input(z.object({ quotationId: z.string().max(26) })).query(async ({ ctx, input }) => {
     const d = db();
     const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)).limit(1))[0];
-    if (!q || q.providerUserId !== ctx.actor.user.id) throw notFound("Quotation");
+    if (!q || !ownsQuote(ctx.actor, q)) throw notFound("Quotation");
     const rounds = await d.select().from(s.finalOfferRounds).where(eq(s.finalOfferRounds.requestId, q.requestId)).orderBy(desc(s.finalOfferRounds.roundNo));
     const mine = rounds.filter((r) => idsOf(r).includes(q.id));
     const live = mine.find((r) => isLive(r)) ?? null;
@@ -177,7 +177,7 @@ export const finalOfferRouter = router({
       const d = db();
       return d.transaction(async (tx) => {
         const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)).for("update").limit(1))[0];
-        if (!q || q.providerUserId !== a.user.id) throw notFound("Quotation");
+        if (!q || !ownsQuote(a, q)) throw notFound("Quotation");
         if (!a.provider || a.provider.status !== "active") throw forbidden("Provider account is not active");
         if (!(ACTIVE_QUOTE as readonly string[]).includes(q.status)) throw badRequest(`Offer is ${q.status}`);
         const round = await liveRound(tx, q.requestId);

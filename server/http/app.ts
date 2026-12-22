@@ -1,4 +1,5 @@
 import { routeError } from "../services/monitoring";
+import { partyProfileIs } from "../services/partyProfile";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -6,7 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { ENV } from "../_core/env";
 import { sdk } from "../_core/sdk";
-import { loadActor, audit, db, isDup, isStaffFor, newId, orgMembership, getSettings, type Actor } from "../services/core";
+import { accountHeader, loadActor, audit, db, isDup, isStaffFor, newId, orgMembership, getSettings, type Actor } from "../services/core";
 import { storageGetSignedUrl, storagePutPrivate } from "../storage";
 import { staffCan } from "../domain/permissions";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
@@ -74,7 +75,7 @@ async function reqActor(req: Request): Promise<Actor | null> {
   try {
     const user = await sdk.authenticateRequest(req);
     if (!user || user.isCron || user.status !== "active") return null;
-    return await loadActor(user);
+    return await loadActor(user, accountHeader(req as never));
   } catch {
     return null;
   }
@@ -503,7 +504,7 @@ function registerPdfRoutes(app: Express) {
       const signatures = await d.select().from(s.contractSignatures).where(eq(s.contractSignatures.contractId, c.id));
       const snap = (c.snapshot ?? {}) as Record<string, unknown>;
       const items = (snap.items as Array<Record<string, string>> | undefined) ?? [];
-      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, c.providerUserId)).limit(1))[0];
+      const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(c.providerUserId, c.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, c.buyerUserId)).limit(1))[0];
       const buyerOrg = c.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, c.buyerOrgId)).limit(1))[0] : null;
       const providerOrg = prov?.orgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, prov.orgId)).limit(1))[0] : null;
@@ -543,7 +544,7 @@ function registerPdfRoutes(app: Express) {
       if (!inv) return notFoundRes(res);
       if (!(await isBuyerOf(actor, inv.buyerUserId, inv.buyerOrgId)) && !(await isProviderOf(actor, inv.providerUserId, inv.providerOrgId))) return deny(res, 404);
       const items = await d.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, inv.id));
-      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, inv.providerUserId)).limit(1))[0];
+      const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(inv.providerUserId, inv.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, inv.buyerUserId)).limit(1))[0];
       const buyerOrg = inv.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, inv.buyerOrgId)).limit(1))[0] : null;
       const proj = inv.projectId ? (await d.select({ projectNo: s.projects.projectNo }).from(s.projects).where(eq(s.projects.id, inv.projectId)).limit(1))[0] : null;
@@ -578,7 +579,7 @@ function registerPdfRoutes(app: Express) {
       const p = (await d.select().from(s.projects).where(eq(s.projects.id, rc.projectId)).limit(1))[0];
       if (!p) return notFoundRes(res);
       if (!(await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) && !(await isProviderOf(actor, p.providerUserId, p.providerOrgId))) return deny(res, 404);
-      const prov = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, p.providerUserId)).limit(1))[0];
+      const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(p.providerUserId, p.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, p.buyerUserId)).limit(1))[0];
       const buyerOrg = p.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, p.buyerOrgId)).limit(1))[0] : null;
       const buffer = await buildReceiptPdf(

@@ -341,6 +341,7 @@ export const tenderRouter = router({
       const checks = eligibilityChecks(requirements, input.answers, input.documents);
       const allOk = checks.every((c) => c.ok);
       const existing = (await tx.select().from(s.tenderApplications).where(and(eq(s.tenderApplications.tenderId, t.id), eq(s.tenderApplications.providerUserId, a.user.id))).limit(1))[0];
+      if (existing && existing.providerProfileId !== p.id) throw badRequest("You already have an offer on this request from your other account. One offer per person per request: continue it from that account.");
       if (existing?.status === "approved" && t.participation === "prequal") throw badRequest("You are already prequalified for this tender");
       // open and invitation tenders: a declaration that meets every requirement is accepted at once; otherwise the company reviews it
       const auto = t.participation !== "prequal" && allOk && !input.coiConflict;

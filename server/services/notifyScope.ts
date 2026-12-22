@@ -33,19 +33,59 @@ export function linkHint(link: string | null | undefined): LinkHint {
   }
 }
 
-type Person = { provider: { businessType: string; orgId: string | null } | null; orgs: Array<{ orgId: string; type: string }> };
+type Person = { profiles: Array<{ slot: string }>; orgs: Array<{ orgId: string; type: string }> };
 
 async function person(tx: DbOrTx, userId: number): Promise<Person> {
-  const p = (await tx.select({ businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, userId)).limit(1))[0] ?? null;
+  const profiles = await tx.select({ slot: s.providerProfiles.slot }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, userId)).orderBy(s.providerProfiles.createdAt);
   const orgs = await tx.select({ orgId: s.organizationMembers.orgId, type: s.organizations.type }).from(s.organizationMembers)
     .innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
     .where(and(eq(s.organizationMembers.userId, userId), eq(s.organizationMembers.status, "active")));
-  return { provider: p, orgs };
+  return { profiles, orgs };
 }
 
-/** A merchant's competition profile is the merchant account itself, so its provider-side work goes there. */
+/** Provider-side work with no record to tell: the service-provider account, or the person's only (merchant) profile's account. */
 function providerScope(me: Person): string {
-  return me.provider?.businessType === "supplier" && me.provider.orgId ? `supplier:${me.provider.orgId}` : "provider";
+  if (me.profiles.some((p) => p.slot === "service") || !me.profiles.length) return "provider";
+  return `supplier:${me.profiles[0].slot.slice(9)}`;
+}
+
+/** The provider-side organization of the record a "/provider/…" link points to, for this person (null: none / not known). */
+async function providerOrgOfLink(tx: DbOrTx, userId: number, link: string): Promise<string | null | undefined> {
+  const [pathPart, query = ""] = link.split("#")[0].split("?");
+  const parts = pathPart.split("/").filter(Boolean);
+  const qs = new URLSearchParams(query);
+  const one = async <T>(q: Promise<T[]>) => (await q)[0];
+  if (parts[1] === "opportunities" && parts[2]) return (await one(tx.select({ o: s.quotations.providerOrgId }).from(s.quotations).where(and(eq(s.quotations.requestId, parts[2]), eq(s.quotations.providerUserId, userId)))))?.o;
+  if (parts[1] === "contracts" && parts[2]) return (await one(tx.select({ o: s.contracts.providerOrgId }).from(s.contracts).where(eq(s.contracts.id, parts[2]))))?.o;
+  if (parts[1] === "projects" && parts[2]) return (await one(tx.select({ o: s.projects.providerOrgId }).from(s.projects).where(eq(s.projects.id, parts[2]))))?.o;
+  const inv = parts[1] === "invoices" ? parts[2] ?? qs.get("invoice") : null;
+  if (inv) return (await one(tx.select({ o: s.invoices.providerOrgId }).from(s.invoices).where(eq(s.invoices.id, inv))))?.o;
+  const quote = parts[1] === "quotes" ? parts[2] ?? qs.get("quote") : null;
+  if (quote) return (await one(tx.select({ o: s.quotations.providerOrgId }).from(s.quotations).where(eq(s.quotations.id, quote))))?.o;
+  return undefined;
+}
+
+const toMerchant = (link: string, orgId: string) => {
+  const rest = link.replace(/^\/provider/, "/supplier");
+  const [beforeHash, hash] = rest.split("#");
+  return `${beforeHash}${beforeHash.includes("?") ? "&" : "?"}org=${encodeURIComponent(orgId)}${hash !== undefined ? `#${hash}` : ""}`;
+};
+
+/**
+ * A "/provider/…" link for one person: when the offer, project or invoice it points to is a merchant's (or the person
+ * competes only as a merchant), it opens in that merchant account. Returns the link and account to store.
+ */
+export async function providerLinkFor(tx: DbOrTx, userId: number, link: string, cache = new Map<number, Person>()): Promise<{ link: string; scope: string }> {
+  const me = cache.get(userId) ?? (await person(tx, userId));
+  cache.set(userId, me);
+  const merchantOrgs = new Set(me.orgs.filter((o) => o.type === "supplier").map((o) => o.orgId));
+  const org = await providerOrgOfLink(tx, userId, link).catch(() => undefined);
+  if (org && merchantOrgs.has(org)) return { link: toMerchant(link, org), scope: `supplier:${org}` };
+  if (org === undefined) {
+    const sc = providerScope(me);
+    if (sc.startsWith("supplier:")) return { link: toMerchant(link, sc.slice(9)), scope: sc };
+  }
+  return { link, scope: "provider" };
 }
 
 /** The one company (or merchant) of this kind the person belongs to, when a link doesn't name it. */

@@ -169,14 +169,14 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
+type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
   ]);
   const rules = await loadMatchRules(tx);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
@@ -190,6 +190,24 @@ export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   return data;
 }
 export function invalidateMatchCache() { matchCache = null; }
+
+/** Where a competition profile works: a merchant's profile in its merchant account, otherwise the provider pages. */
+export const profileBase = (slot: string | null | undefined) => (slot?.startsWith("merchant:") ? { base: "/supplier", org: slot.slice(9) } : { base: "/provider", org: null });
+
+/**
+ * Tell matched profiles about an opportunity, each in the account it belongs to (a person matched both as a service
+ * provider and as a merchant hears it once in each account).
+ */
+export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number; profileId?: string }>, requestId: string, n: Omit<Parameters<typeof notify>[2], "link">) {
+  const data = await loadMatchData(tx);
+  const groups = new Map<string, number[]>();
+  for (const m of matches) {
+    const { base, org } = profileBase(data.providers.find((p) => p.id === m.profileId)?.slot);
+    const link = `${base}/opportunities/${requestId}${org ? `?org=${org}` : ""}`;
+    groups.set(link, [...(groups.get(link) ?? []), m.userId]);
+  }
+  for (const [link, ids] of groups) await notify(tx, ids, { ...n, link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}${link.startsWith("/supplier") ? `:m${link.split("org=")[1]}` : ""}` : undefined });
+}
 
 type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; requestType?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
 
@@ -208,7 +226,7 @@ export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   const list: MatchProvider[] = data.providers.map((p) => {
     const mine = data.cats.filter((c) => c.providerProfileId === p.id);
     return {
-      userId: p.userId, verificationStatus: p.verificationStatus, status: p.status,
+      userId: p.userId, profileId: p.id, verificationStatus: p.verificationStatus, status: p.status,
       categoryIds: mine.map((c) => c.categoryId),
       specialties: mine.map((c) => ({ categoryId: c.categoryId, isPrimary: !!c.isPrimary, offerTypes: Array.isArray(c.offerTypes) ? (asStrings(c.offerTypes) as OfferType[]) : null, minOrderValue: numOrNull(c.minOrderValue), capacityQty: numOrNull(c.capacityQty), capacityUnit: c.capacityUnit ?? null, keywords: asStrings(c.keywords) })),
       emirates: data.areas.filter((a) => a.providerProfileId === p.id).map((a) => a.emirateCode),
@@ -254,7 +272,7 @@ export async function loadMatchRules(tx: DbOrTx): Promise<Partial<MatchRules>> {
   return out;
 }
 
-export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "invitedUserIds" | "quantities"> & { visibility: string; id: string }): Promise<Array<{ userId: number; score: number; reasons: string[] }>> {
+export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "invitedUserIds" | "quantities"> & { visibility: string; id: string }): Promise<Array<{ userId: number; profileId?: string; score: number; reasons: string[] }>> {
   const data = await loadMatchData(tx);
   let invited: number[] | null = null;
   if (req.visibility === "invited") {
@@ -306,17 +324,21 @@ export type ProviderRequestView = Omit<
 export async function providerRequestAccess(d: DbOrTx, a: Actor, r: typeof s.serviceRequests.$inferSelect) {
   const invited = !!a.provider && (await d.select({ id: s.requestInvitations.id }).from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r.id), eq(s.requestInvitations.providerUserId, a.user.id)))).length > 0;
   const matches = a.provider && r.status === "published" ? await matchProviders(d, r) : [];
-  let hit = matches.find((m) => m.userId === a.user.id);
+  const pid = a.provider?.id;
+  let hit = matches.find((m) => m.profileId === pid);
   let previewOnly = false;
   if (a.provider && !hit && r.status === "published" && r.visibility === "public" && a.provider.status === "active" && a.provider.verificationStatus !== "verified") {
     const md = await loadMatchData(d);
-    const pmd: MatchData = { ...md, providers: md.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) };
-    hit = evaluateMatches(pmd, r).find((m) => m.userId === a.user.id);
+    const pmd: MatchData = { ...md, providers: md.providers.map((p) => p.id === pid ? { ...p, verificationStatus: "verified" } : p) };
+    hit = evaluateMatches(pmd, r).find((m) => m.profileId === pid);
     if (hit) previewOnly = true;
   }
-  const mine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
-  const canSee = !!a.provider && (Boolean(hit) || Boolean(mine) || invited);
-  return { invited, previewOnly, hit, mine, canSee };
+  const anyMine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
+  // one offer per person: an offer made from the person's other account (service / merchant) stays there
+  const mine = anyMine && anyMine.providerProfileId === pid ? anyMine : undefined;
+  const otherAccountOffer = Boolean(anyMine && !mine);
+  const canSee = !!a.provider && (Boolean(hit) || Boolean(anyMine) || invited);
+  return { invited, previewOnly, hit, mine, canSee, otherAccountOffer };
 }
 
 export async function recordRequestView(d: DbOrTx, requestId: string, providerUserId: number) {
@@ -685,17 +707,18 @@ export const requestRouter = router({
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.publishedAt)).limit(400);
     const ids = rows.map((r) => r.id);
     const [myQuotes, invited] = await Promise.all([
-      ids.length ? d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), inArray(s.quotations.requestId, ids))) : Promise.resolve([]),
+      ids.length ? d.select({ requestId: s.quotations.requestId, status: s.quotations.status, pid: s.quotations.providerProfileId }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), inArray(s.quotations.requestId, ids))) : Promise.resolve([]),
       ids.length ? d.select({ requestId: s.requestInvitations.requestId }).from(s.requestInvitations).where(and(eq(s.requestInvitations.providerUserId, a.user.id), inArray(s.requestInvitations.requestId, ids))) : Promise.resolve([]),
     ]);
-    const qMap = new Map(myQuotes.map((q) => [q.requestId, q.status]));
+    const qMap = new Map(myQuotes.filter((q) => q.pid === a.provider!.id).map((q) => [q.requestId, q.status]));
+    const otherSet = new Set(myQuotes.filter((q) => q.pid !== a.provider!.id).map((q) => q.requestId));
     const invSet = new Set(invited.map((i) => i.requestId));
     const matchData = await loadMatchData(d);
     const isVerifiedProvider = a.provider.verificationStatus === "verified";
     const previewData: MatchData | null = !isVerifiedProvider && a.provider.status === "active"
-      ? { ...matchData, providers: matchData.providers.map((p) => p.userId === a.user.id ? { ...p, verificationStatus: "verified" } : p) }
+      ? { ...matchData, providers: matchData.providers.map((p) => p.id === a.provider!.id ? { ...p, verificationStatus: "verified" } : p) }
       : null;
-    type OppRow = ProviderRequestView & { myQuoteStatus: string | null; invited: boolean; matchScore: number; matchReasons: string[]; requiresVerification: boolean };
+    type OppRow = ProviderRequestView & { myQuoteStatus: string | null; otherAccountOffer: boolean; invited: boolean; matchScore: number; matchReasons: string[]; requiresVerification: boolean };
     const out: OppRow[] = [];
     for (const r of rows) {
       if (input.categoryId && r.categoryId !== input.categoryId) continue;
@@ -706,14 +729,14 @@ export const requestRouter = router({
       if (input.maxBudget && (!r.budgetVisible || Number(r.budget ?? 0) > Number(input.maxBudget))) continue;
       if (r.visibility === "invited" && !invSet.has(r.id)) continue;
       const matches = evaluateMatches(matchData, r);
-      let hit = matches.find((m) => m.userId === a.user.id);
+      let hit = matches.find((m) => m.profileId === a.provider!.id);
       let requiresVerification = false;
       if (!hit && previewData && r.visibility === "public") {
-        hit = evaluateMatches(previewData, r).find((m) => m.userId === a.user.id);
+        hit = evaluateMatches(previewData, r).find((m) => m.profileId === a.provider!.id);
         if (hit) requiresVerification = true;
       }
       if (!hit) continue;
-      out.push({ ...providerView(r), myQuoteStatus: qMap.get(r.id) ?? null, invited: invSet.has(r.id), matchScore: hit.score, matchReasons: requiresVerification ? [...hit.reasons, "not_verified"] : hit.reasons, requiresVerification });
+      out.push({ ...providerView(r), myQuoteStatus: qMap.get(r.id) ?? null, otherAccountOffer: otherSet.has(r.id), invited: invSet.has(r.id), matchScore: hit.score, matchReasons: requiresVerification ? [...hit.reasons, "not_verified"] : hit.reasons, requiresVerification });
     }
     const total = out.length;
     const start = (input.page - 1) * input.pageSize;
@@ -746,7 +769,7 @@ export const requestRouter = router({
     const d = db();
     const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)))[0];
     if (!r) throw notFound("Request");
-    const { invited, previewOnly, mine, canSee } = await providerRequestAccess(d, a, r);
+    const { invited, previewOnly, mine, canSee, otherAccountOffer } = await providerRequestAccess(d, a, r);
     if (!canSee) return null;
     // remember that this provider looked (used to remind those who did not send an offer before the deadline)
     if (!previewOnly && r.status === "published") await recordRequestView(d, r.id, a.user.id);
@@ -768,7 +791,7 @@ export const requestRouter = router({
         size: att.size,
       }));
     const tnd = await tenderFor(d, r.id);
-    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, auction: auction[0] ?? null, revealed, isTender: Boolean(tnd) };
+    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, otherAccountOffer, auction: auction[0] ?? null, revealed, isTender: Boolean(tnd) };
   }),
 
   /** BOQ import preview: parse rows and report per-row errors before saving. */
@@ -862,7 +885,7 @@ export const requestRouter = router({
       const next = ar.currentStep + 1;
       if (next > Math.max(steps.length, 1)) {
         await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
-        if (req) await finalizePublish(tx, { user: { id: req.createdByUserId, name: null } as never, roles: [], memberships: [], provider: null, buyerProfile: null, settings: null, staff: false, platformAdmin: false } as Actor, req.id, req.visibility);
+        if (req) await finalizePublish(tx, { user: { id: req.createdByUserId, name: null } as never, roles: [], memberships: [], provider: null, serviceProvider: null, providers: [], buyerProfile: null, settings: null, staff: false, platformAdmin: false } as Actor, req.id, req.visibility);
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: "service_request", entityId: ar.entityId });
         return { status: "approved" as const };
       }
@@ -909,6 +932,6 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
   if (r.status === "published" && r.publishedAt) return; // already published (idempotent)
   await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
   const matches = await matchProviders(tx, r);
-  await notify(tx, matches.map((m) => m.userId), { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), link: `/provider/opportunities/${r.id}`, dedupeKey: `match:${r.id}` });
+  await notifyMatched(tx, matches, r.id, { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), dedupeKey: `match:${r.id}` });
   await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
 }

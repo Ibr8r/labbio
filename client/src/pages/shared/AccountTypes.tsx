@@ -31,11 +31,10 @@ export default function AccountTypes() {
   const go = async (ws: Workspace, href: string) => { try { await sw.mutateAsync({ workspace: ws }); await utils.me.bootstrap.invalidate(); } catch { /* the page's own gate explains what's missing */ } nav(href); };
   const hasBuyer = Boolean(d.buyerProfile?.onboardedAt);
   const hasBusiness = d.memberships.some((m) => m.type === "buyer_company");
-  const hasProvider = Boolean(d.provider && d.provider.businessType !== "supplier");
+  // the service-provider account and each merchant are separate: each competes in its own name with its own profile
+  const hasProvider = Boolean(d.provider);
   const hasSupplier = d.memberships.some((m) => m.type === "supplier");
-  // one competition profile per person: when it belongs to a merchant, the merchant account is where it lives
-  const profileMerchant = d.provider?.businessType === "supplier" ? d.memberships.find((m) => m.orgId === d.provider?.orgId && m.type === "supplier") : undefined;
-  const providerTaken = Boolean(d.provider && d.provider.businessType !== "supplier");
+  const merchantNos = (d.merchantProfiles ?? []).filter((p) => p.providerNo).map((p) => ({ no: p.providerNo as string, label: d.memberships.find((m) => m.orgId === p.orgId)?.name }));
 
   const orgName = (m: (typeof d.memberships)[number]) => L(m.nameAr || m.nameEn || m.name, m.nameEn || m.nameAr || m.name);
   const orgNos = (type: string) => d.memberships.filter((m) => m.type === type && m.orgNo).map((m) => ({ no: m.orgNo as string, label: orgName(m) }));
@@ -43,7 +42,7 @@ export default function AccountTypes() {
     buyer: hasBuyer && d.user.accountNo ? [{ no: d.user.accountNo }] : [],
     business: orgNos("buyer_company"),
     provider: hasProvider && d.provider?.providerNo ? [{ no: d.provider.providerNo }] : [],
-    supplier: orgNos("supplier"),
+    supplier: [...orgNos("supplier"), ...merchantNos.map((x) => ({ no: x.no, label: `${L("ملف المنافسة", "Competition profile")} · ${x.label ?? ""}` }))],
   };
   const cards = [
     { key: "buyer", icon: User, title: L("مشترٍ فرد", "Individual buyer"), body: L("اطلب خدمة أو منتجاً ودع المزودين والموردين يتنافسون بعروض مخفية الهوية.", "Request a service or product and let providers and suppliers compete with anonymous offers."), has: hasBuyer,
@@ -53,12 +52,11 @@ export default function AccountTypes() {
       another: { label: L("إضافة شركة أخرى", "Add another company"), href: "/company/new?type=buyer_company" } },
     { key: "provider", icon: Wrench, title: L("مزوّد خدمة", "Service provider"), body: L("تلقَّ طلبات خدمات مطابقة لتخصصك وقدّم عروضك وشارك بالمزادات.", "Receive service requests matched to your trade, submit offers and join auctions."), has: hasProvider,
       open: () => go("provider", "/provider"), create: () => nav("/provider/profile"),
-      note: profileMerchant ? L(`ملف المنافسة لديك هو حساب التاجر «${profileMerchant.name}»، فلا يُنشأ ملف مزوّد ثانٍ (لكل شخص ملف منافسة واحد). تقدّم عروضك من حساب التاجر.`, `Your competition profile is the merchant account “${profileMerchant.name}”, so a second provider profile isn't created (one competition profile per person). Make your offers from the merchant account.`) : undefined,
-      instead: profileMerchant ? { label: L("الانتقال إلى حساب التاجر", "Go to the merchant account"), run: () => go("supplier", `/supplier?org=${profileMerchant.orgId}`) } : undefined },
+      note: hasSupplier && !hasProvider ? L("حساب مزوّد الخدمة منفصل عن حساب التاجر: لكلٍّ ملف منافسة باسمه. يقدّم كل شخص عرضاً واحداً على الطلب الواحد من أحد حساباته.", "The service-provider account is separate from your merchant account: each has its own competition profile in its own name. A person makes one offer per request, from one of their accounts.") : undefined },
     { key: "supplier", icon: Store, title: L("تاجر ومورّد", "Merchant & supplier"), body: L("كتالوج وأسعار ومخزون ومستودعات، عروض أسعار مرتبطة بالمنتجات، طلبات وشحن وفواتير ومرتجعات وتقارير وموظفون.", "Catalog, prices, stock and warehouses, product-linked offers, orders, dispatch, invoices, returns, reports and staff."), has: hasSupplier,
       open: () => go("supplier", "/supplier"), create: () => nav("/supplier/register"),
       another: { label: L("إضافة تاجر آخر", "Add another merchant"), href: "/supplier/register" },
-      note: providerTaken ? L("لديك ملف مزوّد خدمة، وهو ملف المنافسة الوحيد لك: يعمل التاجر بالكتالوج والمخزون والطلبات والفواتير، وتُقدَّم العروض من حساب المزوّد.", "You have a service-provider profile, which is your one competition profile: the merchant runs catalog, stock, orders and invoices, and offers are made from the provider account.") : undefined },
+      note: hasProvider && !hasSupplier ? L("كل تاجر تنشئه يحصل على ملف منافسة خاص به يقدّم منه عروضه باسمه، منفصلاً عن حساب مزوّد الخدمة.", "Each merchant you create gets its own competition profile and makes offers in its own name, separate from the service-provider account.") : undefined },
   ];
 
   return (
@@ -78,9 +76,7 @@ export default function AccountTypes() {
             <CancelCreate variant="ghost" dirty={Boolean(buyerForm.emirateCode) || buyerForm.fullName.trim() !== (d.user.name ?? "").trim()} onStop={() => setBuyerForm((st) => ({ ...st, open: false }))} />
           </div> : <>
             {"note" in c && c.note && <p className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">{c.note}</p>}
-            {"instead" in c && c.instead
-              ? <Button variant="outline" disabled={sw.isPending} onClick={() => void c.instead!.run()}>{c.instead.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>
-              : <Button variant={c.has ? "outline" : "default"} disabled={sw.isPending} onClick={() => void (c.has ? c.open() : c.create())}>{c.has ? L("الانتقال إليه", "Go to it") : L("إنشاء", "Create")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>}
+            {<Button variant={c.has ? "outline" : "default"} disabled={sw.isPending} onClick={() => void (c.has ? c.open() : c.create())}>{c.has ? L("الانتقال إليه", "Go to it") : L("إنشاء", "Create")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>}
             {c.has && "another" in c && c.another && <Button variant="ghost" size="sm" asChild><Link href={c.another.href}><Plus className="size-4" aria-hidden />{c.another.label}</Link></Button>}
           </>}
         </article>)}

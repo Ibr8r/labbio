@@ -1,4 +1,5 @@
 import { COOKIE_NAME } from "@shared/const";
+import { requestAccountHeader } from "./requestAccount";
 
 /** Auth headers for plain fetch() calls (PDF/upload endpoints). Cookie is primary; bearer is the Preview fallback. */
 export function authHeaders(): Record<string, string> {
@@ -8,12 +9,13 @@ export function authHeaders(): Record<string, string> {
       const prefix = `${COOKIE_NAME}=`;
       const pair = raw.split(";").find((s) => s.trim().startsWith(prefix));
       const token = pair?.trim().slice(prefix.length);
-      if (token) return { Authorization: `Bearer ${token}` };
+      if (token) return { ...requestAccountHeader(), Authorization: `Bearer ${token}` };
     }
   } catch {
     /* ignore */
   }
-  return {};
+  // the open account (provider / merchant), so files are attached to that account's profile
+  return requestAccountHeader();
 }
 
 export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo" | "tender";
