@@ -106,7 +106,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
     { to: "/company/members", labelKey: "nav.members", icon: Users, group: "team" },
     { to: "/company/approvals", labelKey: "nav.approvals", icon: Workflow, mobile: 4, group: "team" },
-    { to: "/company/branches", labelKey: "nav.branches", icon: Network, group: "team" },
+    { to: "/company/branches", labelKey: "nav.branchesCost", icon: Network, group: "team" },
     { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: FileSignature, group: "deals" },
     { to: "/company/invoices", labelKey: "nav.invoices", icon: CreditCard, group: "deals" },
     { to: "/company/disputes", labelKey: "nav.disputes", icon: Scale, group: "deals" },

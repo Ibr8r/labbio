@@ -4497,6 +4497,58 @@ suite("scenario 49: download my data and account deletion", () => {
   });
 });
 
+suite("scenario 54: company requests carry a branch, a cost center and the company's own reference", () => {
+  it("keeps them inside the company, checks they are the company's, and reports spending by cost center", async () => {
+    const owner = await mkUser("CC Owner", "user", `cc-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    await oc.org.saveBranch({ orgId, name: "Dubai HQ", emirateCode: "DXB", isActive: true } as never);
+    const branchId = (await oc.org.branches({ orgId }))[0].id;
+    const cc = await oc.org.saveCostCenter({ orgId, code: "FM-01", name: "Facilities", branchId, budgetAmount: "1000", isActive: true });
+    await expect(oc.org.saveCostCenter({ orgId, code: "FM-01", name: "Duplicate", isActive: true })).rejects.toThrow(/already uses this code/);
+    // another company's cost center is refused
+    const other = caller(await mkUser("CC Other", "user", `cc-x-${Date.now()}@labbio.test`));
+    const otherOrg = await companyFor(other, { ...biz(), emirateCode: "DXB" });
+    const foreign = await other.org.saveCostCenter({ orgId: otherOrg, code: "X", name: "Foreign", isActive: true });
+    await expect(publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: foreign.id }))).rejects.toThrow(/cost centers/);
+
+    const r = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id, internalRef: "PR-2026-0042" }));
+    const got = (await oc.request.get({ id: r.id }))!;
+    // the branch follows from the cost center
+    expect(got.branchId).toBe(branchId);
+    expect(got.placement).toMatchObject({ branch: { name: "Dubai HQ" }, costCenter: { code: "FM-01" } });
+    expect(got.internalRef).toBe("PR-2026-0042");
+    // a save that does not send them keeps them
+    const { buyerOrgId: _b, ...rest } = reqInput(catIds["air-conditioning-installation"]) as Record<string, unknown>;
+    await oc.request.updatePublished({ ...rest, buyerOrgId: orgId, id: r.id, changeSummary: "Clarify text" } as never);
+    expect((await oc.request.get({ id: r.id }))!.costCenterId).toBe(cc.id);
+
+    // providers never see them
+    const prov = await newProvider("cc", catIds["air-conditioning-installation"]);
+    const pv = (await prov.c.request.providerView({ id: r.id })) as { request?: Record<string, unknown> } & Record<string, unknown>;
+    const pr = (pv.request ?? pv) as Record<string, unknown>;
+    expect(pr.costCenterId ?? null).toBeNull();
+    expect(pr.internalRef ?? null).toBeNull();
+    expect(pr.branchId ?? null).toBeNull();
+
+    // award → the cost center shows what was spent, and the monthly report breaks it down
+    const items = ((await oc.request.get({ id: r.id }))!.items ?? []) as Array<{ id: string; description: string; quantity: string }>;
+    const qid = await quoteFor(prov.c, r.id, items.map((it) => ({ requestItemId: it.id, description: it.description, quantity: String(it.quantity), unitPrice: "300" })));
+    await oc.award.accept({ quotationId: qid, confirm: true, reason: "Good" } as never);
+    const list = await oc.org.costCenters({ orgId });
+    expect(Number(list.find((c) => c.id === cc.id)!.spentThisYear)).toBeGreaterThan(0);
+    const month = new Date().toISOString().slice(0, 7);
+    const rep = await oc.spend.monthly({ orgId, month });
+    expect(rep.byCostCenter[0].nameEn).toContain("FM-01");
+    expect(rep.awards[0]).toMatchObject({ internalRef: "PR-2026-0042", costCenter: "FM-01 · Facilities" });
+
+    // a deactivated cost center stays on its request but is not offered for a new one
+    await oc.org.saveCostCenter({ orgId, id: cc.id, code: "FM-01", name: "Facilities", branchId, isActive: false });
+    await expect(publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id }))).rejects.toThrow(/no longer in use/);
+  });
+});
+
 suite("scenario 53: extend a request in one click; providers learn where their lost offer stood", () => {
   it("extends an open request, re-opens one that closed with no offer, and refuses one that closed with offers", async () => {
     const b = await mkUser("Extend Buyer", "user", `ext-b-${Date.now()}@labbio.test`);

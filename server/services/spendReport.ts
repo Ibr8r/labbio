@@ -36,7 +36,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
   const [awardRows, invoiceRows, paymentRows, openRows, posted] = await Promise.all([
     d.select({
       id: s.awards.id, awardNo: s.awards.awardNo, requestId: s.awards.requestId, amount: s.awards.amount, currency: s.awards.currency, createdAt: s.awards.createdAt, providerUserId: s.awards.providerUserId, providerProfileId: s.quotations.providerProfileId,
-      budget: s.serviceRequests.budget, categoryId: s.serviceRequests.categoryId, branchId: s.serviceRequests.branchId, createdByUserId: s.serviceRequests.createdByUserId, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title,
+      budget: s.serviceRequests.budget, categoryId: s.serviceRequests.categoryId, branchId: s.serviceRequests.branchId, costCenterId: s.serviceRequests.costCenterId, internalRef: s.serviceRequests.internalRef, createdByUserId: s.serviceRequests.createdByUserId, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title,
     }).from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId)).leftJoin(s.quotations, eq(s.quotations.id, s.awards.quotationId))
       .where(and(eq(s.awards.buyerOrgId, orgId), eq(s.awards.status, "active"), gte(s.awards.createdAt, trendStart), lt(s.awards.createdAt, end))),
     d.select({ total: s.invoices.total, currency: s.invoices.currency, issuedAt: s.invoices.issuedAt }).from(s.invoices)
@@ -61,6 +61,8 @@ export async function spendReport(orgId: string, month: string, now = new Date()
   // this month's awards, broken down
   const monthAwards = awardRows.filter((a) => a.currency === "AED" && monthOf(a.createdAt) === month);
   const total = monthAwards.reduce((n, a) => n + Number(a.amount), 0);
+  const ccIds = [...new Set(monthAwards.map((a) => a.costCenterId).filter((x): x is string => !!x))];
+  const ccRows = ccIds.length ? await d.select({ id: s.costCenters.id, code: s.costCenters.code, name: s.costCenters.name, budgetAmount: s.costCenters.budgetAmount }).from(s.costCenters).where(and(inArray(s.costCenters.id, ccIds), eq(s.costCenters.orgId, orgId))) : [];
   const [cats, branchRows, provRows, userRows, savings] = await Promise.all([
     allCategories(),
     (() => { const ids = [...new Set(monthAwards.map((a) => a.branchId).filter((x): x is string => !!x))]; return ids.length ? d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(and(inArray(s.branches.id, ids), eq(s.branches.orgId, orgId))) : Promise.resolve([]); })(),
@@ -69,6 +71,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     (() => { const ids = [...new Set(monthAwards.map((a) => a.createdByUserId))]; return ids.length ? d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, ids)) : Promise.resolve([]); })(),
     computeSavings(d, monthAwards),
   ]);
+  const byCostCenter = new Map<string, Bucket>();
   const byCategory = new Map<string, Bucket>(), byBranch = new Map<string, Bucket>(), byProvider = new Map<string, Bucket>(), byRequester = new Map<string, Bucket>();
   const rows = monthAwards.map((a) => {
     const amt = Number(a.amount);
@@ -76,6 +79,8 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     addTo(byCategory, a.categoryId ?? "-", cat?.nameAr ?? "غير مصنّف", cat?.nameEn ?? "Uncategorised", amt);
     const br = branchRows.find((b) => b.id === a.branchId);
     addTo(byBranch, br?.id ?? "-", br?.name ?? "بدون فرع", br?.name ?? "No branch", amt);
+    const cc = ccRows.find((c) => c.id === a.costCenterId);
+    addTo(byCostCenter, cc?.id ?? "-", cc ? `${cc.code} · ${cc.name}` : "بدون مركز تكلفة", cc ? `${cc.code} · ${cc.name}` : "No cost center", amt);
     // awarded providers are revealed to the buyer: their name is the buyer's to see here
     // the profile that won (a person's merchant and service profiles are different businesses)
     const pv = provRows.find((p) => p.id === a.providerProfileId) ?? provRows.find((p) => p.userId === a.providerUserId);
@@ -84,7 +89,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     addTo(byProvider, a.providerProfileId ?? String(a.providerUserId), pAr, pEn, amt);
     const u = userRows.find((x) => x.id === a.createdByUserId);
     addTo(byRequester, String(a.createdByUserId), u?.name || "عضو", u?.name || "Member", amt);
-    return { awardNo: a.awardNo, requestId: a.requestId, requestNo: a.requestNo, title: a.title, date: a.createdAt, amount: r2(amt), categoryAr: cat?.nameAr ?? null, categoryEn: cat?.nameEn ?? null, branch: br?.name ?? null, providerAr: pAr, providerEn: pEn };
+    return { awardNo: a.awardNo, requestId: a.requestId, requestNo: a.requestNo, title: a.title, date: a.createdAt, amount: r2(amt), categoryAr: cat?.nameAr ?? null, categoryEn: cat?.nameEn ?? null, branch: br?.name ?? null, costCenter: cc ? `${cc.code} · ${cc.name}` : null, internalRef: a.internalRef ?? null, providerAr: pAr, providerEn: pEn };
   }).sort((a, b) => b.amount - a.amount);
 
   const outstanding = openRows.filter((i) => i.currency === "AED").reduce((n, i) => n + Math.max(0, Number(i.total) - Number(i.paid)), 0);
@@ -99,7 +104,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     savings: { savedVsBudget: savings.savedVsBudget, withBudget: savings.withBudget, savedVsAverage: savings.savedVsAverage, withCompetition: savings.withCompetition, offersPerRequest: savings.offersPerRequest },
     otherCurrencyAwards: otherCurrency,
     trend: trendOut,
-    byCategory: ranked(byCategory, total), byBranch: ranked(byBranch, total), byProvider: ranked(byProvider, total), byRequester: ranked(byRequester, total),
+    byCategory: ranked(byCategory, total), byBranch: ranked(byBranch, total), byCostCenter: ranked(byCostCenter, total), byProvider: ranked(byProvider, total), byRequester: ranked(byRequester, total),
     awards: rows,
   };
 }

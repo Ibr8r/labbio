@@ -319,6 +319,8 @@ export const costCenters = mysqlTable("cost_centers", {
   code: varchar("code", { length: 40 }).notNull(),
   name: varchar("name", { length: 200 }).notNull(),
   budgetAmount: money("budgetAmount"),
+  /** a cost center no longer used stays on its past requests, but is not offered for new ones */
+  isActive: boolean("isActive").default(true).notNull(),
   createdAt: created(),
 });
 
@@ -561,6 +563,8 @@ export const serviceRequests = mysqlTable(
     buyerOrgId: varchar("buyerOrgId", { length: 26 }),
     branchId: varchar("branchId", { length: 26 }),
     costCenterId: varchar("costCenterId", { length: 26 }),
+    /** the company's own reference (its purchase requisition number), shown on the request, contract and reports */
+    internalRef: varchar("internalRef", { length: 80 }),
     title: varchar("title", { length: 300 }).notNull(),
     description: text("description"),
     categoryId: varchar("categoryId", { length: 26 }),

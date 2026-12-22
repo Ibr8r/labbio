@@ -600,6 +600,48 @@ export const orgRouter = router({
     return db().select().from(s.branches).where(eq(s.branches.orgId, input.orgId)).orderBy(asc(s.branches.name));
   }),
 
+  /** The company's cost centers, with what was awarded against each this year (AED, active awards). */
+  costCenters: actorProcedure.input(z.object({ orgId: z.string().max(26) })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    const d = db();
+    const rows = await d.select().from(s.costCenters).where(eq(s.costCenters.orgId, input.orgId)).orderBy(asc(s.costCenters.code));
+    const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+    const spent = rows.length ? await d.select({ cc: s.serviceRequests.costCenterId, total: sql<string>`COALESCE(SUM(${s.awards.amount}),0)`, n: sql<number>`COUNT(*)` })
+      .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
+      .where(and(eq(s.awards.buyerOrgId, input.orgId), eq(s.awards.status, "active"), eq(s.awards.currency, "AED"), sql`${s.awards.createdAt} >= ${yearStart}`, sql`${s.serviceRequests.costCenterId} IS NOT NULL`))
+      .groupBy(s.serviceRequests.costCenterId) : [];
+    return rows.map((c) => {
+      const sp = spent.find((x) => x.cc === c.id);
+      return { ...c, spentThisYear: String(Number(sp?.total ?? 0).toFixed(2)), awardsThisYear: Number(sp?.n ?? 0) };
+    });
+  }),
+
+  saveCostCenter: actorProcedure.input(z.object({
+    orgId: z.string().max(26), id: z.string().max(26).optional(),
+    code: z.string().trim().min(1).max(40), name: z.string().trim().min(2).max(200),
+    branchId: z.string().max(26).nullable().optional(), budgetAmount: z.string().regex(/^\d{1,14}(\.\d{1,2})?$/).nullable().optional(), isActive: z.boolean().default(true),
+  })).mutation(async ({ ctx, input }) => {
+    requireOrgCap(ctx.actor, input.orgId, "org.branches.manage");
+    const d = db();
+    if (input.branchId && !(await d.select({ id: s.branches.id }).from(s.branches).where(and(eq(s.branches.id, input.branchId), eq(s.branches.orgId, input.orgId))).limit(1)).length) throw badRequest("Choose one of your company's branches");
+    const clash = (await d.select({ id: s.costCenters.id }).from(s.costCenters).where(and(eq(s.costCenters.orgId, input.orgId), eq(s.costCenters.code, input.code))).limit(1))[0];
+    if (clash && clash.id !== input.id) throw badRequest("Another cost center already uses this code");
+    const vals = { code: input.code, name: input.name, branchId: input.branchId ?? null, budgetAmount: input.budgetAmount ?? null, isActive: input.isActive };
+    let id = input.id;
+    let before: unknown = null;
+    if (id) {
+      const cur = (await d.select().from(s.costCenters).where(and(eq(s.costCenters.id, id), eq(s.costCenters.orgId, input.orgId))).limit(1))[0];
+      if (!cur) throw notFound("Cost center");
+      before = { code: cur.code, name: cur.name, budgetAmount: cur.budgetAmount, isActive: cur.isActive };
+      await d.update(s.costCenters).set(vals).where(eq(s.costCenters.id, id));
+    } else {
+      id = newId();
+      await d.insert(s.costCenters).values({ id, orgId: input.orgId, ...vals });
+    }
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.cost_center.save", entityType: "cost_center", entityId: id, before, after: vals });
+    return { ok: true, id };
+  }),
+
   saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
     requireOrgCap(ctx.actor, input.orgId, "org.branches.manage");
     const d = db();

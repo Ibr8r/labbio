@@ -84,6 +84,9 @@ const saveInput = z.object({
   evaluationCriteria: z.array(z.object({ key: z.enum(["price", "timeline", "warranty", "rating", "verification"]), weight: z.number().min(0).max(100) })).max(10).optional(),
   buyerOrgId: z.string().max(26).optional(),
   branchId: z.string().max(26).optional(),
+  costCenterId: z.string().max(26).optional(),
+  /** the company's own reference, e.g. its purchase requisition number */
+  internalRef: z.string().trim().max(80).optional(),
   items: z.array(requestItemInput).min(1).max(200),
   fieldValues: z.array(z.object({ fieldId: z.string().max(26), value: z.any() })).max(80).default([]),
   invitedUserIds: z.array(z.number().int()).max(200).default([]),
@@ -307,7 +310,7 @@ export function buyerView(r: typeof s.serviceRequests.$inferSelect) {
 /** Provider-facing view: NO buyer identity, contact details, private address or hidden budget. */
 export type ProviderRequestView = Omit<
   typeof s.serviceRequests.$inferSelect,
-  "searchText" | "budget" | "contactName" | "contactPhone" | "contactEmail" | "privateAddress" | "buyerUserId" | "buyerOrgId" | "createdByUserId" | "costCenterId"
+  "searchText" | "budget" | "contactName" | "contactPhone" | "contactEmail" | "privateAddress" | "buyerUserId" | "buyerOrgId" | "createdByUserId" | "costCenterId" | "branchId" | "internalRef"
 > & {
   budget: (typeof s.serviceRequests.$inferSelect)["budget"] | null;
   contactName: (typeof s.serviceRequests.$inferSelect)["contactName"] | null;
@@ -318,6 +321,8 @@ export type ProviderRequestView = Omit<
   buyerOrgId: (typeof s.serviceRequests.$inferSelect)["buyerOrgId"];
   createdByUserId: number;
   costCenterId: null;
+  branchId: null;
+  internalRef: null;
 };
 
 /** What a provider may see of a request: matched, invited or already quoted. Unverified providers matched on a public request get a preview only. */
@@ -358,6 +363,9 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
     buyerOrgId: revealed ? r.buyerOrgId : null,
     createdByUserId: 0,
     costCenterId: null,
+    // the company's internal organisation stays inside the company
+    branchId: null,
+    internalRef: null,
     // which project the materials are for is the provider's business, not the supplier's
     sourcingProjectId: null,
   };
@@ -395,6 +403,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
   if (input.buyerOrgId && status !== "draft") await assertOrgMayPublish(tx, input.buyerOrgId, input.id);
+  const placement = await companyPlacement(tx, input);
   if (!input.buyerOrgId && status !== "draft") assertPersonalRunning(actor);
   if (input.invitedUserIds.length) {
     // Invitations go only to providers the buyer (or their company) has actually contracted with: no cold-calling arbitrary accounts.
@@ -437,7 +446,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     id = newId();
     const requestNo = await nextDocNo(tx, "LAB-REQ");
     await tx.insert(s.serviceRequests).values({
-      id, requestNo, buyerUserId: actor.user.id, buyerOrgId: input.buyerOrgId ?? null, branchId: input.branchId ?? null,
+      id, requestNo, buyerUserId: actor.user.id, buyerOrgId: input.buyerOrgId ?? null, ...placement,
       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
       status, version: 1, currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible,
       emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null, privateAddress: input.privateAddress ?? null,
@@ -479,7 +488,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       privateAddress: input.privateAddress ?? null, executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
       warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility, contactName: input.contact?.name ?? existing.contactName, contactPhone: input.contact?.phone ?? existing.contactPhone, contactEmail: input.contact?.email ?? existing.contactEmail,
-      searchText, branchId: input.branchId ?? null, status,
+      searchText, ...placement, status,
     }).where(eq(s.serviceRequests.id, existing.id));
     await tx.delete(s.requestItems).where(eq(s.requestItems.requestId, existing.id));
     await tx.delete(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, existing.id));
@@ -517,6 +526,44 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
 
 function actorType(a: Actor): SMActor {
   return "buyer";
+}
+
+/**
+ * Where a company request belongs inside the company: its branch, cost center and the company's own reference.
+ * Each must be the company's own; a branch or cost center taken out of use is refused for a new choice but stays on a
+ * request that already had it. A personal request has none of them.
+ */
+async function companyPlacement(tx: DbOrTx, given: { id?: string; buyerOrgId?: string; branchId?: string; costCenterId?: string; internalRef?: string }) {
+  if (!given.buyerOrgId) return { branchId: null, costCenterId: null, internalRef: null };
+  const orgId: string = given.buyerOrgId;
+  let input = given;
+  const prev = input.id ? (await tx.select({ branchId: s.serviceRequests.branchId, costCenterId: s.serviceRequests.costCenterId, internalRef: s.serviceRequests.internalRef, buyerOrgId: s.serviceRequests.buyerOrgId }).from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)).limit(1))[0] : undefined;
+  // a field left out keeps what the request had (a form that does not show it must not wipe it); an empty value clears it
+  const sameOrg = prev?.buyerOrgId === input.buyerOrgId;
+  input = {
+    ...input,
+    branchId: input.branchId === undefined && sameOrg ? prev?.branchId ?? undefined : input.branchId,
+    costCenterId: input.costCenterId === undefined && sameOrg ? prev?.costCenterId ?? undefined : input.costCenterId,
+    internalRef: input.internalRef === undefined && sameOrg ? prev?.internalRef ?? undefined : input.internalRef,
+  };
+  let branchId: string | null = null;
+  if (input.branchId) {
+    const b = (await tx.select().from(s.branches).where(and(eq(s.branches.id, input.branchId), eq(s.branches.orgId, orgId))).limit(1))[0];
+    if (!b) throw badRequest("Choose one of your company's branches");
+    if (!b.isActive && prev?.branchId !== b.id) throw badRequest("This branch is no longer in use");
+    branchId = b.id;
+  }
+  let costCenterId: string | null = null;
+  if (input.costCenterId) {
+    const c = (await tx.select().from(s.costCenters).where(and(eq(s.costCenters.id, input.costCenterId), eq(s.costCenters.orgId, orgId))).limit(1))[0];
+    if (!c) throw badRequest("Choose one of your company's cost centers");
+    if (!c.isActive && prev?.costCenterId !== c.id) throw badRequest("This cost center is no longer in use");
+    if (c.branchId && branchId && c.branchId !== branchId) throw badRequest("This cost center belongs to another branch");
+    costCenterId = c.id;
+    if (!branchId && c.branchId) branchId = c.branchId;
+  }
+  const ref = input.internalRef?.trim();
+  return { branchId, costCenterId, internalRef: ref ? ref : null };
 }
 
 function assertOwnerOrOrg(actor: Actor, r: typeof s.serviceRequests.$inferSelect, cap: "request.publish" | "request.cancel" | "request.create") {
@@ -716,7 +763,12 @@ export const requestRouter = router({
       d.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)),
     ]);
     const tnd = await tenderFor(d, r.id);
-    return { ...buyerView(r), items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null, tender: tnd ? { participation: tnd.participation, stage: tenderStage(tnd, r), cancelled: Boolean(tnd.cancelledAt) } : null };
+    // inside the company: the branch and cost center by name
+    const placement = r.buyerOrgId && (r.branchId || r.costCenterId) ? {
+      branch: r.branchId ? (await d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(eq(s.branches.id, r.branchId)).limit(1))[0] ?? null : null,
+      costCenter: r.costCenterId ? (await d.select({ id: s.costCenters.id, code: s.costCenters.code, name: s.costCenters.name }).from(s.costCenters).where(eq(s.costCenters.id, r.costCenterId)).limit(1))[0] ?? null : null,
+    } : { branch: null, costCenter: null };
+    return { ...buyerView(r), placement, items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null, tender: tnd ? { participation: tnd.participation, stage: tenderStage(tnd, r), cancelled: Boolean(tnd.cancelledAt) } : null };
   }),
 
   /** Public-safe preview of a published request (no PII). Used by category pages / guest. */
@@ -885,7 +937,7 @@ export const requestRouter = router({
       currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
       privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
       quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
-      visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined,
+      visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined, costCenterId: r.costCenterId ?? undefined, internalRef: r.internalRef ?? undefined,
       items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
       fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: invite, attachmentIds: [], sourceTemplateId: r.id,
     };

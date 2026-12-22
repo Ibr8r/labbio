@@ -43,6 +43,8 @@ export default function CompanyReports() {
     { key: "provider", header: L("المزود", "Provider"), cell: (a) => (locale === "ar" ? a.providerAr : a.providerEn), csv: (a) => (locale === "ar" ? a.providerAr : a.providerEn) },
     { key: "cat", header: L("الخدمة", "Service"), cell: (a) => (locale === "ar" ? a.categoryAr : a.categoryEn) ?? "—", csv: (a) => (locale === "ar" ? a.categoryAr : a.categoryEn) ?? "", hideOnMobile: true },
     { key: "branch", header: L("الفرع", "Branch"), cell: (a) => a.branch ?? "—", csv: (a) => a.branch ?? "", hideOnMobile: true },
+    { key: "cc", header: L("مركز التكلفة", "Cost center"), cell: (a) => a.costCenter ?? "—", csv: (a) => a.costCenter ?? "", hideOnMobile: true },
+    { key: "ref", header: L("المرجع الداخلي", "Internal ref."), cell: (a) => a.internalRef ? <span className="num" dir="ltr">{a.internalRef}</span> : "—", csv: (a) => a.internalRef ?? "", hideOnMobile: true },
     { key: "date", header: L("تاريخ الترسية", "Awarded on"), cell: (a) => <span className="whitespace-nowrap">{fmtDate(a.date, locale)}</span>, csv: (a) => new Date(a.date).toISOString().slice(0, 10), sortValue: (a) => new Date(a.date).getTime(), hideOnMobile: true },
     { key: "amount", header: L("المبلغ", "Amount"), cell: (a) => <Money value={String(a.amount)} />, csv: (a) => a.amount, sortValue: (a) => a.amount },
   ];
@@ -68,6 +70,7 @@ export default function CompanyReports() {
         <Section title={L("حسب الخدمة", "By service")}><BucketList items={r.byCategory} /></Section>
         <Section title={L("حسب المزود", "By provider")} description={L("أسماء المزودين المُرسّى عليهم فقط، بعد كشف الهوية.", "Awarded providers only, after identities are revealed.")}><BucketList items={r.byProvider} /></Section>
         <Section title={L("حسب الفرع", "By branch")}><BucketList items={r.byBranch} /></Section>
+        <Section title={L("حسب مركز التكلفة", "By cost center")}><BucketList items={r.byCostCenter} /></Section>
         <Section title={L("حسب مقدّم الطلب", "By requester")}><BucketList items={r.byRequester} /></Section>
       </div>
       <Section title={L("ترسيات الشهر", "This month's awards")}><DataTable data={r.awards} columns={awardCols} rowKey={(a) => a.awardNo} exportName={`spend-awards-${month}`} /></Section>
