@@ -80,7 +80,7 @@ export default function CompanyNew() {
         ? L("أنشئ الشركة التي تقدّم الخدمات باسمها، ثم يُربط بها ملف مزوّد الخدمة. هويتها مخفية عن المشترين حتى الترسية.", "Create the company you provide services under; your provider profile is then linked to it. Its identity stays hidden from buyers until award.")
         : L("مشتريات شركتك في مكان واحد: الفريق والموافقات والفروع. يمكنك إضافة شركات أخرى لاحقاً.", "Your company's procurement in one place: team, approvals and branches. You can add more companies later.")}
       back={<CancelCreate dirty={dirty} variant="ghost" />} />
-    <CreateSteps steps={steps} current={0} />
+    {!atLimit && <CreateSteps steps={steps} current={0} />}
     {atLimit && allowance ? <Note tone="warn" title={L("وصلت للحد المسموح من الشركات", "You have reached the company limit")} data-testid="company-limit">{L(`لديك ${allowance.used.buyerCompanies} من ${allowance.limits.buyerCompanies} شركات، وهو الحد المسموح لكل عميل. لإضافة شركة أخرى تواصل مع الدعم.`, `You have ${allowance.used.buyerCompanies} of ${allowance.limits.buyerCompanies} companies, the limit per customer. To add another company, contact support.`)}</Note> :
     <form noValidate onSubmit={submit} className="space-y-5">
       <Section title={L("بيانات الشركة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
