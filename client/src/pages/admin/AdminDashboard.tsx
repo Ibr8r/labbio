@@ -24,10 +24,10 @@ function FindByNumber() {
   const [text, setText] = useState("");
   const [no, setNo] = useState("");
   const res = trpc.admin.findByNumber.useQuery({ no }, { enabled: no.length >= 5 || /^\d+$/.test(no) });
-  return <Section title={L("ابحث برقم", "Find by number")} description={L("أدخل رقم حساب (أرقام فقط مثل 00307: مستخدم أو شركة أو مزوّد أو تاجر) أو رقم سجل يبدأ بـ LAB- (طلب، مزاد، مناقصة، عرض، عقد، فاتورة، …) لتعرف ما هو وتفتحه.", "Enter an account number (digits, e.g. 00307: user, company, provider or merchant) or a LAB-… record number (request, auction, tender, offer, contract, invoice, …) to see what it is and open it.")}>
+  return <Section title={L("ابحث برقم", "Find by number")} description={L("أدخل رقم حساب (أرقام فقط مثل 4827153 أو 00307: مستخدم أو شركة أو مزوّد أو تاجر) أو رقم سجل يبدأ بـ LAB- (طلب، مزاد، مناقصة، عرض، عقد، فاتورة، …) لتعرف ما هو وتفتحه.", "Enter an account number (digits, e.g. 4827153 or 00307: user, company, provider or merchant) or a LAB-… record number (request, auction, tender, offer, contract, invoice, …) to see what it is and open it.")}>
     <form className="flex flex-wrap gap-2" data-testid="find-by-number" onSubmit={(e) => { e.preventDefault(); setNo(text.trim()); }}>
       <label htmlFor="find-no" className="sr-only">{L("الرقم", "Number")}</label>
-      <input id="find-no" dir="ltr" value={text} onChange={(e) => setText(e.target.value)} placeholder="00307 · LAB-REQ-2026-000001" className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-sm" />
+      <input id="find-no" dir="ltr" value={text} onChange={(e) => setText(e.target.value)} placeholder="4827153 · LAB-REQ-2026-000001" className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-sm" />
       <button type="submit" className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-teal px-4 text-sm font-medium text-white"><SearchIcon className="size-4" />{L("ابحث", "Find")}</button>
     </form>
     {no.length > 0 && no.length < 5 && !/^\d+$/.test(no) ? <p className="mt-3 text-sm text-muted-foreground">{L("الرقم قصير جداً.", "That number is too short.")}</p> : null}

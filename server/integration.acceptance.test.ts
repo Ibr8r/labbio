@@ -3912,11 +3912,19 @@ suite("scenario 43: every account and record has its own reference number staff 
     const back = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo;
     expect(back).toMatch(/^\d{5,}$/);
     expect((await d.select().from(s.organizations).where(eq(s.organizations.id, buyerCo.id)))[0].orgNo).toMatch(/^\d{5,}$/);
-    // account numbers are digits only, start at 00307 and are shared by every kind of account (never reused)
+    // account numbers are digits only, random (seven digits, never starting with 0) and shared by every kind of account (never reused)
     const [[acc]] = (await d.execute(sql`SELECT MIN(CAST(x AS UNSIGNED)) AS lo, COUNT(*) AS n, COUNT(DISTINCT x) AS uniq, SUM(x NOT REGEXP '^[0-9]{5,}$') AS bad FROM (SELECT accountNo AS x FROM users UNION ALL SELECT orgNo FROM organizations UNION ALL SELECT providerNo FROM provider_profiles) z WHERE x IS NOT NULL`)) as unknown as [[{ lo: number; n: number; uniq: number; bad: number }]];
-    expect(Number(acc.lo)).toBe(307);
+    expect(Number(acc.lo)).toBeGreaterThanOrEqual(1_000_000);
     expect(Number(acc.bad)).toBe(0);
     expect(Number(acc.uniq)).toBe(Number(acc.n));
+    const nums = ((await d.execute(sql`SELECT accountNo AS x FROM users WHERE accountNo IS NOT NULL UNION ALL SELECT orgNo FROM organizations WHERE orgNo IS NOT NULL UNION ALL SELECT providerNo FROM provider_profiles WHERE providerNo IS NOT NULL`)) as unknown as [Array<{ x: string }>])[0].map((r) => Number(r.x)).sort((a, b) => a - b);
+    expect(nums.every((n) => n >= 1_000_000 && n <= 9_999_999)).toBe(true);
+    // not handed out in order: consecutive numbers are the exception, not the rule
+    const steps = nums.slice(1).map((n, k) => n - nums[k]);
+    expect(steps.filter((x) => x === 1).length).toBeLessThan(steps.length / 10);
+    // every number given is reserved, so it can never be given again
+    const [[reserved]] = (await d.execute(sql`SELECT COUNT(*) AS n FROM account_numbers`)) as unknown as [[{ n: number }]];
+    expect(Number(reserved.n)).toBeGreaterThanOrEqual(nums.length);
 
     // staff: one number tells what the record is and where to open it
     const found = await adminC.admin.findByNumber({ no: String(Number(boot.user.accountNo)) }); // typed without leading zeros

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { sql } from "drizzle-orm";
 
 /**
@@ -19,21 +20,28 @@ export async function nextDocNo(tx: Tx, prefix: string, at: Date = new Date()): 
   return `${prefix}-${year}-${String(n).padStart(6, "0")}`;
 }
 
-/** The first account number the platform gives (owner's choice): 00307. */
-export const FIRST_ACCOUNT_NO = 307;
-const ACCOUNT_KEY = "ACCOUNT";
+/** New account numbers: seven random digits, never starting with 0 (older accounts keep their 00307-style numbers). */
+export const ACCOUNT_NO_MIN = 1_000_000;
+export const ACCOUNT_NO_MAX = 9_999_999;
 
 /**
- * Account numbers: digits only (00307, 00308, …), one counter shared by every kind of account (a person's sign-in
- * account, a company, a provider company, a merchant, a provider profile), so a number never belongs to two accounts.
- * Never restarts; padded to five digits and grows past 99999 on its own. Locked the same way as document numbers.
+ * Account numbers: digits only and random (e.g. 4827153), drawn from one space shared by every kind of account
+ * (a person's sign-in account, a company, a provider company, a merchant, a provider profile), so a number never
+ * belongs to two accounts. Random numbers do not reveal how many accounts exist or which one opened first, and
+ * there is no shared counter row for every sign-up to wait on. A number is reserved in account_numbers inside the
+ * caller's transaction (rolled back with it) and checked against the numbers given before reservations existed.
  */
-export async function nextAccountNo(tx: Tx): Promise<string> {
-  await tx.execute(sql`INSERT INTO document_counters (\`key\`, \`value\`) VALUES (${ACCOUNT_KEY}, ${FIRST_ACCOUNT_NO - 1}) ON DUPLICATE KEY UPDATE \`value\` = \`value\``);
-  await tx.execute(sql`SELECT \`value\` FROM document_counters WHERE \`key\` = ${ACCOUNT_KEY} FOR UPDATE`);
-  await tx.execute(sql`UPDATE document_counters SET \`value\` = GREATEST(\`value\`, ${FIRST_ACCOUNT_NO - 1}) + 1 WHERE \`key\` = ${ACCOUNT_KEY}`);
-  const [rows] = (await tx.execute(sql`SELECT \`value\` FROM document_counters WHERE \`key\` = ${ACCOUNT_KEY}`)) as unknown as [Array<{ value: number }>];
-  return formatAccountNo(Number(rows[0]?.value ?? FIRST_ACCOUNT_NO));
+export async function nextAccountNo(tx: Tx, pick: () => number = () => randomInt(ACCOUNT_NO_MIN, ACCOUNT_NO_MAX + 1)): Promise<string> {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const no = String(pick());
+    const [res] = (await tx.execute(sql`INSERT IGNORE INTO account_numbers (\`no\`) VALUES (${no})`)) as unknown as [{ affectedRows?: number }];
+    if (!res?.affectedRows) continue;
+    const [held] = (await tx.execute(sql`SELECT 1 AS x FROM users WHERE accountNo = ${no} UNION ALL SELECT 1 FROM organizations WHERE orgNo = ${no} UNION ALL SELECT 1 FROM provider_profiles WHERE providerNo = ${no} LIMIT 1`)) as unknown as [unknown[]];
+    if (held.length) continue;
+    return no;
+  }
+  throw new Error("No free account number found");
 }
 
+/** Pads a number typed without its leading zeros to the older five-digit style (307 → 00307); longer numbers stay as they are. */
 export const formatAccountNo = (n: number) => String(n).padStart(5, "0");

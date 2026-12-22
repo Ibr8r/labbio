@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 import { formatAccountNo, nextAccountNo, nextDocNo } from "../domain/docnum";
 import { db } from "./core";
 
-/** Every kind of account shares one digits-only sequence (00307, 00308, …). */
+/** Every kind of account draws from one space of digits-only numbers (random for new accounts; older ones keep 00307, 00308, …). */
 export const ACCOUNT_TABLES = [
   { table: "users", col: "accountNo" },
   { table: "organizations", col: "orgNo" },
@@ -44,7 +44,7 @@ export function assignRecordNumbers(limit = 500): Promise<number> {
       }).catch((e) => { if (e instanceof NumberTaken) return false; throw e; });
       if (done) n++;
     };
-    // accounts: all kinds together in creation order, so numbers follow the order accounts were opened
+    // accounts: all kinds together, oldest first
     const pending: Array<{ table: string; col: string; id: string | number; at: number }> = [];
     for (const t of ACCOUNT_TABLES) {
       const [rows] = (await db().execute(sql.raw(`SELECT id, createdAt FROM \`${t.table}\` WHERE ${needsAccountNo(t.col)} ORDER BY createdAt, id LIMIT ${Number(limit)}`))) as unknown as [Array<{ id: string | number; createdAt: Date | string | null }>];

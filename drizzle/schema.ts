@@ -1514,6 +1514,15 @@ export const documentCounters = mysqlTable("document_counters", {
   value: int("value").default(0).notNull(),
 });
 
+/**
+ * Every account number ever handed out at random (sign-in account, company, merchant, provider profile).
+ * The primary key makes a number taken once, across all kinds of account, without a shared counter to lock.
+ */
+export const accountNumbers = mysqlTable("account_numbers", {
+  no: varchar("no", { length: 16 }).primaryKey(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /* ---------------------------------------------------------------- tenders */
 /**
  * A tender is a company request (service_requests row with buyerOrgId of a buyer company) run with formal
