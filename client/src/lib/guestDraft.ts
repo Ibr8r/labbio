@@ -12,7 +12,8 @@ const DB_NAME = "labbio-smart";
 const STORE = "blobs";
 
 export type SmartKind = "service" | "supply" | "procurement";
-export type SmartStep = "write" | "understand" | "questions" | "review";
+/** "company" and "audience" are the company purchase flow's own steps (company details, who may offer) */
+export type SmartStep = "write" | "understand" | "questions" | "company" | "audience" | "review";
 export type DraftFile = { key: string; name: string; size: number; type: string };
 export type DraftCandidate = { id: string; nameAr: string; nameEn: string; path: string; breadcrumb: Array<{ id: string; nameAr: string; nameEn: string }> };
 
@@ -53,6 +54,11 @@ export type SmartDraft = {
   invite?: { userIds: number[] } | null;
   /** company tender: saved as a draft and continued in the tender settings instead of being published (absent on older drafts) */
   tender?: boolean;
+  /** company purchase request: what was chosen first, and where the request sits inside the company (absent on older drafts) */
+  companyType?: "single" | "items" | "tender";
+  branchId?: string;
+  costCenterId?: string;
+  internalRef?: string;
   /** what to do once the person is back from sign-in */
   pendingAction: "save" | "publish" | "professional" | "tender" | null;
   /** the server request once saved (after sign-in) */

@@ -678,6 +678,21 @@ export const requestRouter = router({
    * matching providers hear about it again. Not for auctions and tenders (their own timing rules apply). Existing
    * offers stay valid: a later deadline asks nothing new of them.
    */
+  /** What publishing this company request will do, by the same rule publish uses: go out now, or wait for these approvers. */
+  approvalPreview: actorProcedure.input(z.object({ orgId: z.string().max(26), budget: z.string().regex(/^\d{1,14}(\.\d{1,4})?$/).nullable().optional() })).query(async ({ ctx, input }) => {
+    if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
+    const d = db();
+    const policy = await findApprovalPolicy(d, input.orgId, input.budget ?? null);
+    if (!policy) return { needed: false as const, policyName: null, steps: [] as Array<{ step: number; orgRole: string; approvers: string[] }> };
+    const raw = (policy.steps as Array<{ step: number; orgRole: string; userId?: number }>).slice().sort((x, y) => x.step - y.step);
+    const steps = await Promise.all(raw.map(async (st) => {
+      const ids = st.userId ? [st.userId] : await approverUserIds(d, input.orgId, st.orgRole);
+      const names = ids.length ? (await d.select({ name: s.users.name }).from(s.users).where(inArray(s.users.id, ids.slice(0, 5)))).map((u) => u.name || "—") : [];
+      return { step: st.step, orgRole: st.orgRole, approvers: names };
+    }));
+    return { needed: true as const, policyName: policy.name, steps };
+  }),
+
   extendDeadline: actorProcedure.input(z.object({ id: z.string().max(26), days: z.union([z.literal(3), z.literal(7), z.literal(14)]) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     return db().transaction(async (tx) => {

@@ -4543,6 +4543,16 @@ suite("scenario 54: company requests carry a branch, a cost center and the compa
     expect(rep.byCostCenter[0].nameEn).toContain("FM-01");
     expect(rep.awards[0]).toMatchObject({ internalRef: "PR-2026-0042", costCenter: "FM-01 · Facilities" });
 
+    // the approval preview follows the same rule as publishing
+    expect((await oc.request.approvalPreview({ orgId, budget: "1000" })).needed).toBe(false);
+    await db().insert(s.approvalPolicies).values({ id: newId(), orgId, name: "Over 50k", entityType: "service_request", isActive: true, minAmount: "50000", steps: [{ step: 1, orgRole: "owner" }] });
+    const pv1 = await oc.request.approvalPreview({ orgId, budget: "60000" });
+    expect(pv1).toMatchObject({ needed: true, policyName: "Over 50k", steps: [{ orgRole: "owner", approvers: ["CC Owner"] }] });
+    expect((await oc.request.approvalPreview({ orgId, budget: "100" })).needed).toBe(false);
+    const big = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, budget: "60000" }));
+    expect(big.status).toBe("pending_approval");
+    await expect(other.request.approvalPreview({ orgId })).rejects.toThrow();
+
     // a deactivated cost center stays on its request but is not offered for a new one
     await oc.org.saveCostCenter({ orgId, id: cc.id, code: "FM-01", name: "Facilities", branchId, isActive: false });
     await expect(publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id }))).rejects.toThrow(/no longer in use/);
