@@ -607,6 +607,7 @@ function buildCronUser(
   return {
     id: -1,
     accountNo: null,
+    accountLimits: null,
     openId: userInfo.openId,
     name: userInfo.name || "Manus Scheduled Task",
     email: null,

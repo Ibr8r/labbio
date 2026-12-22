@@ -23,6 +23,8 @@ export const users = mysqlTable("users", {
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   /** Platform account number of the person (LAB-ACC-000123), shown to staff and to the person; never reused. */
   accountNo: varchar("accountNo", { length: 32 }).unique(),
+  /** Staff override of how many accounts this person may own ({ buyerCompanies?, merchants? }); empty = platform defaults. */
+  accountLimits: json("accountLimits"),
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),

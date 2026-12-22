@@ -44,6 +44,11 @@ export default function AccountTypes() {
     provider: hasProvider && d.provider?.providerNo ? [{ no: d.provider.providerNo }] : [],
     supplier: [...orgNos("supplier"), ...merchantNos.map((x) => ({ no: x.no, label: `${L("ملف المنافسة", "Competition profile")} · ${x.label ?? ""}` }))],
   };
+  // how many accounts this customer may own, and the company-first rule for provider companies and merchants
+  const al = d.allowance;
+  const quota: Record<string, { used: number; max: number } | undefined> = al ? { business: { used: al.used.buyerCompanies, max: al.limits.buyerCompanies }, provider: { used: al.used.providers, max: al.limits.providers }, supplier: { used: al.used.merchants, max: al.limits.merchants } } : {};
+  const full = (k: string) => Boolean(quota[k] && quota[k]!.used >= quota[k]!.max);
+  const noCompanyForMerchant = Boolean(al && !al.sources.some((x) => x.canMerchant));
   const cards = [
     { key: "buyer", icon: User, title: L("مشترٍ فرد", "Individual buyer"), body: L("اطلب خدمة أو منتجاً ودع المزودين والموردين يتنافسون بعروض مخفية الهوية.", "Request a service or product and let providers and suppliers compete with anonymous offers."), has: hasBuyer,
       open: () => go("buyer", "/app"), create: () => setBuyerForm((s) => ({ ...s, open: true, fullName: s.fullName || d.user.name || "" })) },
@@ -68,6 +73,8 @@ export default function AccountTypes() {
         {cards.map((c) => <article key={c.key} className="surface flex flex-col gap-3 p-5">
           <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-teal/10 text-teal"><c.icon className="size-5" aria-hidden /></span><h2 className="font-semibold">{c.title}</h2></div>{c.has && <Tag tone="teal"><CheckCircle2 className="size-3.5" aria-hidden />{L("مفعّل", "Active")}</Tag>}</div>
           <p className="flex-1 text-sm text-muted-foreground">{c.body}</p>
+          {quota[c.key] && <p className="text-xs text-muted-foreground" data-testid={`quota-${c.key}`}>{L(`لديك ${quota[c.key]!.used} من ${quota[c.key]!.max}`, `You have ${quota[c.key]!.used} of ${quota[c.key]!.max}`)}{full(c.key) ? L(" — وصلت للحد المسموح", " — limit reached") : ""}</p>}
+          {c.key === "supplier" && !c.has && noCompanyForMerchant && <p className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground" data-testid="company-first-note">{L("يُفتح حساب التاجر من حساب شركتك وبنفس رخصتها: أنشئ حساب الشركة أولاً.", "A merchant account is opened from your company account, on its licence: create the company account first.")}</p>}
           {numbers[c.key]?.length ? <ul className="space-y-1 text-xs text-muted-foreground" data-testid={`numbers-${c.key}`}>{numbers[c.key].map((n) => <li key={n.no}>{L("رقم الحساب", "Account no.")}: <RefNo no={n.no} />{n.label ? <> · {n.label}</> : null}</li>)}</ul> : null}
           {c.key === "buyer" && buyerForm.open && !c.has ? <div className="grid gap-3 rounded-lg border border-border p-3">
             <Field label={L("الاسم الكامل", "Full name")} htmlFor="b-name" required><Input id="b-name" value={buyerForm.fullName} onChange={(e) => setBuyerForm({ ...buyerForm, fullName: e.target.value })} maxLength={200} /></Field>
@@ -77,7 +84,7 @@ export default function AccountTypes() {
           </div> : <>
             {"note" in c && c.note && <p className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">{c.note}</p>}
             {<Button variant={c.has ? "outline" : "default"} disabled={sw.isPending} onClick={() => void (c.has ? c.open() : c.create())}>{c.has ? L("الانتقال إليه", "Go to it") : L("إنشاء", "Create")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>}
-            {c.has && "another" in c && c.another && <Button variant="ghost" size="sm" asChild><Link href={c.another.href}><Plus className="size-4" aria-hidden />{c.another.label}</Link></Button>}
+            {c.has && "another" in c && c.another && !full(c.key) && <Button variant="ghost" size="sm" asChild><Link href={c.another.href}><Plus className="size-4" aria-hidden />{c.another.label}</Link></Button>}
           </>}
         </article>)}
       </div>

@@ -3,6 +3,7 @@ import { orgState } from "./accountStatus";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
 import { normalizeRegNo } from "./companyProfile";
+import { limitsFor } from "./accountLimits";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
@@ -253,7 +254,7 @@ export const adminRouter = router({
   /** The accounts one person holds, each with its own state, so staff can stop just one of them. */
   userAccounts: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive() })).query(async ({ input }) => {
     const d = db();
-    const u = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, status: s.users.status }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    const u = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, status: s.users.status, accountLimits: s.users.accountLimits }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
     if (!u) throw notFound("User");
     const [buyer, prov, mems] = await Promise.all([
       d.select({ status: s.buyerProfiles.status, onboardedAt: s.buyerProfiles.onboardedAt }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1),
@@ -268,6 +269,8 @@ export const adminRouter = router({
       // the service-provider account; a merchant's own competition profile is listed with that merchant
       provider: prov.find((p) => p.slot === "service") ?? null,
       organizations: mems.map((m) => ({ ...m, state: orgState(m), providerNo: prov.find((p) => p.slot === `merchant:${m.orgId}`)?.providerNo ?? null })),
+      limits: await limitsFor(u),
+      limitsOverride: (u.accountLimits ?? null) as { buyerCompanies?: number; merchants?: number } | null,
     };
   }),
 
@@ -512,6 +515,17 @@ export const adminRouter = router({
   settings: staffProcedure("settings.manage").query(async () => {
     const rows = await db().select().from(s.systemSettings);
     return rows;
+  }),
+
+  /** Raise or lower how many buyer companies / merchants one person may own (null = platform defaults). */
+  setAccountLimits: staffProcedure("users.manage").input(z.object({ userId: z.number().int(), buyerCompanies: z.number().int().min(0).max(50).nullable(), merchants: z.number().int().min(0).max(50).nullable() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const u = (await d.select({ id: s.users.id, accountLimits: s.users.accountLimits }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    if (!u) throw notFound("User");
+    const next = { ...(input.buyerCompanies === null ? {} : { buyerCompanies: input.buyerCompanies }), ...(input.merchants === null ? {} : { merchants: input.merchants }) };
+    await d.update(s.users).set({ accountLimits: Object.keys(next).length ? next : null }).where(eq(s.users.id, u.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "user.accountLimits", entityType: "user", entityId: String(u.id), before: u.accountLimits ?? null, after: next });
+    return { ok: true };
   }),
 
   saveSettings: staffProcedure("settings.manage").input(z.object({ key: z.enum(["brand", "platform"]), value: z.record(z.string(), z.unknown()) })).mutation(async ({ ctx, input }) => {

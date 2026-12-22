@@ -18,6 +18,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, merchantSlot, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
+import { assertMayOwn, businessFrom } from "./accountLimits";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
 import { nextAccountNo, nextDocNo } from "../domain/docnum";
@@ -205,7 +206,9 @@ export const supplierRouter = router({
       legalName: z.string().trim().max(300).optional(),
       website: z.string().trim().max(300).optional(),
       ...companyProfileFields,
-      emirateCode: emirate,
+      emirateCode: emirate.optional(),
+      /** The person's buyer company this merchant is opened from (company first, same licence). */
+      fromOrgId: z.string().max(26).optional(),
       taxRegNo: z.string().trim().max(40).optional(),
       licenseNo: z.string().trim().max(60).optional(),
       licenseAuthority: z.string().trim().max(120).optional(),
@@ -216,7 +219,11 @@ export const supplierRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
+      // account limits, and the merchant comes from one of the person's buyer companies (same licence)
+      const src = (await assertMayOwn(db(), a, "supplier", { fromOrgId: input.fromOrgId, licenseNo: input.licenseNo }))!;
+      input = { ...input, ...businessFrom(src) };
       assertNewBusinessRequirements(input);
+      const emirateCode = input.emirateCode!;
       // every merchant competes with its own profile (separate from the person's service-provider account): it needs what it supplies
       if (!input.categoryIds.length) throw badRequest("Choose at least one category you supply");
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
@@ -233,12 +240,12 @@ export const supplierRouter = router({
         await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx as never), ...profile, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "supplier", orgId, status: "active" });
-        await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode: input.emirateCode });
+        await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode });
         {
           const pid = newId();
           await tx.insert(s.providerProfiles).values({ id: pid, providerNo: await nextAccountNo(tx as never), userId: a.user.id, slot: merchantSlot(orgId), displayName: profile.name, legalName: input.legalName ?? profile.nameEn ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
           for (const cid of await canonicalIds(tx, input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
-          for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [input.emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
+          for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
           providerProfileCreated = true;
         }
         await audit(tx, { actorUserId: a.user.id, actorRole: "supplier", action: "supplier.register", entityType: "organization", entityId: orgId, after: { name: profile.name, providerProfileCreated } });

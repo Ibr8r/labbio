@@ -11,6 +11,7 @@ import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
 import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
+import { accountAllowance, assertMayOwn, businessFrom } from "./accountLimits";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
 import { providerDocsWhere, recentReviewHours } from "./verification";
 import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
@@ -52,6 +53,8 @@ export const meRouter = router({
       buyerProfile: a.buyerProfile,
       /** The service-provider account (independent or provider company). A merchant's own profile is in merchantProfiles. */
       provider: a.serviceProvider,
+      /** How many accounts the person may own and owns, and the buyer companies that can open a provider company / merchant. */
+      allowance: await accountAllowance(a),
       merchantProfiles: a.providers.filter((p) => p.slot.startsWith("merchant:")).map((p) => ({ orgId: p.slot.slice(9), id: p.id, providerNo: p.providerNo, status: p.status, verificationStatus: p.verificationStatus })),
       memberships: members,
       pendingInvites,
@@ -137,8 +140,8 @@ const providerProfileInput = z.object({
   categoryIds: z.array(z.string().max(26)).max(60).default([]),
   emirateCodes: z.array(z.string().max(8)).max(10).default([]),
   orgId: z.string().max(26).optional(),
-  /** A provider company created in the same step (name in both languages, emirate, licence expiry; licence no. and authority above). */
-  newCompany: z.object({ nameAr: z.string().trim().min(2).max(200), nameEn: z.string().trim().min(2).max(200), emirateCode: emirate, licenseExpiresAt: z.coerce.date() }).optional(),
+  /** Open the provider company from this buyer company of the person (company first, same licence), in the same step. */
+  fromOrgId: z.string().max(26).optional(),
 });
 
 const specialtiesInput = z.object({
@@ -183,16 +186,16 @@ export const providerRouter = router({
     rateLimit(`prov-save:${a.user.id}`, 30, 60_000);
     let linkedOrg: (typeof a.memberships)[number]["org"] | null = null;
     // a company provider without a provider company yet: create it here, from the same form (one step, not two)
-    if (input.businessType === "company" && !input.orgId && input.newCompany && !a.serviceProvider?.orgId) {
-      const nc = input.newCompany;
-      const biz = { nameAr: nc.nameAr, nameEn: nc.nameEn, emirateCode: nc.emirateCode, licenseNo: input.licenseNo, licenseAuthority: input.licenseAuthority, licenseExpiresAt: nc.licenseExpiresAt, legalName: input.legalName };
+    if (input.businessType === "company" && !input.orgId && input.fromOrgId && !a.serviceProvider?.orgId) {
+      const src = (await assertMayOwn(d, a, "provider_company", { fromOrgId: input.fromOrgId }))!;
+      const biz = businessFrom(src);
       assertNewBusinessRequirements(biz);
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
       const profile = companyProfileValues(biz as never, { isCreate: true });
       const orgId = newId();
       await d.transaction(async (tx) => {
-        await assertNoDuplicateOrg(tx, { type: "provider_company", licenseNo: input.licenseNo });
-        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: "provider_company", countryCode: "AE", emirateCode: nc.emirateCode, legalName: input.legalName ?? null, createdByUserId: a.user.id } as never);
+        await assertNoDuplicateOrg(tx, { type: "provider_company", licenseNo: biz.licenseNo, taxRegNo: biz.taxRegNo });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: "provider_company", countryCode: "AE", emirateCode: biz.emirateCode ?? null, legalName: biz.legalName ?? null, taxRegNo: biz.taxRegNo ?? null, createdByUserId: a.user.id } as never);
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "company_employee", orgId, status: "active" });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: "provider_company", from: "provider.saveProfile" } });
@@ -405,10 +408,13 @@ export const providerRouter = router({
 
 export const orgRouter = router({
   create: actorProcedure
-    .input(z.object({ name: z.string().trim().min(2).max(200).optional(), legalName: z.string().trim().max(300).optional(), type: z.enum(["buyer_company", "provider_company", "supplier"]), countryCode: z.enum(["AE"]).default("AE"), emirateCode: emirate.optional(), taxRegNo: z.string().trim().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional(), ...companyProfileFields }))
+    .input(z.object({ name: z.string().trim().min(2).max(200).optional(), legalName: z.string().trim().max(300).optional(), type: z.enum(["buyer_company", "provider_company", "supplier"]), countryCode: z.enum(["AE"]).default("AE"), emirateCode: emirate.optional(), taxRegNo: z.string().trim().max(40).optional(), email: z.string().email().max(320).optional(), phone: z.string().max(40).optional(), website: z.string().max(300).optional(), ...companyProfileFields, fromOrgId: z.string().max(26).optional() }))
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
       const d = db();
+      // account limits, and a provider company / merchant comes from one of the person's buyer companies (same licence)
+      const src = await assertMayOwn(d, a, input.type, { fromOrgId: input.fromOrgId, licenseNo: input.licenseNo });
+      if (src) input = { ...input, ...businessFrom(src) };
       assertNewBusinessRequirements(input);
       rateLimit(`org-create:${a.user.id}`, 5, 3600_000);
       const profile = companyProfileValues(input, { isCreate: true });

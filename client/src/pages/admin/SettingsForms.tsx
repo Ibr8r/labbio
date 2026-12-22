@@ -14,7 +14,7 @@ import { JsonBlock, formatJson, type AdminOutputs } from "./_shared";
 export type SettingsRow = AdminOutputs["admin"]["settings"][number];
 type SettingsValue = Record<string, unknown>;
 const BRAND_FIELDS = ["brandName", "arabicMarketingName", "taglineAr", "taglineEn", "supportEmail", "defaultCurrency", "defaultCountry", "defaultLocale"];
-const PLATFORM_FIELDS = ["anonymousAliasStyle", "auctionDefaultAntiSnipeWindowSec", "commissionMandatory", "countriesActive", "dataRetentionDays", "defaultLocale", "platformFeePercent", "quotationValidityDays", "requestMinQuoteWindowHours", "supportedLocales", "timezone", "unverifiedOrgOpenRequests"];
+const PLATFORM_FIELDS = ["anonymousAliasStyle", "auctionDefaultAntiSnipeWindowSec", "commissionMandatory", "countriesActive", "dataRetentionDays", "defaultLocale", "platformFeePercent", "quotationValidityDays", "requestMinQuoteWindowHours", "supportedLocales", "timezone", "unverifiedOrgOpenRequests", "maxBuyerCompanies", "maxMerchants"];
 
 function stringValue(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : String(value); }
 function integerValue(value: unknown): string { return Number.isInteger(value) ? String(value) : ""; }
@@ -46,6 +46,8 @@ export function SettingsForm({ row, allowed }: { row: SettingsRow; allowed: bool
     if (str("supportEmail") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str("supportEmail"))) errors.supportEmail = L("أدخل بريداً إلكترونياً صحيحاً أو اتركه فارغاً.", "Enter a valid email address or leave it empty.");
   } else {
     if (!validInteger(str("quotationValidityDays"), 1, 365)) errors.quotationValidityDays = L("أدخل يوماً من 1 إلى 365.", "Enter 1–365 days.");
+    if (str("maxBuyerCompanies") !== "" && !validInteger(str("maxBuyerCompanies"), 0, 50)) errors.maxBuyerCompanies = L("أدخل رقماً من 0 إلى 50.", "Enter 0–50.");
+    if (str("maxMerchants") !== "" && !validInteger(str("maxMerchants"), 0, 50)) errors.maxMerchants = L("أدخل رقماً من 0 إلى 50.", "Enter 0–50.");
     if (str("unverifiedOrgOpenRequests") !== "" && !validInteger(str("unverifiedOrgOpenRequests"), 0, 100)) errors.unverifiedOrgOpenRequests = L("أدخل رقماً من 0 إلى 100.", "Enter 0–100.");
     if (!validInteger(str("requestMinQuoteWindowHours"), 1, 168)) errors.requestMinQuoteWindowHours = L("أدخل ساعات من 1 إلى 168.", "Enter 1–168 hours.");
     if (!validInteger(str("auctionDefaultAntiSnipeWindowSec"), 0, 3600)) errors.auctionAntiSnipe = L("أدخل ثواني من 0 إلى 3600.", "Enter 0–3600 seconds.");
@@ -76,6 +78,8 @@ export function SettingsForm({ row, allowed }: { row: SettingsRow; allowed: bool
     { key: "auctionDefaultAntiSnipeWindowSec", label: L("نافذة منع القنص الافتراضية بالثواني", "Default anti-snipe window in seconds"), min: 0, max: 3600 },
     { key: "dataRetentionDays", label: L("مدة الاحتفاظ بالبيانات بالأيام", "Data retention in days"), min: 1, max: 3650 },
     { key: "unverifiedOrgOpenRequests", label: L("الطلبات المفتوحة المسموحة للمنشأة غير الموثّقة (الافتراضي 5)", "Open requests allowed for an unverified company (default 5)"), min: 0, max: 100 },
+    { key: "maxBuyerCompanies", label: L("عدد الشركات المشترية المسموح لكل عميل (الافتراضي 2)", "Buyer companies allowed per customer (default 2)"), min: 0, max: 50 },
+    { key: "maxMerchants", label: L("عدد حسابات التاجر المسموح لكل عميل (الافتراضي 1)", "Merchant accounts allowed per customer (default 1)"), min: 0, max: 50 },
   ];
   const languages = Array.isArray(value.supportedLocales) ? value.supportedLocales.map(String) : [];
   return <div className="space-y-5">

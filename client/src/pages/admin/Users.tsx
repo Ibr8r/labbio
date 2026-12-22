@@ -108,6 +108,7 @@ function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void 
       {q.isLoading ? <Spinner /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <div className="space-y-3">
         {d?.user.status !== "active" && <Note tone="warn">{L("الشخص نفسه موقوف، فكل حساباته متوقفة حتى يُعاد تفعيله من «تغيير الحالة».", "The person is suspended, so all their accounts are stopped until they are reactivated from Change status.")}</Note>}
         {!rows.length && <p className="text-sm text-muted-foreground">{L("لا توجد حسابات بعد.", "No accounts yet.")}</p>}
+        {d && <AccountLimitsEditor key={JSON.stringify(d.limitsOverride)} userId={user.id} limits={d.limits} override={d.limitsOverride} />}
         {rows.map((r) => <div key={r.account} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3" data-testid={`acct-${r.account}`}>
           <div className="min-w-0"><p className="font-medium">{r.label}</p><p className="text-xs text-muted-foreground">{L("رقم الحساب", "Account no.")}: <RefNo no={r.no} /></p>{r.sub && <p className="text-xs text-muted-foreground">{r.sub}</p>}<div className="mt-1">{stateTag(r.state)}</div></div>
           {r.state === "suspended"
@@ -126,4 +127,26 @@ function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void 
 
 export default function Users() {
   return <CapGate cap="users.manage"><UserDirectory /></CapGate>;
+}
+
+/** Staff raise or lower how many buyer companies / merchants this one person may own (empty = platform default). */
+function AccountLimitsEditor({ userId, limits, override }: { userId: number; limits: { buyerCompanies: number; merchants: number; providers: number }; override: { buyerCompanies?: number; merchants?: number } | null }) {
+  const { L } = useI18n();
+  const utils = trpc.useUtils();
+  const [bc, setBc] = useState(override?.buyerCompanies != null ? String(override.buyerCompanies) : "");
+  const [mc, setMc] = useState(override?.merchants != null ? String(override.merchants) : "");
+  const ok = (v: string) => v === "" || (/^\d+$/.test(v) && Number(v) <= 50);
+  const save = trpc.admin.setAccountLimits.useMutation({
+    onSuccess: async () => { toast.success(L("حُفظت حدود الحسابات", "Account limits saved")); await utils.admin.userAccounts.invalidate({ userId }); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  return <div className="space-y-2 rounded-lg border p-3" data-testid="account-limits">
+    <p className="text-sm font-medium">{L("حدود الحسابات لهذا العميل", "Account limits for this customer")}</p>
+    <p className="text-xs text-muted-foreground">{L(`المطبّق الآن: ${limits.buyerCompanies} شركات مشترية، ${limits.merchants} تاجر، ${limits.providers} مزوّد خدمة. اترك الحقل فارغاً لاستخدام الافتراضي.`, `Now: ${limits.buyerCompanies} buyer companies, ${limits.merchants} merchants, ${limits.providers} service provider. Leave empty for the platform default.`)}</p>
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="grid gap-1 text-xs">{L("الشركات المشترية", "Buyer companies")}<input className="h-9 w-24 rounded-md border px-2 text-sm" inputMode="numeric" dir="ltr" value={bc} onChange={(e) => setBc(e.target.value.trim())} aria-label={L("الشركات المشترية", "Buyer companies")} /></label>
+      <label className="grid gap-1 text-xs">{L("حسابات التاجر", "Merchants")}<input className="h-9 w-24 rounded-md border px-2 text-sm" inputMode="numeric" dir="ltr" value={mc} onChange={(e) => setMc(e.target.value.trim())} aria-label={L("حسابات التاجر", "Merchants")} /></label>
+      <Button size="sm" variant="outline" disabled={!ok(bc) || !ok(mc) || save.isPending} onClick={() => save.mutate({ userId, buyerCompanies: bc === "" ? null : Number(bc), merchants: mc === "" ? null : Number(mc) })}>{save.isPending ? <Spinner /> : null}{L("حفظ", "Save")}</Button>
+    </div>
+  </div>;
 }
