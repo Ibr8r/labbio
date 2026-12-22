@@ -19,6 +19,8 @@ export type QueueRow = {
   subject: "provider" | "organization";
   href: string;
   displayName: string;
+  /** Account number (LAB-PRV / LAB-COM / LAB-PCO / LAB-MER), once given. */
+  refNo?: string | null;
   accountType: AccountType;
   verificationStatus: VerifStatus;
   createdAt: Date;
@@ -39,8 +41,8 @@ export const verificationHref = (subject: "provider" | "organization", id: strin
 
 /** Pure: merge provider and company rows, newest first, and count each one's documents once. */
 export function buildQueue(
-  providers: Array<{ id: string; orgId: string | null; displayName: string; businessType: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
-  orgs: Array<{ id: string; name: string; nameAr: string | null; type: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
+  providers: Array<{ id: string; providerNo?: string | null; orgId: string | null; displayName: string; businessType: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
+  orgs: Array<{ id: string; orgNo?: string | null; name: string; nameAr: string | null; type: string; verificationStatus: VerifStatus; createdAt: Date; updatedAt: Date }>,
   docs: Array<{ id: string; providerProfileId: string | null; orgId: string | null; status: string; createdAt?: Date | null }>,
 ): QueueRow[] {
   const count = (pick: (d: (typeof docs)[number]) => boolean) => {
@@ -55,13 +57,13 @@ export function buildQueue(
   };
   const rows: QueueRow[] = [
     ...providers.map((p) => ({
-      id: p.id, subject: "provider" as const, href: verificationHref("provider", p.id), displayName: p.displayName,
+      id: p.id, subject: "provider" as const, href: verificationHref("provider", p.id), displayName: p.displayName, refNo: p.providerNo ?? null,
       accountType: providerAccountType(p.businessType), verificationStatus: p.verificationStatus, createdAt: p.createdAt, updatedAt: p.updatedAt,
       docCounts: count((d) => d.providerProfileId === p.id || (!!p.orgId && d.orgId === p.orgId)),
       waitingSince: since(p.verificationStatus, p.updatedAt, (d) => d.providerProfileId === p.id || (!!p.orgId && d.orgId === p.orgId)),
     })),
     ...orgs.map((o) => ({
-      id: o.id, subject: "organization" as const, href: verificationHref("organization", o.id), displayName: o.nameAr || o.name,
+      id: o.id, subject: "organization" as const, href: verificationHref("organization", o.id), displayName: o.nameAr || o.name, refNo: o.orgNo ?? null,
       accountType: (o.type === "supplier" ? "supplier" : o.type === "provider_company" ? "provider_company" : "buyer_company") as AccountType,
       verificationStatus: o.verificationStatus, createdAt: o.createdAt, updatedAt: o.updatedAt,
       docCounts: count((d) => d.orgId === o.id),
@@ -84,10 +86,10 @@ export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all";
   const pStatus = input.status === "all" ? undefined : eq(s.providerProfiles.verificationStatus, input.status);
   const oStatus = input.status === "all" ? undefined : eq(s.organizations.verificationStatus, input.status);
   const providers = input.subject === "organization" ? [] : await d
-    .select({ id: s.providerProfiles.id, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, createdAt: s.providerProfiles.createdAt, updatedAt: s.providerProfiles.updatedAt })
+    .select({ id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, createdAt: s.providerProfiles.createdAt, updatedAt: s.providerProfiles.updatedAt })
     .from(s.providerProfiles).where(pStatus).orderBy(desc(s.providerProfiles.updatedAt)).limit(1000);
   const orgs = input.subject === "provider" ? [] : await d
-    .select({ id: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, type: s.organizations.type, verificationStatus: s.organizations.verificationStatus, createdAt: s.organizations.createdAt, updatedAt: s.organizations.updatedAt })
+    .select({ id: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, type: s.organizations.type, verificationStatus: s.organizations.verificationStatus, createdAt: s.organizations.createdAt, updatedAt: s.organizations.updatedAt })
     .from(s.organizations)
     .where(and(oStatus, sql`NOT EXISTS (SELECT 1 FROM provider_profiles pp WHERE pp.orgId = organizations.id)`))
     .orderBy(desc(s.organizations.updatedAt)).limit(1000);
@@ -100,7 +102,7 @@ export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all";
     : [];
   let rows = buildQueue(providers, orgs, docs);
   const needle = input.q?.trim().toLowerCase();
-  if (needle) rows = rows.filter((r) => r.displayName.toLowerCase().includes(needle));
+  if (needle) rows = rows.filter((r) => r.displayName.toLowerCase().includes(needle) || (r.refNo ?? "").toLowerCase().includes(needle));
   if (input.lateOnly) rows = rows.filter((r) => isLate(r));
   return sortQueue(rows, input.sort ?? "oldest");
 }

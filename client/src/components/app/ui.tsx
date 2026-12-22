@@ -1069,3 +1069,9 @@ export function revealFirstError() {
     field?.focus({ preventScroll: true });
   }));
 }
+
+/** A platform reference number (LAB-ACC-000012, LAB-REQ-2026-000034…): left-to-right, monospaced, selectable. */
+export function RefNo({ no, className }: { no?: string | null; className?: string }) {
+  if (!no) return <span className="text-muted-foreground">—</span>;
+  return <span dir="ltr" className={cn("num select-all whitespace-nowrap font-mono text-xs", className)} data-refno={no}>{no}</span>;
+}

@@ -1,0 +1,105 @@
+/**
+ * Reference numbers for the records people and staff talk about: a person's account, each company / provider
+ * company / merchant, each provider profile, each auction and each tender. Requests, offers, awards, contracts,
+ * projects, invoices, payments, disputes, tickets and returns already carry their own numbers at creation.
+ *
+ * Numbers are given right after a record is created and, for anything created another way (older rows, sign-in
+ * paths), by the background sweep. Each number is taken inside a transaction that also writes it, and the row is
+ * only numbered while it still has none, so two runs never give one record two numbers or two records one number.
+ */
+import { sql } from "drizzle-orm";
+import { nextDocNo, nextSeqNo } from "../domain/docnum";
+import { db } from "./core";
+
+type Target = { table: string; col: string; where?: string; prefix: string; yearly?: boolean };
+
+export const NUMBERED: Target[] = [
+  { table: "users", col: "accountNo", prefix: "LAB-ACC" },
+  { table: "organizations", col: "orgNo", where: "type = 'buyer_company'", prefix: "LAB-COM" },
+  { table: "organizations", col: "orgNo", where: "type = 'provider_company'", prefix: "LAB-PCO" },
+  { table: "organizations", col: "orgNo", where: "type = 'supplier'", prefix: "LAB-MER" },
+  { table: "provider_profiles", col: "providerNo", prefix: "LAB-PRV" },
+  { table: "auctions", col: "auctionNo", prefix: "LAB-AUC", yearly: true },
+  { table: "tenders", col: "tenderNo", prefix: "LAB-TND", yearly: true },
+];
+
+/** Prefix of a company account number by its type. */
+export const ORG_PREFIX = { buyer_company: "LAB-COM", provider_company: "LAB-PCO", supplier: "LAB-MER" } as const;
+
+let running: Promise<number> | null = null;
+
+/** Number every record that has no number yet (oldest first). Returns how many were numbered. */
+export function assignRecordNumbers(limit = 500): Promise<number> {
+  // one run at a time in this process; a call during a run waits for it and then runs again
+  const run = async () => {
+    let n = 0;
+    for (const t of NUMBERED) {
+      const [rows] = (await db().execute(sql.raw(`SELECT id, createdAt FROM \`${t.table}\` WHERE \`${t.col}\` IS NULL${t.where ? ` AND ${t.where}` : ""} ORDER BY createdAt, id LIMIT ${Number(limit)}`))) as unknown as [Array<{ id: string | number; createdAt: Date | string | null }>];
+      for (const r of rows) {
+        const done = await db().transaction(async (tx) => {
+          const no = t.yearly ? await nextDocNo(tx, t.prefix, r.createdAt ? new Date(r.createdAt) : new Date()) : await nextSeqNo(tx, t.prefix);
+          const [res] = (await tx.execute(sql`UPDATE ${sql.raw(`\`${t.table}\``)} SET ${sql.raw(`\`${t.col}\``)} = ${no} WHERE id = ${r.id} AND ${sql.raw(`\`${t.col}\``)} IS NULL`)) as unknown as [{ affectedRows?: number }];
+          // numbered meanwhile by another run: give the counter back
+          if (!res.affectedRows) throw new NumberTaken();
+          return true;
+        }).catch((e) => { if (e instanceof NumberTaken) return false; throw e; });
+        if (done) n++;
+      }
+    }
+    return n;
+  };
+  const next = (running ?? Promise.resolve(0)).catch(() => 0).then(run);
+  running = next.finally(() => { if (running === next) running = null; });
+  return next;
+}
+
+class NumberTaken extends Error {}
+
+/** Give one person their account number now (first sign-in), without waiting for the sweep. */
+export async function ensureAccountNo(userId: number): Promise<string | null> {
+  const read = async () => ((await db().execute(sql`SELECT accountNo FROM users WHERE id = ${userId}`)) as unknown as [Array<{ accountNo: string | null }>])[0][0]?.accountNo ?? null;
+  const have = await read();
+  if (have) return have;
+  await db().transaction(async (tx) => {
+    const no = await nextSeqNo(tx, "LAB-ACC");
+    const [res] = (await tx.execute(sql`UPDATE users SET accountNo = ${no} WHERE id = ${userId} AND accountNo IS NULL`)) as unknown as [{ affectedRows?: number }];
+    if (!res.affectedRows) throw new NumberTaken();
+  }).catch((e) => { if (!(e instanceof NumberTaken)) throw e; });
+  return read();
+}
+
+/**
+ * Staff look-up of any platform number: what it is, its title, and where it opens in the admin panel.
+ * Matches the whole number (case and spaces ignored), so "lab-req-2026-000012" finds LAB-REQ-2026-000012.
+ */
+export async function findByNumber(raw: string): Promise<Array<{ kind: string; number: string; title: string; href: string }>> {
+  const no = raw.trim().toUpperCase().replace(/\s+/g, "");
+  if (no.length < 5) return [];
+  const one = async (q: ReturnType<typeof sql>) => ((await db().execute(q)) as unknown as [Array<Record<string, unknown>>])[0];
+  const enc = encodeURIComponent;
+  const out: Array<{ kind: string; number: string; title: string; href: string }> = [];
+  for (const r of await one(sql`SELECT id, accountNo, name, email FROM users WHERE accountNo = ${no}`)) out.push({ kind: "account", number: String(r.accountNo), title: String(r.name ?? r.email ?? ""), href: `/admin/users?q=${enc(no)}` });
+  for (const r of await one(sql`SELECT id, orgNo, type, COALESCE(nameAr, name) AS title FROM organizations WHERE orgNo = ${no}`)) out.push({ kind: String(r.type), number: String(r.orgNo), title: String(r.title), href: `/admin/organizations?q=${enc(no)}` });
+  for (const r of await one(sql`SELECT id, providerNo, displayName FROM provider_profiles WHERE providerNo = ${no}`)) out.push({ kind: "provider", number: String(r.providerNo), title: String(r.displayName), href: `/admin/verification/${r.id}` });
+  // everything that belongs to a request opens the request in the requests list
+  const viaRequest: Array<[string, ReturnType<typeof sql>]> = [
+    ["request", sql`SELECT r.requestNo AS reqNo, r.requestNo AS no, r.title FROM service_requests r WHERE r.requestNo = ${no}`],
+    ["auction", sql`SELECT r.requestNo AS reqNo, a.auctionNo AS no, r.title FROM auctions a JOIN service_requests r ON r.id = a.requestId WHERE a.auctionNo = ${no}`],
+    ["tender", sql`SELECT r.requestNo AS reqNo, t.tenderNo AS no, r.title FROM tenders t JOIN service_requests r ON r.id = t.requestId WHERE t.tenderNo = ${no}`],
+    ["quote", sql`SELECT r.requestNo AS reqNo, q.quoteNo AS no, r.title FROM quotations q JOIN service_requests r ON r.id = q.requestId WHERE q.quoteNo = ${no}`],
+    ["award", sql`SELECT r.requestNo AS reqNo, w.awardNo AS no, r.title FROM awards w JOIN service_requests r ON r.id = w.requestId WHERE w.awardNo = ${no}`],
+    ["contract", sql`SELECT r.requestNo AS reqNo, c.contractNo AS no, r.title FROM contracts c JOIN service_requests r ON r.id = c.requestId WHERE c.contractNo = ${no}`],
+    ["project", sql`SELECT r.requestNo AS reqNo, p.projectNo AS no, p.title FROM projects p JOIN service_requests r ON r.id = p.requestId WHERE p.projectNo = ${no}`],
+    ["invoice", sql`SELECT r.requestNo AS reqNo, i.invoiceNo AS no, r.title FROM invoices i JOIN projects p ON p.id = i.projectId JOIN service_requests r ON r.id = p.requestId WHERE i.invoiceNo = ${no}`],
+    ["payment", sql`SELECT r.requestNo AS reqNo, y.paymentNo AS no, r.title FROM payments y JOIN invoices i ON i.id = y.invoiceId JOIN projects p ON p.id = i.projectId JOIN service_requests r ON r.id = p.requestId WHERE y.paymentNo = ${no}`],
+    ["receipt", sql`SELECT r.requestNo AS reqNo, x.receiptNo AS no, r.title FROM delivery_receipts x JOIN projects p ON p.id = x.projectId JOIN service_requests r ON r.id = p.requestId WHERE x.receiptNo = ${no}`],
+  ];
+  for (const [kind, q] of viaRequest) {
+    const rows = await one(q).catch(() => []);
+    for (const r of rows) out.push({ kind, number: String(r.no), title: String(r.title ?? ""), href: `/admin/requests?q=${enc(String(r.reqNo))}` });
+  }
+  for (const r of await one(sql`SELECT x.returnNo, o.orgNo, COALESCE(o.nameAr, o.name) AS title FROM supplier_returns x JOIN organizations o ON o.id = x.orgId WHERE x.returnNo = ${no}`)) out.push({ kind: "return", number: String(r.returnNo), title: String(r.title), href: `/admin/organizations?q=${enc(String(r.orgNo ?? ""))}` });
+  for (const r of await one(sql`SELECT id, disputeNo FROM disputes WHERE disputeNo = ${no}`)) out.push({ kind: "dispute", number: String(r.disputeNo), title: "", href: `/admin/disputes/${r.id}` });
+  for (const r of await one(sql`SELECT id, ticketNo, subject FROM support_tickets WHERE ticketNo = ${no}`)) out.push({ kind: "ticket", number: String(r.ticketNo), title: String(r.subject ?? ""), href: `/admin/tickets/${r.id}` });
+  return out;
+}

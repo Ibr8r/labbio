@@ -5,7 +5,7 @@ import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Note, Num, PageHeader, SimpleSelect, StatusBadge } from "@/components/app/ui";
+import { ErrorState, Note, Num, PageHeader, SimpleSelect, StatusBadge, RefNo } from "@/components/app/ui";
 import { CapGate, ServerPager, VerificationWaitSummary, WaitBadge, accountTypeLabel, compactTime, type VerificationRow } from "./_shared";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -27,7 +27,7 @@ function QueueContent() {
   const pageSize = 20;
   const query = trpc.admin.verificationQueue.useQuery({ page, pageSize, status: status as typeof STATUSES[number] | "all", subject, q: q.trim() || undefined, sort, lateOnly });
   const columns: Column<VerificationRow>[] = [
-    { key: "name", header: L("الحساب", "Account"), cell: (r) => <span className="font-semibold text-teal">{r.displayName}</span>, searchValue: (r) => r.displayName, sortValue: (r) => r.displayName },
+    { key: "name", header: L("الحساب", "Account"), cell: (r) => <div><span className="font-semibold text-teal">{r.displayName}</span><div><RefNo no={r.refNo} className="text-muted-foreground" /></div></div>, searchValue: (r) => `${r.displayName} ${r.refNo ?? ""}`, sortValue: (r) => r.displayName },
     { key: "type", header: L("نوع الحساب", "Account type"), cell: (r) => accountTypeLabel(r.accountType, L), searchValue: (r) => accountTypeLabel(r.accountType, L) },
     { key: "status", header: t("a.status"), cell: (r) => <StatusBadge kind="verif" status={r.verificationStatus} />, searchValue: (r) => r.verificationStatus, sortValue: (r) => r.verificationStatus },
     { key: "wait", header: L("ينتظر منذ", "Waiting for"), cell: (r) => <WaitBadge since={r.waitingSince} />, csv: (r) => (r.waitingSince ? new Date(r.waitingSince).toISOString() : ""), sortValue: (r) => (r.waitingSince ? -new Date(r.waitingSince).getTime() : -Infinity) },

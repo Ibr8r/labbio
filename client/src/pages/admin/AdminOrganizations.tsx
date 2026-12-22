@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Num, PageHeader, Section, SimpleSelect, StatusBadge, Tag } from "@/components/app/ui";
+import { ErrorState, Num, PageHeader, Section, SimpleSelect, StatusBadge, Tag, RefNo } from "@/components/app/ui";
 import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
 
 type OrgRow = PagedRow<"organizations">;
@@ -25,7 +25,8 @@ function OrganizationsContent() {
   const [page, setPage] = useState(1);
   const [type, setType] = useState<(typeof TYPE_OPTS)[number]>("all");
   const [verificationStatus, setVerificationStatus] = useState<(typeof VERIF_OPTS)[number]>("all");
-  const [q, setQ] = useState("");
+  // ?q= opens the list already filtered (the admin number search links here)
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [withinDays, setWithinDays] = useState(30);
   const [actionTarget, setActionTarget] = useState<{ org: OrgRow; decision: "approve" | "suspend" | "reinstate" | "reject" | "request_info" } | null>(null);
   const [docsFor, setDocsFor] = useState<OrgRow | null>(null);
@@ -75,10 +76,11 @@ function OrganizationsContent() {
     {
       key: "name",
       header: L("المنظمة / الشركة", "Organization"),
-      searchValue: (o) => `${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`,
+      searchValue: (o) => `${o.orgNo ?? ""} ${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`,
       cell: (o) => (
         <div className="min-w-48">
           <p className="font-semibold text-navy dark:text-white">{o.nameAr || o.name}</p>
+          <p className="text-xs text-muted-foreground">{L("رقم الحساب", "Account no.")}: <RefNo no={o.orgNo} /></p>
           {o.nameEn && <p className="text-xs font-medium text-muted-foreground" dir="ltr">{o.nameEn}</p>}
           {o.legalName && o.legalName !== o.name && <p className="text-xs text-muted-foreground">{o.legalName}</p>}
           <p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">

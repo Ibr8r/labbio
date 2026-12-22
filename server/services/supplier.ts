@@ -20,7 +20,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
-import { nextDocNo } from "../domain/docnum";
+import { nextDocNo, nextSeqNo } from "../domain/docnum";
 import { supplierCan, SUPPLIER_CAPABILITIES, type SupplierCapability } from "../domain/permissions";
 import type { OrgRole } from "../domain/constants";
 import { invalidateMatchCache } from "./requests";
@@ -230,13 +230,13 @@ export const supplierRouter = router({
       let providerProfileCreated = false;
       await d.transaction(async (tx) => {
         await assertNoDuplicateOrg(tx, { type: "supplier", licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
-        await tx.insert(s.organizations).values({ id: orgId, ...profile, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextSeqNo(tx as never, "LAB-MER"), ...profile, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "supplier", orgId, status: "active" });
         await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode: input.emirateCode });
         if (!a.provider) {
           const pid = newId();
-          await tx.insert(s.providerProfiles).values({ id: pid, userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? profile.nameEn ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
+          await tx.insert(s.providerProfiles).values({ id: pid, providerNo: await nextSeqNo(tx as never, "LAB-PRV"), userId: a.user.id, displayName: profile.name, legalName: input.legalName ?? profile.nameEn ?? null, businessType: "supplier", orgId, licenseNo: input.licenseNo ?? null, licenseAuthority: input.licenseAuthority ?? null, onboardedAt: new Date() });
           for (const cid of await canonicalIds(tx, input.categoryIds)) await tx.insert(s.providerCategories).values({ id: newId(), providerProfileId: pid, categoryId: cid });
           for (const code of new Set(input.emirateCodes.length ? input.emirateCodes : [input.emirateCode])) await tx.insert(s.serviceAreas).values({ id: newId(), providerProfileId: pid, emirateCode: code });
           providerProfileCreated = true;

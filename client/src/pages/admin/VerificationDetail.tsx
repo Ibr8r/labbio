@@ -8,7 +8,7 @@ import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
+import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, RefNo, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { BusinessType, CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, useCan, type AdminOutputs, type AuditRow } from "./_shared";
 
 type Detail = AdminOutputs["admin"]["verificationDetail"];
@@ -69,6 +69,7 @@ function VerificationDetailContent() {
     <Note tone="warn" title={L("بيانات خاصة بالمراجعة","Private review data")}><p>{L("هذه البيانات للتوثيق الإداري فقط، وليست إذناً بكشف الهوية للمشتري قبل الترسية. الملفات بلا فحص برمجيات خبيثة.","This information is for administrative verification only, not permission to reveal identity to a buyer before award. Files have no malware scanner.")}</p></Note>
     <div className="grid min-w-0 gap-6 xl:grid-cols-[1.6fr_1fr]">
       <Section title={L("ملف مزود الخدمة","Provider profile")}><KV items={[
+        { k: L("رقم حساب المزوّد","Provider account no."), v: <RefNo no={provider.providerNo} /> },
         { k: L("الاسم المعروض","Display name"), v: provider.displayName },
         { k: L("الاسم القانوني","Legal name"), v: provider.legalName ?? "—" },
         { k: L("نوع النشاط","Business type"), v: <BusinessType value={provider.businessType} /> },
@@ -83,6 +84,7 @@ function VerificationDetailContent() {
         { k: L("العنوان التعريفي","Headline"), v: provider.headline ?? "—" },
       ]} /></Section>
       <Section title={L("حساب المستخدم","User account")}><KV items={[
+        { k: L("رقم الحساب","Account no."), v: <RefNo no={detail.user?.accountNo} /> },
         { k: L("الاسم","Name"), v: detail.user?.name ?? "—" },
         { k: L("البريد الإلكتروني","Email"), v: detail.user?.email ? <span dir="ltr">{detail.user.email}</span> : "—" },
         { k: L("حالة الحساب","Account status"), v: detail.user ? (detail.user.status === "active" ? L("نشط","Active") : detail.user.status === "suspended" ? L("موقوف","Suspended") : L("مغلق","Closed")) : "—" },
@@ -91,7 +93,7 @@ function VerificationDetailContent() {
       ]} /></Section>
     </div>
     {detail.org && <Section title={L("معلومات المنظمة","Organization information")}><KV items={[
-      { k: L("الاسم","Name"), v: detail.org.name }, { k: L("الاسم القانوني","Legal name"), v: detail.org.legalName ?? "—" },
+      { k: L("رقم الحساب","Account no."), v: <RefNo no={detail.org.orgNo} /> }, { k: L("الاسم","Name"), v: detail.org.name }, { k: L("الاسم القانوني","Legal name"), v: detail.org.legalName ?? "—" },
       { k: L("النوع","Type"), v: detail.org.type === "buyer_company" ? L("شركة مشترية","Buyer company") : detail.org.type === "provider_company" ? L("شركة مزودة","Provider company") : L("مورد","Supplier") },
       { k: L("البلد","Country"), v: detail.org.countryCode }, { k: L("الرقم الضريبي","Tax registration"), v: detail.org.taxRegNo ?? "—" },
       { k: L("حالة المنظمة","Organization status"), v: detail.org.status === "active" ? L("نشطة","Active") : L("موقوفة","Suspended") },

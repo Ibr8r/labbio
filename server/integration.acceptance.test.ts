@@ -3827,3 +3827,69 @@ suite("scenario 42: each account type is created with what it needs (names, lice
     expect(p).toMatchObject({ businessType: "company", orgId: org.id, licenseNo: lic, licenseAuthority: "DED Dubai", legalName: "Cool Fix Services LLC" });
   });
 });
+
+suite("scenario 43: every account and record has its own reference number staff can look up", () => {
+  it("accounts, companies, merchants, providers, auctions and tenders are numbered, and a number finds its record", async () => {
+    const d = db();
+    const u = await mkUser("Numbered Person", "user", `numbered-${Date.now()}@labbio.test`);
+    const c = caller(u);
+    const boot = await c.me.bootstrap();
+    expect(boot.user.accountNo).toMatch(/^LAB-ACC-\d{6,}$/);
+    // the number is stored and stays the same
+    expect((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0].accountNo).toBe(boot.user.accountNo);
+    expect((await caller((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0]).me.bootstrap()).user.accountNo).toBe(boot.user.accountNo);
+
+    const buyerCo = await c.org.create({ ...biz("Numbered Buyer Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    const provCo = await c.org.create({ ...biz("Numbered Provider Co"), type: "provider_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    const orgs = await d.select().from(s.organizations).where(inArray(s.organizations.id, [buyerCo.id, provCo.id]));
+    expect(orgs.find((o) => o.id === buyerCo.id)?.orgNo).toMatch(/^LAB-COM-\d{6,}$/);
+    expect(orgs.find((o) => o.id === provCo.id)?.orgNo).toMatch(/^LAB-PCO-\d{6,}$/);
+    const fresh = caller((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    expect((await fresh.me.bootstrap()).memberships.find((m) => m.orgId === buyerCo.id)?.orgNo).toBe(orgs.find((o) => o.id === buyerCo.id)?.orgNo);
+
+    const mu = caller(await mkUser("Numbered Merchant", "user", `numbered-m-${Date.now()}@labbio.test`));
+    const m = await mu.supplier.register({ ...biz("Numbered Trading"), emirateCode: "DXB", categoryIds: [catIds["air-conditioning-installation"]] } as never);
+    const mOrg = (await d.select().from(s.organizations).where(eq(s.organizations.id, (m as { orgId: number }).orgId)))[0];
+    expect(mOrg.orgNo).toMatch(/^LAB-MER-\d{6,}$/);
+    const mProv = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.orgId, mOrg.id)))[0];
+    expect(mProv.providerNo).toMatch(/^LAB-PRV-\d{6,}$/);
+
+    // every auction and tender created by the earlier scenarios carries a yearly number
+    const year = new Date().getFullYear();
+    const auctions = await d.select().from(s.auctions);
+    expect(auctions.length).toBeGreaterThan(0);
+    for (const a of auctions) expect(a.auctionNo).toMatch(new RegExp(`^LAB-AUC-${year}-\\d{6}$`));
+    const tenders = await d.select().from(s.tenders);
+    expect(tenders.length).toBeGreaterThan(0);
+    for (const t of tenders) expect(t.tenderNo).toMatch(new RegExp(`^LAB-TND-${year}-\\d{6}$`));
+
+    // numbers are unique per kind and never shared between kinds
+    const all = [boot.user.accountNo, ...orgs.map((o) => o.orgNo), mOrg.orgNo, mProv.providerNo, ...auctions.map((a) => a.auctionNo), ...tenders.map((t) => t.tenderNo)];
+    expect(new Set(all).size).toBe(all.length);
+
+    // a record made before numbering existed (number empty) gets one from the backfill
+    await d.update(s.organizations).set({ orgNo: null }).where(eq(s.organizations.id, provCo.id));
+    const { assignRecordNumbers } = await import("./services/recordNumbers");
+    await assignRecordNumbers();
+    const back = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo;
+    expect(back).toMatch(/^LAB-PCO-\d{6,}$/);
+
+    // staff: one number tells what the record is and where to open it
+    const acc = await adminC.admin.findByNumber({ no: boot.user.accountNo!.toLowerCase() });
+    expect(acc[0]).toMatchObject({ kind: "account", number: boot.user.accountNo, href: `/admin/users?q=${encodeURIComponent(boot.user.accountNo!)}` });
+    expect((await adminC.admin.findByNumber({ no: back! }))[0]).toMatchObject({ kind: "provider_company", number: back });
+    expect((await adminC.admin.findByNumber({ no: mOrg.orgNo! }))[0]).toMatchObject({ kind: "supplier" });
+    expect((await adminC.admin.findByNumber({ no: mProv.providerNo! }))[0]).toMatchObject({ kind: "provider", href: `/admin/verification/${mProv.id}` });
+    expect((await adminC.admin.findByNumber({ no: auctions[0].auctionNo! }))[0]).toMatchObject({ kind: "auction", href: expect.stringContaining("/admin/requests?q=LAB-REQ-") });
+    expect((await adminC.admin.findByNumber({ no: tenders[0].tenderNo! }))[0]).toMatchObject({ kind: "tender" });
+    expect(await adminC.admin.findByNumber({ no: "LAB-ACC-999999999" })).toEqual([]);
+    // a normal user cannot look numbers up
+    await expect(c.admin.findByNumber({ no: boot.user.accountNo! })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // the staff lists can be searched by these numbers
+    const users = await adminC.admin.users({ page: 1, pageSize: 10, q: boot.user.accountNo! } as never) as { items: Array<{ id: number; accountNo: string | null }> };
+    expect(users.items.map((x) => x.id)).toContain(u.id);
+    const byOrgNo = await adminC.admin.users({ page: 1, pageSize: 10, q: mOrg.orgNo! } as never) as { items: Array<{ id: number }> };
+    expect(byOrgNo.items.length).toBe(1);
+  });
+});

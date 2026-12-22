@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, KV, Note, Num, PageHeader, Section, SimpleSelect, Spinner, StatusBadge, Tag } from "@/components/app/ui";
+import { ErrorState, KV, Note, Num, PageHeader, Section, SimpleSelect, Spinner, RefNo, StatusBadge, Tag } from "@/components/app/ui";
 import { accountStatusLabel, appRoleLabel, CapGate, ReasonDialog, RequiredSearch, ServerPager, compactTime, usePlatformAdmin, type PagedRow } from "./_shared";
 
 type UserRow = PagedRow<"users">;
@@ -22,7 +22,8 @@ function UserDirectory() {
   const me = useMe();
   const platformAdmin = usePlatformAdmin();
   const utils = trpc.useUtils();
-  const [q, setQ] = useState("");
+  // ?q= opens the list already filtered (the admin number search links here)
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [status, setStatus] = useState("all");
   const [staffOnly, setStaffOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -45,7 +46,7 @@ function UserDirectory() {
   });
   const refresh = () => void query.refetch();
   const columns : Column<UserRow>[] = [
-    { key: "id", header: L("المعرّف", "ID"), cell: (r: UserRow) => <Num>{r.id}</Num>, csv: (r: UserRow) => String(r.id), sortValue: (r: UserRow) => r.id },
+    { key: "accountNo", header: L("رقم الحساب", "Account no."), cell: (r: UserRow) => <div className="space-y-0.5"><RefNo no={r.accountNo} />{r.provider?.providerNo && <div><RefNo no={r.provider.providerNo} className="text-muted-foreground" /></div>}</div>, csv: (r: UserRow) => r.accountNo ?? "", sortValue: (r: UserRow) => r.accountNo ?? "" },
     { key: "name", header: L("الاسم", "Name"), cell: (r: UserRow) => r.name ?? "—", csv: (r: UserRow) => r.name ?? "", sortValue: (r: UserRow) => r.name ?? "" },
     { key: "email", header: L("البريد الإلكتروني", "Email"), cell: (r: UserRow) => <span dir="ltr">{r.email ?? "—"}</span>, csv: (r: UserRow) => r.email ?? "", sortValue: (r: UserRow) => r.email ?? "" },
     { key: "phone", header: L("الموبايل", "Mobile"), cell: (r: UserRow) => <span dir="ltr">{r.phone ?? "—"}</span>, csv: (r: UserRow) => r.phone ?? "", sortValue: (r: UserRow) => r.phone ?? "" },
@@ -60,7 +61,7 @@ function UserDirectory() {
   return <div className="space-y-6">
     <PageHeader title={t("nav.users")} subtitle={L("بحث المستخدمين وإدارة حالات الحسابات ومراجعة الأدوار. تغيير دور الموظفين لمديري المنصة فقط.","Search users, manage account status, and review roles. Only platform admins can change staff roles.")} badge={<UsersRound className="size-5 text-teal" />} />
     <Section title={L("بحث المستخدمين","User search")}>
-      <div className="flex flex-wrap items-center gap-3"><RequiredSearch value={q} busy={query.isFetching} onSearch={(value) => { setQ(value); setPage(1); }} placeholder={L("الاسم أو البريد أو رقم الموبايل","Name, email or mobile number")} /><SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "all", label: L("كل الحالات","All statuses") }, { value: "active", label: L("نشط","Active") }, { value: "suspended", label: L("موقوف","Suspended") }, { value: "closed", label: L("مغلق","Closed") }]} ariaLabel={L("حالة الحساب","Account status")} className="sm:w-44" /><label className="flex items-center gap-2 text-sm"><Checkbox checked={staffOnly} onCheckedChange={(checked) => { setStaffOnly(checked === true); setPage(1); }} disabled={query.isFetching} />{L("الموظفون فقط","Staff only")}</label></div>
+      <div className="flex flex-wrap items-center gap-3"><RequiredSearch value={q} busy={query.isFetching} onSearch={(value) => { setQ(value); setPage(1); }} placeholder={L("الاسم أو البريد أو الموبايل أو رقم الحساب","Name, email, mobile or account number")} /><SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "all", label: L("كل الحالات","All statuses") }, { value: "active", label: L("نشط","Active") }, { value: "suspended", label: L("موقوف","Suspended") }, { value: "closed", label: L("مغلق","Closed") }]} ariaLabel={L("حالة الحساب","Account status")} className="sm:w-44" /><label className="flex items-center gap-2 text-sm"><Checkbox checked={staffOnly} onCheckedChange={(checked) => { setStaffOnly(checked === true); setPage(1); }} disabled={query.isFetching} />{L("الموظفون فقط","Staff only")}</label></div>
       <p className="mt-3 text-xs text-muted-foreground">{L("البحث بالاسم والبريد ورقم الموبايل والحالة والموظفين يتم على الخادم. مرشح الدور أدناه يعمل على الصفحة المعروضة فقط لأن admin.users لا يقبل معامل role.","Name, email, mobile number, status, and staff-only search run on the server. The role filter below applies only to the current page because admin.users does not accept a role parameter.")}</p>
     </Section>
     <DataTable data={query.data?.items} columns={columns} rowKey={(r) => String(r.id)} isLoading={query.isLoading} error={query.error} onRetry={refresh} initialPageSize={Number(pageSize)} pageSizeOptions={[Number(pageSize)]} exportName="users-page" empty={L("لا توجد حسابات مطابقة. جرّب تغيير البحث أو المرشحات.","No matching accounts. Try a different search or filters.")} filters={[{ key: "role", label: L("تصفية الدور (الصفحة الحالية)","Role filter (current page)"), options: BASE_ROLE_FILTERS.map((role) => ({ value: role, label: appRoleLabel(role, L) })), predicate: (row, value) => row.role === value || row.roles.some((role) => role.role === value) }]} />
@@ -97,18 +98,18 @@ function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void 
   const typeLabel = (type: string) => type === "buyer_company" ? L("شركة مشترية", "Buyer company") : type === "supplier" ? L("تاجر / مورّد", "Merchant / supplier") : L("شركة مزوّدة", "Provider company");
   const stateTag = (st: string) => st === "suspended" ? <Tag tone="red">{L("موقوف من الإدارة", "Suspended by staff")}</Tag> : st === "paused" ? <Tag tone="gold">{L("أوقفه المالك مؤقتاً", "Paused by owner")}</Tag> : <Tag tone="green">{L("يعمل", "Running")}</Tag>;
   const rows = d ? [
-    ...(d.personal.onboarded || d.personal.status === "suspended" ? [{ account: "buyer", label: L("الحساب الشخصي (مشترٍ فرد)", "Personal account (individual buyer)"), sub: "", state: d.personal.status }] : []),
-    ...(d.provider ? [{ account: "provider", label: L("ملف المزوّد / المنافسة", "Provider / competition profile"), sub: d.provider.displayName, state: d.provider.status }] : []),
-    ...d.organizations.map((o) => ({ account: `org:${o.orgId}`, label: (locale === "ar" ? o.nameAr : o.nameEn) || o.name, sub: typeLabel(o.type), state: o.state })),
+    ...(d.personal.onboarded || d.personal.status === "suspended" ? [{ account: "buyer", no: d.user.accountNo, label: L("الحساب الشخصي (مشترٍ فرد)", "Personal account (individual buyer)"), sub: "", state: d.personal.status }] : []),
+    ...(d.provider ? [{ account: "provider", no: d.provider.providerNo, label: L("ملف المزوّد / المنافسة", "Provider / competition profile"), sub: d.provider.displayName, state: d.provider.status }] : []),
+    ...d.organizations.map((o) => ({ account: `org:${o.orgId}`, no: o.orgNo, label: (locale === "ar" ? o.nameAr : o.nameEn) || o.name, sub: typeLabel(o.type), state: o.state })),
   ] : [];
   return <>
     <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}><DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
-      <DialogHeader><DialogTitle>{L("حسابات الشخص", "This person's accounts")}</DialogTitle><DialogDescription>{user.name ?? "—"} · <Num>{user.id}</Num></DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{L("حسابات الشخص", "This person's accounts")}</DialogTitle><DialogDescription>{user.name ?? "—"} · <RefNo no={d?.user.accountNo ?? user.accountNo} /></DialogDescription></DialogHeader>
       {q.isLoading ? <Spinner /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <div className="space-y-3">
         {d?.user.status !== "active" && <Note tone="warn">{L("الشخص نفسه موقوف، فكل حساباته متوقفة حتى يُعاد تفعيله من «تغيير الحالة».", "The person is suspended, so all their accounts are stopped until they are reactivated from Change status.")}</Note>}
         {!rows.length && <p className="text-sm text-muted-foreground">{L("لا توجد حسابات بعد.", "No accounts yet.")}</p>}
         {rows.map((r) => <div key={r.account} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3" data-testid={`acct-${r.account}`}>
-          <div className="min-w-0"><p className="font-medium">{r.label}</p>{r.sub && <p className="text-xs text-muted-foreground">{r.sub}</p>}<div className="mt-1">{stateTag(r.state)}</div></div>
+          <div className="min-w-0"><p className="font-medium">{r.label}</p><p className="text-xs text-muted-foreground">{L("رقم الحساب", "Account no.")}: <RefNo no={r.no} /></p>{r.sub && <p className="text-xs text-muted-foreground">{r.sub}</p>}<div className="mt-1">{stateTag(r.state)}</div></div>
           {r.state === "suspended"
             ? <Button size="sm" variant="outline" onClick={() => setTarget({ account: r.account, label: r.label, next: "active" })}>{L("إعادة التفعيل", "Reactivate")}</Button>
             : <Button size="sm" variant="destructive" onClick={() => setTarget({ account: r.account, label: r.label, next: "suspended" })}>{L("إيقاف هذا الحساب فقط", "Stop this account only")}</Button>}

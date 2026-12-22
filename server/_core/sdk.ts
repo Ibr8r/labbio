@@ -606,6 +606,7 @@ function buildCronUser(
   const now = new Date();
   return {
     id: -1,
+    accountNo: null,
     openId: userInfo.openId,
     name: userInfo.name || "Manus Scheduled Task",
     email: null,

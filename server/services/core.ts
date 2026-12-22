@@ -43,6 +43,8 @@ export type Actor = {
 
 export async function loadActor(user: User): Promise<Actor> {
   const d = db();
+  // every person has an account number from their first signed-in request
+  if (!user.accountNo && user.id > 0) user = { ...user, accountNo: await (await import("./recordNumbers")).ensureAccountNo(user.id) };
   const [roles, mems, prov, buyer, settings] = await Promise.all([
     d.select().from(s.userRoles).where(and(eq(s.userRoles.userId, user.id), eq(s.userRoles.status, "active"))),
     d

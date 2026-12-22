@@ -21,6 +21,8 @@ const money = (name: string) => decimal(name, { precision: 18, scale: 4 });
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
+  /** Platform account number of the person (LAB-ACC-000123), shown to staff and to the person; never reused. */
+  accountNo: varchar("accountNo", { length: 32 }).unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
@@ -102,6 +104,8 @@ export const userRoles = mysqlTable(
 /* ----------------------------------------------------------- organizations */
 export const organizations = mysqlTable("organizations", {
   id: id(),
+  /** Account number by type: LAB-COM (buyer company), LAB-PCO (provider company), LAB-MER (merchant). */
+  orgNo: varchar("orgNo", { length: 32 }).unique(),
   name: varchar("name", { length: 200 }).notNull(),
   legalName: varchar("legalName", { length: 300 }),
   type: mysqlEnum("type", ["buyer_company", "provider_company", "supplier"]).notNull(),
@@ -362,6 +366,8 @@ export const buyerProfiles = mysqlTable("buyer_profiles", {
 
 export const providerProfiles = mysqlTable("provider_profiles", {
   id: id(),
+  /** Provider account number (LAB-PRV-000123): staff-facing; buyers still see only the alias before award. */
+  providerNo: varchar("providerNo", { length: 32 }).unique(),
   userId: int("userId").notNull().unique(),
   /** Legal/display name: PRIVATE before award. Never serialized to buyers/competitors pre-award. */
   displayName: varchar("displayName", { length: 200 }).notNull(),
@@ -722,6 +728,7 @@ export const auctions = mysqlTable(
   "auctions",
   {
     id: id(),
+    auctionNo: varchar("auctionNo", { length: 32 }).unique(),
     requestId: varchar("requestId", { length: 26 }).notNull().unique(),
     status: mysqlEnum("status", ["scheduled", "running", "closed", "cancelled"]).default("scheduled").notNull(),
     startAt: timestamp("startAt").notNull(),
@@ -1504,6 +1511,7 @@ export const tenders = mysqlTable(
   "tenders",
   {
     id: id(),
+    tenderNo: varchar("tenderNo", { length: 32 }).unique(),
     requestId: varchar("requestId", { length: 26 }).notNull(),
     orgId: varchar("orgId", { length: 26 }).notNull(),
     /** prequal: providers apply and the company approves them first; open: any matched verified provider who meets the requirements; invite: invited providers only. */

@@ -154,7 +154,7 @@ export const adminRouter = router({
     if (!p) throw notFound("Provider");
     const docs = await d.select().from(s.verificationDocuments).where(providerDocsWhere(p.id, p.orgId)).orderBy(desc(s.verificationDocuments.createdAt));
     const org = p.orgId ? (await d.select().from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0] ?? null : null;
-    const user = (await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
+    const user = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
     return { provider: p, org, user, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
   }),
 
@@ -196,15 +196,19 @@ export const adminRouter = router({
     if (input.status !== "all") conds.push(eq(s.users.status, input.status));
     if (input.q) {
       const phone = normalizeUaeMobile(input.q);
-      conds.push(phone ? eq(s.users.phone, phone) : sql`(${textMatch(input.q, s.users.name)} OR ${s.users.email} LIKE ${likeTerm(input.q)})`);
+      // a number finds the person behind it: their account, provider profile, or any company or merchant they belong to
+      const no = likeTerm(input.q.trim());
+      conds.push(phone ? eq(s.users.phone, phone) : sql`(${textMatch(input.q, s.users.name)} OR ${s.users.email} LIKE ${likeTerm(input.q)} OR ${s.users.accountNo} LIKE ${no}
+        OR EXISTS (SELECT 1 FROM provider_profiles pp WHERE pp.userId = users.id AND pp.providerNo LIKE ${no})
+        OR EXISTS (SELECT 1 FROM organization_members om JOIN organizations o ON o.id = om.orgId WHERE om.userId = users.id AND om.status = 'active' AND o.orgNo LIKE ${no}))`);
     }
     if (input.staffOnly) conds.push(sql`(${s.users.role}='admin' OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.userId = users.id AND ur.role IN ('support','supervisor','super_admin')))`);
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM users WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
-    const rows = await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, phone: s.users.phone, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    const rows = await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, email: s.users.email, phone: s.users.phone, role: s.users.role, status: s.users.status, createdAt: s.users.createdAt, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(where).orderBy(desc(s.users.lastSignedIn)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     const roles = ids.length ? await d.select().from(s.userRoles).where(inArray(s.userRoles.userId, ids)) : [];
-    const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
+    const provs = ids.length ? await d.select({ userId: s.providerProfiles.userId, id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.userId, ids)) : [];
     return paged(rows.map((u) => ({ ...u, roles: roles.filter((r) => r.userId === u.id).map((r) => ({ role: r.role, orgId: r.orgId, status: r.status })), provider: provs.find((p) => p.userId === u.id) ?? null })), total, input);
   }),
 
@@ -223,15 +227,18 @@ export const adminRouter = router({
     return { ok: true };
   }),
 
+  /** Any platform number (account, company, provider, request, auction, tender, offer, contract, invoice…) → what it is and where it opens. */
+  findByNumber: staffProcedure("reports.view").input(z.object({ no: z.string().trim().min(1).max(40) })).query(async ({ input }) => (await import("./recordNumbers")).findByNumber(input.no)),
+
   /** The accounts one person holds, each with its own state, so staff can stop just one of them. */
   userAccounts: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive() })).query(async ({ input }) => {
     const d = db();
-    const u = (await d.select({ id: s.users.id, name: s.users.name, status: s.users.status }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    const u = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, status: s.users.status }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
     if (!u) throw notFound("User");
     const [buyer, prov, mems] = await Promise.all([
       d.select({ status: s.buyerProfiles.status, onboardedAt: s.buyerProfiles.onboardedAt }).from(s.buyerProfiles).where(eq(s.buyerProfiles.userId, u.id)).limit(1),
-      d.select({ id: s.providerProfiles.id, displayName: s.providerProfiles.displayName, status: s.providerProfiles.status, businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1),
-      d.select({ orgId: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, type: s.organizations.type, status: s.organizations.status, pausedAt: s.organizations.pausedAt, role: s.organizationMembers.orgRole })
+      d.select({ id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, displayName: s.providerProfiles.displayName, status: s.providerProfiles.status, businessType: s.providerProfiles.businessType, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, u.id)).limit(1),
+      d.select({ orgId: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, type: s.organizations.type, status: s.organizations.status, pausedAt: s.organizations.pausedAt, role: s.organizationMembers.orgRole })
         .from(s.organizationMembers).innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
         .where(and(eq(s.organizationMembers.userId, u.id), eq(s.organizationMembers.status, "active"))),
     ]);
@@ -620,10 +627,10 @@ export const adminRouter = router({
           ? d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(inArray(s.quotations.requestId, reqIds))
           : Promise.resolve([]),
         reqIds.length
-          ? d.select({ requestId: s.auctions.requestId, status: s.auctions.status }).from(s.auctions).where(inArray(s.auctions.requestId, reqIds))
+          ? d.select({ requestId: s.auctions.requestId, status: s.auctions.status, auctionNo: s.auctions.auctionNo }).from(s.auctions).where(inArray(s.auctions.requestId, reqIds))
           : Promise.resolve([]),
         buyerIds.length
-          ? d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, buyerIds))
+          ? d.select({ id: s.users.id, name: s.users.name, email: s.users.email, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, buyerIds))
           : Promise.resolve([]),
         loadMatchData(d),
       ]);
@@ -631,6 +638,12 @@ export const adminRouter = router({
       const catMap = new Map(catMetaRows.map((c) => [c.id, c]));
       const buyerMap = new Map(buyers.map((u) => [u.id, u]));
       const auctionMap = new Map(auctionRows.map((a) => [a.requestId, a.status]));
+      const auctionNoMap = new Map(auctionRows.map((a) => [a.requestId, a.auctionNo]));
+      const tenderRows = reqIds.length ? await d.select({ requestId: s.tenders.requestId, tenderNo: s.tenders.tenderNo }).from(s.tenders).where(inArray(s.tenders.requestId, reqIds)) : [];
+      const tenderNoMap = new Map(tenderRows.map((t) => [t.requestId, t.tenderNo]));
+      const orgIds = [...new Set(allRows.map((r) => r.buyerOrgId).filter((x): x is string => !!x))];
+      const orgRows = orgIds.length ? await d.select({ id: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(inArray(s.organizations.id, orgIds)) : [];
+      const orgMap = new Map(orgRows.map((o) => [o.id, o]));
       const quoteCountMap = new Map<string, number>();
       for (const q of quoteRows) {
         if (q.status !== "draft" && q.status !== "withdrawn") {
@@ -661,6 +674,10 @@ export const adminRouter = router({
           buyerUserId: r.buyerUserId,
           buyerName: buyer?.name ?? null,
           buyerEmail: buyer?.email ?? null,
+          buyerAccountNo: buyer?.accountNo ?? null,
+          buyerOrg: r.buyerOrgId ? (() => { const o = orgMap.get(r.buyerOrgId!); return o ? { id: o.id, orgNo: o.orgNo, nameAr: o.nameAr || o.name, nameEn: o.nameEn || o.name } : null; })() : null,
+          auctionNo: auctionNoMap.get(r.id) ?? null,
+          tenderNo: tenderNoMap.get(r.id) ?? null,
           categoryId: r.categoryId,
           categoryNameAr: cat?.nameAr ?? null,
           categoryNameEn: cat?.nameEn ?? null,
@@ -685,7 +702,7 @@ export const adminRouter = router({
         if (input.emirateCode && r.emirateCode !== input.emirateCode) return false;
         if (input.zeroQuotesOnly && !(r.status === "published" && r.quotesCount === 0)) return false;
         if (needle) {
-          const hay = normalizeSearch(`${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""} ${r.categoryNameAr ?? ""} ${r.categoryNameEn ?? ""}`);
+          const hay = normalizeSearch(`${r.requestNo} ${r.auctionNo ?? ""} ${r.tenderNo ?? ""} ${r.buyerAccountNo ?? ""} ${r.buyerOrg?.orgNo ?? ""} ${r.buyerOrg?.nameAr ?? ""} ${r.buyerOrg?.nameEn ?? ""} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""} ${r.categoryNameAr ?? ""} ${r.categoryNameEn ?? ""}`);
           if (!hay.includes(needle)) return false;
         }
         return true;
@@ -746,7 +763,7 @@ export const adminRouter = router({
       const rows = await d.select().from(s.organizations).where(where).orderBy(desc(s.organizations.createdAt)).limit(500);
       const needle = normalizeSearch(input.q ?? "");
       const filtered = needle
-        ? rows.filter((o) => normalizeSearch(`${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`).includes(needle))
+        ? rows.filter((o) => normalizeSearch(`${o.orgNo ?? ""} ${o.name} ${o.nameAr ?? ""} ${o.nameEn ?? ""} ${o.legalName ?? ""} ${o.email ?? ""} ${o.taxRegNo ?? ""} ${o.licenseNo ?? ""}`).includes(needle))
         : rows;
       const total = filtered.length;
       const pageRows = filtered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
@@ -765,7 +782,7 @@ export const adminRouter = router({
             d.select({ orgId: s.branches.orgId }).from(s.branches).where(inArray(s.branches.orgId, ids)),
             d.select({ orgId: s.serviceRequests.buyerOrgId }).from(s.serviceRequests).where(inArray(s.serviceRequests.buyerOrgId, ids)),
             d.select({ orgId: s.supplierProducts.orgId, status: s.supplierProducts.status }).from(s.supplierProducts).where(inArray(s.supplierProducts.orgId, ids)),
-            d.select({ id: s.providerProfiles.id, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, verificationStatus: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.orgId, ids)),
+            d.select({ id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, verificationStatus: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(inArray(s.providerProfiles.orgId, ids)),
           ])
         : [[], [], [], [], []];
       return paged(
@@ -783,7 +800,7 @@ export const adminRouter = router({
               completedOrders: orderRows.filter((r) => r.orgId === o.id && r.status === "completed").length,
               openReturns: returnRows.filter((r) => r.orgId === o.id && ["requested", "approved"].includes(r.status)).length,
             } : null,
-            providerProfile: prov ? { id: prov.id, displayName: prov.displayName, verificationStatus: prov.verificationStatus } : null,
+            providerProfile: prov ? { id: prov.id, providerNo: prov.providerNo, displayName: prov.displayName, verificationStatus: prov.verificationStatus } : null,
           };
         }),
         total,

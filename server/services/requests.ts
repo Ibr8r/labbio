@@ -488,7 +488,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       const active = ex[0].status === "running";
       if (active) throw badRequest("Auction rules cannot be changed while it is running");
       await tx.update(s.auctions).set({ ...vals, version: ex[0].version + 1 }).where(eq(s.auctions.id, ex[0].id));
-    } else await tx.insert(s.auctions).values({ id: newId(), requestId: rid, ...vals });
+    } else await tx.insert(s.auctions).values({ id: newId(), auctionNo: await nextDocNo(tx, "LAB-AUC"), requestId: rid, ...vals });
   }
   return { id: rid, status };
 }

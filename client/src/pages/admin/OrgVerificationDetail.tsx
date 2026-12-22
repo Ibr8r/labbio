@@ -8,7 +8,7 @@ import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Field, KV, Note, PageHeader, PageSkeleton, Section, StatusBadge } from "@/components/app/ui";
+import { ErrorState, Field, KV, Note, PageHeader, PageSkeleton, RefNo, Section, StatusBadge } from "@/components/app/ui";
 import { CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, useCan, type AdminOutputs, type AuditRow } from "./_shared";
 
 type Detail = AdminOutputs["admin"]["orgVerificationDetail"];
@@ -77,6 +77,7 @@ function OrgVerificationContent() {
     {linkedProviderId && <Note tone="info">{L("هذه المنشأة مرتبطة بملف مزود، ومراجعتها الأساسية من ملفه.", "This company is linked to a provider profile; its main review is on that profile.")} <Link href={`/admin/verification/${linkedProviderId}`} className="font-medium text-teal underline">{L("فتح ملف المزود", "Open the provider profile")}</Link></Note>}
     <div className="grid min-w-0 gap-6 xl:grid-cols-[1.6fr_1fr]">
       <Section title={L("بيانات المنشأة", "Company details")}><KV items={[
+        { k: L("رقم الحساب", "Account no."), v: <RefNo no={org.orgNo} /> },
         { k: L("الاسم", "Name"), v: name },
         { k: L("الاسم القانوني", "Legal name"), v: org.legalName ?? "—" },
         { k: L("النوع", "Type"), v: typeLabel },

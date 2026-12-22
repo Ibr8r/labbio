@@ -6,6 +6,7 @@
  * A tender is an ordinary company request plus one `tenders` row, so offers, award, contracts and the rest of
  * the request flow are reused as they are; this module adds the procurement rules around them.
  */
+import { nextDocNo } from "../domain/docnum";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -242,7 +243,7 @@ export const tenderRouter = router({
       if (existing) await tx.update(s.tenders).set(vals).where(eq(s.tenders.id, existing.id));
       else {
         id = newId();
-        await tx.insert(s.tenders).values({ id, requestId: r.id, orgId: r.buyerOrgId, createdByUserId: a.user.id, ...vals });
+        await tx.insert(s.tenders).values({ id, tenderNo: await nextDocNo(tx, "LAB-TND"), requestId: r.id, orgId: r.buyerOrgId, createdByUserId: a.user.id, ...vals });
       }
       // a tender is always sealed; who sees it follows the participation method
       await tx.update(s.serviceRequests).set({ competitionMode: "sealed", visibility: input.participation === "invite" ? "invited" : "public" }).where(eq(s.serviceRequests.id, r.id));
@@ -746,7 +747,7 @@ export const tenderRouter = router({
       const saved = await saveInto(tx, a, input2, "draft", "create");
       const nid = newId();
       await tx.insert(s.tenders).values({
-        id: nid, requestId: saved.id, orgId: t.orgId, participation: t.participation, requirements: t.requirements as object, prequalDeadline: t.participation === "prequal" ? new Date(Date.now() + 7 * 86400_000) : null,
+        id: nid, tenderNo: await nextDocNo(tx, "LAB-TND"), requestId: saved.id, orgId: t.orgId, participation: t.participation, requirements: t.requirements as object, prequalDeadline: t.participation === "prequal" ? new Date(Date.now() + 7 * 86400_000) : null,
         twoEnvelope: t.twoEnvelope, technicalPassScore: t.technicalPassScore, technicalCriteria: t.technicalCriteria as object, priceWeight: t.priceWeight, committeeEnabled: t.committeeEnabled, coiRequired: t.coiRequired,
         addendaEnabled: t.addendaEnabled, bidBondRequired: t.bidBondRequired, bidBondAmount: t.bidBondAmount, bidBondValidityDays: t.bidBondValidityDays, retenderOfRequestId: r.id, createdByUserId: a.user.id,
       });

@@ -1,13 +1,46 @@
+import { useState } from "react";
+import { Search as SearchIcon } from "lucide-react";
 import { ClipboardList, FileText, Flag, Gavel, Headphones, ShieldCheck, Users, Wallet } from "lucide-react";
 import { Link } from "wouter";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtNum } from "@/lib/format";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Money, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { ErrorState, Money, Note, Num, RefNo, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
 import { CapGate, Age, StaffSectionLink, VerificationWaitSummary, WaitBadge, accountTypeLabel, appRoleLabel, compactTime, useCan, type PagedRow } from "./_shared";
 
 const INTEGRATION_KEYS = ["paymentsOnline", "aiAssistant", "emailNotifications", "pushNotifications", "smsWhatsApp", "twoFactor"] as const;
+
+const KIND_LABEL: Record<string, [string, string]> = {
+  account: ["حساب مستخدم", "User account"], buyer_company: ["شركة مشترية", "Buyer company"], provider_company: ["شركة مزوّد", "Provider company"], supplier: ["تاجر / مورّد", "Merchant"],
+  provider: ["ملف مزوّد", "Provider profile"], request: ["طلب", "Request"], auction: ["مزاد", "Auction"], tender: ["مناقصة", "Tender"], quote: ["عرض سعر", "Offer"], award: ["ترسية", "Award"],
+  contract: ["عقد / أمر شراء", "Contract / PO"], project: ["مشروع", "Project"], invoice: ["فاتورة", "Invoice"], payment: ["دفعة", "Payment"], receipt: ["إيصال استلام", "Receipt"],
+  return: ["مرتجع", "Return"], dispute: ["نزاع", "Dispute"], ticket: ["تذكرة دعم", "Support ticket"],
+};
+
+/** One box that tells staff what any LAB-… number is and opens it. */
+function FindByNumber() {
+  const { L } = useI18n();
+  const [text, setText] = useState("");
+  const [no, setNo] = useState("");
+  const res = trpc.admin.findByNumber.useQuery({ no }, { enabled: no.length >= 5 });
+  return <Section title={L("ابحث برقم", "Find by number")} description={L("أدخل أي رقم يبدأ بـ LAB- (حساب، شركة، طلب، مزاد، مناقصة، عرض، عقد، فاتورة، …) لتعرف ما هو وتفتحه.", "Enter any LAB-… number (account, company, request, auction, tender, offer, contract, invoice, …) to see what it is and open it.")}>
+    <form className="flex flex-wrap gap-2" data-testid="find-by-number" onSubmit={(e) => { e.preventDefault(); setNo(text.trim()); }}>
+      <label htmlFor="find-no" className="sr-only">{L("الرقم", "Number")}</label>
+      <input id="find-no" dir="ltr" value={text} onChange={(e) => setText(e.target.value)} placeholder="LAB-ACC-000001" className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-sm" />
+      <button type="submit" className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-teal px-4 text-sm font-medium text-white"><SearchIcon className="size-4" />{L("ابحث", "Find")}</button>
+    </form>
+    {no.length > 0 && no.length < 5 ? <p className="mt-3 text-sm text-muted-foreground">{L("الرقم قصير جداً.", "That number is too short.")}</p> : null}
+    {res.isFetching ? <p className="mt-3 text-sm text-muted-foreground">{L("جارٍ البحث…", "Searching…")}</p> : null}
+    {res.error ? <p className="mt-3 text-sm text-destructive">{res.error.message}</p> : null}
+    {res.data && !res.isFetching ? (res.data.length === 0
+      ? <p className="mt-3 text-sm text-muted-foreground" data-testid="find-none">{L("لا يوجد سجل بهذا الرقم.", "No record has this number.")}</p>
+      : <ul className="mt-3 divide-y divide-border rounded-lg border border-border" data-testid="find-results">{res.data.map((r) => <li key={r.kind + r.number} className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <div className="min-w-0"><Tag tone="teal">{L(...(KIND_LABEL[r.kind] ?? [r.kind, r.kind]))}</Tag> <RefNo no={r.number} /> <span className="ms-2 text-sm">{r.title}</span></div>
+          <Link href={r.href} className="text-sm font-medium text-teal hover:underline">{L("فتح", "Open")}</Link>
+        </li>)}</ul>) : null}
+  </Section>;
+}
 
 function DashboardContent() {
   const { t, L } = useI18n();
@@ -58,6 +91,7 @@ function DashboardContent() {
   return <div className="space-y-6">
     <PageHeader title={t("nav.dashboard")} subtitle={L("متابعة التوثيق والنزاعات والدعم والضبط التشغيلي من البيانات الفعلية.","Monitor verification, disputes, support, and platform operations using live data.")} actions={<div className="flex flex-wrap gap-2"><StaffSectionLink href="/admin/requests">{t("nav.adminRequests")}</StaffSectionLink><StaffSectionLink href="/admin/organizations">{t("nav.organizations")}</StaffSectionLink><StaffSectionLink href="/admin/operations">{t("nav.operations")}</StaffSectionLink><StaffSectionLink href="/admin/broadcast">{t("nav.broadcast")}</StaffSectionLink></div>} badge={<Tag tone="teal"><ShieldCheck className="size-3.5" />{L("بيانات حيّة", "Live data")}</Tag>} />
     <Note tone="privacy" title={t("ad.liveData")}><p>{L("القيم التالية هي ما أعاده الخادم فعلاً، دون جمع أو قيم تقريبية من المتصفح.","The values below are exactly what the server returned, with no browser-side aggregation or estimates.")}</p></Note>
+    <FindByNumber />
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label={t("nav.users")} value={<Num>{fmtNum(d.users)}</Num>} icon={<Users className="size-5" />} />
       <StatCard label={L("مزودو الخدمة", "Service providers")} value={<Num>{fmtNum(d.providers)}</Num>} icon={<ShieldCheck className="size-5" />} />

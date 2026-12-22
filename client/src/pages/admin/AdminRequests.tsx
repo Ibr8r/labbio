@@ -7,7 +7,7 @@ import { errMsg, fmtDateTime, fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag, RefNo } from "@/components/app/ui";
 import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
 
 type AdminReqRow = PagedRow<"requests">;
@@ -24,7 +24,8 @@ function RequestsContent() {
   const [mode, setMode] = useState<(typeof MODE_OPTS)[number]>("all");
   const [emirateCode, setEmirateCode] = useState("");
   const [zeroQuotesOnly, setZeroQuotesOnly] = useState(() => new URLSearchParams(window.location.search).get("zero") === "1");
-  const [q, setQ] = useState("");
+  // ?q= opens the list already filtered (the admin number search links here)
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [target, setTarget] = useState<AdminReqRow | null>(null);
   const [reason, setReason] = useState("");
 
@@ -60,16 +61,22 @@ function RequestsContent() {
     {
       key: "request",
       header: L("الطلب", "Request"),
-      searchValue: (r) => `${r.requestNo} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""}`,
+      searchValue: (r) => `${r.requestNo} ${r.auctionNo ?? ""} ${r.tenderNo ?? ""} ${r.buyerAccountNo ?? ""} ${r.buyerOrg?.orgNo ?? ""} ${r.title} ${r.buyerName ?? ""} ${r.buyerEmail ?? ""}`,
       cell: (r) => (
         <div className="min-w-52 max-w-sm">
           <p className="font-semibold text-navy dark:text-white">{r.title}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            <Num>{r.requestNo}</Num> · {locale === "ar" ? r.categoryNameAr ?? "—" : r.categoryNameEn ?? "—"}
+            <RefNo no={r.requestNo} /> · {locale === "ar" ? r.categoryNameAr ?? "—" : r.categoryNameEn ?? "—"}
           </p>
+          {(r.auctionNo || r.tenderNo) && <p className="mt-0.5 text-xs text-muted-foreground">
+            {r.auctionNo && <>{L("المزاد:", "Auction:")} <RefNo no={r.auctionNo} /></>}{r.auctionNo && r.tenderNo ? " · " : ""}{r.tenderNo && <>{L("المناقصة:", "Tender:")} <RefNo no={r.tenderNo} /></>}
+          </p>}
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {L("المشتري:", "Buyer:")} {r.buyerName ?? `#${r.buyerUserId}`}{r.buyerEmail ? ` (${r.buyerEmail})` : ""}
+            {L("المشتري:", "Buyer:")} {r.buyerName ?? `#${r.buyerUserId}`}{r.buyerEmail ? ` (${r.buyerEmail})` : ""} · <RefNo no={r.buyerAccountNo} />
           </p>
+          {r.buyerOrg && <p className="mt-0.5 text-xs text-muted-foreground">
+            {L("باسم الشركة:", "For company:")} {locale === "ar" ? r.buyerOrg.nameAr : r.buyerOrg.nameEn} · <RefNo no={r.buyerOrg.orgNo} />
+          </p>}
         </div>
       ),
     },

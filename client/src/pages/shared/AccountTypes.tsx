@@ -8,7 +8,7 @@ import { useMe, type Workspace } from "@/lib/me";
 import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Field, Note, PageHeader, PageSkeleton, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
+import { Field, Note, PageHeader, PageSkeleton, RefNo, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
 import { CancelCreate } from "@/components/app/CancelCreate";
 
@@ -37,6 +37,14 @@ export default function AccountTypes() {
   const profileMerchant = d.provider?.businessType === "supplier" ? d.memberships.find((m) => m.orgId === d.provider?.orgId && m.type === "supplier") : undefined;
   const providerTaken = Boolean(d.provider && d.provider.businessType !== "supplier");
 
+  const orgName = (m: (typeof d.memberships)[number]) => L(m.nameAr || m.nameEn || m.name, m.nameEn || m.nameAr || m.name);
+  const orgNos = (type: string) => d.memberships.filter((m) => m.type === type && m.orgNo).map((m) => ({ no: m.orgNo as string, label: orgName(m) }));
+  const numbers: Record<string, Array<{ no: string; label?: string }>> = {
+    buyer: hasBuyer && d.user.accountNo ? [{ no: d.user.accountNo }] : [],
+    business: orgNos("buyer_company"),
+    provider: hasProvider && d.provider?.providerNo ? [{ no: d.provider.providerNo }] : [],
+    supplier: orgNos("supplier"),
+  };
   const cards = [
     { key: "buyer", icon: User, title: L("مشترٍ فرد", "Individual buyer"), body: L("اطلب خدمة أو منتجاً ودع المزودين والموردين يتنافسون بعروض مخفية الهوية.", "Request a service or product and let providers and suppliers compete with anonymous offers."), has: hasBuyer,
       open: () => go("buyer", "/app"), create: () => setBuyerForm((s) => ({ ...s, open: true, fullName: s.fullName || d.user.name || "" })) },
@@ -57,10 +65,12 @@ export default function AccountTypes() {
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title={L("أنواع الحسابات", "Account types")} subtitle={L("حساب دخول واحد يكفي: أضف أي نوع وانتقل بينها من قائمة المساحات في أي وقت.", "One sign-in is enough: add any type and switch between them from the workspace menu any time.")} />
       {isNew && <Note tone="info" title={L("هل لديك حساب سابق؟", "Already have an account?")}>{L("أنشأنا لك حساب دخول جديداً. إن كان لديك حساب سابق ببريد أو رقم آخر، فسجّل الخروج وادخل به ثم أضف رقمك من «رقم الهاتف» في الإعدادات، حتى تبقى كل حساباتك (فرد، شركة، مزوّد، تاجر) تحت دخول واحد.", "We created a new sign-in for you. If you already have an account with another email or number, sign out, sign in with it and add your number under “Phone number” in settings, so all your accounts (personal, company, provider, merchant) stay under one sign-in.")} <Link href="/account/phone" className="underline">{L("رقم الهاتف", "Phone number")}</Link></Note>}
+      {d.user.accountNo && <p className="text-sm text-muted-foreground" data-testid="my-account-no">{L("رقم حسابك", "Your account number")}: <RefNo no={d.user.accountNo} /> <span className="text-xs">{L("— اذكره عند التواصل مع الدعم.", "— quote it when you contact support.")}</span></p>}
       <div className="grid gap-4 sm:grid-cols-2">
         {cards.map((c) => <article key={c.key} className="surface flex flex-col gap-3 p-5">
           <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-teal/10 text-teal"><c.icon className="size-5" aria-hidden /></span><h2 className="font-semibold">{c.title}</h2></div>{c.has && <Tag tone="teal"><CheckCircle2 className="size-3.5" aria-hidden />{L("مفعّل", "Active")}</Tag>}</div>
           <p className="flex-1 text-sm text-muted-foreground">{c.body}</p>
+          {numbers[c.key]?.length ? <ul className="space-y-1 text-xs text-muted-foreground" data-testid={`numbers-${c.key}`}>{numbers[c.key].map((n) => <li key={n.no}>{L("رقم الحساب", "Account no.")}: <RefNo no={n.no} />{n.label ? <> · {n.label}</> : null}</li>)}</ul> : null}
           {c.key === "buyer" && buyerForm.open && !c.has ? <div className="grid gap-3 rounded-lg border border-border p-3">
             <Field label={L("الاسم الكامل", "Full name")} htmlFor="b-name" required><Input id="b-name" value={buyerForm.fullName} onChange={(e) => setBuyerForm({ ...buyerForm, fullName: e.target.value })} maxLength={200} /></Field>
             <Field label={L("الإمارة", "Emirate")} htmlFor="b-em"><SimpleSelect id="b-em" value={buyerForm.emirateCode} onChange={(v) => setBuyerForm({ ...buyerForm, emirateCode: v })} options={[{ value: "", label: "—" }, ...cat.regionOptions()]} /></Field>

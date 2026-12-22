@@ -1,4 +1,5 @@
 import { isLate, loadQueue, verificationReviewers } from "./verification";
+import { assignRecordNumbers } from "./recordNumbers";
 import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
 import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
@@ -426,6 +427,7 @@ export function startWorkers() {
     try {
       await processOutbox(50);
       await sweepDeadlines();
+      await assignRecordNumbers();
     } catch (e) {
       console.error("[worker] sweep failed", (e as Error).message);
     } finally {
@@ -433,6 +435,8 @@ export function startWorkers() {
     }
   }, 30_000);
   timer.unref?.();
+  // number older records (and any created outside the usual screens) right away, then on every sweep
+  void assignRecordNumbers().then((n) => { if (n) console.log(`[worker] numbered ${n} records`); }).catch((e) => console.error("[worker] numbering failed", (e as Error).message));
   console.log("[worker] deadline sweeper + outbox dispatcher started (30s interval; single-instance)");
 }
 export function stopWorkers() {

@@ -18,3 +18,15 @@ export async function nextDocNo(tx: Tx, prefix: string, at: Date = new Date()): 
   const n = rows[0]?.value ?? 1;
   return `${prefix}-${year}-${String(n).padStart(6, "0")}`;
 }
+
+/**
+ * Permanent account numbers (LAB-ACC-000123) that do not restart each year: one counter per prefix, locked the
+ * same way as document numbers.
+ */
+export async function nextSeqNo(tx: Tx, prefix: string): Promise<string> {
+  await tx.execute(sql`INSERT INTO document_counters (\`key\`, \`value\`) VALUES (${prefix}, 0) ON DUPLICATE KEY UPDATE \`value\` = \`value\``);
+  await tx.execute(sql`SELECT \`value\` FROM document_counters WHERE \`key\` = ${prefix} FOR UPDATE`);
+  await tx.execute(sql`UPDATE document_counters SET \`value\` = \`value\` + 1 WHERE \`key\` = ${prefix}`);
+  const [rows] = (await tx.execute(sql`SELECT \`value\` FROM document_counters WHERE \`key\` = ${prefix}`)) as unknown as [Array<{ value: number }>];
+  return `${prefix}-${String(rows[0]?.value ?? 1).padStart(6, "0")}`;
+}
