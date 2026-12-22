@@ -183,7 +183,7 @@ export const providerRouter = router({
     rateLimit(`prov-save:${a.user.id}`, 30, 60_000);
     let linkedOrg: (typeof a.memberships)[number]["org"] | null = null;
     // a company provider without a provider company yet: create it here, from the same form (one step, not two)
-    if (input.businessType === "company" && !input.orgId && input.newCompany && !a.serviceProvider) {
+    if (input.businessType === "company" && !input.orgId && input.newCompany && !a.serviceProvider?.orgId) {
       const nc = input.newCompany;
       const biz = { nameAr: nc.nameAr, nameEn: nc.nameEn, emirateCode: nc.emirateCode, licenseNo: input.licenseNo, licenseAuthority: input.licenseAuthority, licenseExpiresAt: nc.licenseExpiresAt, legalName: input.legalName };
       assertNewBusinessRequirements(biz);
