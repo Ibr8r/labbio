@@ -1,3 +1,4 @@
+import { CreateSteps } from "@/components/app/CreateSteps";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { Plus, Save, Star, Tags } from "lucide-react";
@@ -83,8 +84,12 @@ export default function Profile() {
       toast.success(L("حُفظ ملف المزود.", "Provider profile saved."));
       if (result.verificationStatus === "needs_information") toast.warning(L("يحتاج الملف معلومات إضافية قبل إعادة التوثيق.", "The profile needs additional information before re-verification."));
       await Promise.all([utils.provider.profile.invalidate(), utils.provider.publicStats.invalidate(), utils.provider.dashboard.invalidate(), utils.provider.docs.invalidate(), utils.me.bootstrap.invalidate(), utils.request.opportunities.invalidate(), utils.request.providerView.invalidate(), utils.quote.detail.invalidate()]);
-      // a new profile continues straight to choosing specialties and coverage (one place for them)
-      if (firstSave) navigate(`${providerBase()}/specialties`);
+      // documents at opening: a new independent provider continues to its documents (it is verified on its own);
+      // a company provider is verified through its company, so it continues to specialties and coverage
+      if (firstSave && form.businessType === "independent") {
+        toast.info(L("ارفع الآن رخصتك أو تصريح العمل الحر وهويتك لإرسال الحساب للمراجعة.", "Now upload your licence or freelance permit and your ID to send the account for review."));
+        navigate(`${providerBase()}/verification`);
+      } else if (firstSave) navigate(`${providerBase()}/specialties`);
     },
   });
 
@@ -141,6 +146,7 @@ export default function Profile() {
     <div className="space-y-6">
       {profile && <SettingsTabs />}
       <PageHeader title={profile ? L("الملف التعريفي", "Public profile") : t("onb.providerTitle")} badge={<StatusBadge kind="verif" status={currentStatus} />} subtitle={L("عرّف المشترين بخبرتك وتخصصاتك ومناطق خدمتك، دون كشف هويتك قبل الترسية.", "Describe your experience, specializations and service areas without revealing your identity before award.")} />
+      {!profile && !merchantWs && <CreateSteps steps={independent ? [L("بيانات النشاط", "Business details"), L("الوثائق الثبوتية", "Documents"), L("المراجعة", "Review")] : [L("الشركة والتخصصات", "Company and specialties"), L("التوثيق من شركتك", "Verified through your company")]} current={0} />}
       <PrivacyNote>{L("الاسم ورقم الترخيص تفاصيل خاصة للمراجعة، وليسا معاينة علنية. يرى المشتري الاسم المستعار والتحقق والخبرة والتقييمات فقط قبل الترسية.", "Your name and licence number are private review details, not a public preview. Buyers see an alias, verification, experience and reviews before award.")}</PrivacyNote>
       {currentStatus === "needs_information" && <Note tone="warn" title={t("st.verif.needs_information")}>{L("راجع البيانات، وأكمل المستندات المطلوبة من صفحة التوثيق، ثم يتحقق منها الفريق مرة أخرى. حفظ البيانات وحده لا يضمن إعادة اعتماد التوثيق.", "Check your details and complete the required documents on the verification page for staff to review again. Saving profile data alone does not guarantee renewed verification.")}</Note>}
       {currentStatus === "verified" && identityChanged && <Note tone="warn">{L("غيّرت الاسم المعروض أو الاسم القانوني أو رقم الترخيص. الحفظ يضع حالة التوثيق في «مطلوب معلومات» حتى يعيد الفريق المراجعة.", "You changed your display name, legal name or licence number. Saving moves verification to “needs information” until staff review it again.")}</Note>}

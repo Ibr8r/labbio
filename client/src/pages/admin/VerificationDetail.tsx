@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SharedLicence } from "./SharedLicence";
+import { FollowsCompany, SharedLicence } from "./SharedLicence";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, CheckCircle2, FileCheck2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -68,6 +68,7 @@ function VerificationDetailContent() {
   return <div className="space-y-6">
     <PageHeader title={L("مراجعة ملف التوثيق","Review verification profile")} subtitle={provider.displayName} back={<Link href="/admin/verification" className="inline-flex items-center gap-2 text-sm text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{t("nav.verification")}</Link>} badge={<StatusBadge kind="verif" status={provider.verificationStatus} />} actions={<Button variant="outline" disabled={query.isFetching || busy} onClick={() => void query.refetch()}>{t("a.retry")}</Button>} />
     <SharedLicence items={query.data?.sharedLicence} />
+    <FollowsCompany source={query.data?.verificationSource} />
     <Note tone="warn" title={L("بيانات خاصة بالمراجعة","Private review data")}><p>{L("هذه البيانات للتوثيق الإداري فقط، وليست إذناً بكشف الهوية للمشتري قبل الترسية. الملفات بلا فحص برمجيات خبيثة.","This information is for administrative verification only, not permission to reveal identity to a buyer before award. Files have no malware scanner.")}</p></Note>
     <div className="grid min-w-0 gap-6 xl:grid-cols-[1.6fr_1fr]">
       <Section title={L("ملف مزود الخدمة","Provider profile")}><KV items={[
@@ -114,9 +115,11 @@ function VerificationDetailContent() {
     </Section>
     <Section title={L("قرار التوثيق","Verification decision")} description={L("كل قرار حساس يلزمه تأكيد. الرفض وطلب المعلومات والإيقاف وإعادة التفعيل تتطلب سبباً، وسيُحفظ في سجل التدقيق.","Every sensitive decision needs confirmation. Rejection, information requests, suspension, and reinstatement require a reason saved in audit.")}>
       <div className="flex flex-wrap gap-2">
+        {!query.data?.verificationSource && <>
         <Button disabled={busy || provider.verificationStatus === "verified"} title={provider.verificationStatus === "verified" ? L("الملف موثّق بالفعل.","This profile is already verified.") : undefined} onClick={() => { setDialog({ decision: "approve" }); setNote(""); setMonths("12"); }}><ShieldCheck className="size-4" />{L("اعتماد التوثيق","Approve verification")}</Button>
         <Button variant="outline" disabled={busy} onClick={() => { setDialog({ decision: "reject" }); setNote(""); }}>{t("a.reject")}</Button>
         <Button variant="outline" disabled={busy} onClick={() => { setDialog({ decision: "needs_information" }); setNote(""); }}>{L("طلب معلومات إضافية","Request information")}</Button>
+        </>}
         <Button variant="destructive" disabled={busy || provider.status === "suspended"} title={provider.status === "suspended" ? L("حساب المزود موقوف بالفعل.","The provider account is already suspended.") : undefined} onClick={() => { setDialog({ decision: "suspend" }); setNote(""); }}>{L("إيقاف المزود","Suspend provider")}</Button>
         <Button variant="outline" disabled={busy || provider.status === "active"} title={provider.status === "active" ? L("حساب المزود نشط بالفعل.","The provider account is already active.") : undefined} onClick={() => { setDialog({ decision: "reinstate" }); setNote(""); setMonths("12"); }}>{L("إعادة تفعيل المزود","Reinstate provider")}</Button>
       </div>

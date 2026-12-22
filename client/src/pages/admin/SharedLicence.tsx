@@ -16,3 +16,16 @@ export function SharedLicence({ items }: { items: Shared[] | undefined }) {
     </Note>
   );
 }
+
+/** An account opened from a company: it is verified through that company, so staff review the company, not this account. */
+export function FollowsCompany({ source }: { source: { id: string; orgNo: string | null; name: string; nameAr: string | null; nameEn: string | null; verificationStatus: string } | null | undefined }) {
+  const { L } = useI18n();
+  if (!source) return null;
+  return (
+    <Note tone="info" title={L("يتبع توثيق شركته", "Follows its company's verification")} data-testid="follows-company">
+      {L("فُتح هذا الحساب من شركة صاحبه وبنفس رخصتها، فيأخذ حالة توثيقها تلقائياً. راجِع الشركة بدلاً منه (يمكن إيقاف هذا الحساب وحده).", "This account was opened from its owner's company, on the same licence, and takes its verification automatically. Review the company instead (this account alone can still be suspended).")}{" "}
+      <Link href={`/admin/verification/org/${source.id}`} className="font-medium text-teal underline">{L(source.nameAr || source.name, source.nameEn || source.name)}</Link>
+      {source.orgNo ? <> · <RefNo no={source.orgNo} /></> : null}
+    </Note>
+  );
+}

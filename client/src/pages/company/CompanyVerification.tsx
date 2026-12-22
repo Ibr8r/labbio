@@ -1,7 +1,7 @@
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { ErrorState, Note, PageSkeleton, StatusBadge } from "@/components/app/ui";
-import { VerificationPanel } from "@/components/app/VerificationPanel";
+import { InheritedVerification, VerificationPanel } from "@/components/app/VerificationPanel";
 import { CompanyHeader, OrgPublishingNote, orgCan, useOrg } from "./_shared";
 
 /**
@@ -27,24 +27,27 @@ export default function CompanyVerification() {
       <CompanyHeader
         tabs
         title={L("التوثيق", "Verification")}
-        subtitle={L("مكان واحد لمستندات المنشأة: ارفع الرخصة وهوية المسؤول مرة واحدة، ويراجعها فريق labbio.", "One place for your company documents: upload the licence and the responsible person's ID once, and labbio staff review them.")}
+        subtitle={org.verificationSource
+          ? L("هذا الحساب مفتوح من شركتك وبنفس رخصتها، فيُوثَّق معها مرة واحدة.", "This account was opened from your company, on its licence, so it is verified with it, once.")
+          : L("مكان واحد لمستندات المنشأة: ارفع الرخصة وهوية المسؤول مرة واحدة، ويراجعها فريق labbio.", "One place for your company documents: upload the licence and the responsible person's ID once, and labbio staff review them.")}
       />
-      {linked && provider && provider.verificationStatus !== org.verificationStatus && (
+      {!org.verificationSource && linked && provider && provider.verificationStatus !== org.verificationStatus && (
         <Note tone="info" className="mb-5">
           {L("أهلية تقديم العروض لحسابك:", "Your eligibility to quote:")} <StatusBadge kind="verif" status={provider.verificationStatus} />{" "}
           {L("المستندات المرفوعة هنا تُحتسب لحسابك أيضاً.", "Documents uploaded here count for your account as well.")}
         </Note>
       )}
       <OrgPublishingNote org={org} className="mb-5" />
-      <VerificationPanel
+      {org.verificationSource ? <InheritedVerification source={org.verificationSource} /> : <VerificationPanel
         status={org.verificationStatus}
         note={org.verificationNote}
         docs={docs.data}
         loading={docs.isLoading}
         canUpload={orgCan(role, "manage")}
         orgId={orgId}
+        expiresAt={org.licenseExpiresAt}
         onUploaded={() => void Promise.all([utils.org.documents.invalidate({ orgId }), utils.org.get.invalidate({ orgId }), utils.me.bootstrap.invalidate(), utils.me.setupChecklist.invalidate(), utils.provider.docs.invalidate()])}
-      />
+      />}
     </>
   );
 }

@@ -19,6 +19,7 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, merchantSlot, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
 import { assertMayOwn, businessFrom } from "./accountLimits";
+import { syncDerivedVerification } from "./verification";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
 import { D, round2, round4 } from "../domain/money";
 import { nextAccountNo, nextDocNo } from "../domain/docnum";
@@ -237,7 +238,7 @@ export const supplierRouter = router({
       let providerProfileCreated = false;
       await d.transaction(async (tx) => {
         await assertNoDuplicateOrg(tx, { type: "supplier", licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
-        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx as never), ...profile, legalName: input.legalName ?? null, type: "supplier", countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx as never), ...profile, legalName: input.legalName ?? null, type: "supplier", sourceOrgId: src.id, countryCode: "AE", emirateCode: input.emirateCode, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "supplier", orgId, status: "active" });
         await tx.insert(s.supplierWarehouses).values({ id: newId(), orgId, code: "MAIN", name: "المستودع الرئيسي / Main warehouse", emirateCode });
@@ -250,6 +251,8 @@ export const supplierRouter = router({
         }
         await audit(tx, { actorUserId: a.user.id, actorRole: "supplier", action: "supplier.register", entityType: "organization", entityId: orgId, after: { name: profile.name, providerProfileCreated } });
       });
+      // verification once: the merchant and its competition profile take the company's verification
+      await syncDerivedVerification(d, src.id);
       if (providerProfileCreated) invalidateMatchCache();
       return { orgId, providerProfileCreated };
     }),

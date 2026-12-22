@@ -138,9 +138,15 @@ export const organizations = mysqlTable("organizations", {
   pausedAt: timestamp("pausedAt"),
   pausedByUserId: int("pausedByUserId"),
   createdByUserId: int("createdByUserId"),
+  /**
+   * The buyer company this provider company or merchant was opened from (same owner, same trade licence).
+   * Such an account has no verification of its own: it follows this company's. NULL for buyer companies
+   * and for provider companies / merchants created before the company-first rule.
+   */
+  sourceOrgId: varchar("sourceOrgId", { length: 26 }),
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => ({ byLicense: index("org_license").on(t.licenseNo), byTrn: index("org_trn").on(t.taxRegNo), byType: index("org_type").on(t.type, t.verificationStatus) }));
+}, (t) => ({ byLicense: index("org_license").on(t.licenseNo), byTrn: index("org_trn").on(t.taxRegNo), byType: index("org_type").on(t.type, t.verificationStatus), bySource: index("org_source").on(t.sourceOrgId) }));
 
 export const organizationMembers = mysqlTable(
   "organization_members",

@@ -87,11 +87,14 @@ export async function loadQueue(d: DbOrTx, input: { status: VerifStatus | "all";
   const oStatus = input.status === "all" ? undefined : eq(s.organizations.verificationStatus, input.status);
   const providers = input.subject === "organization" ? [] : await d
     .select({ id: s.providerProfiles.id, providerNo: s.providerProfiles.providerNo, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, createdAt: s.providerProfiles.createdAt, updatedAt: s.providerProfiles.updatedAt })
-    .from(s.providerProfiles).where(pStatus).orderBy(desc(s.providerProfiles.updatedAt)).limit(1000);
+    .from(s.providerProfiles)
+    // a profile of an account opened from a company is reviewed through that company
+    .where(and(pStatus, sql`NOT EXISTS (SELECT 1 FROM organizations so WHERE so.id = provider_profiles.orgId AND so.sourceOrgId IS NOT NULL)`))
+    .orderBy(desc(s.providerProfiles.updatedAt)).limit(1000);
   const orgs = input.subject === "provider" ? [] : await d
     .select({ id: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, type: s.organizations.type, verificationStatus: s.organizations.verificationStatus, createdAt: s.organizations.createdAt, updatedAt: s.organizations.updatedAt })
     .from(s.organizations)
-    .where(and(oStatus, sql`NOT EXISTS (SELECT 1 FROM provider_profiles pp WHERE pp.orgId = organizations.id)`))
+    .where(and(oStatus, sql`${s.organizations.sourceOrgId} IS NULL`, sql`NOT EXISTS (SELECT 1 FROM provider_profiles pp WHERE pp.orgId = organizations.id)`))
     .orderBy(desc(s.organizations.updatedAt)).limit(1000);
   const pIds = providers.map((p) => p.id);
   const oIds = [...new Set([...orgs.map((o) => o.id), ...providers.map((p) => p.orgId).filter((x): x is string => !!x)])];
@@ -139,7 +142,10 @@ export const verificationReviewers = (tx: DbOrTx) => staffUserIds(tx, ["super_ad
  * profile) back to "pending" when it was waiting for documents, and tell reviewers, once a day per account.
  */
 export async function afterVerificationUpload(tx: DbOrTx, at: { providerId: string | null; orgId: string | null }) {
-  if (at.orgId) await tx.update(s.organizations).set({ verificationStatus: "pending" }).where(and(eq(s.organizations.id, at.orgId), inArray(s.organizations.verificationStatus, [...RESUBMIT_FROM])));
+  if (at.orgId) {
+    await tx.update(s.organizations).set({ verificationStatus: "pending" }).where(and(eq(s.organizations.id, at.orgId), inArray(s.organizations.verificationStatus, [...RESUBMIT_FROM])));
+    await syncDerivedVerification(tx, at.orgId);
+  }
   const providerWhere = at.providerId && at.orgId
     ? or(eq(s.providerProfiles.id, at.providerId), eq(s.providerProfiles.orgId, at.orgId))
     : at.providerId ? eq(s.providerProfiles.id, at.providerId) : at.orgId ? eq(s.providerProfiles.orgId, at.orgId) : undefined;
@@ -173,3 +179,39 @@ export async function afterVerificationUpload(tx: DbOrTx, at: { providerId: stri
 export const providerDocsWhere = (providerId: string, orgId: string | null) =>
   orgId ? or(eq(s.verificationDocuments.providerProfileId, providerId), eq(s.verificationDocuments.orgId, orgId)) : eq(s.verificationDocuments.providerProfileId, providerId);
 
+
+/**
+ * Verification once: a provider company or merchant opened from a buyer company (organizations.sourceOrgId)
+ * has no review of its own. It takes the company's verification status, note and licence expiry, and so do the
+ * competition profiles linked to it. Call after anything that changes the company's verification: creating
+ * the derived account, a staff decision, an upload, a licence expiry or an identity change. Accounts suspended
+ * by staff on their own are left as they are.
+ */
+export async function syncDerivedVerification(tx: DbOrTx, sourceOrgId: string) {
+  const src = (await tx.select().from(s.organizations).where(eq(s.organizations.id, sourceOrgId)).limit(1))[0];
+  if (!src) return;
+  const all = await tx.select({ id: s.organizations.id, status: s.organizations.status }).from(s.organizations).where(eq(s.organizations.sourceOrgId, src.id));
+  if (!all.length) return;
+  // identity always follows; the verification state skips an account staff suspended on its own
+  await tx.update(s.organizations).set({ name: src.name, nameAr: src.nameAr, nameEn: src.nameEn, legalName: src.legalName, licenseNo: src.licenseNo, licenseAuthority: src.licenseAuthority, licenseExpiresAt: src.licenseExpiresAt, taxRegNo: src.taxRegNo })
+    .where(inArray(s.organizations.id, all.map((o) => o.id)));
+  const derived = all.filter((o) => o.status !== "suspended");
+  if (!derived.length) return;
+  const ids = derived.map((o) => o.id);
+  const verified = src.verificationStatus === "verified";
+  await tx.update(s.organizations).set({ verificationStatus: src.verificationStatus, verificationNote: src.verificationNote }).where(inArray(s.organizations.id, ids));
+  await tx.update(s.providerProfiles).set({
+    verificationStatus: src.verificationStatus,
+    verificationNote: src.verificationNote,
+    verificationExpiresAt: verified ? src.licenseExpiresAt ?? new Date(Date.now() + 12 * 30 * 86400_000) : null,
+  }).where(and(inArray(s.providerProfiles.orgId, ids), sql`${s.providerProfiles.status} <> 'suspended'`));
+}
+
+/** The buyer company an account's verification comes from, if it was opened from one. */
+export async function verificationSourceOf(tx: DbOrTx, orgId: string | null | undefined) {
+  if (!orgId) return null;
+  const o = (await tx.select({ sourceOrgId: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0];
+  if (!o?.sourceOrgId) return null;
+  return (await tx.select({ id: s.organizations.id, orgNo: s.organizations.orgNo, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn, verificationStatus: s.organizations.verificationStatus, licenseExpiresAt: s.organizations.licenseExpiresAt })
+    .from(s.organizations).where(eq(s.organizations.id, o.sourceOrgId)).limit(1))[0] ?? null;
+}

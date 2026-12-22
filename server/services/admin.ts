@@ -17,7 +17,7 @@ import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
 import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
-import { loadQueue, providerDocsWhere, waitSummary } from "./verification";
+import { loadQueue, providerDocsWhere, syncDerivedVerification, verificationSourceOf, waitSummary } from "./verification";
 
 const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string, unknown>>])[0][i]?.c ?? 0);
 
@@ -176,7 +176,8 @@ export const adminRouter = router({
     const org = p.orgId ? (await d.select().from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0] ?? null : null;
     const user = (await d.select({ id: s.users.id, accountNo: s.users.accountNo, name: s.users.name, email: s.users.email, createdAt: s.users.createdAt, status: s.users.status }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0] ?? null;
     const sharedLicence = await sameLicence(d, p.licenseNo ?? org?.licenseNo, { orgId: p.orgId, providerId: p.id });
-    return { provider: p, org, user, sharedLicence, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
+    const verificationSource = await verificationSourceOf(d, p.orgId);
+    return { provider: p, org, user, sharedLicence, verificationSource, documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })) };
   }),
 
   reviewVerification: staffProcedure("verification.review").input(z.object({ providerId: z.string().max(26), decision: z.enum(["approve", "reject", "needs_information", "suspend", "reinstate"]), note: z.string().max(1000), validMonths: z.number().int().min(1).max(60).default(12) })).mutation(async ({ ctx, input }) => {
@@ -186,12 +187,16 @@ export const adminRouter = router({
       const p = (await tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, input.providerId)).limit(1))[0];
       if (!p) throw notFound("Provider");
       if (input.decision !== "approve" && input.note.trim().length < 3) throw badRequest("A note is required");
+      // verification once: an account opened from a company is verified through that company (it can still be suspended on its own)
+      const source = await verificationSourceOf(tx, p.orgId);
+      if (source && !["suspend", "reinstate"].includes(input.decision)) throw badRequest("This account follows its company's verification. Review the company instead");
       const map = { approve: "verified", reject: "rejected", needs_information: "needs_information", suspend: "suspended", reinstate: "verified" } as const;
       const status = map[input.decision];
       const expires = input.decision === "approve" || input.decision === "reinstate" ? new Date(Date.now() + input.validMonths * 30 * 86400_000) : null;
       await tx.update(s.providerProfiles).set({ verificationStatus: status, verificationExpiresAt: expires, verificationNote: input.note || null, ...(input.decision === "suspend" ? { status: "suspended" as const } : input.decision === "reinstate" ? { status: "active" as const } : {}) }).where(eq(s.providerProfiles.id, p.id));
       // one business, one verification: the linked company follows the provider's review
       if (p.orgId && input.decision !== "suspend") await tx.update(s.organizations).set({ verificationStatus: status, verificationNote: status === "verified" ? null : input.note || null }).where(eq(s.organizations.id, p.orgId));
+      if (source && input.decision === "reinstate") await syncDerivedVerification(tx, source.id);
       if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: a.user.id, reviewedAt: new Date(), reviewNote: input.note || null }).where(and(providerDocsWhere(p.id, p.orgId), eq(s.verificationDocuments.status, "pending")));
       const title = input.decision === "approve" ? { ar: "تم توثيق حسابك", en: "Your account is verified" } : input.decision === "reject" ? { ar: "رُفض التوثيق", en: "Verification rejected" } : input.decision === "needs_information" ? { ar: "مطلوب معلومات إضافية للتوثيق", en: "More information needed" } : input.decision === "suspend" ? { ar: "تم تعليق حسابك", en: "Your account is suspended" } : { ar: "أُعيد تنشيط حسابك", en: "Account reinstated" };
       await notify(tx, [p.userId], { type: "verification.reviewed", titleAr: title.ar, titleEn: title.en, bodyAr: input.note, bodyEn: input.note, link: p.businessType === "supplier" && p.orgId ? `/supplier/verification?org=${encodeURIComponent(p.orgId)}` : "/provider/verification", priority: input.decision === "approve" ? "normal" : "high" });
@@ -897,6 +902,7 @@ export const adminRouter = router({
       org,
       managers,
       linkedProviderId: linked[0]?.id ?? null,
+      verificationSource: await verificationSourceOf(d, org.id),
       sharedLicence: await sameLicence(d, org.licenseNo, { orgId: org.id, providerId: linked[0]?.id }),
       documents: docs.map((x) => ({ id: x.id, type: x.type, displayName: x.displayName, mime: x.mime, size: x.size, sha256: x.sha256, expiresAt: x.expiresAt, status: x.status, reviewedAt: x.reviewedAt, reviewNote: x.reviewNote, createdAt: x.createdAt })),
     };
@@ -909,9 +915,12 @@ export const adminRouter = router({
       return d.transaction(async (tx) => {
         const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
         if (!org) throw notFound("Organization");
+        if (org.sourceOrgId && !["suspend", "reinstate"].includes(input.decision)) throw badRequest("This account follows its company's verification. Review the company instead");
         const nextVerif = input.decision === "approve" || input.decision === "reinstate" ? "verified" : input.decision === "reject" ? "rejected" : input.decision === "request_info" ? "needs_information" : "suspended";
         const nextStatus = input.decision === "suspend" ? "suspended" : input.decision === "reject" || input.decision === "request_info" ? org.status : "active";
         await tx.update(s.organizations).set({ verificationStatus: nextVerif, status: nextStatus, verificationNote: nextVerif === "verified" ? null : input.reason }).where(eq(s.organizations.id, org.id));
+        // verification once: the provider company / merchant opened from this company follow it; a reinstated one takes its company's state again
+        await syncDerivedVerification(tx, org.sourceOrgId ?? org.id);
         // the documents waiting for this decision follow it, as on a provider review
         if (input.decision === "approve" || input.decision === "reject") await tx.update(s.verificationDocuments).set({ status: input.decision === "approve" ? "approved" : "rejected", reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.reason }).where(and(eq(s.verificationDocuments.orgId, org.id), eq(s.verificationDocuments.status, "pending")));
         // one business, one verification: a provider profile linked to this company follows the decision

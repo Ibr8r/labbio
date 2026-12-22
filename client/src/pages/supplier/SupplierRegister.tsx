@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, Note, PageHeader, Section, SimpleSelect, Spinner, revealFirstError } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
+import { CreateSteps } from "@/components/app/CreateSteps";
 
 export default function SupplierRegister() {
   const { L } = useI18n();
@@ -55,6 +56,7 @@ export default function SupplierRegister() {
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader title={L("حساب تاجر ومورّد", "Merchant & supplier account")} subtitle={L("أنشئ منشأتك التجارية بنفس حسابك الحالي. ستحصل على لوحة مستقلة للكتالوج والمخزون والطلبات والفواتير، وتنافس على طلبات الشراء والمزادات بهوية مخفية حتى الترسية.", "Create your trading business with your current sign-in. You get a separate workspace for catalog, stock, orders and invoices, and compete on purchase requests and auctions anonymously until award.")} />
       {me.data?.provider && <Note tone="info" className="mb-4">{L("سيحصل التاجر على ملف منافسة خاص به يقدّم منه عروضه باسمه، منفصلاً عن حساب مزوّد الخدمة. يبقى لكل شخص عرض واحد على الطلب الواحد من أحد حساباته.", "The merchant gets its own competition profile and makes offers in its own name, separate from the service-provider account. A person still makes one offer per request, from one of their accounts.")}</Note>}
+      {!atLimit && <CreateSteps steps={[L("الشركة", "Company"), L("ما تورّده", "What you supply"), L("التوثيق من شركتك", "Verified through your company")]} current={!sources.length || !fromOrgId ? 0 : 1} />}
       {atLimit && allowance ? <Note tone="warn" title={L("وصلت للحد المسموح من حسابات التاجر", "You have reached the merchant account limit")} data-testid="merchant-limit">{L(`لديك ${allowance.used.merchants} من ${allowance.limits.merchants} حساب تاجر، وهو الحد المسموح لكل عميل. للمزيد تواصل مع الدعم.`, `You have ${allowance.used.merchants} of ${allowance.limits.merchants} merchant accounts, the limit per customer. For more, contact support.`)}</Note>
       : !sources.length ? <Note tone="info" title={L("أنشئ حساب شركتك أولاً", "Create your company account first")} data-testid="company-first">
         {L("حساب التاجر يُفتح من حساب شركتك وبنفس رخصتها التجارية. أنشئ شركتك (الاسم والرخصة)، ثم ارجع هنا واخترها.", "A merchant account is opened from your company account, on its trade licence. Create your company (name and licence), then come back and choose it.")}

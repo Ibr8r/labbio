@@ -9,6 +9,8 @@ import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Note, PageHeader, Section, Spinner, StatusBadge, revealFirstError } from "@/components/app/ui";
+import { CreateSteps } from "@/components/app/CreateSteps";
+import { VerificationPanel } from "@/components/app/VerificationPanel";
 import { OrgProfileForm, emptyOrgForm, orgHref, orgPayload, validateOrgForm, type OrgFormValues } from "./_shared";
 
 export default function CompanyNew() {
@@ -26,6 +28,8 @@ export default function CompanyNew() {
   const [value, setValue] = useState(initial);
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // set once the company is created: the form moves on to the documents step
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const create = trpc.org.create.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   // company first: a provider company or merchant is opened from the person's company, on the provider / merchant forms
   if (search.get("type") === "supplier") return <Redirect to="/supplier/register" />;
@@ -53,16 +57,21 @@ export default function CompanyNew() {
         nav(`/provider/profile?org=${org.id}`);
         return;
       }
-      if (safeNext) {
-        // came from the provider / merchant form: back there, where this company can now be chosen
-        toast.success(L("تم إنشاء حساب الشركة. اخترها الآن لإكمال الحساب.", "Company account created. Choose it now to finish the account."));
-        nav(safeNext);
-        return;
-      }
-      toast.success(L("تم إنشاء حساب الشركة. ارفع وثائق التوثيق لإكمال الملف.", "Company account created. Upload the verification documents to complete the profile."));
-      nav(orgHref("/company/verification", org.id));
+      // step 2 on the same page: the documents, so the company goes to review as it is opened
+      toast.success(L("حُفظت بيانات الشركة. ارفع الوثائق الثبوتية لإرسالها للمراجعة.", "Company details saved. Upload the documents to send it for review."));
+      setCreatedId(org.id);
+      window.scrollTo({ top: 0 });
     } catch { /* mutation onError reports the server error */ }
   }
+  const steps = [L("بيانات الشركة", "Company details"), L("الوثائق الثبوتية", "Documents"), L("المراجعة", "Review")];
+  if (createdId) return <div className="mx-auto max-w-4xl">
+    <PageHeader title={L("الوثائق الثبوتية", "Company documents")} subtitle={L("ارفع الرخصة التجارية وهوية المالك أو المفوّض مرة واحدة. يُرسل حساب الشركة إلى فريق labbio للمراجعة، وحسابات مزوّد الخدمة والتاجر التي تفتحها منها تأخذ نفس التوثيق.", "Upload the trade licence and the owner's or representative's ID once. The company goes to labbio staff for review, and the provider and merchant accounts you open from it take the same verification.")} />
+    <CreateSteps steps={steps} current={1} />
+    <DocumentsStep orgId={createdId} onDone={() => {
+      toast.success(L("أُرسل حساب الشركة للمراجعة. سنُعلمك بالنتيجة.", "The company was sent for review. We will tell you the result."));
+      nav(safeNext ?? orgHref("/company/verification", createdId));
+    }} />
+  </div>;
   return <div className="mx-auto max-w-4xl">
     
     <PageHeader
@@ -71,6 +80,7 @@ export default function CompanyNew() {
         ? L("أنشئ الشركة التي تقدّم الخدمات باسمها، ثم يُربط بها ملف مزوّد الخدمة. هويتها مخفية عن المشترين حتى الترسية.", "Create the company you provide services under; your provider profile is then linked to it. Its identity stays hidden from buyers until award.")
         : L("مشتريات شركتك في مكان واحد: الفريق والموافقات والفروع. يمكنك إضافة شركات أخرى لاحقاً.", "Your company's procurement in one place: team, approvals and branches. You can add more companies later.")}
       back={<CancelCreate dirty={dirty} variant="ghost" />} />
+    <CreateSteps steps={steps} current={0} />
     {atLimit && allowance ? <Note tone="warn" title={L("وصلت للحد المسموح من الشركات", "You have reached the company limit")} data-testid="company-limit">{L(`لديك ${allowance.used.buyerCompanies} من ${allowance.limits.buyerCompanies} شركات، وهو الحد المسموح لكل عميل. لإضافة شركة أخرى تواصل مع الدعم.`, `You have ${allowance.used.buyerCompanies} of ${allowance.limits.buyerCompanies} companies, the limit per customer. To add another company, contact support.`)}</Note> :
     <form noValidate onSubmit={submit} className="space-y-5">
       <Section title={L("بيانات الشركة", "Organization details")} description={L("يمكنك استكمال البيانات الاختيارية لاحقاً من الإعدادات.", "You can complete the optional details later in Settings.")}>
@@ -83,8 +93,34 @@ export default function CompanyNew() {
       <Note>{t("m.noTaxInvoice")} {t("flags.free")}</Note>
       <div className="flex flex-wrap justify-end gap-2">
         <CancelCreate dirty={dirty} />
-        <Button type="submit" disabled={create.isPending}>{create.isPending ? <Spinner /> : <Building2 className="size-4" aria-hidden />}{isProvider ? L("إنشاء الشركة والمتابعة", "Create company and continue") : L("إنشاء حساب الشركة", "Create company account")}</Button>
+        <Button type="submit" disabled={create.isPending}>{create.isPending ? <Spinner /> : <Building2 className="size-4" aria-hidden />}{isProvider ? L("إنشاء الشركة والمتابعة", "Create company and continue") : L("متابعة: الوثائق الثبوتية", "Continue: documents")}</Button>
       </div>
     </form>}
+  </div>;
+}
+
+/** Step 2 of opening a company: its documents. The company goes to review with them; both required ones finish the step. */
+function DocumentsStep({ orgId, onDone }: { orgId: string; onDone: () => void }) {
+  const { L } = useI18n();
+  const utils = trpc.useUtils();
+  const org = trpc.org.get.useQuery({ orgId });
+  const docs = trpc.org.documents.useQuery({ orgId });
+  const live = (docs.data ?? []).filter((d) => !["rejected", "expired", "quarantined"].includes(d.status));
+  const ready = live.some((d) => d.type === "trade_license") && live.some((d) => d.type === "identity");
+  return <div className="space-y-5">
+    <VerificationPanel
+      status={org.data?.verificationStatus ?? "not_submitted"}
+      note={org.data?.verificationNote}
+      docs={docs.data}
+      loading={docs.isLoading}
+      canUpload
+      orgId={orgId}
+      expiresAt={org.data?.licenseExpiresAt}
+      onUploaded={() => void Promise.all([utils.org.documents.invalidate({ orgId }), utils.org.get.invalidate({ orgId }), utils.me.bootstrap.invalidate(), utils.me.setupChecklist.invalidate()])}
+    />
+    {!ready && <Note tone="info" data-testid="documents-needed">{L("ارفع الرخصة التجارية وهوية المالك أو المفوّض لإنهاء فتح الحساب وإرساله للمراجعة.", "Upload the trade licence and the owner's or representative's ID to finish and send the company for review.")}</Note>}
+    <div className="flex justify-end">
+      <Button disabled={!ready} onClick={onDone} data-testid="send-for-review">{L("إرسال للمراجعة", "Send for review")}</Button>
+    </div>
   </div>;
 }

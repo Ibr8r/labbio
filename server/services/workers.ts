@@ -1,4 +1,4 @@
-import { isLate, loadQueue, verificationReviewers } from "./verification";
+import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
 import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
 import { and, asc, eq, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
@@ -123,6 +123,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
     const [res] = await d.execute(sql`UPDATE organizations SET verificationStatus='expired', verificationNote=${note} WHERE id=${o.id} AND verificationStatus='verified'`);
     if (!Number((res as { affectedRows?: number }).affectedRows ?? 0)) continue;
     out.licencesExpired++;
+    await syncDerivedVerification(d, o.id);
     await audit(d, { actorUserId: null, actorRole: "system", action: "org.licence_expired", entityType: "organization", entityId: o.id, after: { verificationStatus: "expired" } });
     await notify(d, await managersOf(o.id), { type: "org.licence_expired", titleAr: "انتهت الرخصة التجارية — التوثيق منتهٍ", titleEn: "Trade licence expired — verification expired", bodyAr: `انتهت رخصة ${o.name}. لا يمكن نشر طلبات جديدة باسم المنشأة حتى تُجدّد الرخصة ويعتمدها الفريق.`, bodyEn: `${o.name}'s licence has expired. New requests cannot be published in the company's name until the renewed licence is approved.`, link: orgLink(o), priority: "high", dedupeKey: `licexpired:${o.id}:${dayKey(o.at!)}` });
   }

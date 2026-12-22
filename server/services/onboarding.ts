@@ -13,7 +13,7 @@ import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidate
 import { setupChecklistProcedure } from "./setupChecklist";
 import { accountAllowance, assertMayOwn, businessFrom } from "./accountLimits";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
-import { providerDocsWhere, recentReviewHours } from "./verification";
+import { providerDocsWhere, recentReviewHours, syncDerivedVerification, verificationSourceOf } from "./verification";
 import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
 import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
 
@@ -195,7 +195,7 @@ export const providerRouter = router({
       const orgId = newId();
       await d.transaction(async (tx) => {
         await assertNoDuplicateOrg(tx, { type: "provider_company", licenseNo: biz.licenseNo, taxRegNo: biz.taxRegNo });
-        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: "provider_company", countryCode: "AE", emirateCode: biz.emirateCode ?? null, legalName: biz.legalName ?? null, taxRegNo: biz.taxRegNo ?? null, createdByUserId: a.user.id } as never);
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: "provider_company", sourceOrgId: src.id, countryCode: "AE", emirateCode: biz.emirateCode ?? null, legalName: biz.legalName ?? null, taxRegNo: biz.taxRegNo ?? null, createdByUserId: a.user.id } as never);
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: "company_employee", orgId, status: "active" });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: "provider_company", from: "provider.saveProfile" } });
@@ -259,7 +259,8 @@ export const providerRouter = router({
     } else {
       await d.update(s.providerProfiles).set(vals).where(eq(s.providerProfiles.id, profile.id));
       await ensureRole(a.user.id, input.businessType === "independent" ? "provider_individual" : input.businessType === "supplier" ? "supplier" : "provider_company", input.orgId ?? null);
-      if (profile.verificationStatus === "verified" && (vals.displayName !== profile.displayName || vals.legalName !== profile.legalName || vals.licenseNo !== profile.licenseNo)) {
+      // (an account opened from a company is verified through that company, whose name and licence it carries)
+      if (profile.verificationStatus === "verified" && !linkedOrg?.sourceOrgId && (vals.displayName !== profile.displayName || vals.legalName !== profile.legalName || vals.licenseNo !== profile.licenseNo)) {
         // legal identity change invalidates verification until re-reviewed
         await d.update(s.providerProfiles).set({ verificationStatus: "needs_information", verificationNote: "Legal details changed — re-verification required" }).where(eq(s.providerProfiles.id, profile.id));
       }
@@ -268,6 +269,8 @@ export const providerRouter = router({
     await syncSpecialtyIds(d, profile.id, [...new Set(input.categoryIds)]);
     await d.delete(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, profile.id));
     for (const code of [...new Set(input.emirateCodes)]) await d.insert(s.serviceAreas).values({ id: newId(), providerProfileId: profile.id, emirateCode: code });
+    // verification once: a profile of an account opened from a company takes that company's verification
+    if (linkedOrg?.sourceOrgId) await syncDerivedVerification(d, linkedOrg.sourceOrgId);
     invalidateMatchCache();
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.saveProfile", entityType: "provider_profile", entityId: profile.id, after: { businessType: input.businessType, categories: input.categoryIds.length, areas: input.emirateCodes } });
     return { ok: true, id: profile.id, verificationStatus: (await d.select({ v: s.providerProfiles.verificationStatus }).from(s.providerProfiles).where(eq(s.providerProfiles.id, profile.id)))[0]?.v };
@@ -421,11 +424,13 @@ export const orgRouter = router({
       const orgId = newId();
       await d.transaction(async (tx) => {
         await assertNoDuplicateOrg(tx, { type: input.type, licenseNo: input.licenseNo, taxRegNo: input.taxRegNo });
-        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: input.type, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
+        await tx.insert(s.organizations).values({ id: orgId, orgNo: await nextAccountNo(tx), ...profile, type: input.type, sourceOrgId: src?.id ?? null, countryCode: input.countryCode, emirateCode: input.emirateCode ?? null, legalName: input.legalName ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null, createdByUserId: a.user.id });
         await tx.insert(s.organizationMembers).values({ id: newId(), orgId, userId: a.user.id, orgRole: "owner", status: "active", acceptedAt: new Date(), invitedByUserId: a.user.id });
         await tx.insert(s.userRoles).values({ id: newId(), userId: a.user.id, role: input.type === "supplier" ? "supplier" : "company_employee", orgId, status: "active" });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "org.create", entityType: "organization", entityId: orgId, after: { name: profile.name, nameEn: profile.nameEn, type: input.type } });
       });
+      // verification once: a provider company opened from a company takes that company's verification
+      if (src) await syncDerivedVerification(d, src.id);
       return { id: orgId };
     }),
 
@@ -441,7 +446,9 @@ export const orgRouter = router({
       const v = m.org.verificationStatus;
       publishing = { openRequests: Number(open[0]?.n ?? 0), openLimit: v === "verified" ? null : limit, blocked: m.org.status === "suspended" || ["rejected", "expired", "suspended"].includes(v) };
     }
-    return { ...m.org, myRole: m.role, publishing };
+    // verification once: the company this account was opened from, whose verification it follows
+    const verificationSource = await verificationSourceOf(db(), m.org.id);
+    return { ...m.org, myRole: m.role, publishing, verificationSource };
   }),
 
   /**
@@ -491,12 +498,16 @@ export const orgRouter = router({
       await assertNoDuplicateOrg(d, { type: before.type, licenseNo: profile.licenseNo, taxRegNo: input.taxRegNo, excludeOrgId: before.id });
       const regChanged = normalizeRegNo(profile.licenseNo) !== normalizeRegNo(before.licenseNo) || normalizeRegNo(input.taxRegNo) !== normalizeRegNo(before.taxRegNo);
       const nameChanged = (before.nameAr !== null && profile.nameAr !== before.nameAr) || (before.nameEn !== null && profile.nameEn !== before.nameEn);
+      // an account opened from a company carries that company's name and licence: they change in the company
+      if (before.sourceOrgId && (regChanged || nameChanged)) throw badRequest("The name and licence come from your company account. Change them there");
       const identityChanged = before.verificationStatus === "verified" && (regChanged || nameChanged);
       await d.update(s.organizations).set({
         ...profile, legalName: input.legalName ?? null, emirateCode: input.emirateCode ?? null, taxRegNo: input.taxRegNo || null, email: input.email ?? null, phone: input.phone ?? null, website: input.website || null,
         // changing the legal identity of a verified company sends it back for review
         ...(identityChanged ? { verificationStatus: "needs_information" as const, verificationNote: "Legal details changed — re-verification required" } : {}),
       }).where(eq(s.organizations.id, input.orgId));
+      // the provider company / merchant opened from this company follow its name, licence and verification
+      await syncDerivedVerification(d, input.orgId);
       await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.update", entityType: "organization", entityId: input.orgId, before, after: { ...input, reverification: identityChanged } });
       return { ok: true, reverificationRequired: identityChanged };
     }),

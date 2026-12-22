@@ -89,6 +89,14 @@ async function createBusiness(c: Caller, args: Record<string, unknown>) {
 }
 
 
+/** Staff approve a provider account: through its company when it was opened from one (verification once), else on its own. */
+async function approveProvider(providerId: string, note = "Integration test approval") {
+  const p = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, providerId)))[0];
+  const org = p.orgId ? (await db().select().from(s.organizations).where(eq(s.organizations.id, p.orgId)))[0] : null;
+  if (org?.sourceOrgId) await adminC.admin.setOrganizationStatus({ orgId: org.sourceOrgId, decision: "approve", reason: note.length >= 3 ? note : `${note} — approved` });
+  else await adminC.admin.reviewVerification({ providerId, decision: "approve", note, validMonths: 12 });
+}
+
 /** Create a provider user, save the profile and have staff approve verification. */
 async function newProvider(label: string, catId: string, emirates = ["DXB", "AUH"], displayName = `IT Provider ${label} ${Date.now()}`) {
   const u = await mkUser(`Prov ${label}`, "user", `prov-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@labbio.test`);
@@ -1839,7 +1847,7 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, owner.id)))[0];
     expect(prof.businessType).toBe("supplier");
     expect(prof.orgId).toBe(sOrg);
-    await adminC.admin.reviewVerification({ providerId: prof.id, decision: "approve", note: "Supplier licence checked", validMonths: 12 });
+    await approveProvider(prof.id, "Supplier licence checked");
     invalidateMatchCache();
     // the same user can also hold the other account types
     await ownerC.buyer.completeOnboarding({ fullName: "Huda Buyer" });
@@ -2138,7 +2146,7 @@ suite("scenario 15: a provider sources its project's materials from suppliers", 
     supplierC = caller(supplier);
     supOrg = (await registerMerchant(supplierC, { ...biz(`Dubai HVAC Supplies ${Date.now()}`), name: `Dubai HVAC Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: "DED-55121", categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
     const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, supplier.id)))[0];
-    await adminC.admin.reviewVerification({ providerId: prof.id, decision: "approve", note: "ok", validMonths: 12 });
+    await approveProvider(prof.id, "ok");
     invalidateMatchCache();
 
     const projects = await ac[0].c.sourcing.projects();
@@ -3947,7 +3955,7 @@ suite("scenario 44: a service provider and each of their merchants compete with 
     expect(merchant.orgId).toBe(m.orgId);
     expect(merchant.providerNo).toMatch(/^\d{5,}$/);
     expect(merchant.providerNo).not.toBe(service.providerNo);
-    await adminC.admin.reviewVerification({ providerId: merchant.id, decision: "approve", note: "Integration test approval", validMonths: 12 });
+    await approveProvider(merchant.id);
     invalidateMatchCache();
 
     // bootstrap: the provider account is the service profile, the merchant's profile is listed with the merchant
@@ -4105,5 +4113,97 @@ suite("scenario 45: account limits per customer and the company-first rule", () 
     const ind = caller(await mkUser("Limits Independent"));
     const ip = await ind.provider.saveProfile({ displayName: "Solo Fixer", legalName: "Solo Fixer", businessType: "independent", licenseNo: `FP-${Date.now()}`, licenseAuthority: "DED", experienceYears: 2, categoryIds: [catId], emirateCodes: ["DXB"] } as never);
     expect(ip.id).toBeTruthy();
+  });
+});
+
+suite("scenario 46: verification once — documents with the company, inherited by its provider company and merchant, locked after approval", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const upload = async (u: User, fields: Record<string, string>) => {
+    const fd = new FormData();
+    fd.append("context", "verification");
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    fd.append("files", new Blob([PNG], { type: "image/png" }), "doc.png");
+    const res = await http(u, "/api/files", { method: "POST", body: fd });
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as { error?: string } };
+  };
+
+  it("company documents → review → the provider company and merchant follow; uploads lock after approval and open near expiry", async () => {
+    const catId = catIds["air-conditioning-installation"];
+    const u = await mkUser("Once Owner", "user", `once-${Date.now()}@labbio.test`);
+    const fresh = async () => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const orgRow = async (id: string) => (await db().select().from(s.organizations).where(eq(s.organizations.id, id)))[0];
+    const profileOf = async (orgId: string) => (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.orgId, orgId)))[0];
+
+    // the company is opened, then its documents go to review
+    const co = await (await fresh()).org.create({ ...biz("Once Trading Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
+    expect((await orgRow(co.id)).verificationStatus).toBe("not_submitted");
+    expect((await upload(u, { docType: "trade_license", orgId: co.id })).status).toBe(200);
+    expect((await upload(u, { docType: "identity", orgId: co.id })).status).toBe(200);
+    expect((await orgRow(co.id)).verificationStatus).toBe("pending");
+
+    // a merchant opened from it takes the company's state and its identity; it has nothing to upload
+    const m = (await (await fresh()).supplier.register({ fromOrgId: co.id, categoryIds: [catId] } as never)) as { orgId: string };
+    expect(await orgRow(m.orgId)).toMatchObject({ sourceOrgId: co.id, verificationStatus: "pending" });
+    expect((await profileOf(m.orgId)).verificationStatus).toBe("pending");
+    const refused = await upload(u, { docType: "trade_license", orgId: m.orgId });
+    expect(refused).toMatchObject({ status: 400, body: { error: "This account is verified through your company account. Upload documents there" } });
+    expect((await (await fresh()).org.get({ orgId: m.orgId })).verificationSource).toMatchObject({ id: co.id, verificationStatus: "pending" });
+
+    // staff review the company only: the merchant is not on the queue on its own, and cannot be approved on its own
+    const find = async (no: string | null) => (await adminC.admin.verificationQueue({ status: "all", subject: "all", q: no ?? "-", page: 1, pageSize: 50 } as never)).items.map((r: { id: string }) => r.id);
+    expect(await find((await orgRow(co.id)).orgNo)).toContain(co.id);
+    expect(await find((await orgRow(m.orgId)).orgNo)).toEqual([]);
+    expect(await find((await profileOf(m.orgId)).providerNo)).toEqual([]);
+    await expect(adminC.admin.setOrganizationStatus({ orgId: m.orgId, decision: "approve", reason: "Looks fine" })).rejects.toMatchObject({ message: "This account follows its company's verification. Review the company instead" });
+    const merchantProfile = await profileOf(m.orgId);
+    await expect(adminC.admin.reviewVerification({ providerId: merchantProfile.id, decision: "approve", note: "ok", validMonths: 12 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // approving the company verifies the merchant and its competition profile
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Licence and ID checked" });
+    expect((await orgRow(m.orgId)).verificationStatus).toBe("verified");
+    const mp = await profileOf(m.orgId);
+    expect(mp.verificationStatus).toBe("verified");
+    expect(mp.verificationExpiresAt).toBeTruthy();
+
+    // a provider company opened later from the verified company is verified at once
+    const sp = await (await fresh()).provider.saveProfile({ displayName: "Once Services", legalName: "Once Trading Co LLC", businessType: "company", experienceYears: 3, categoryIds: [catId], emirateCodes: ["DXB"], fromOrgId: co.id } as never);
+    const spRow = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, sp.id)))[0];
+    expect(spRow.verificationStatus).toBe("verified");
+    expect((await orgRow(spRow.orgId!)).sourceOrgId).toBe(co.id);
+
+    // after approval the documents are locked …
+    const locked = await upload(u, { docType: "other", orgId: co.id });
+    expect(locked).toMatchObject({ status: 400, body: { error: "Your account is already verified. Documents open again near the licence expiry or when the platform asks for more information" } });
+    // … and open again in the renewal window, or when staff ask for more
+    await db().update(s.organizations).set({ licenseExpiresAt: new Date(Date.now() + 20 * 86400_000) }).where(eq(s.organizations.id, co.id));
+    expect((await upload(u, { docType: "trade_license", orgId: co.id })).status).toBe(200);
+    await db().update(s.organizations).set({ licenseExpiresAt: new Date(Date.now() + 365 * 86400_000), verificationStatus: "verified" }).where(eq(s.organizations.id, co.id));
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "request_info", reason: "Please add the VAT certificate" });
+    expect((await orgRow(m.orgId)).verificationStatus).toBe("needs_information");
+    expect((await profileOf(m.orgId)).verificationStatus).toBe("needs_information");
+    expect((await upload(u, { docType: "other", orgId: co.id })).status).toBe(200);
+    expect((await orgRow(co.id)).verificationStatus).toBe("pending");
+    expect((await orgRow(m.orgId)).verificationStatus).toBe("pending");
+
+    // the merchant's name and licence come from the company and change there
+    await expect((await fresh()).org.update({ orgId: m.orgId, nameEn: "Renamed Merchant Co" } as never)).rejects.toMatchObject({ message: "The name and licence come from your company account. Change them there" });
+
+    // staff can still suspend the merchant alone; the company's next decision does not lift it
+    await adminC.admin.setOrganizationStatus({ orgId: m.orgId, decision: "suspend", reason: "Complaints under review" });
+    await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "VAT certificate added" });
+    expect(await orgRow(m.orgId)).toMatchObject({ status: "suspended", verificationStatus: "suspended" });
+    expect((await orgRow(spRow.orgId!)).verificationStatus).toBe("verified");
+    await adminC.admin.setOrganizationStatus({ orgId: m.orgId, decision: "reinstate", reason: "Resolved" });
+    expect(await orgRow(m.orgId)).toMatchObject({ status: "active", verificationStatus: "verified" });
+  });
+
+  it("an independent provider is verified on its own and locks the same way", async () => {
+    const catId = catIds["air-conditioning-installation"];
+    const u = await mkUser("Once Independent");
+    const c = caller(u);
+    const p = await c.provider.saveProfile({ displayName: "Solo Once", legalName: "Solo Once", businessType: "independent", licenseNo: `FP-ONCE-${Date.now()}`, licenseAuthority: "DED", experienceYears: 2, categoryIds: [catId], emirateCodes: ["DXB"] } as never);
+    expect((await upload(u, { docType: "identity" })).status).toBe(200);
+    await adminC.admin.reviewVerification({ providerId: p.id, decision: "approve", note: "ok", validMonths: 12 });
+    expect((await upload(u, { docType: "other" })).status).toBe(400);
   });
 });

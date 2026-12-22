@@ -20,6 +20,7 @@ import { buildContractPdf, buildInvoicePdf, buildQuotationPdf, buildReceiptPdf }
 import { buildTenderReportPdf, buildTenderReportXlsx } from "../pdf/tenderReport";
 import { tenderReportData } from "../services/tender";
 import { afterVerificationUpload } from "../services/verification";
+import { uploadsLocked } from "../../shared/verificationLock";
 import { sitemapServicePaths } from "../services/servicePages";
 import { sitemapProviderPaths } from "../services/providerPages";
 
@@ -316,6 +317,15 @@ export function registerAppRoutes(app: Express) {
           if (!m || !["owner", "manager"].includes(m.role)) return deny(res, 404);
         }
         if (context === "verification" && !actor.provider && !verifOrgId) return res.status(400).json({ error: "Create a provider profile first" });
+        if (context === "verification") {
+          // verification once: an account opened from a company is verified through it, and a verified account's
+          // documents are locked until the renewal window (or until staff ask for more, which ends "verified")
+          const targetOrgId = verifOrgId ?? actor.provider?.orgId ?? null;
+          const org = targetOrgId ? (await db().select().from(s.organizations).where(eq(s.organizations.id, targetOrgId)).limit(1))[0] : undefined;
+          if (org?.sourceOrgId) return res.status(400).json({ error: "This account is verified through your company account. Upload documents there" });
+          const locked = org ? uploadsLocked(org.verificationStatus, org.licenseExpiresAt) : actor.provider ? uploadsLocked(actor.provider.verificationStatus, actor.provider.verificationExpiresAt) : false;
+          if (locked) return res.status(400).json({ error: "Your account is already verified. Documents open again near the licence expiry or when the platform asks for more information" });
+        }
         if (context === "portfolio" && !actor.provider) return res.status(400).json({ error: "Create a provider profile first" });
 
         const DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { CheckCircle2, Circle, FileText } from "lucide-react";
+import { Building2, CheckCircle2, Circle, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { fmtDate } from "@/lib/format";
 import { fileUrl } from "@/lib/upload";
 import { trpc } from "@/lib/trpc";
 import { formatWait, waitHours } from "@shared/verificationWait";
+import { RENEWAL_WINDOW_DAYS, uploadsLocked } from "@shared/verificationLock";
+import { Link } from "wouter";
 import { Field, FileUploader, Note, Num, PrivacyNote, Section, SimpleSelect, SkeletonRows, StatusBadge, Tag, useNow } from "@/components/app/ui";
 
 export const VERIFICATION_DOC_TYPES = ["trade_license", "identity", "insurance", "certification", "other"] as const;
@@ -66,6 +68,8 @@ export function VerificationPanel({
     { type: "insurance", optional: true, hint: L("عند طلبها للخدمة أو النشاط.", "When the service or business needs it.") },
   ];
   const expiry = expiresAt ? new Date(expiresAt).getTime() : null;
+  // verification is done once: after approval the documents are locked until the renewal window
+  const locked = uploadsLocked(status, expiresAt, now);
   // while staff review: since when, and how long a review usually takes (real reviews), or the target
   const waitInfo = trpc.me.verificationWait.useQuery(undefined, { enabled: status === "pending", staleTime: 300_000 });
   const pendingTimes = (docs ?? []).filter((d) => d.status === "pending").map((d) => new Date(d.createdAt).getTime()).filter(Number.isFinite);
@@ -112,7 +116,11 @@ export function VerificationPanel({
       </Section>
 
       <Section title={L("رفع مستند", "Upload a document")} description={L("اختر نوع المستند ثم ارفعه. يصل مباشرة إلى فريق المراجعة؛ لا توجد خطوة إرسال منفصلة.", "Choose the document type and upload it. It goes straight to the review team; there is no separate submit step.")}>
-        {canUpload ? (
+        {locked ? (
+          <Note tone="success" title={L("تم التوثيق", "Verified")} data-testid="verification-locked">
+            {L(`حسابك موثّق، فلا حاجة لرفع وثائق أخرى. يُفتح الرفع مجدداً قبل ${RENEWAL_WINDOW_DAYS} يوماً من انتهاء الرخصة لتجديدها، أو إذا طلب فريق labbio معلومات إضافية.`, `Your account is verified, so no more documents are needed. Uploading opens again ${RENEWAL_WINDOW_DAYS} days before the licence expires, for the renewal, or if labbio staff ask for more information.`)}
+          </Note>
+        ) : canUpload ? (
           <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)] sm:items-end">
             <Field label={L("نوع المستند", "Document type")} htmlFor="verification-doc-type">
               <SimpleSelect id="verification-doc-type" value={docType} onChange={(v) => setDocType(v as DocType)} options={VERIFICATION_DOC_TYPES.map((d) => ({ value: d, label: typeLabel(d) }))} ariaLabel={L("نوع المستند", "Document type")} />
@@ -172,5 +180,30 @@ export function VerificationPanel({
       <PrivacyNote>{L("المستندات خاصة: لا يراها الطرف الآخر، ولا يفتحها إلا من رفعها وفريق المراجعة المخوّل.", "Documents are private: the other side never sees them; only the uploader and authorized reviewers can open them.")}</PrivacyNote>
       <Note tone="legal">{L("التوثيق لا يُشترى ولا يُمنح تلقائياً، وهو شرط لتقديم العروض لكنه لا يضمن الترسية.", "Verification cannot be bought or granted automatically. It is needed to quote but does not guarantee an award.")}</Note>
     </div>
+  );
+}
+
+/**
+ * A provider company or merchant opened from the person's company has no verification of its own: it shows the
+ * company's, and documents are uploaded once, in the company account.
+ */
+export function InheritedVerification({ source }: { source: { id: string; orgNo: string | null; name: string; nameAr: string | null; nameEn: string | null; verificationStatus: string; licenseExpiresAt: string | Date | null } }) {
+  const { L, locale } = useI18n();
+  const name = L(source.nameAr || source.name, source.nameEn || source.name);
+  const meaning: Record<string, string> = {
+    verified: L("شركتك موثّقة، فهذا الحساب موثّق أيضاً ويمكنه تقديم العروض.", "Your company is verified, so this account is verified too and can make offers."),
+    pending: L("وثائق شركتك قيد المراجعة. عند اعتمادها يُوثَّق هذا الحساب تلقائياً.", "Your company's documents are being reviewed. When they are approved, this account is verified automatically."),
+    not_submitted: L("لم ترفع شركتك وثائقها بعد. ارفعها مرة واحدة في حساب الشركة، فيُوثَّق هذا الحساب معها.", "Your company has not uploaded its documents yet. Upload them once in the company account, and this account is verified with it."),
+  };
+  return (
+    <Section title={L("التوثيق من حساب شركتك", "Verified through your company")} actions={<StatusBadge kind="verif" status={source.verificationStatus} />}>
+      <div className="space-y-3 text-sm" data-testid="inherited-verification">
+        <p className="flex items-center gap-2 font-medium"><Building2 className="size-4 text-teal" aria-hidden />{name}{source.orgNo ? <span className="text-xs text-muted-foreground"> · {source.orgNo}</span> : null}</p>
+        <p className="leading-relaxed text-muted-foreground">{meaning[source.verificationStatus] ?? L("هذا الحساب يتبع حالة توثيق شركتك. تابعها وارفع المطلوب في حساب الشركة.", "This account follows your company's verification. Follow it and upload what is needed in the company account.")}</p>
+        {source.verificationStatus === "verified" && source.licenseExpiresAt && <p className="text-muted-foreground">{L("الرخصة سارية حتى", "Licence valid until")} {fmtDate(source.licenseExpiresAt, locale)}</p>}
+        <p className="text-xs text-muted-foreground">{L("التوثيق يتم مرة واحدة للرخصة الواحدة: لا ترفع وثائق هنا.", "Verification is done once per licence: there is nothing to upload here.")}</p>
+        <Link href={`/company/verification?org=${encodeURIComponent(source.id)}`} className="inline-block font-medium text-teal-700 underline dark:text-teal-300">{L("فتح توثيق الشركة", "Open the company's verification")}</Link>
+      </div>
+    </Section>
   );
 }
