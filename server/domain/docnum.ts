@@ -27,9 +27,11 @@ export async function nextDocNo(tx: Tx, prefix: string, at: Date = new Date()): 
  */
 export const ACCOUNT_NO_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 export const ACCOUNT_NO_LENGTH = 7;
-/** What a current account number looks like (old digits-only or new letters and digits); anything else is renumbered. */
-export const ACCOUNT_NO_SQL_PATTERN = "^[0-9A-Z]+$";
-export const isAccountNo = (v: string | null | undefined) => !!v && /^[0-9A-Z]+$/.test(v);
+/** A current account number: seven characters from the alphabet, with a letter and a digit. Anything else (empty, 00307, LAB-ACC-…) is renumbered. */
+export const isAccountNo = (v: string | null | undefined) => !!v && /^[2-9A-HJKMNP-Z]{7}$/.test(v) && /[A-Z]/.test(v) && /\d/.test(v);
+/** SQL for "this column does not hold a current account number" (case-sensitive). */
+export const needsAccountNoSql = (col: string) =>
+  `(\`${col}\` IS NULL OR NOT (REGEXP_LIKE(\`${col}\`, '^[2-9A-HJKMNP-Z]{7}$', 'c') AND REGEXP_LIKE(\`${col}\`, '[A-Z]', 'c') AND REGEXP_LIKE(\`${col}\`, '[0-9]', 'c')))`;
 
 export function randomAccountNo(rnd: (max: number) => number = randomInt): string {
   for (;;) {

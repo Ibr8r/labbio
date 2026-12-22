@@ -1523,6 +1523,16 @@ export const accountNumbers = mysqlTable("account_numbers", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** An account's earlier number (00307-style, or LAB-ACC-…) after it moved to the letters-and-digits style: still found by staff look-up. */
+export const accountNumberAliases = mysqlTable("account_number_aliases", {
+  oldNo: varchar("oldNo", { length: 32 }).primaryKey(),
+  /** users | organizations | provider_profiles */
+  entity: varchar("entity", { length: 32 }).notNull(),
+  entityId: varchar("entityId", { length: 26 }).notNull(),
+  newNo: varchar("newNo", { length: 16 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 /* ---------------------------------------------------------------- tenders */
 /**
  * A tender is a company request (service_requests row with buyerOrgId of a buyer company) run with formal

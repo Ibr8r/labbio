@@ -57,5 +57,9 @@ describe("random account numbers", () => {
     expect(formatAccountNo(307)).toBe("00307");
     expect(formatAccountNo(1372623)).toBe("1372623");
     expect(isAccountNo("LAB-ACC-000012")).toBe(false);
+    // older digits-only numbers are no longer current: the sweep moves them to the new style
+    expect(isAccountNo("00307")).toBe(false);
+    expect(isAccountNo("1372623")).toBe(false);
+    expect(isAccountNo("K7X4M2Q")).toBe(true);
   });
 });

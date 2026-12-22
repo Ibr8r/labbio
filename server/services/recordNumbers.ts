@@ -8,7 +8,7 @@
  * only numbered while it still has none, so two runs never give one record two numbers or two records one number.
  */
 import { sql } from "drizzle-orm";
-import { ACCOUNT_NO_SQL_PATTERN, formatAccountNo, isAccountNo, nextAccountNo, nextDocNo } from "../domain/docnum";
+import { formatAccountNo, isAccountNo, needsAccountNoSql, nextAccountNo, nextDocNo } from "../domain/docnum";
 import { db } from "./core";
 
 /** Every kind of account draws from one space of numbers (random letters and digits for new accounts; older ones keep 00307, …). */
@@ -24,8 +24,8 @@ export const YEARLY: Array<{ table: string; col: string; prefix: string }> = [
   { table: "tenders", col: "tenderNo", prefix: "LAB-TND" },
 ];
 
-/** An account still without a current number: none yet, or one from the first style (LAB-ACC-…). */
-const needsAccountNo = (col: string) => `(\`${col}\` IS NULL OR NOT REGEXP_LIKE(\`${col}\`, '${ACCOUNT_NO_SQL_PATTERN}', 'c'))`;
+/** An account still without a current number: none yet, or an older style (00307, LAB-ACC-…), which is kept as an alias. */
+const needsAccountNo = needsAccountNoSql;
 
 let running: Promise<number> | null = null;
 
@@ -37,6 +37,10 @@ export function assignRecordNumbers(limit = 500): Promise<number> {
     const give = async (table: string, col: string, id: string | number, take: (tx: never) => Promise<string>, cond: string) => {
       const done = await db().transaction(async (tx) => {
         const no = await take(tx as never);
+        if (ACCOUNT_TABLES.some((t) => t.table === table)) {
+          if (!(await renumberAccount(tx as never, table, col, String(id), no, cond))) throw new NumberTaken();
+          return true;
+        }
         const [res] = (await tx.execute(sql`UPDATE ${sql.raw(`\`${table}\``)} SET ${sql.raw(`\`${col}\``)} = ${no} WHERE id = ${id} AND ${sql.raw(cond)}`)) as unknown as [{ affectedRows?: number }];
         // numbered meanwhile by another run: give the counter back
         if (!res.affectedRows) throw new NumberTaken();
@@ -65,6 +69,22 @@ export function assignRecordNumbers(limit = 500): Promise<number> {
 
 class NumberTaken extends Error {}
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Tx = { execute(q: any): Promise<any> };
+/**
+ * Give an account its new number while it still needs one; an earlier number is kept as an alias,
+ * so a customer who quotes it to support is still found. Returns false when another run got there first.
+ */
+async function renumberAccount(tx: Tx, table: string, col: string, id: string, no: string, cond: string): Promise<boolean> {
+  const [rows] = (await tx.execute(sql`SELECT ${sql.raw(`\`${col}\``)} AS old FROM ${sql.raw(`\`${table}\``)} WHERE id = ${id} AND ${sql.raw(cond)} FOR UPDATE`)) as unknown as [Array<{ old: string | null }>];
+  if (!rows.length) return false;
+  const [res] = (await tx.execute(sql`UPDATE ${sql.raw(`\`${table}\``)} SET ${sql.raw(`\`${col}\``)} = ${no} WHERE id = ${id} AND ${sql.raw(cond)}`)) as unknown as [{ affectedRows?: number }];
+  if (!res.affectedRows) return false;
+  const old = rows[0].old;
+  if (old) await tx.execute(sql`INSERT IGNORE INTO account_number_aliases (oldNo, entity, entityId, newNo) VALUES (${old}, ${table}, ${id}, ${no})`);
+  return true;
+}
+
 /** Give one person their account number now (first sign-in), without waiting for the sweep. */
 export async function ensureAccountNo(userId: number): Promise<string | null> {
   const read = async () => ((await db().execute(sql`SELECT accountNo FROM users WHERE id = ${userId}`)) as unknown as [Array<{ accountNo: string | null }>])[0][0]?.accountNo ?? null;
@@ -72,8 +92,7 @@ export async function ensureAccountNo(userId: number): Promise<string | null> {
   if (isAccountNo(have)) return have;
   await db().transaction(async (tx) => {
     const no = await nextAccountNo(tx);
-    const [res] = (await tx.execute(sql`UPDATE users SET accountNo = ${no} WHERE id = ${userId} AND ${sql.raw(needsAccountNo("accountNo"))}`)) as unknown as [{ affectedRows?: number }];
-    if (!res.affectedRows) throw new NumberTaken();
+    if (!(await renumberAccount(tx as never, "users", "accountNo", String(userId), no, needsAccountNo("accountNo")))) throw new NumberTaken();
   }).catch((e) => { if (!(e instanceof NumberTaken)) throw e; });
   return read();
 }
@@ -87,6 +106,9 @@ export async function findByNumber(raw: string): Promise<Array<{ kind: string; n
   let no = raw.trim().toUpperCase().replace(/\s+/g, "");
   if (/^\d+$/.test(no)) no = formatAccountNo(Number(no));
   else if (no.length < 5) return [];
+  // an earlier account number (00307, LAB-ACC-…) finds the account under its current number
+  const alias = ((await db().execute(sql`SELECT newNo FROM account_number_aliases WHERE oldNo = ${no}`)) as unknown as [Array<{ newNo: string }>])[0][0];
+  if (alias) no = alias.newNo;
   const one = async (q: ReturnType<typeof sql>) => ((await db().execute(q)) as unknown as [Array<Record<string, unknown>>])[0];
   const enc = encodeURIComponent;
   const out: Array<{ kind: string; number: string; title: string; href: string }> = [];

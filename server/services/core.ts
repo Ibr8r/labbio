@@ -1,3 +1,4 @@
+import { isAccountNo } from "../domain/docnum";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -70,7 +71,7 @@ export function pickProvider(providers: Actor["providers"], account?: string): A
 export async function loadActor(user: User, account?: string): Promise<Actor> {
   const d = db();
   // every person has an account number from their first signed-in request
-  if (!/^\d+$/.test(user.accountNo ?? "") && user.id > 0) user = { ...user, accountNo: await (await import("./recordNumbers")).ensureAccountNo(user.id) };
+  if (!isAccountNo(user.accountNo) && user.id > 0) user = { ...user, accountNo: await (await import("./recordNumbers")).ensureAccountNo(user.id) };
   const [roles, mems, prov, buyer, settings] = await Promise.all([
     d.select().from(s.userRoles).where(and(eq(s.userRoles.userId, user.id), eq(s.userRoles.status, "active"))),
     d

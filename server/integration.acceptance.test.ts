@@ -3912,6 +3912,24 @@ suite("scenario 43: every account and record has its own reference number staff 
     const back = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo;
     expect(back).toMatch(/^[0-9A-Z]{7}$/);
     expect((await d.select().from(s.organizations).where(eq(s.organizations.id, buyerCo.id)))[0].orgNo).toMatch(/^[0-9A-Z]{7}$/);
+    // an account still on an older digits-only number moves to the new style; the old number stays findable
+    const before = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo!;
+    await d.update(s.organizations).set({ orgNo: "00412" }).where(eq(s.organizations.id, provCo.id));
+    await d.update(s.users).set({ accountNo: "00413" }).where(eq(s.users.id, u.id));
+    await assignRecordNumbers();
+    const moved = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo!;
+    expect(moved).toMatch(/^[0-9A-Z]{7}$/);
+    expect(moved).not.toBe(before);
+    const movedUser = (await d.select().from(s.users).where(eq(s.users.id, u.id)))[0].accountNo!;
+    expect(movedUser).toMatch(/^[0-9A-Z]{7}$/);
+    expect((await d.select().from(s.accountNumberAliases).where(eq(s.accountNumberAliases.oldNo, "00412")))[0]).toMatchObject({ entity: "organizations", entityId: provCo.id, newNo: moved });
+    expect((await adminC.admin.findByNumber({ no: "412" }))[0]).toMatchObject({ kind: "provider_company", number: moved });
+    expect((await adminC.admin.findByNumber({ no: "00413" }))[0]).toMatchObject({ kind: "account", number: movedUser });
+    // signing in again keeps the new number (no renumbering on every request)
+    await caller((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0]).me.bootstrap();
+    expect((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0].accountNo).toBe(movedUser);
+    boot.user.accountNo = movedUser;
+
     // account numbers are random letters and digits, shared by every kind of account (never reused)
     const accountNos = ((await d.execute(sql`SELECT accountNo AS x FROM users WHERE accountNo IS NOT NULL UNION ALL SELECT orgNo FROM organizations WHERE orgNo IS NOT NULL UNION ALL SELECT providerNo FROM provider_profiles WHERE providerNo IS NOT NULL`)) as unknown as [Array<{ x: string }>])[0].map((r) => r.x);
     expect(accountNos.length).toBeGreaterThan(5);
@@ -3924,7 +3942,7 @@ suite("scenario 43: every account and record has its own reference number staff 
     // staff: one number tells what the record is and where to open it
     const found = await adminC.admin.findByNumber({ no: boot.user.accountNo!.toLowerCase() }); // typed in small letters
     expect(found[0]).toMatchObject({ kind: "account", number: boot.user.accountNo, href: `/admin/users?q=${encodeURIComponent(boot.user.accountNo!)}` });
-    expect((await adminC.admin.findByNumber({ no: back! }))[0]).toMatchObject({ kind: "provider_company", number: back });
+    expect((await adminC.admin.findByNumber({ no: moved }))[0]).toMatchObject({ kind: "provider_company", number: moved });
     expect((await adminC.admin.findByNumber({ no: mOrg.orgNo! }))[0]).toMatchObject({ kind: "supplier" });
     expect((await adminC.admin.findByNumber({ no: mProv.providerNo! }))[0]).toMatchObject({ kind: "provider", href: `/admin/verification/${mProv.id}` });
     expect((await adminC.admin.findByNumber({ no: auctions[0].auctionNo! }))[0]).toMatchObject({ kind: "auction", href: expect.stringContaining("/admin/requests?q=LAB-REQ-") });
