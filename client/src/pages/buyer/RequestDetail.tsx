@@ -19,6 +19,7 @@ import TenderPanel from "./TenderPanel";
 import { ApprovalsPanel, OverviewPanel, RevealIdentities, TimelinePanel } from "./RequestSections";
 import { RequestJourney } from "./RequestJourney";
 import { REPEATABLE_STATUSES, RepeatRequestButton } from "./RepeatRequest";
+import { ExtendDeadline } from "./ExtendDeadline";
 import { EDITABLE_STATUSES, ModeBadge, VisibilityBadge, canDecide, useBuyerCatalog } from "./_shared";
 
 export default function RequestDetail() {
@@ -90,13 +91,16 @@ export default function RequestDetail() {
   const revealData = awards.data?.filter((a) => a.contract);
   const repeatable = REPEATABLE_STATUSES.includes(r.status);
   const canInviteBack = canEdit && !!revealData?.length;
+  // one-click extension: not for auctions or tenders, which keep their own timing
+  const canExtend = canPublish && !r.tender && r.competitionMode !== "auction";
+  const closesSoon = new Date(r.quotesDeadline).getTime() - Date.now() < 24 * 3600_000;
   const showTender = Boolean(r.tender || (r.buyerOrgId && r.status === "draft"));
   const tenderLocked = Boolean(r.tender && compare.error && /TENDER_/.test(compare.error.message));
   return <div className="space-y-6">
     <PageHeader title={r.title} back={<Button variant="ghost" size="sm" asChild><Link href={`${buyerBase}/requests`}><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.requests")}</Link></Button>} subtitle={<div className="flex flex-wrap items-center gap-2"><span className="num text-xs text-muted-foreground">{r.requestNo}</span><ModeBadge mode={r.competitionMode} /><VisibilityBadge visibility={r.visibility} />{r.tender && <Tag tone="gold">{L("مناقصة", "Tender")}</Tag>}</div>} badge={<StatusBadge kind="request" status={r.status} />} actions={<>{canEdit && editable && <Button variant="outline" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{t("a.edit")}</Link></Button>}{canPublish && r.status === "draft" && <Button size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit?publish=1`} title={L("راجع الطلب واختر النشر أو إرساله لموافقة الشركة وفق سياسة الخادم.", "Review and publish or submit for organization approval under server policy.")}>{L("مراجعة ونشر", "Review & publish")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}{canCancel && <Button variant="ghost" size="sm" onClick={() => { setReason(""); setReasonError(""); setCancelOpen(true); }}><X className="size-4" aria-hidden />{t("a.cancel")}</Button>}{repeatable ? <RepeatRequestButton id={r.id} canInvite={canInviteBack} /> : <Button variant="outline" size="sm" disabled={duplicate.isPending} onClick={() => duplicate.mutate({ id: r.id })}>{duplicate.isPending ? <Spinner /> : <Copy className="size-4" aria-hidden />}{L("نسخ كمسودة", "Copy as draft")}</Button>}</>} />
     {r.status === "completed" && canEdit && <div data-testid="repeat-banner" className="surface flex flex-wrap items-center justify-between gap-3 border-teal/30 p-4"><div><p className="font-semibold">{L("تحتاج الخدمة نفسها مرة ثانية؟", "Need the same service again?")}</p><p className="mt-1 text-sm text-muted-foreground">{canInviteBack ? L("جهّز نسخة من هذا الطلب بخطوة واحدة، ويمكنك دعوة المزود نفسه.", "Prepare a copy of this request in one step, and invite the same provider if you like.") : L("جهّز نسخة من هذا الطلب بخطوة واحدة وراجعها قبل النشر.", "Prepare a copy of this request in one step and review it before publishing.")}</p></div><RepeatRequestButton id={r.id} canInvite={canInviteBack} variant="default" /></div>}
     <RequestJourney request={r} offersCount={offersCount} />
-    {r.status === "published" && offersCount === 0 && noOfferAlertDue(r.publishedAt ?? null, r.quotesDeadline) && <div data-testid="no-offers-help"><Note tone="warn" title={L("لم يصلك عرض بعد", "No offers yet")}>
+    {r.status === "published" && offersCount === 0 && (noOfferAlertDue(r.publishedAt ?? null, r.quotesDeadline) || closesSoon) && <div data-testid="no-offers-help"><Note tone="warn" title={L("لم يصلك عرض بعد", "No offers yet")}>
       <p>{matchedCount ? L("مرّ وقت على نشر طلبك دون أي عرض. ذكّرنا المزودين المطابقين، وهذه طرق تزيد فرص وصول العروض:", "Your request has been published for a while without an offer. We reminded the matching providers; these raise your chances:") : L("مرّ وقت على نشر طلبك دون أي عرض. هذه طرق تزيد فرص وصول العروض:", "Your request has been published for a while without an offer. These raise your chances:")}</p>
       <ul className="mt-2 list-disc space-y-1 ps-5 text-sm">
         {widerArea.data && matchedCount !== undefined && widerArea.data.count > matchedCount
@@ -105,11 +109,13 @@ export default function RequestDetail() {
         <li>{L("اختر فئة أوسع إذا كانت الفئة الحالية دقيقة جداً.", "Choose a broader category if the current one is very narrow.")}</li>
         <li>{L("مدّد موعد استقبال العروض، وأضف صوراً أو تفاصيل أوضح عن العمل.", "Extend the offers deadline, and add photos or clearer details of the work.")}</li>
       </ul>
+      {canExtend && <ExtendDeadline requestId={r.id} />}
       {canEdit && editable && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تحسين الطلب", "Improve the request")}</Link></Button>}
     </Note></div>}
     {r.status === "closed" && offersCount === 0 && <Note tone="warn" title={L("انتهت المهلة دون عروض", "No offers by the deadline")}>
       <p>{L("لم يرسل أي مزود عرضاً قبل الموعد. يمكنك تعديل الطلب وإعادة فتحه بموعد جديد، أو توسيع المنطقة أو الخدمة، أو نسخه كطلب جديد.", "No provider sent an offer before the deadline. You can edit the request and re-open it with a new deadline, widen the area or service, or copy it as a new request.")}</p>
-      {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل وإعادة الفتح", "Edit and re-open")}</Link></Button>}
+      {canExtend && <ExtendDeadline requestId={r.id} reopen />}
+      {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل الطلب وإعادة فتحه", "Edit and re-open")}</Link></Button>}
     </Note>}
     {r.sourcingProjectId && <Note tone="privacy" title={L("طلب مواد لمشروعك", "Materials request for your project")}>{L("هذا الطلب يصل إلى التجار والموردين فقط، ولا يعرفون المشروع أو العميل. ", "Only merchants & suppliers receive this request; they do not know the project or client. ")}<Link href={`/provider/projects/${r.sourcingProjectId}`} className="font-medium underline">{L("فتح المشروع", "Open project")}</Link></Note>}
     {matchEligible && (

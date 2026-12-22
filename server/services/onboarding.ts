@@ -387,7 +387,12 @@ export const providerRouter = router({
     const p = a.provider;
     const speed = (await responseStatsFor(d, [{ userId: a.user.id, responseMinutesSum: p.responseMinutesSum, responseCount: p.responseCount }])).get(a.user.id);
     const since = new Date(Date.now() - LOSS_INSIGHT_DAYS * 86_400_000);
-    const lostRows = await d.select({ r: s.quotations.lossReasons }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), eq(s.quotations.status, "rejected"), sql`${s.quotations.decidedAt} >= ${since}`, sql`${s.quotations.decisionReason} = 'Another offer was selected'`));
+    const lostRows = await d.select({ r: s.quotations.lossReasons, id: s.quotations.id, requestId: s.quotations.requestId }).from(s.quotations).where(and(eq(s.quotations.providerUserId, a.user.id), eq(s.quotations.status, "rejected"), sql`${s.quotations.decidedAt} >= ${since}`, sql`${s.quotations.decisionReason} = 'Another offer was selected'`));
+    // over the same lost offers: how often the price was the highest, and the lowest (ranks from 3 offers)
+    const { offerPositions } = await import("./offerPosition");
+    const posOf = await offerPositions(d, lostRows.map((x) => x.requestId));
+    const ranked = lostRows.map((x) => posOf(x.id)).filter((p): p is NonNullable<typeof p> => p != null);
+    const pricePosition = { ranked: ranked.length, highest: ranked.filter((p) => p.priceRank === p.offers).length, lowest: ranked.filter((p) => p.priceRank === 1).length };
     return {
       openOpportunities,
       activeQuotes,
@@ -403,7 +408,7 @@ export const providerRouter = router({
       responseCount: p.responseCount,
       reply: { hours: speed?.replyHours ?? null, samples: speed?.replySamples ?? 0 },
       /** Why the provider's offers lost to another offer in the last LOSS_INSIGHT_DAYS days (buyer-chosen codes, never identities). */
-      lossInsights: { days: LOSS_INSIGHT_DAYS, ...tallyLossReasons(lostRows.map((x) => x.r)) },
+      lossInsights: { days: LOSS_INSIGHT_DAYS, ...tallyLossReasons(lostRows.map((x) => x.r)), pricePosition },
       verificationStatus: p.verificationStatus,
     };
   }),

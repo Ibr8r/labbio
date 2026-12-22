@@ -52,23 +52,29 @@ const TIPS: Record<LossReason, { ar: string; en: string }> = {
 };
 
 /** Provider dashboard: what buyers said about lost offers. Hidden until at least one lost offer carried a reason. */
-export function LossInsights({ data }: { data: { days: number; lost: number; explained: number; top: Array<{ code: string; count: number }> } }) {
+export function LossInsights({ data }: { data: { days: number; lost: number; explained: number; top: Array<{ code: string; count: number }>; pricePosition?: { ranked: number; highest: number; lowest: number } } }) {
   const { L, locale } = useI18n();
   const lang = locale === "ar" ? "ar" : "en";
   const top = data.top.filter((x): x is { code: LossReason; count: number } => x.code in LOSS_REASON_LABELS).slice(0, 4);
-  if (!data.explained || !top.length) return null;
+  const pp = data.pricePosition;
+  const showPrice = Boolean(pp && pp.ranked > 0);
+  if ((!data.explained || !top.length) && !showPrice) return null;
   return (
     <section className="rounded-xl border border-border bg-card p-4 sm:p-5" data-testid="loss-insights">
       <h2 className="font-semibold">{L("لماذا لم تُختر عروضك", "Why your offers were not chosen")}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{L(`حسب ما ذكره العملاء في ${data.explained} من ${data.lost} عرضاً لم يُختر خلال آخر ${data.days} يوماً.`, `As stated by buyers on ${data.explained} of ${data.lost} offers not chosen in the last ${data.days} days.`)}</p>
-      <ul className="mt-3 space-y-3">
+      {data.explained > 0 && <p className="mt-1 text-sm text-muted-foreground">{L(`حسب ما ذكره العملاء في ${data.explained} من ${data.lost} عرضاً لم يُختر خلال آخر ${data.days} يوماً.`, `As stated by buyers on ${data.explained} of ${data.lost} offers not chosen in the last ${data.days} days.`)}</p>}
+      {showPrice && pp && <p data-testid="loss-price-position" className="mt-2 rounded-md bg-muted px-3 py-2 text-sm">
+        {L(`من ${pp.ranked} عرضاً خاسراً: كان سعرك الأعلى في ${pp.highest}${pp.lowest ? ` والأقل في ${pp.lowest}` : ""}.`, `Of ${pp.ranked} lost offers: your price was the highest in ${pp.highest}${pp.lowest ? ` and the lowest in ${pp.lowest}` : ""}.`)}
+        {" "}{pp.highest * 2 > pp.ranked ? L("راجع تسعيرك: أغلب عروضك الخاسرة كانت الأغلى.", "Review your pricing: most of your lost offers were the most expensive.") : pp.lowest * 2 > pp.ranked ? L("السعر ليس المشكلة غالباً: ركّز على المدة والضمان ووضوح العرض.", "Price is rarely the issue: focus on timeline, warranty and a clear offer.") : null}
+      </p>}
+      {top.length > 0 && data.explained > 0 && <ul className="mt-3 space-y-3">
         {top.map(({ code, count }) => (
           <li key={code} className="flex items-start gap-3">
             <span className="num mt-0.5 min-w-8 rounded-md bg-amber-500/10 px-2 py-0.5 text-center text-sm font-semibold text-amber-800 dark:text-amber-300">{count}</span>
             <div><p className="text-sm font-medium">{LOSS_REASON_LABELS[code][lang]}</p><p className="text-xs text-muted-foreground">{TIPS[code][lang]}</p></div>
           </li>
         ))}
-      </ul>
+      </ul>}
     </section>
   );
 }

@@ -626,6 +626,41 @@ export const requestRouter = router({
     return out;
   }),
 
+  /**
+   * One click: move the offers deadline later by 3, 7 or 14 days. A request that closed with no offer re-opens and its
+   * matching providers hear about it again. Not for auctions and tenders (their own timing rules apply). Existing
+   * offers stay valid: a later deadline asks nothing new of them.
+   */
+  extendDeadline: actorProcedure.input(z.object({ id: z.string().max(26), days: z.union([z.literal(3), z.literal(7), z.literal(14)]) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    return db().transaction(async (tx) => {
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id)).limit(1).for("update"))[0];
+      if (!r) throw notFound("Request");
+      assertOwnerOrOrg(a, r, "request.publish");
+      if (r.competitionMode === "auction") throw badRequest("Auctions keep their own timing: edit the auction instead");
+      if ((await tx.select({ id: s.tenders.id }).from(s.tenders).where(eq(s.tenders.requestId, r.id)).limit(1)).length) throw badRequest("Tenders keep their own timing: use an addendum instead");
+      const offers = Number(((await tx.execute(sql`SELECT COUNT(*) c FROM quotations WHERE requestId = ${r.id} AND status NOT IN ('draft','withdrawn')`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+      const reopen = r.status === "closed";
+      if (!(r.status === "published" || (reopen && offers === 0))) throw badRequest("Only an open request, or one that closed with no offer, can be extended");
+      const from = Math.max(Date.now(), new Date(r.quotesDeadline).getTime());
+      const deadline = new Date(from + input.days * 86400_000);
+      const version = r.version + 1;
+      await tx.update(s.serviceRequests).set({ quotesDeadline: deadline, version, ...(reopen ? { status: "published" as const, closedAt: null } : {}) }).where(eq(s.serviceRequests.id, r.id));
+      await tx.insert(s.requestVersions).values({ id: newId(), requestId: r.id, version, snapshot: await snapshotRequest(tx, r.id), changedByUserId: a.user.id, changeSummary: `Offers deadline extended by ${input.days} days`, isMaterial: false });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.extend", entityType: "service_request", entityId: r.id, requestId: r.id, before: { quotesDeadline: r.quotesDeadline, status: r.status }, after: { quotesDeadline: deadline, status: reopen ? "published" : r.status } });
+      if (reopen || offers === 0) {
+        const matched = await matchProviders(tx, { ...r, status: "published" } as never);
+        await notifyMatched(tx, matched, r.id, {
+          type: "request.extended",
+          titleAr: reopen ? "أُعيد فتح فرصة مطابقة لك" : "مُدّد موعد فرصة مطابقة لك", titleEn: reopen ? "A matching opportunity re-opened" : "A matching opportunity was extended",
+          bodyAr: `${r.title.slice(0, 100)} · تستقبل العروض حتى ${deadline.toISOString().slice(0, 10)}`, bodyEn: `${r.title.slice(0, 100)} · offers until ${deadline.toISOString().slice(0, 10)}`,
+          dedupeKey: `extend:${r.id}:${version}`,
+        });
+      }
+      return { ok: true, quotesDeadline: deadline, reopened: reopen };
+    });
+  }),
+
   cancel: actorProcedure.input(z.object({ id: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();

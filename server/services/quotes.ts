@@ -255,8 +255,12 @@ export const quoteRouter = router({
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM quotations WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select({ q: s.quotations, requestNo: s.serviceRequests.requestNo, requestTitle: s.serviceRequests.title, requestStatus: s.serviceRequests.status, buyerAlias: sql<string>`'Client'` }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId)).where(where).orderBy(desc(s.quotations.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
+    // after a decision the provider learns where its offer stood (ranks only, from 3 offers)
+    const decided = rows.filter((x) => x.q.status === "rejected" || x.q.status === "expired");
+    const { offerPositions } = await import("./offerPosition");
+    const posOf = await offerPositions(d, decided.map((x) => x.q.requestId));
     // the buyer's private evaluation (exclusion and its reason) never reaches the provider
-    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, lossReasons, ...q }, ...r }) => ({ ...q, lossReasons: q.status === "rejected" ? unpackLossReasons(lossReasons) : [], requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
+    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, lossReasons, ...q }, ...r }) => ({ ...q, position: q.status === "rejected" || q.status === "expired" ? posOf(q.id) : null, lossReasons: q.status === "rejected" ? unpackLossReasons(lossReasons) : [], requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
   }),
 
   /** Buyer: list offers on a request. Sealed-bid prices are withheld until the official close. */

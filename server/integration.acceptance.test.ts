@@ -4497,6 +4497,65 @@ suite("scenario 49: download my data and account deletion", () => {
   });
 });
 
+suite("scenario 53: extend a request in one click; providers learn where their lost offer stood", () => {
+  it("extends an open request, re-opens one that closed with no offer, and refuses one that closed with offers", async () => {
+    const b = await mkUser("Extend Buyer", "user", `ext-b-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const other = caller(await mkUser("Extend Other", "user", `ext-o-${Date.now()}@labbio.test`));
+    const r = await publish(bc, reqInput(catIds["air-conditioning-installation"]));
+    const before = (await bc.request.get({ id: r.id }))!;
+    await expect(other.request.extendDeadline({ id: r.id, days: 3 })).rejects.toThrow();
+    const ext = await bc.request.extendDeadline({ id: r.id, days: 7 });
+    expect(new Date(ext.quotesDeadline).getTime() - new Date(before.quotesDeadline).getTime()).toBe(7 * 86400_000);
+    expect(ext.reopened).toBe(false);
+    // closed with no offer → re-opens from now
+    await db().update(s.serviceRequests).set({ status: "closed", closedAt: new Date(), quotesDeadline: new Date(Date.now() - 3600_000) }).where(eq(s.serviceRequests.id, r.id));
+    const re = await bc.request.extendDeadline({ id: r.id, days: 3 });
+    expect(re.reopened).toBe(true);
+    const after = (await bc.request.get({ id: r.id }))!;
+    expect(after.status).toBe("published");
+    expect(new Date(after.quotesDeadline).getTime()).toBeGreaterThan(Date.now() + 2.9 * 86400_000);
+    // closed with an offer: no
+    const prov = await newProvider("ext", catIds["air-conditioning-installation"]);
+    await quoteFor(prov.c, r.id, [{ description: "Install", quantity: "1", unitPrice: "700" }]);
+    await db().update(s.serviceRequests).set({ status: "closed" }).where(eq(s.serviceRequests.id, r.id));
+    await expect(bc.request.extendDeadline({ id: r.id, days: 3 })).rejects.toThrow(/closed with no offer/);
+    const audits = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, r.id), eq(s.auditLogs.action, "request.extend")));
+    expect(audits.length).toBe(2);
+  });
+
+  it("the 24-hour notice says when no offer arrived", async () => {
+    const b = await mkUser("Soon Buyer", "user", `soon-b-${Date.now()}@labbio.test`);
+    const r = await publish(caller(b), reqInput(catIds["air-conditioning-installation"]));
+    await db().update(s.serviceRequests).set({ quotesDeadline: new Date(Date.now() + 5 * 3600_000) }).where(eq(s.serviceRequests.id, r.id));
+    await sweepDeadlines(new Date());
+    const n = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, b.id), eq(s.notifications.type, "request.deadline")));
+    expect(n.map((x) => x.titleAr)).toContain("يُغلق طلبك قريباً ولم يصله عرض");
+  });
+
+  it("after the award, losing providers see their price rank (from 3 offers) and nothing about the others", async () => {
+    const b = await mkUser("Rank Buyer", "user", `rank-b-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const r = await publish(bc, reqInput(catIds["air-conditioning-installation"]));
+    const ps = await Promise.all([1, 2, 3].map((i) => newProvider(`rank${i}`, catIds["air-conditioning-installation"])));
+    const items = ((await bc.request.get({ id: r.id }))!.items ?? []) as Array<{ id: string; description: string; quantity: string }>;
+    const qs = [];
+    for (const [i, price] of ["1000", "800", "1200"].entries()) qs.push(await quoteFor(ps[i].c, r.id, items.map((it) => ({ requestItemId: it.id, description: it.description, quantity: String(it.quantity), unitPrice: price })), { timelineDays: [5, 9, 3][i] }));
+    // before a decision: nothing
+    const mine0 = await ps[0].c.quote.mine({ page: 1, pageSize: 50 });
+    expect(mine0.items.find((q) => q.id === qs[0])!.position).toBeNull();
+    await bc.award.accept({ quotationId: qs[1], confirm: true, reason: "Cheapest", lossReasons: ["price"] } as never);
+    const pos = async (i: number) => (await ps[i].c.quote.mine({ page: 1, pageSize: 50 })).items.find((q) => q.id === qs[i])!.position;
+    expect(await pos(0)).toEqual({ offers: 3, priceRank: 2, timelineRank: 2, timelineOf: 3 });
+    expect(await pos(2)).toEqual({ offers: 3, priceRank: 3, timelineRank: 1, timelineOf: 3 });
+    // the winner sees no rank
+    expect(await pos(1)).toBeNull();
+    // the dashboard sums it up
+    const st = await ps[2].c.provider.dashboard();
+    expect((st as { lossInsights: { pricePosition: { ranked: number; highest: number } } }).lossInsights.pricePosition).toMatchObject({ ranked: 1, highest: 1 });
+  });
+});
+
 suite("scenario 52: the platform funnel for staff", () => {
   it("counts sign-ups that went on to use labbio and requests by how far they got, within the period", async () => {
     const admin = caller(await mkUser("Funnel Admin", "admin", `funnel-a-${Date.now()}@labbio.test`));

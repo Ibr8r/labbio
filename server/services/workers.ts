@@ -235,9 +235,14 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   out.disputesEscalated = Number((dsp as { affectedRows?: number }[])[0]?.affectedRows ?? 0) || 0;
 
   // 7. near-deadline buyer reminders (within 24h, at most one per request)
-  const soon = await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, buyerUserId: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), lte(s.serviceRequests.quotesDeadline, new Date(now.getTime() + 24 * 3600_000))));
+  const soon = await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, buyerUserId: s.serviceRequests.buyerUserId, competitionMode: s.serviceRequests.competitionMode }).from(s.serviceRequests).where(and(eq(s.serviceRequests.status, "published"), lte(s.serviceRequests.quotesDeadline, new Date(now.getTime() + 24 * 3600_000))));
+  const soonOffers = soon.length ? new Set((await d.select({ r: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.requestId, soon.map((r) => r.id)), sql`${s.quotations.status} NOT IN ('draft','withdrawn')`))).map((x) => x.r)) : new Set<string>();
   for (const r of soon) {
-    await notify(d, [r.buyerUserId], { type: "request.deadline", titleAr: "الطلب يقترب من موعد الإغلاق", titleEn: "Your request closes soon", bodyAr: `يُغلق الطلب ${r.requestNo} خلال أقل من 24 ساعة.`, bodyEn: `${r.requestNo} closes in less than 24 hours.`, link: `/app/requests/${r.id}`, dedupeKey: `deadline24:${r.id}` });
+    // no offer yet: say so, and point to the one-click extension on the request page
+    const none = !soonOffers.has(r.id) && r.competitionMode !== "auction";
+    await notify(d, [r.buyerUserId], none
+      ? { type: "request.deadline", titleAr: "يُغلق طلبك قريباً ولم يصله عرض", titleEn: "Your request closes soon with no offer", bodyAr: `يُغلق الطلب ${r.requestNo} خلال أقل من 24 ساعة ولم يصله أي عرض. مدّد موعده بنقرة من صفحة الطلب.`, bodyEn: `${r.requestNo} closes in less than 24 hours with no offer. Extend it in one click on the request page.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `deadline24:${r.id}` }
+      : { type: "request.deadline", titleAr: "الطلب يقترب من موعد الإغلاق", titleEn: "Your request closes soon", bodyAr: `يُغلق الطلب ${r.requestNo} خلال أقل من 24 ساعة.`, bodyEn: `${r.requestNo} closes in less than 24 hours.`, link: `/app/requests/${r.id}`, dedupeKey: `deadline24:${r.id}` });
     out.nearDeadline++;
   }
   return out;

@@ -31,7 +31,7 @@ export default function Quotes() {
       sortValue: (r) => r.requestTitle,
       cell: (r) => <div className="min-w-52 max-w-md"><p className="font-semibold">{r.requestTitle}</p><p className="mt-1 text-xs text-muted-foreground"><Num>{r.requestNo}</Num> · <Num>{r.quoteNo}</Num></p></div>,
     },
-    { key: "status", header: t("a.status"), cell: (r) => <div className="space-y-1"><StatusBadge kind="quote" status={r.status} />{r.lossReasons.length > 0 && <div className="max-w-56"><p className="text-xs text-muted-foreground">{L("سبب عدم الاختيار:", "Why not chosen:")}</p><LossReasonTags codes={r.lossReasons} className="mt-1" /></div>}</div>, searchValue: (r) => t(`st.quote.${r.status}`) },
+    { key: "status", header: t("a.status"), cell: (r) => <div className="space-y-1"><StatusBadge kind="quote" status={r.status} />{r.lossReasons.length > 0 && <div className="max-w-56"><p className="text-xs text-muted-foreground">{L("سبب عدم الاختيار:", "Why not chosen:")}</p><LossReasonTags codes={r.lossReasons} className="mt-1" /></div>}{r.position && <p data-testid="offer-position" className="max-w-56 text-xs text-muted-foreground" title={L("ترتيب عرضك بين العروض، دون أسعار أو أسماء الآخرين (يظهر من 3 عروض)", "Your offer's rank among the offers, without others' prices or names (from 3 offers)")}>{positionText(r.position, L)}</p>}</div>, searchValue: (r) => t(`st.quote.${r.status}`) },
     { key: "total", header: t("m.total"), cell: (r) => <Money value={r.grandTotal} currency={r.currency} className="font-semibold" />, sortValue: (r) => Number(r.grandTotal) },
     { key: "submitted", header: L("تاريخ التقديم", "Submitted"), cell: (r) => fmtDateTime(r.submittedAt, locale), sortValue: (r) => r.submittedAt ? new Date(r.submittedAt).getTime() : null },
     { key: "valid", header: L("صالح حتى", "Valid until"), cell: (r) => fmtDate(r.validUntil, locale), sortValue: (r) => r.validUntil ? new Date(r.validUntil).getTime() : null },
@@ -54,4 +54,16 @@ export default function Quotes() {
       <QuoteDetailSheet quote={selectedRow ?? (selectedId ? { id: selectedId, requestId: "" } : null)} open={Boolean(selectedId)} onOpenChange={(open) => { if (!open) { setSelectedId(null); nav(`${providerBase()}/quotes`, { replace: true }); } }} />
     </div>
   );
+}
+
+/** «سعرك الأعلى من 5 عروض · مدتك الأقصر» / «ترتيب سعرك 2 من 5 (1 = الأرخص)». */
+function positionText(p: { offers: number; priceRank: number; timelineRank: number | null; timelineOf: number }, L: (a: string, e: string) => string): string {
+  const price = p.priceRank === 1 ? L(`سعرك الأقل من ${p.offers} عروض`, `Lowest price of ${p.offers}`)
+    : p.priceRank === p.offers ? L(`سعرك الأعلى من ${p.offers} عروض`, `Highest price of ${p.offers}`)
+    : L(`ترتيب سعرك ${p.priceRank} من ${p.offers} (1 = الأرخص)`, `Price rank ${p.priceRank} of ${p.offers} (1 = cheapest)`);
+  if (p.timelineRank == null) return price;
+  const time = p.timelineRank === 1 ? L("مدتك الأقصر", "shortest timeline")
+    : p.timelineRank === p.timelineOf ? L("مدتك الأطول", "longest timeline")
+    : L(`ترتيب مدتك ${p.timelineRank} من ${p.timelineOf} (1 = الأقصر)`, `timeline rank ${p.timelineRank} of ${p.timelineOf} (1 = shortest)`);
+  return `${price} · ${time}`;
 }
