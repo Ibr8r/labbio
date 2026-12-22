@@ -18,6 +18,13 @@ export async function createContext(
     // Authentication is optional for public procedures.
     user = null;
   }
+  if (user && !user.isCron) {
+    // signed-in devices: a device signed out from another device is signed out here
+    const sessions = await import("../services/auth/sessions");
+    const check = await sessions.sessionAllowed(opts.req, user).catch(() => ({ ok: true, sid: null, legacy: false }));
+    if (!check.ok) user = null;
+    else if (check.legacy && user.id > 0) await sessions.adoptLegacySession(opts.req, opts.res, user).catch(() => undefined);
+  }
 
   return {
     req: opts.req,

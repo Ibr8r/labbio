@@ -360,6 +360,9 @@ export function UserMenu({ name, email, tour = false }: { name: string | null; e
         <DropdownMenuItem asChild>
           <Link href="/account/phone">{L("رقم الموبايل", "Mobile number")}</Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account/devices">{L("الأجهزة المسجّلة", "Signed-in devices")}</Link>
+        </DropdownMenuItem>
         {tour && <DropdownMenuItem onClick={() => startTour()} data-testid="start-tour">{L("جولة سريعة في هذا الحساب", "Quick tour of this account")}</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={pending} onClick={() => void logout()}>

@@ -18,7 +18,7 @@ const WORD_AR: Record<string, string> = {
   // record names used in "<X> not found"
   Addendum: "الملحق", Application: "طلب التأهيل", "Approval policy": "سياسة الموافقة", Auction: "المزاد", Bid: "المزايدة",
   "Bid bond": "ضمان العطاء", Branch: "الفرع", Category: "التصنيف", Contract: "العقد", Conversation: "المحادثة", Dispute: "النزاع",
-  Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", Message: "الرسالة", Order: "الطلبية",
+  Device: "الجهاز", Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", Message: "الرسالة", Order: "الطلبية",
   Organization: "الشركة", "Outbox event": "حدث الإرسال", Page: "الصفحة", Product: "المنتج", Project: "المشروع", Provider: "المزوّد",
   Question: "السؤال", Quotation: "العرض", Report: "البلاغ", Request: "الطلب", Resource: "العنصر", Return: "المرتجع", Review: "التقييم",
   Round: "الجولة", "Supplier organization": "الجهة الموردة", Tender: "المناقصة", Ticket: "التذكرة", User: "المستخدم", Visit: "الزيارة",
@@ -278,6 +278,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Create your company account first, then open the service-provider or merchant account from it": "أنشئ حساب شركتك أولاً، ثم افتح منه حساب مزوّد الخدمة أو التاجر",
   "Add the trade licence to your company first": "أضف الرخصة التجارية لشركتك أولاً",
   "Use the same trade licence as your company": "استخدم نفس الرخصة التجارية لشركتك",
+  "To sign out of this device, use Log out": "للخروج من هذا الجهاز استخدم «تسجيل الخروج»",
+  "Sign in again on this device first": "سجّل الدخول من جديد على هذا الجهاز أولاً",
   "Enter the expiry date of the renewed licence": "أدخل تاريخ انتهاء الرخصة المجدّدة كما يظهر فيها",
   "The licence expiry date must be in the future": "تاريخ انتهاء الرخصة يجب أن يكون في المستقبل",
   "The renewed licence must end after the current one": "الرخصة المجدّدة يجب أن تنتهي بعد الرخصة الحالية",

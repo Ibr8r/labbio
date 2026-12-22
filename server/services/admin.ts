@@ -268,6 +268,8 @@ export const adminRouter = router({
     if (!u) throw notFound("User");
     if (u.role === "admin" && input.status !== "active" && !a.platformAdmin) throw badRequest("Only a platform admin can change another admin");
     await d.update(s.users).set({ status: input.status }).where(eq(s.users.id, u.id));
+    // a closed account is signed out everywhere (a suspended one is refused on every call already)
+    if (input.status === "closed") await (await import("./auth/sessions")).endAllSessions(u.id, "account_closed");
     // the person's status stops every account on its own (every call checks it); each account keeps its own status,
     // so reactivating the person brings back exactly the accounts that were running, not the ones staff stopped one by one
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "user.status", entityType: "user", entityId: String(u.id), reason: input.reason, before: { status: u.status }, after: { status: input.status } });

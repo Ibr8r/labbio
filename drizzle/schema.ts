@@ -37,6 +37,8 @@ export const users = mysqlTable("users", {
   createdAt: created(),
   updatedAt: updated(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
+  /** "Sign out of other devices": session cookies issued before this moment without a device id stop working. */
+  sessionsValidFrom: timestamp("sessionsValidFrom"),
 });
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
@@ -1725,4 +1727,27 @@ export const errorEvents = mysqlTable(
     lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
   },
   (t) => ({ fingerprint: uniqueIndex("ee_fingerprint").on(t.fingerprint), status: index("ee_status").on(t.status, t.lastSeenAt) }),
+);
+
+/**
+ * Signed-in devices: one row per sign-in. The session cookie carries the row id (`sid`); a revoked row
+ * signs that device out on its next request. IPs are stored masked; the user agent only to name the device.
+ */
+export const userSessions = mysqlTable(
+  "user_sessions",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    /** email_otp · phone_otp · oauth · demo · upgraded (a cookie from before devices were tracked) */
+    method: varchar("method", { length: 20 }).notNull(),
+    userAgent: varchar("userAgent", { length: 300 }),
+    ipMasked: varchar("ipMasked", { length: 64 }),
+    createdAt: created(),
+    lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
+    expiresAt: timestamp("expiresAt").notNull(),
+    revokedAt: timestamp("revokedAt"),
+    /** logout · revoked · revoked_others · account_closed */
+    revokedReason: varchar("revokedReason", { length: 30 }),
+  },
+  (t) => ({ user: index("us_user").on(t.userId, t.revokedAt) }),
 );

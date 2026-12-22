@@ -23,6 +23,7 @@ import { pendingRouter } from "./services/pending";
 import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { emailAuthRouter } from "./services/auth/emailOtp";
+import { endCurrentSession, sessionsRouter } from "./services/auth/sessions";
 import { intakeRouter } from "./services/intake";
 import { monitorRouter } from "./services/monitoring";
 
@@ -31,13 +32,15 @@ export const appRouter = router({
   monitor: monitorRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      await endCurrentSession(ctx.req).catch(() => undefined);
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return { success: true } as const;
     }),
     phone: phoneAuthRouter,
     email: emailAuthRouter,
+    sessions: sessionsRouter,
   }),
   catalog: catalogRouter,
   providerPage: providerPageRouter,

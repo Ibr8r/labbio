@@ -232,6 +232,13 @@
       "when": 1797957515335,
       "tag": "0032_account_number_aliases",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "5",
+      "when": 1797960268934,
+      "tag": "0033_user_sessions",
+      "breakpoints": true
     }
   ]
 }

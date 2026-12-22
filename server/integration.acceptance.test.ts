@@ -4355,3 +4355,88 @@ suite("scenario 47: licence renewal reminders and the new accounts board", () =>
     expect((await board("info")).items.some((r) => r.id === co.id)).toBe(false);
   });
 });
+
+suite("scenario 48: signed-in devices", () => {
+  const COOKIE = "webdev_app_session";
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+  const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+  const signIn = async (user: User, ua: string) => {
+    const set: string[] = [];
+    const { startSession } = await import("./services/auth/sessions");
+    const sid = await startSession({ req: { headers: { "user-agent": ua, "x-forwarded-for": "94.200.12.7" } } as never, res: { cookie: (_n: string, v: string) => set.push(v) } as never, user, method: "email_otp" });
+    return { sid, cookie: `${COOKIE}=${set[0]}` };
+  };
+  /** A request through the real context: the cookie decides who is signed in. */
+  const ctxFor = async (cookie: string) => {
+    const set: string[] = [];
+    const { createContext } = await import("./_core/context");
+    const ctx = await createContext({ req: { headers: { cookie }, path: "/api/trpc" } as never, res: { cookie: (_n: string, v: string) => set.push(v), clearCookie: () => undefined } as never, info: {} as never });
+    return { ctx, set, c: appRouter.createCaller(ctx) };
+  };
+
+  it("lists devices, signs one out, signs the others out, and closes old cookies too", async () => {
+    const u = await mkUser("Devices Owner", "user", `devices-${Date.now()}@labbio.test`);
+    const phone = await signIn(u, IPHONE);
+    const pc = await signIn(u, WINDOWS);
+    // the second sign-in tells the person
+    const told = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, u.id), eq(s.notifications.type, "auth.new_device")));
+    expect(told.length).toBe(1);
+    expect(told[0]).toMatchObject({ link: "/account/devices", priority: "security" });
+    expect(told[0].bodyAr).toContain("Chrome · Windows");
+
+    const fromPc = await ctxFor(pc.cookie);
+    expect(fromPc.ctx.user?.id).toBe(u.id);
+    const list = await fromPc.c.auth.sessions.list();
+    expect(list.map((r) => r.id)).toEqual([pc.sid, phone.sid]);
+    expect(list[0]).toMatchObject({ current: true, device: { kind: "desktop", os: "Windows", browser: "Chrome" }, ipMasked: "94.200.x.x" });
+    expect(list[1]).toMatchObject({ current: false, device: { kind: "phone", os: "iOS", browser: "Safari" } });
+    await expect(fromPc.c.auth.sessions.revoke({ id: pc.sid })).rejects.toThrow("To sign out of this device, use Log out");
+    // someone else cannot sign this person's device out
+    const other = await mkUser("Devices Stranger", "user", `devices-x-${Date.now()}@labbio.test`);
+    const stranger = await signIn(other, WINDOWS);
+    await expect((await ctxFor(stranger.cookie)).c.auth.sessions.revoke({ id: phone.sid })).rejects.toThrow("Device not found");
+
+    // the lost phone is signed out from the computer: its next request is signed out
+    expect((await ctxFor(phone.cookie)).ctx.user?.id).toBe(u.id);
+    await fromPc.c.auth.sessions.revoke({ id: phone.sid });
+    expect((await ctxFor(phone.cookie)).ctx.user).toBeNull();
+    expect((await fromPc.c.auth.sessions.list()).map((r) => r.id)).toEqual([pc.sid]);
+
+    // a cookie from before devices were tracked is given a device row on its next call
+    const { sdk } = await import("./_core/sdk");
+    const legacy = `${COOKIE}=${await sdk.createSessionToken(u.openId, { name: u.name ?? "" })}`;
+    const adopted = await ctxFor(legacy);
+    expect(adopted.ctx.user?.id).toBe(u.id);
+    expect(adopted.set.length).toBe(1);
+    expect((await fromPc.c.auth.sessions.list()).some((r) => r.method === "upgraded")).toBe(true);
+    // a second old cookie not used since: "sign out of other devices" closes it as well
+    const legacy2 = `${COOKIE}=${await sdk.createSessionToken(u.openId, { name: u.name ?? "" })}`;
+    const tablet = await signIn(u, "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36");
+    await new Promise((r) => setTimeout(r, 1100));
+    const res = await fromPc.c.auth.sessions.revokeOthers();
+    expect(res.count).toBe(2);
+    expect((await ctxFor(tablet.cookie)).ctx.user).toBeNull();
+    expect((await ctxFor(`${COOKIE}=${adopted.set[0]}`)).ctx.user).toBeNull();
+    expect((await ctxFor(legacy2)).ctx.user).toBeNull();
+    expect((await ctxFor(pc.cookie)).ctx.user?.id).toBe(u.id);
+    const audited = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, String(u.id)), inArray(s.auditLogs.action, ["auth.session_revoke", "auth.sessions_revoke_others"])));
+    expect(audited.length).toBe(2);
+
+    // log out ends this device
+    await (await ctxFor(pc.cookie)).c.auth.logout();
+    expect((await ctxFor(pc.cookie)).ctx.user).toBeNull();
+    const row = (await db().select().from(s.userSessions).where(eq(s.userSessions.id, pc.sid)))[0];
+    expect(row.revokedReason).toBe("logout");
+  });
+
+  it("a closed account is signed out on every device", async () => {
+    const u = await mkUser("Devices Closed", "user", `devices-closed-${Date.now()}@labbio.test`);
+    const a = await signIn(u, IPHONE);
+    expect((await ctxFor(a.cookie)).ctx.user?.id).toBe(u.id);
+    await adminC.admin.setUserStatus({ userId: u.id, status: "closed", reason: "Closed at the owner's request" });
+    const rows = await db().select().from(s.userSessions).where(eq(s.userSessions.userId, u.id));
+    expect(rows.every((r) => r.revokedReason === "account_closed")).toBe(true);
+    await adminC.admin.setUserStatus({ userId: u.id, status: "active", reason: "Reopened for the check" });
+    expect((await ctxFor(a.cookie)).ctx.user).toBeNull();
+  });
+});

@@ -165,9 +165,7 @@ export const emailAuthRouter = router({
     }
     await d.update(s.users).set({ lastSignedIn: new Date() }).where(eq(s.users.id, user.id));
     await audit(d, { actorUserId: user.id, action: created ? "auth.email_signup" : "auth.email_login", entityType: "user", entityId: String(user.id), after: { email: maskEmail(email), method: user.loginMethod }, ip });
-    const token = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS });
-    const res = ctx.res as Response | undefined;
-    if (typeof res?.cookie === "function") res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(ctx.req as Request), maxAge: ONE_YEAR_MS });
+    await (await import("./sessions")).startSession({ req: ctx.req as Request, res: ctx.res as Response | undefined, user, method: "email_otp" });
     return { ok: true as const, isNew: created, needsProfile: !user.name };
   }),
 });

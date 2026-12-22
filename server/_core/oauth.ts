@@ -3,6 +3,7 @@ import { parse as parseCookieHeader } from "cookie";
 import type { Express, Request, Response } from "express";
 import { getSessionCookieOptions } from "./cookies";
 import { classifyAuthError, sdk } from "./sdk";
+import * as db from "../db";
 
 function getQueryParam(req: Request, key: string): string | undefined {
   const value = req.query[key];
@@ -41,13 +42,13 @@ export function registerOAuthRoutes(app: Express) {
 
       await sdk.syncOAuthUser(userInfo);
 
-      const sessionToken = await sdk.createSessionToken(userInfo.openId, {
-        name: userInfo.name || "",
-        expiresInMs: ONE_YEAR_MS,
-      });
-
-      const cookieOptions = getSessionCookieOptions(req);
-      res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+      const user = await db.getUserByOpenId(userInfo.openId);
+      // a device row for this sign-in; if it cannot be written the sign-in still works, as a cookie without a device
+      const started = user ? await import("../services/auth/sessions").then((m) => m.startSession({ req, res, user, method: "oauth" })).then(() => true, () => false) : false;
+      if (!started) {
+        const sessionToken = await sdk.createSessionToken(userInfo.openId, { name: userInfo.name || "", expiresInMs: ONE_YEAR_MS });
+        res.cookie(COOKIE_NAME, sessionToken, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+      }
 
       const fallback = typeof next === "undefined" ? "/" : "/app";
       const destination = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\u0000-\u0020]/.test(next) && next.length <= 512 ? next : fallback;

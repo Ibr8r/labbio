@@ -22,6 +22,7 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  sid?: string;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -361,13 +362,14 @@ export class SDKServer {
    */
   async createSessionToken(
     openId: string,
-    options: { expiresInMs?: number; name?: string } = {}
+    options: { expiresInMs?: number; name?: string; sid?: string } = {}
   ): Promise<string> {
     return this.signSession(
       {
         openId,
         appId: ENV.appId,
         name: options.name || "",
+        ...(options.sid ? { sid: options.sid } : {}),
       },
       options
     );
@@ -386,6 +388,8 @@ export class SDKServer {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
+      // the signed-in device (user_sessions row); older cookies have none
+      ...(payload.sid ? { sid: payload.sid } : {}),
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setIssuedAt(Math.floor(issuedAt / 1000))
@@ -620,6 +624,7 @@ function buildCronUser(
     createdAt: now,
     updatedAt: now,
     lastSignedIn: now,
+    sessionsValidFrom: null,
     taskUid: userInfo.taskUid ?? undefined,
     isCron: true,
   };
