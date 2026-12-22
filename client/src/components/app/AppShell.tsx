@@ -457,7 +457,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />
+      {/* the first-visit tour waits until the terms are accepted, so the two never cover each other */}
+      {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />}
 
       {/* mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">
