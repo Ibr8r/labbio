@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_NO_MAX, ACCOUNT_NO_MIN, formatAccountNo, nextAccountNo } from "./docnum";
+import { ACCOUNT_NO_ALPHABET, formatAccountNo, isAccountNo, nextAccountNo, randomAccountNo } from "./docnum";
 
 /** A stand-in transaction: `taken` are numbers already reserved, `held` are older numbers on accounts. */
 function fakeTx(taken: string[], held: string[] = []) {
@@ -21,29 +21,41 @@ function fakeTx(taken: string[], held: string[] = []) {
 }
 
 describe("random account numbers", () => {
-  it("are seven digits that never start with 0", async () => {
-    for (let i = 0; i < 200; i++) {
+  it("are seven capital letters and digits, with at least one of each and no look-alike characters", async () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 500; i++) {
       const no = await nextAccountNo(fakeTx([]));
-      expect(no).toMatch(/^[1-9]\d{6}$/);
-      expect(Number(no)).toBeGreaterThanOrEqual(ACCOUNT_NO_MIN);
-      expect(Number(no)).toBeLessThanOrEqual(ACCOUNT_NO_MAX);
+      expect(no).toMatch(/^[2-9A-HJKMNP-Z]{7}$/);
+      expect(no).toMatch(/[A-Z]/);
+      expect(no).toMatch(/\d/);
+      expect(no).not.toMatch(/[01OIL]/);
+      expect(isAccountNo(no)).toBe(true);
+      seen.add(no);
     }
+    expect(seen.size).toBe(500);
+    expect(ACCOUNT_NO_ALPHABET).toHaveLength(31);
+  });
+
+  it("an all-letter or all-digit draw is drawn again", () => {
+    const draws = [...Array(7).fill(30), ...Array(7).fill(0), 0, 30, 30, 30, 30, 30, 30]; // "ZZZZZZZ", "2222222", then "2ZZZZZZ"
+    expect(randomAccountNo(() => draws.shift()!)).toBe("2ZZZZZZ");
   });
 
   it("skip a number already reserved or held by an older account, and reserve the one given", async () => {
-    const seq = [1234567, 2345678, 3456789];
-    const tx = fakeTx(["1234567"], ["2345678"]);
+    const seq = ["K7X4M2Q", "1372623", "R8T2W9C"];
+    const tx = fakeTx(["K7X4M2Q"], ["1372623"]);
     const no = await nextAccountNo(tx, () => seq.shift()!);
-    expect(no).toBe("3456789");
-    expect(tx.reserved.has("3456789")).toBe(true);
+    expect(no).toBe("R8T2W9C");
+    expect(tx.reserved.has("R8T2W9C")).toBe(true);
   });
 
   it("stops after many collisions instead of looping forever", async () => {
-    await expect(nextAccountNo(fakeTx(["1111111"]), () => 1111111)).rejects.toThrow("No free account number found");
+    await expect(nextAccountNo(fakeTx(["K7X4M2Q"]), () => "K7X4M2Q")).rejects.toThrow("No free account number found");
   });
 
   it("a number typed without leading zeros still finds an older account", () => {
     expect(formatAccountNo(307)).toBe("00307");
-    expect(formatAccountNo(4827153)).toBe("4827153");
+    expect(formatAccountNo(1372623)).toBe("1372623");
+    expect(isAccountNo("LAB-ACC-000012")).toBe(false);
   });
 });

@@ -20,18 +20,27 @@ export async function nextDocNo(tx: Tx, prefix: string, at: Date = new Date()): 
   return `${prefix}-${year}-${String(n).padStart(6, "0")}`;
 }
 
-/** New account numbers: seven random digits, never starting with 0 (older accounts keep their 00307-style numbers). */
-export const ACCOUNT_NO_MIN = 1_000_000;
-export const ACCOUNT_NO_MAX = 9_999_999;
-
 /**
- * Account numbers: digits only and random (e.g. 4827153), drawn from one space shared by every kind of account
- * (a person's sign-in account, a company, a provider company, a merchant, a provider profile), so a number never
- * belongs to two accounts. Random numbers do not reveal how many accounts exist or which one opened first, and
- * there is no shared counter row for every sign-up to wait on. A number is reserved in account_numbers inside the
- * caller's transaction (rolled back with it) and checked against the numbers given before reservations existed.
+ * New account numbers: seven random characters from capital letters and digits, with at least one of each
+ * (e.g. K7X4M2Q). Letters and digits people confuse are left out: 0/O, 1/I/L. Older accounts keep their
+ * digits-only numbers (00307, 1372623).
  */
-export async function nextAccountNo(tx: Tx, pick: () => number = () => randomInt(ACCOUNT_NO_MIN, ACCOUNT_NO_MAX + 1)): Promise<string> {
+export const ACCOUNT_NO_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+export const ACCOUNT_NO_LENGTH = 7;
+/** What a current account number looks like (old digits-only or new letters and digits); anything else is renumbered. */
+export const ACCOUNT_NO_SQL_PATTERN = "^[0-9A-Z]+$";
+export const isAccountNo = (v: string | null | undefined) => !!v && /^[0-9A-Z]+$/.test(v);
+
+export function randomAccountNo(rnd: (max: number) => number = randomInt): string {
+  for (;;) {
+    let no = "";
+    for (let k = 0; k < ACCOUNT_NO_LENGTH; k++) no += ACCOUNT_NO_ALPHABET[rnd(ACCOUNT_NO_ALPHABET.length)];
+    // both a letter and a digit: never mistaken for an older digits-only number or for a word
+    if (/[A-Z]/.test(no) && /\d/.test(no)) return no;
+  }
+}
+
+export async function nextAccountNo(tx: Tx, pick: () => string = () => randomAccountNo()): Promise<string> {
   for (let attempt = 0; attempt < 25; attempt++) {
     const no = String(pick());
     const [res] = (await tx.execute(sql`INSERT IGNORE INTO account_numbers (\`no\`) VALUES (${no})`)) as unknown as [{ affectedRows?: number }];

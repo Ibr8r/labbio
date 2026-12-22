@@ -8,10 +8,10 @@
  * only numbered while it still has none, so two runs never give one record two numbers or two records one number.
  */
 import { sql } from "drizzle-orm";
-import { formatAccountNo, nextAccountNo, nextDocNo } from "../domain/docnum";
+import { ACCOUNT_NO_SQL_PATTERN, formatAccountNo, isAccountNo, nextAccountNo, nextDocNo } from "../domain/docnum";
 import { db } from "./core";
 
-/** Every kind of account draws from one space of digits-only numbers (random for new accounts; older ones keep 00307, 00308, …). */
+/** Every kind of account draws from one space of numbers (random letters and digits for new accounts; older ones keep 00307, …). */
 export const ACCOUNT_TABLES = [
   { table: "users", col: "accountNo" },
   { table: "organizations", col: "orgNo" },
@@ -24,8 +24,8 @@ export const YEARLY: Array<{ table: string; col: string; prefix: string }> = [
   { table: "tenders", col: "tenderNo", prefix: "LAB-TND" },
 ];
 
-/** An account still without a digits-only number: none yet, or one from the first letter style (LAB-ACC-…). */
-const needsAccountNo = (col: string) => `(\`${col}\` IS NULL OR \`${col}\` NOT REGEXP '^[0-9]+$')`;
+/** An account still without a current number: none yet, or one from the first style (LAB-ACC-…). */
+const needsAccountNo = (col: string) => `(\`${col}\` IS NULL OR NOT REGEXP_LIKE(\`${col}\`, '${ACCOUNT_NO_SQL_PATTERN}', 'c'))`;
 
 let running: Promise<number> | null = null;
 
@@ -69,7 +69,7 @@ class NumberTaken extends Error {}
 export async function ensureAccountNo(userId: number): Promise<string | null> {
   const read = async () => ((await db().execute(sql`SELECT accountNo FROM users WHERE id = ${userId}`)) as unknown as [Array<{ accountNo: string | null }>])[0][0]?.accountNo ?? null;
   const have = await read();
-  if (have && /^\d+$/.test(have)) return have;
+  if (isAccountNo(have)) return have;
   await db().transaction(async (tx) => {
     const no = await nextAccountNo(tx);
     const [res] = (await tx.execute(sql`UPDATE users SET accountNo = ${no} WHERE id = ${userId} AND ${sql.raw(needsAccountNo("accountNo"))}`)) as unknown as [{ affectedRows?: number }];

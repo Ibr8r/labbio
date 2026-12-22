@@ -3871,7 +3871,7 @@ suite("scenario 43: every account and record has its own reference number staff 
     const u = await mkUser("Numbered Person", "user", `numbered-${Date.now()}@labbio.test`);
     const c = caller(u);
     const boot = await c.me.bootstrap();
-    expect(boot.user.accountNo).toMatch(/^\d{5,}$/);
+    expect(boot.user.accountNo).toMatch(/^[0-9A-Z]{7}$/);
     // the number is stored and stays the same
     expect((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0].accountNo).toBe(boot.user.accountNo);
     expect((await caller((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0]).me.bootstrap()).user.accountNo).toBe(boot.user.accountNo);
@@ -3879,17 +3879,17 @@ suite("scenario 43: every account and record has its own reference number staff 
     const buyerCo = await c.org.create({ ...biz("Numbered Buyer Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never);
     const provCo = await createBusiness(c, { ...biz("Numbered Provider Co"), type: "provider_company", countryCode: "AE", emirateCode: "DXB" } as never);
     const orgs = await d.select().from(s.organizations).where(inArray(s.organizations.id, [buyerCo.id, provCo.id]));
-    expect(orgs.find((o) => o.id === buyerCo.id)?.orgNo).toMatch(/^\d{5,}$/);
-    expect(orgs.find((o) => o.id === provCo.id)?.orgNo).toMatch(/^\d{5,}$/);
+    expect(orgs.find((o) => o.id === buyerCo.id)?.orgNo).toMatch(/^[0-9A-Z]{7}$/);
+    expect(orgs.find((o) => o.id === provCo.id)?.orgNo).toMatch(/^[0-9A-Z]{7}$/);
     const fresh = caller((await d.select().from(s.users).where(eq(s.users.id, u.id)))[0]);
     expect((await fresh.me.bootstrap()).memberships.find((m) => m.orgId === buyerCo.id)?.orgNo).toBe(orgs.find((o) => o.id === buyerCo.id)?.orgNo);
 
     const mu = caller(await mkUser("Numbered Merchant", "user", `numbered-m-${Date.now()}@labbio.test`));
     const m = await registerMerchant(mu, { ...biz("Numbered Trading"), emirateCode: "DXB", categoryIds: [catIds["air-conditioning-installation"]] } as never);
     const mOrg = (await d.select().from(s.organizations).where(eq(s.organizations.id, (m as { orgId: number }).orgId)))[0];
-    expect(mOrg.orgNo).toMatch(/^\d{5,}$/);
+    expect(mOrg.orgNo).toMatch(/^[0-9A-Z]{7}$/);
     const mProv = (await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.orgId, mOrg.id)))[0];
-    expect(mProv.providerNo).toMatch(/^\d{5,}$/);
+    expect(mProv.providerNo).toMatch(/^[0-9A-Z]{7}$/);
 
     // every auction and tender created by the earlier scenarios carries a yearly number
     const year = new Date().getFullYear();
@@ -3910,24 +3910,19 @@ suite("scenario 43: every account and record has its own reference number staff 
     const { assignRecordNumbers } = await import("./services/recordNumbers");
     await assignRecordNumbers();
     const back = (await d.select().from(s.organizations).where(eq(s.organizations.id, provCo.id)))[0].orgNo;
-    expect(back).toMatch(/^\d{5,}$/);
-    expect((await d.select().from(s.organizations).where(eq(s.organizations.id, buyerCo.id)))[0].orgNo).toMatch(/^\d{5,}$/);
-    // account numbers are digits only, random (seven digits, never starting with 0) and shared by every kind of account (never reused)
-    const [[acc]] = (await d.execute(sql`SELECT MIN(CAST(x AS UNSIGNED)) AS lo, COUNT(*) AS n, COUNT(DISTINCT x) AS uniq, SUM(x NOT REGEXP '^[0-9]{5,}$') AS bad FROM (SELECT accountNo AS x FROM users UNION ALL SELECT orgNo FROM organizations UNION ALL SELECT providerNo FROM provider_profiles) z WHERE x IS NOT NULL`)) as unknown as [[{ lo: number; n: number; uniq: number; bad: number }]];
-    expect(Number(acc.lo)).toBeGreaterThanOrEqual(1_000_000);
-    expect(Number(acc.bad)).toBe(0);
-    expect(Number(acc.uniq)).toBe(Number(acc.n));
-    const nums = ((await d.execute(sql`SELECT accountNo AS x FROM users WHERE accountNo IS NOT NULL UNION ALL SELECT orgNo FROM organizations WHERE orgNo IS NOT NULL UNION ALL SELECT providerNo FROM provider_profiles WHERE providerNo IS NOT NULL`)) as unknown as [Array<{ x: string }>])[0].map((r) => Number(r.x)).sort((a, b) => a - b);
-    expect(nums.every((n) => n >= 1_000_000 && n <= 9_999_999)).toBe(true);
-    // not handed out in order: consecutive numbers are the exception, not the rule
-    const steps = nums.slice(1).map((n, k) => n - nums[k]);
-    expect(steps.filter((x) => x === 1).length).toBeLessThan(steps.length / 10);
+    expect(back).toMatch(/^[0-9A-Z]{7}$/);
+    expect((await d.select().from(s.organizations).where(eq(s.organizations.id, buyerCo.id)))[0].orgNo).toMatch(/^[0-9A-Z]{7}$/);
+    // account numbers are random letters and digits, shared by every kind of account (never reused)
+    const accountNos = ((await d.execute(sql`SELECT accountNo AS x FROM users WHERE accountNo IS NOT NULL UNION ALL SELECT orgNo FROM organizations WHERE orgNo IS NOT NULL UNION ALL SELECT providerNo FROM provider_profiles WHERE providerNo IS NOT NULL`)) as unknown as [Array<{ x: string }>])[0].map((r) => r.x);
+    expect(accountNos.length).toBeGreaterThan(5);
+    expect(accountNos.filter((x) => !/^[2-9A-HJKMNP-Z]{7}$/.test(x) || !/[A-Z]/.test(x) || !/\d/.test(x))).toEqual([]);
+    expect(new Set(accountNos).size).toBe(accountNos.length);
     // every number given is reserved, so it can never be given again
     const [[reserved]] = (await d.execute(sql`SELECT COUNT(*) AS n FROM account_numbers`)) as unknown as [[{ n: number }]];
-    expect(Number(reserved.n)).toBeGreaterThanOrEqual(nums.length);
+    expect(Number(reserved.n)).toBeGreaterThanOrEqual(accountNos.length);
 
     // staff: one number tells what the record is and where to open it
-    const found = await adminC.admin.findByNumber({ no: String(Number(boot.user.accountNo)) }); // typed without leading zeros
+    const found = await adminC.admin.findByNumber({ no: boot.user.accountNo!.toLowerCase() }); // typed in small letters
     expect(found[0]).toMatchObject({ kind: "account", number: boot.user.accountNo, href: `/admin/users?q=${encodeURIComponent(boot.user.accountNo!)}` });
     expect((await adminC.admin.findByNumber({ no: back! }))[0]).toMatchObject({ kind: "provider_company", number: back });
     expect((await adminC.admin.findByNumber({ no: mOrg.orgNo! }))[0]).toMatchObject({ kind: "supplier" });
@@ -3961,7 +3956,7 @@ suite("scenario 44: a service provider and each of their merchants compete with 
     const merchant = profiles.find((p) => p.slot !== "service")!;
     expect(merchant.businessType).toBe("supplier");
     expect(merchant.orgId).toBe(m.orgId);
-    expect(merchant.providerNo).toMatch(/^\d{5,}$/);
+    expect(merchant.providerNo).toMatch(/^[0-9A-Z]{7}$/);
     expect(merchant.providerNo).not.toBe(service.providerNo);
     await approveProvider(merchant.id);
     invalidateMatchCache();
@@ -4042,7 +4037,7 @@ suite("scenario 44: a service provider and each of their merchants compete with 
     expect(sp.slot).toBe("service");
     const spOrg = (await d.select().from(s.organizations).where(eq(s.organizations.id, sp.orgId!)))[0];
     expect(spOrg).toMatchObject({ type: "provider_company", nameEn: "One Step Contracting" });
-    expect(spOrg.orgNo).toMatch(/^\d{5,}$/);
+    expect(spOrg.orgNo).toMatch(/^[0-9A-Z]{7}$/);
     expect((await d.select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, owner2.id))).map((p) => p.slot).sort()).toEqual(expect.arrayContaining(["service"]));
 
     // staff see when one licence carries two accounts
