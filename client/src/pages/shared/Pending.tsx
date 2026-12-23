@@ -73,7 +73,7 @@ export default function Pending() {
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{k.label(L, i)}</span>
-                    {i.priority === "high" && <Tag tone="amber">{L("عاجل", "Urgent")}</Tag>}
+                    {i.priority === "high" && <Tag tone="urgent">{L("عاجل", "Urgent")}</Tag>}
                   </span>
                   <span className="mt-0.5 block truncate text-sm text-muted-foreground">{i.title}{i.ref && i.ref !== i.title ? <> · <Num>{i.ref}</Num></> : null}</span>
                   <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">

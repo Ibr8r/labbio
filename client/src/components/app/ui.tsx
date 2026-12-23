@@ -411,16 +411,19 @@ export function statusTone(
   return "neutral";
 }
 
+/** Calm status colours (index.css --st-*): a light chip with a coloured dot; "urgent" is the one strong, filled tone. */
 const toneCls = {
-  green:
-    "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/30",
-  amber:
-    "bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-300 dark:ring-amber-400/30",
-  blue: "bg-sky-50 text-sky-800 ring-sky-200 dark:bg-sky-400/10 dark:text-sky-300 dark:ring-sky-400/30",
-  red: "bg-rose-50 text-rose-800 ring-rose-200 dark:bg-rose-400/10 dark:text-rose-300 dark:ring-rose-400/30",
-  neutral:
-    "bg-slate-100 text-slate-700 ring-slate-200 dark:bg-white/5 dark:text-slate-300 dark:ring-white/10",
+  green: "bg-[var(--st-done-bg)] text-[var(--st-done-fg)] [--dot:var(--st-done-dot)]",
+  amber: "bg-[var(--st-warn-bg)] text-[var(--st-warn-fg)] [--dot:var(--st-warn-dot)]",
+  blue: "bg-[var(--st-info-bg)] text-[var(--st-info-fg)] [--dot:var(--st-info-dot)]",
+  red: "bg-[var(--st-bad-bg)] text-[var(--st-bad-fg)] [--dot:var(--st-bad-dot)]",
+  neutral: "bg-[var(--st-neutral-bg)] text-[var(--st-neutral-fg)] [--dot:var(--st-neutral-dot)]",
+  urgent: "bg-[var(--st-urgent-bg)] text-[var(--st-urgent-fg)] [--dot:currentColor]",
 } as const;
+
+/** Statuses that must catch the eye at once (late / overdue): shown filled, not calm. */
+const URGENT_STATUS = new Set(["overdue", "late"]);
+const Dot = () => <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot)]" />;
 
 export type StatusKind =
   | "request"
@@ -447,15 +450,16 @@ export function StatusBadge({
   const { t } = useI18n();
   const key = `st.${kind}.${status ?? ""}`;
   const label = t(key);
-  const tone = statusTone(status);
+  const tone = status && URGENT_STATUS.has(status) ? "urgent" : statusTone(status);
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
         toneCls[tone],
         className
       )}
     >
+      <Dot />
       {label === key ? (status ?? "—") : label}
     </span>
   );
@@ -468,16 +472,16 @@ export function Tag({
   title,
 }: {
   children: ReactNode;
-  tone?: "green" | "amber" | "blue" | "red" | "neutral" | "teal" | "gold";
+  tone?: "green" | "amber" | "blue" | "red" | "neutral" | "teal" | "gold" | "urgent";
   className?: string;
   title?: string;
 }) {
-  const teal = "bg-teal/10 text-teal-800 ring-teal/30 dark:text-teal-300";
-  const gold = "bg-gold/15 text-[#7a5f0d] ring-gold/40 dark:text-gold";
+  const teal = "bg-[var(--st-run-bg)] text-[var(--st-run-fg)]";
+  const gold = "bg-[var(--st-warn-bg)] text-[var(--st-warn-fg)]";
   return (
     <span
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap",
+        "inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap",
         tone === "teal" ? teal : tone === "gold" ? gold : toneCls[tone],
         className
       )}

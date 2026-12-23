@@ -60,74 +60,218 @@
   --color-gold: #c9a227;
 }
 
+/* Calm palette: the Tailwind colour scales the pages use, with the same lightness (contrast unchanged)
+   and less saturation; red/rose and blue/sky share one scale so one meaning has one colour. */
+@theme {
+  --color-amber-50: oklch(98.7% 0.014 95.277);
+  --color-amber-100: oklch(96.2% 0.037 95.617);
+  --color-amber-200: oklch(92.4% 0.074 95.746);
+  --color-amber-300: oklch(87.9% 0.105 91.605);
+  --color-amber-400: oklch(82.8% 0.117 84.429);
+  --color-amber-500: oklch(76.9% 0.117 70.08);
+  --color-amber-600: oklch(66.6% 0.111 58.318);
+  --color-amber-700: oklch(55.5% 0.101 48.998);
+  --color-amber-800: oklch(47.3% 0.085 46.201);
+  --color-amber-900: oklch(41.4% 0.069 45.904);
+  --color-amber-950: oklch(27.9% 0.048 45.635);
+  --color-yellow-50: oklch(98.7% 0.014 95.277);
+  --color-yellow-100: oklch(96.2% 0.037 95.617);
+  --color-yellow-200: oklch(92.4% 0.074 95.746);
+  --color-yellow-300: oklch(87.9% 0.105 91.605);
+  --color-yellow-400: oklch(82.8% 0.117 84.429);
+  --color-yellow-500: oklch(76.9% 0.117 70.08);
+  --color-yellow-600: oklch(66.6% 0.111 58.318);
+  --color-yellow-700: oklch(55.5% 0.101 48.998);
+  --color-yellow-800: oklch(47.3% 0.085 46.201);
+  --color-yellow-900: oklch(41.4% 0.069 45.904);
+  --color-yellow-950: oklch(27.9% 0.048 45.635);
+  --color-orange-50: oklch(98% 0.010 73.684);
+  --color-orange-100: oklch(95.4% 0.024 75.164);
+  --color-orange-200: oklch(90.1% 0.047 70.697);
+  --color-orange-300: oklch(83.7% 0.079 66.29);
+  --color-orange-400: oklch(75% 0.113 55.934);
+  --color-orange-500: oklch(70.5% 0.132 47.604);
+  --color-orange-600: oklch(64.6% 0.138 41.116);
+  --color-orange-700: oklch(55.3% 0.121 38.402);
+  --color-orange-800: oklch(47% 0.097 37.304);
+  --color-orange-900: oklch(40.8% 0.076 38.172);
+  --color-orange-950: oklch(26.6% 0.049 36.259);
+  --color-red-50: oklch(97.1% 0.008 17.38);
+  --color-red-100: oklch(93.6% 0.020 17.717);
+  --color-red-200: oklch(88.5% 0.038 18.334);
+  --color-red-300: oklch(80.8% 0.071 19.571);
+  --color-red-400: oklch(70.4% 0.118 22.216);
+  --color-red-500: oklch(63.7% 0.147 25.331);
+  --color-red-600: oklch(57.7% 0.152 27.325);
+  --color-red-700: oklch(50.5% 0.132 27.518);
+  --color-red-800: oklch(44.4% 0.110 26.899);
+  --color-red-900: oklch(39.6% 0.087 25.723);
+  --color-red-950: oklch(25.8% 0.057 26.042);
+  --color-rose-50: oklch(97.1% 0.008 17.38);
+  --color-rose-100: oklch(93.6% 0.020 17.717);
+  --color-rose-200: oklch(88.5% 0.038 18.334);
+  --color-rose-300: oklch(80.8% 0.071 19.571);
+  --color-rose-400: oklch(70.4% 0.118 22.216);
+  --color-rose-500: oklch(63.7% 0.147 25.331);
+  --color-rose-600: oklch(57.7% 0.152 27.325);
+  --color-rose-700: oklch(50.5% 0.132 27.518);
+  --color-rose-800: oklch(44.4% 0.110 26.899);
+  --color-rose-900: oklch(39.6% 0.087 25.723);
+  --color-rose-950: oklch(25.8% 0.057 26.042);
+  --color-emerald-50: oklch(97.9% 0.013 166.113);
+  --color-emerald-100: oklch(95% 0.032 163.051);
+  --color-emerald-200: oklch(90.5% 0.058 164.15);
+  --color-emerald-300: oklch(84.5% 0.089 164.978);
+  --color-emerald-400: oklch(76.5% 0.110 163.223);
+  --color-emerald-500: oklch(69.6% 0.105 162.48);
+  --color-emerald-600: oklch(59.6% 0.090 163.225);
+  --color-emerald-700: oklch(50.8% 0.073 165.612);
+  --color-emerald-800: oklch(43.2% 0.059 166.913);
+  --color-emerald-900: oklch(37.8% 0.048 168.94);
+  --color-emerald-950: oklch(26.2% 0.032 172.552);
+  --color-green-50: oklch(97.9% 0.013 166.113);
+  --color-green-100: oklch(95% 0.032 163.051);
+  --color-green-200: oklch(90.5% 0.058 164.15);
+  --color-green-300: oklch(84.5% 0.089 164.978);
+  --color-green-400: oklch(76.5% 0.110 163.223);
+  --color-green-500: oklch(69.6% 0.105 162.48);
+  --color-green-600: oklch(59.6% 0.090 163.225);
+  --color-green-700: oklch(50.8% 0.073 165.612);
+  --color-green-800: oklch(43.2% 0.059 166.913);
+  --color-green-900: oklch(37.8% 0.048 168.94);
+  --color-green-950: oklch(26.2% 0.032 172.552);
+  --color-sky-50: oklch(97% 0.008 254.604);
+  --color-sky-100: oklch(93.2% 0.018 255.585);
+  --color-sky-200: oklch(88.2% 0.032 254.128);
+  --color-sky-300: oklch(80.9% 0.058 251.813);
+  --color-sky-400: oklch(70.7% 0.091 254.624);
+  --color-sky-500: oklch(62.3% 0.118 259.815);
+  --color-sky-600: oklch(54.6% 0.135 262.881);
+  --color-sky-700: oklch(48.8% 0.134 264.376);
+  --color-sky-800: oklch(42.4% 0.109 265.638);
+  --color-sky-900: oklch(37.9% 0.080 265.522);
+  --color-sky-950: oklch(28.2% 0.050 267.935);
+  --color-blue-50: oklch(97% 0.008 254.604);
+  --color-blue-100: oklch(93.2% 0.018 255.585);
+  --color-blue-200: oklch(88.2% 0.032 254.128);
+  --color-blue-300: oklch(80.9% 0.058 251.813);
+  --color-blue-400: oklch(70.7% 0.091 254.624);
+  --color-blue-500: oklch(62.3% 0.118 259.815);
+  --color-blue-600: oklch(54.6% 0.135 262.881);
+  --color-blue-700: oklch(48.8% 0.134 264.376);
+  --color-blue-800: oklch(42.4% 0.109 265.638);
+  --color-blue-900: oklch(37.9% 0.080 265.522);
+  --color-blue-950: oklch(28.2% 0.050 267.935);
+  --color-violet-50: oklch(96.9% 0.010 293.756);
+  --color-violet-100: oklch(94.3% 0.017 294.588);
+  --color-violet-200: oklch(89.4% 0.034 293.283);
+  --color-violet-300: oklch(81.1% 0.067 293.571);
+  --color-violet-400: oklch(70.2% 0.110 293.541);
+  --color-violet-500: oklch(60.6% 0.150 292.717);
+  --color-violet-600: oklch(54.1% 0.169 293.009);
+  --color-violet-700: oklch(49.1% 0.162 292.581);
+  --color-violet-800: oklch(43.2% 0.139 292.759);
+  --color-violet-900: oklch(38% 0.113 293.745);
+  --color-violet-950: oklch(28.3% 0.085 291.089);
+  --color-cyan-50: oklch(98.4% 0.011 200.873);
+  --color-cyan-100: oklch(95.6% 0.027 203.388);
+  --color-cyan-200: oklch(91.7% 0.048 205.041);
+  --color-cyan-300: oklch(86.5% 0.076 207.078);
+  --color-cyan-400: oklch(78.9% 0.092 211.53);
+  --color-cyan-500: oklch(71.5% 0.086 215.221);
+  --color-cyan-600: oklch(60.9% 0.076 221.723);
+  --color-cyan-700: oklch(52% 0.063 223.128);
+  --color-cyan-800: oklch(45% 0.051 224.283);
+  --color-cyan-900: oklch(39.8% 0.042 227.392);
+  --color-cyan-950: oklch(30.2% 0.034 229.695);
+}
+
 /* Not inline, so the .dark block below can override it.
    Teal darkened one step from #0d9488 so teal text and white-on-teal meet WCAG AA (4.5:1). */
 @theme {
-  --color-teal: #0f766e;
-  --color-teal-600: #0b5f58;
+  --color-teal: #2b7a73;
+  --color-teal-600: #1f5f59;
 }
 
 :root {
   --radius: 0.75rem;
-  --background: #f5f8fa;
-  --foreground: #18283b;
+  --background: #f6f7f9;
+  --foreground: #1f2933;
   --card: #ffffff;
-  --card-foreground: #18283b;
+  --card-foreground: #1f2933;
   --popover: #ffffff;
-  --popover-foreground: #18283b;
-  --primary: #0b1e35;
+  --popover-foreground: #1f2933;
+  --primary: #2b7a73;
   --primary-foreground: #ffffff;
-  --secondary: #eef2f7;
-  --secondary-foreground: #0b1e35;
-  --muted: #eef2f7;
-  --muted-foreground: #566375;
-  --accent: #e3f4f1;
-  --accent-foreground: #0b5f58;
-  --destructive: #c0392b;
+  --secondary: #eef1f4;
+  --secondary-foreground: #1f2933;
+  --muted: #eef1f4;
+  --muted-foreground: #5f6b7a;
+  --accent: #e1efec;
+  --accent-foreground: #1f5f59;
+  --destructive: #b42318;
   --destructive-foreground: #ffffff;
-  --border: #e2e8f0;
-  --input: #d7dfe9;
-  --ring: #0f766e;
-  --chart-1: #0d9488;
-  --chart-2: #10243d;
-  --chart-3: #c9a227;
-  --chart-4: #64748b;
-  --chart-5: #5b8def;
-  --sidebar: #0b1e35;
-  --sidebar-foreground: #e7edf5;
-  --sidebar-primary: #0f766e;
+  --border: #e6e9ee;
+  --input: #d9dee5;
+  --ring: #2b7a73;
+  --chart-1: #2b7a73;
+  --chart-2: #4a6fa5;
+  --chart-3: #c08a2e;
+  --chart-4: #7a8696;
+  --chart-5: #7d6bb3;
+  --sidebar: #eef1f4;
+  --sidebar-foreground: #3b4754;
+  --sidebar-primary: #2b7a73;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1a3557;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #22406a;
-  --sidebar-ring: #0d9488;
+  --sidebar-accent: #e1efec;
+  --sidebar-accent-foreground: #1f5f59;
+  --sidebar-border: #e0e4ea;
+  --sidebar-ring: #2b7a73;
+  /* status colours (calm): background, text, dot */
+  --st-neutral-bg: #f1f3f5; --st-neutral-fg: #4f5b69; --st-neutral-dot: #9aa5b4;
+  --st-info-bg: #eef2f8; --st-info-fg: #2f528a; --st-info-dot: #6a8fca;
+  --st-run-bg: #edf4f3; --st-run-fg: #1f5f59; --st-run-dot: #3e9a90;
+  --st-done-bg: #eef4ef; --st-done-fg: #2f6f3e; --st-done-dot: #5aa36b;
+  --st-warn-bg: #f4f1ea; --st-warn-fg: #7a5a12; --st-warn-dot: #d4a23a;
+  --st-bad-bg: #f6eeec; --st-bad-fg: #9a3b2e; --st-bad-dot: #d0705f;
+  --st-urgent-bg: #b42318; --st-urgent-fg: #ffffff;
+  /* account colours */
+  --acc-buyer: #3e8f86; --acc-company: #4a6fa5; --acc-provider: #b8693f; --acc-supplier: #7d6bb3; --acc-admin: #9a3b2e;
 }
 
 .dark {
-  --background: #0b1422;
-  --foreground: #e8eef6;
-  --card: #111e31;
-  --card-foreground: #e8eef6;
-  --popover: #111e31;
-  --popover-foreground: #e8eef6;
-  --primary: #2dd4bf;
-  --primary-foreground: #06221f;
-  --secondary: #1a2a42;
-  --secondary-foreground: #e8eef6;
-  --muted: #17263c;
-  --muted-foreground: #9fb0c6;
-  --accent: #123a3a;
-  --accent-foreground: #7fe9da;
-  --destructive: #f08080;
-  --destructive-foreground: #2a0808;
-  --border: #213551;
-  --input: #2a4262;
-  --ring: #2dd4bf;
-  --sidebar: #0d1a2d;
-  --sidebar-foreground: #dfe8f4;
-  --sidebar-primary: #2dd4bf;
-  --sidebar-accent: #16304f;
-  --sidebar-border: #1c3352;
+  --background: #15181d;
+  --foreground: #d9dee5;
+  --card: #1c2027;
+  --card-foreground: #d9dee5;
+  --popover: #1c2027;
+  --popover-foreground: #d9dee5;
+  --primary: #2b7a73;
+  --primary-foreground: #ffffff;
+  --secondary: #232830;
+  --secondary-foreground: #d9dee5;
+  --muted: #20252d;
+  --muted-foreground: #9aa5b4;
+  --accent: #1f3533;
+  --accent-foreground: #a7dcd5;
+  --destructive: #c2493b;
+  --destructive-foreground: #ffffff;
+  --border: #2a303a;
+  --input: #343b46;
+  --ring: #5fb3a9;
+  --sidebar: #1a1e24;
+  --sidebar-foreground: #b9c2ce;
+  --sidebar-primary: #2b7a73;
+  --sidebar-accent: #1f3533;
+  --sidebar-accent-foreground: #a7dcd5;
+  --sidebar-border: #2a303a;
+  --st-neutral-bg: #232830; --st-neutral-fg: #b9c2ce; --st-neutral-dot: #6b7685;
+  --st-info-bg: #1f2633; --st-info-fg: #a9c1ea; --st-info-dot: #6a8fca;
+  --st-run-bg: #1d2d2c; --st-run-fg: #9fd8d0; --st-run-dot: #3e9a90;
+  --st-done-bg: #1f2a22; --st-done-fg: #a9d6b2; --st-done-dot: #5aa36b;
+  --st-warn-bg: #2a261d; --st-warn-fg: #e2c27a; --st-warn-dot: #d4a23a;
+  --st-bad-bg: #2d2120; --st-bad-fg: #f0a59b; --st-bad-dot: #d0705f;
+  --st-urgent-bg: #c2493b; --st-urgent-fg: #ffffff;
 }
 
 @layer base {
@@ -299,6 +443,6 @@
 .dark .text-teal,
 .dark .text-teal-600,
 .dark .hover\:text-teal:hover {
-  color: #2dd4bf;
+  color: #7cc7bd;
 }
 

@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { TermsGate } from "./TermsGate";
 import { Link, useLocation } from "wouter";
@@ -217,7 +218,7 @@ function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: str
             aria-current={active ? "page" : undefined}
             className={cn(
               "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "bg-accent text-accent-foreground" : "text-foreground/80 hover:bg-muted",
+              dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "relative bg-accent font-semibold text-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-[3px] before:rounded-full before:bg-[var(--acc)]" : "text-foreground/80 hover:bg-muted",
             )}
           >
             <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
@@ -407,35 +408,37 @@ export function AppShell({ children }: { children: ReactNode }) {
   const moreActive = !bottom.some((item) => isActive(path, item));
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background" style={{ "--acc": `var(--acc-${ws})` } as CSSProperties}>
       <TermsGate />
       <a href="#main" className="skip-link">
         {L("تخطَّ إلى المحتوى", "Skip to content")}
       </a>
 
       {/* desktop sidebar */}
-      <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 flex-col bg-sidebar text-sidebar-foreground lg:flex">
+      <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
         <div className="flex h-16 items-center px-5">
           <Link href="/" aria-label="labbio">
-            <Wordmark inverted />
+            <Wordmark />
           </Link>
         </div>
         <div className="px-3 pb-2" data-tour="switcher">
           <AccountSwitcher ws={ws} variant="sidebar" />
         </div>
         <div className="scroll-x flex-1 overflow-y-auto px-3 pb-4">
-          <NavList ws={ws} loc={path} />
+          <NavList ws={ws} loc={path} dark={false} />
         </div>
         <div className="border-t border-sidebar-border p-3">
-          <Link href="/" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-white">
+          <Link href="/" className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground hover:bg-muted">
             <Home className="size-4.5" aria-hidden /> {t("nav.home")}
           </Link>
-          <p className="px-3 pt-2 text-[11px] leading-snug text-sidebar-foreground/70">{t("flags.free")}</p>
+          <p className="px-3 pt-2 text-[11px] leading-snug text-muted-foreground">{t("flags.free")}</p>
         </div>
       </aside>
 
       {/* main column */}
       <div className="flex min-h-screen min-w-0 flex-col lg:ps-64">
+        {/* the account's colour: a thin line above every page, so you always know which account you are in */}
+        <div aria-hidden className="h-[3px] shrink-0 bg-[var(--acc)]" data-testid="account-line" />
         <AnnouncementBanner />
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur sm:px-6">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">

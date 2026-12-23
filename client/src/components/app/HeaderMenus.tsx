@@ -29,12 +29,13 @@ function initials(name: string | null | undefined) {
 /* ------------------------------------------------------------ account switch */
 
 /** Each workspace has its own colour, so the current account is recognisable at a glance. */
+/** Each account type's own colour (index.css --acc-*), as a light tile with the colour on the icon. */
 const WS_TONE: Record<Workspace, string> = {
-  buyer: "bg-teal/12 text-teal dark:bg-turquoise/15 dark:text-turquoise",
-  company: "bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-300",
-  provider: "bg-violet-100 text-violet-800 dark:bg-violet-400/15 dark:text-violet-300",
-  supplier: "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
-  admin: "bg-rose-100 text-rose-800 dark:bg-rose-400/15 dark:text-rose-300",
+  buyer: "bg-[var(--acc-buyer)]/12 text-[var(--acc-buyer)]",
+  company: "bg-[var(--acc-company)]/12 text-[var(--acc-company)]",
+  provider: "bg-[var(--acc-provider)]/12 text-[var(--acc-provider)]",
+  supplier: "bg-[var(--acc-supplier)]/12 text-[var(--acc-supplier)]",
+  admin: "bg-[var(--acc-admin)]/12 text-[var(--acc-admin)]",
 };
 
 const ROLE_AR: Record<string, [string, string]> = {
@@ -163,7 +164,7 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
           type="button"
           className={cn(
             "flex min-w-0 items-center gap-2 rounded-xl text-start transition-colors",
-            variant === "sidebar" ? "w-full bg-white/5 px-2.5 py-2 text-sidebar-foreground ring-1 ring-sidebar-border hover:bg-sidebar-accent" : "max-w-[13rem] border border-border bg-card px-1.5 py-1 hover:bg-muted sm:max-w-[16rem]",
+            variant === "sidebar" ? "w-full border-s-[3px] border-s-[var(--acc)] bg-card px-2.5 py-2.5 text-foreground shadow-sm ring-1 ring-sidebar-border hover:bg-muted" : "max-w-[13rem] border border-border bg-card px-1.5 py-1 hover:bg-muted sm:max-w-[16rem]",
             className,
           )}
           aria-label={L(`الحساب الحالي: ${label}. تبديل الحساب${elsewhere ? ` (${elsewhere} إشعار جديد في حسابات أخرى)` : ""}`, `Current account: ${label}. Switch account${elsewhere ? ` (${elsewhere} new in other accounts)` : ""}`)}
@@ -171,7 +172,7 @@ export function AccountSwitcher({ ws, variant = "bar", className }: { ws: Worksp
           {pending ? <span className="grid size-8 place-items-center"><Spinner /></span> : <AccountTile ws={ws} className={variant === "bar" ? "size-7" : undefined} />}
           <span className="min-w-0 flex-1 leading-tight">
             <span className="block truncate text-sm font-semibold">{label}</span>
-            <span className={cn("block truncate text-[11px]", variant === "sidebar" ? "text-sidebar-foreground/70" : "text-muted-foreground")}>{kind}</span>
+            <span className={cn("block truncate text-[11px]", "text-muted-foreground")}>{kind}</span>
           </span>
           {elsewhere > 0 && <span className="size-2 shrink-0 rounded-full bg-teal ring-2 ring-card" title={L(`${elsewhere} إشعار جديد في حساباتك الأخرى`, `${elsewhere} new in your other accounts`)} />}
           <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden />
