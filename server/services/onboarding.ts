@@ -780,10 +780,12 @@ export { ensureRole };
 /** The invitation email, in both languages (the invitee's language is not known yet). Nothing in it but the company name and the link. */
 function inviteEmail(orgAr: string, orgEn: string, url: string, role: string, expires: Date) {
   const day = expires.toISOString().slice(0, 10);
+  const roles: Record<string, [string, string]> = { manager: ["مدير", "Manager"], procurement: ["مسؤول مشتريات", "Procurement officer"], project_manager: ["مدير مشاريع", "Project manager"], finance: ["المالية", "Finance"], approver: ["معتمد", "Approver"], employee: ["موظف", "Employee"], reader: ["مطّلع", "Viewer"] };
+  const [roleAr, roleEn] = roles[role] ?? [role, role];
   const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
   const subject = `دعوة للانضمام إلى ${orgAr} على labbio · Invitation to join ${orgEn} on labbio`;
-  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على labbio (الدور: ${role}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
-  const en = [`${orgEn} invited you to join its team on labbio (role: ${role}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
+  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على labbio (الدور: ${roleAr}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
+  const en = [`${orgEn} invited you to join its team on labbio (role: ${roleEn}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
   const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${ar.map((l) => `<p>${esc(l)}</p>`).join("")}</div><hr><div dir="ltr" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${en.map((l) => `<p>${esc(l)}</p>`).join("")}</div><p><a href="${esc(url)}">${esc(url)}</a></p>`;
   return { subject, text: [...ar, "", ...en].join("\n\n"), html };
 }

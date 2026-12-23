@@ -160,7 +160,7 @@ function RequestsContent() {
 
       {sum && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label={L("إجمالي الطلبات المحمّلة", "Total tracked requests")} value={<Num>{fmtNum(sum.totalAll)}</Num>} icon={<ClipboardList className="size-5" />} />
+          <StatCard label={L("إجمالي الطلبات", "Total requests")} value={<Num>{fmtNum(sum.totalAll)}</Num>} icon={<ClipboardList className="size-5" />} />
           <StatCard label={L("طلبات منشورة الآن", "Published now")} value={<Num>{fmtNum(sum.published)}</Num>} icon={<Search className="size-5" />} tone="teal" />
           <StatCard label={L("منشورة بلا عروض", "Published with 0 offers")} value={<Num>{fmtNum(sum.zeroQuotesPublished)}</Num>} icon={<AlertTriangle className="size-5" />} tone={sum.zeroQuotesPublished > 0 ? "gold" : "default"} />
           <StatCard label={L("منشورة بلا مزودين مطابقين", "Published with 0 matched providers")} value={<Num>{fmtNum(sum.zeroMatchesPublished)}</Num>} icon={<Gavel className="size-5" />} tone={sum.zeroMatchesPublished > 0 ? "danger" : "default"} />

@@ -5852,27 +5852,30 @@ suite("scenario 67: QA batch 2 — admin search beyond recent requests, wrong-si
   });
 
   it("B9: on the demo mailbox an invitation is emailed (stored in the test mailbox, sent to nobody)", async () => {
-    const prev = { a: process.env.LABBIO_ENABLE_DEMO_LOGIN, b: process.env.EMAIL_TRANSPORT };
-    process.env.LABBIO_ENABLE_DEMO_LOGIN = "true";
-    process.env.EMAIL_TRANSPORT = "demo-mailbox";
+    const keys = ["LABBIO_ENABLE_DEMO_LOGIN", "EMAIL_TRANSPORT", "SMTP_FROM", "APP_BASE_URL", "EMAIL_LINK_SECRET"] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    Object.assign(process.env, { LABBIO_ENABLE_DEMO_LOGIN: "true", EMAIL_TRANSPORT: "demo-mailbox", SMTP_FROM: "labbio <no-reply@demo.labbio.test>", APP_BASE_URL: "https://demo.labbio.test", EMAIL_LINK_SECRET: "integration-only-link-secret-0123456789" });
     try {
       const { demoMailbox, emailSendingConfigured } = await import("./services/email/send");
       const owner = await mkUser("B9 owner", "user", `b9-owner-${Date.now()}@labbio.test`);
       const org = (await caller(owner).org.create({ ...biz("B9 Invite Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never)) as { id: string };
       const to = `b9-invitee-${Date.now()}@labbio.test`;
       const res = (await caller(owner).org.invite({ orgId: org.id, email: to, orgRole: "employee" })) as { inviteUrl: string; emailDelivery: string };
-      if (emailSendingConfigured()) {
+      expect(emailSendingConfigured()).toBe(true);
+      {
         expect(res.emailDelivery).toBe("demo_mailbox");
         const mail = demoMailbox().find((m) => m.to === to);
-        expect(mail?.text).toContain(res.inviteUrl);
-      } else {
-        expect(res.emailDelivery).toBe("disabled_no_email_provider");
+        expect(mail?.text).toContain(`https://demo.labbio.test${res.inviteUrl}`);
+        expect(mail?.text).toContain("(الدور: موظف)");
+        expect(mail?.text).toContain("(role: Employee)");
       }
+      // without any sending set up the invitation still works and the link is returned to share by hand
+      process.env.EMAIL_TRANSPORT = "";
+      const res2 = (await caller(owner).org.invite({ orgId: org.id, email: `b9-other-${Date.now()}@labbio.test`, orgRole: "reader" })) as { inviteUrl: string; emailDelivery: string };
+      expect(res2.emailDelivery).toBe("disabled_no_email_provider");
+      expect(res2.inviteUrl).toMatch(/^\/invite\//);
     } finally {
-      process.env.LABBIO_ENABLE_DEMO_LOGIN = prev.a;
-      process.env.EMAIL_TRANSPORT = prev.b;
-      if (prev.a === undefined) delete process.env.LABBIO_ENABLE_DEMO_LOGIN;
-      if (prev.b === undefined) delete process.env.EMAIL_TRANSPORT;
+      for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     }
   });
 });
