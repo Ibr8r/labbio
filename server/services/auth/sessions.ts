@@ -4,6 +4,7 @@
  * Cookies from before devices were tracked are adopted (given a row) on their next API call, and
  * "sign out of other devices" also ends any such cookie that was not adopted yet (users.sessionsValidFrom).
  */
+import { assertRecentlyConfirmed } from "./reauth";
 import type { Request, Response } from "express";
 import { decodeJwt } from "jose";
 import { z } from "zod";
@@ -139,7 +140,7 @@ export async function endAllSessions(userId: number, reason: string) {
   forget(rows.map((r) => r.id));
 }
 
-const currentSid = (req: Pick<Request, "headers">) => {
+export const currentSid = (req: Pick<Request, "headers">) => {
   const t = requestToken(req);
   return t ? claims(t.token).sid ?? null : null;
 };
@@ -170,6 +171,7 @@ export const sessionsRouter = router({
 
   /** Signs every other device out, including cookies from before devices were tracked. */
   revokeOthers: protectedProcedure.mutation(async ({ ctx }) => {
+    await assertRecentlyConfirmed(ctx);
     const me = currentSid(ctx.req);
     if (!me) throw badRequest("Sign in again on this device first");
     const d = db();

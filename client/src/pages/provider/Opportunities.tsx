@@ -3,6 +3,7 @@ import { useActingProvider } from "@/components/app/HeaderMenus";
 import { CHOOSABLE_REQUEST_TYPES } from "@shared/requestTypes";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Info, RotateCcw, ShieldCheck } from "lucide-react";
+import { BusyMode } from "@/components/app/BusyMode";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
 import { trpc } from "@/lib/trpc";
@@ -65,6 +66,7 @@ export default function Opportunities() {
   return (
     <div className="space-y-6">
       <PageHeader title={t("nav.opportunities")} subtitle={L("اكتشف الطلبات المطابقة لتخصصاتك ومناطق خدمتك، وقارن الشروط قبل تقديم عرضك.", "Discover requests matched to your specializations and service areas, then review the scope before quoting.")} actions={<Button asChild variant="outline"><Link href={`${providerBase()}/auctions`}>{t("nav.auctions")}</Link></Button>} />
+      <BusyMode compact />
       <PrivacyNote>{L("هوية المشتري مخفية حتى الترسية، والميزانية لا تظهر إلا بإذن المشتري. لا تتواصل مع العملاء خارج المنصة قبل الترسية؛ استخدم أدوات المنصة المتاحة.", "Buyer identity is hidden until award, and the budget is shown only when the buyer permits it. Do not contact buyers outside the platform before award; use the available platform tools.")}</PrivacyNote>
       {!provider && <Note tone="warn" title={L("أكمل ملف المزود أو المورّد أولاً", "Complete your provider or supplier profile first")}>{L("تُطابق الفرص تلقائياً حسب تخصصاتك ومناطق خدمتك. أنشئ ملف النشاط الآن لتظهر لك الطلبات المناسبة.", "Opportunities are matched automatically by your specializations and service areas. Create your business profile to see relevant requests.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href={`${providerBase()}/profile`}>{t("nav.profile")}</Link></Button></Note>}
       {provider && (missingCats || missingAreas) && <Note tone="warn" title={L("أكمل التخصصات ومناطق الخدمة لظهور الفرص", "Add specializations and service areas to see opportunities")}>{missingCats && missingAreas ? L("ملفك لا يحتوي على تخصصات أو مناطق خدمة محددة بعد؛ أضفهما من ملف النشاط ليتم مطابقة الفرص تلقائياً.", "Your profile has no specializations or service areas yet; add them in your profile so opportunities match automatically.") : missingCats ? L("ملفك لا يحتوي على تخصصات محددة بعد؛ أضف تخصصاتك من ملف النشاط لظهور الفرص المطابقة.", "Your profile has no specializations yet; add them in your profile to see matching opportunities.") : L("ملفك لا يحتوي على مناطق خدمة محددة بعد؛ اختر الإمارات التي تخدمها لظهور الطلبات في الموقع.", "Your profile has no service areas yet; select the emirates you serve to see on-site requests.")} <Button asChild variant="outline" size="sm" className="ms-2"><Link href={`${providerBase()}/profile`}>{t("nav.profile")}</Link></Button></Note>}

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { TermsGate } from "./TermsGate";
 import { Link, useLocation, useSearch } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -49,7 +49,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, isSettingsPath, settingsPaths } from "./SettingsTabs";
+import { MY_SETTINGS, SETTINGS, SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, isSettingsPath, settingsPaths } from "./SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Workspace } from "@/lib/me";
@@ -59,6 +59,7 @@ import { AnnouncementBanner } from "./AnnouncementBanner";
 import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu, useAccountKey, useCurrentAccount } from "./HeaderMenus";
 import { WorkspaceTour } from "./Tour";
+import { QuickSearch, type SearchPage } from "./QuickSearch";
 import { TOURS } from "@/lib/tours";
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
@@ -380,6 +381,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   // /account pages (the person's own settings) stay inside the account they were opened from
   const ws: Workspace = path.startsWith("/account") ? accountPageWs(search) : workspaceOf(path);
   const curAccount = useCurrentAccount(ws);
+  // the pages quick search offers: the menu, settings and help of the account in use
+  const searchPages = useMemo<SearchPage[]>(() => {
+    if (ws === "admin") return [];
+    const nav = [...NAV[ws], ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
+    const settings = [...SETTINGS[ws], ...MY_SETTINGS].map((s) => ({ to: s.to.startsWith("/account") ? accountHref(s.to, ws) : s.to, label: `${L("الإعدادات", "Settings")} · ${L(s.ar, s.en)}`, icon: s.icon ?? Settings }));
+    return [...nav, ...settings];
+  }, [ws, t, L]);
   // provider and merchant pages act as their own account's competition profile (sent with every call)
   const accountKey = useAccountKey();
   syncRequestAccount(ws === "provider" ? "provider" : ws === "supplier" ? accountKey : undefined, useQueryClient());
@@ -466,6 +474,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* on phones the account in use sits in the top bar, one tap from any page */}
           <div className="min-w-0 flex-1 lg:hidden" data-tour="switcher"><AccountSwitcher ws={ws} className="w-full min-w-0" /></div>
           <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+            {ws !== "admin" && <QuickSearch ws={ws} pages={searchPages} />}
             <LocaleToggle className="hidden sm:inline-flex" />
             <ThemeToggle className="hidden sm:inline-flex" />
             <span data-tour="notifications" className="inline-flex"><NotificationsMenu ws={ws} /></span>

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
@@ -615,6 +615,47 @@ export const adminRouter = router({
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM audit_logs WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.auditLogs).where(where).orderBy(desc(s.auditLogs.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     return paged(rows, total, input);
+  }),
+
+  /**
+   * One person's activity in time order: what they did (audit log), what staff did to them, sign-ins and sign-outs
+   * by device, requests they published and offers they sent. Read-only; IPs stay masked as stored.
+   * Pages backwards with `before` (the time of the last row shown).
+   */
+  userTimeline: staffProcedure("audit.view").input(z.object({ userId: z.number().int().positive(), before: z.date().optional(), limit: z.number().int().min(10).max(100).default(40) })).query(async ({ input }) => {
+    const d = db();
+    const u = (await d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo, status: s.users.status, createdAt: s.users.createdAt }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
+    if (!u) throw notFound("User");
+    const before = input.before ?? new Date(Date.now() + 60_000);
+    const n = input.limit;
+    type Ev = { at: Date; kind: "audit" | "staff" | "session" | "request" | "quote" | "joined"; action: string; ref?: string | null; title?: string | null; detail?: string | null; link?: string | null; byStaff?: boolean };
+    const [mine, aboutMe, sessions, requests, quotes] = await Promise.all([
+      d.select().from(s.auditLogs).where(and(eq(s.auditLogs.actorUserId, u.id), lt(s.auditLogs.createdAt, before))).orderBy(desc(s.auditLogs.createdAt)).limit(n),
+      d.select().from(s.auditLogs).where(and(eq(s.auditLogs.entityType, "user"), eq(s.auditLogs.entityId, String(u.id)), ne(s.auditLogs.actorUserId, u.id), lt(s.auditLogs.createdAt, before))).orderBy(desc(s.auditLogs.createdAt)).limit(n),
+      d.select().from(s.userSessions).where(and(eq(s.userSessions.userId, u.id), lt(s.userSessions.createdAt, before))).orderBy(desc(s.userSessions.createdAt)).limit(n),
+      d.select({ id: s.serviceRequests.id, ref: s.serviceRequests.requestNo, title: s.serviceRequests.title, status: s.serviceRequests.status, at: s.serviceRequests.publishedAt })
+        .from(s.serviceRequests).where(and(sql`COALESCE(${s.serviceRequests.createdByUserId}, ${s.serviceRequests.buyerUserId}) = ${u.id}`, isNotNull(s.serviceRequests.publishedAt), lt(s.serviceRequests.publishedAt, before)))
+        .orderBy(desc(s.serviceRequests.publishedAt)).limit(n),
+      d.select({ id: s.quotations.id, ref: s.quotations.quoteNo, requestId: s.quotations.requestId, title: s.serviceRequests.title, status: s.quotations.status, at: s.quotations.submittedAt })
+        .from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
+        .where(and(eq(s.quotations.providerUserId, u.id), isNotNull(s.quotations.submittedAt), lt(s.quotations.submittedAt, before)))
+        .orderBy(desc(s.quotations.submittedAt)).limit(n),
+    ]);
+    const evs: Ev[] = [
+      // sign-ins come from the sessions table, and published requests / sent offers from their own tables
+      ...mine.filter((a) => !["auth.login", "request.publish", "request.published", "quote.submitted", "quote.submit"].includes(a.action)).map((a) => ({ at: a.createdAt, kind: "audit" as const, action: a.action, ref: a.entityId, title: a.entityType, detail: a.reason })),
+      ...aboutMe.map((a) => ({ at: a.createdAt, kind: "staff" as const, action: a.action, ref: a.actorUserId ? String(a.actorUserId) : null, title: a.actorRole, detail: a.reason, byStaff: true })),
+      ...sessions.map((r) => ({ at: r.createdAt, kind: "session" as const, action: "session.start", title: r.userAgent, detail: [r.method, r.ipMasked].filter(Boolean).join(" · ") })),
+      ...sessions.filter((r) => r.revokedAt && r.revokedAt < before).map((r) => ({ at: r.revokedAt!, kind: "session" as const, action: `session.end.${r.revokedReason ?? "revoked"}`, title: r.userAgent, detail: r.method })),
+      ...requests.map((r) => ({ at: r.at!, kind: "request" as const, action: "request.published", ref: r.ref, title: r.title, detail: r.status, link: `/admin/requests?q=${encodeURIComponent(r.ref ?? r.id)}` })),
+      ...quotes.map((q) => ({ at: q.at!, kind: "quote" as const, action: "quote.submitted", ref: q.ref, title: q.title, detail: q.status })),
+    ];
+    if (u.createdAt < before) evs.push({ at: u.createdAt, kind: "joined", action: "user.joined" });
+    evs.sort((a, b) => b.at.getTime() - a.at.getTime());
+    const items = evs.slice(0, n);
+    // more exist when any source filled its page, or the merge cut rows off
+    const more = evs.length > n || [mine, aboutMe, sessions, requests, quotes].some((x) => x.length === n);
+    return { user: u, items, nextBefore: more && items.length ? items[items.length - 1].at : null };
   }),
 
   /* ------------------------------------------------------- moderation & tickets */

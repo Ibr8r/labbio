@@ -59,7 +59,7 @@ function codeEmail(code: string, locale: "ar" | "en") {
 const count = async (...conds: Parameters<typeof and>) =>
   Number((await db().select({ c: sql<number>`COUNT(*)` }).from(s.phoneOtpChallenges).where(and(...conds)))[0]?.c ?? 0);
 
-async function startEmailChallenge(email: string, ip: string | null, locale: "ar" | "en") {
+export async function startEmailChallenge(email: string, ip: string | null, locale: "ar" | "en") {
   const d = db();
   const now = Date.now();
   const ipHash = ip ? hmac(`ip:${ip}`) : null;
@@ -93,7 +93,7 @@ async function startEmailChallenge(email: string, ip: string | null, locale: "ar
   return { challengeId: id, emailMasked: maskEmail(email), expiresInSec: CODE_TTL_MS / 1000, resendInSec: RESEND_COOLDOWN_MS / 1000 };
 }
 
-async function checkEmailChallenge(challengeId: string, rawCode: string): Promise<string> {
+export async function checkEmailChallenge(challengeId: string, rawCode: string): Promise<string> {
   const d = db();
   const code = normalizeDigits(rawCode).replace(/\s/g, "");
   if (!/^\d{6}$/.test(code)) throw badRequest("Enter the 6-digit code");

@@ -398,6 +398,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   headline: varchar("headline", { length: 300 }),
   businessHours: json("businessHours"),
   capacityNote: varchar("capacityNote", { length: 300 }),
+  /** «Busy» until this time: no new matched opportunities are announced to this profile (direct invitations still are). Work and offers already running are not affected. */
+  busyUntil: timestamp("busyUntil"),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
   verificationExpiresAt: timestamp("verificationExpiresAt"),
   verificationNote: text("verificationNote"),
@@ -1754,6 +1756,8 @@ export const userSessions = mysqlTable(
     revokedAt: timestamp("revokedAt"),
     /** logout · revoked · revoked_others · account_closed */
     revokedReason: varchar("revokedReason", { length: 30 }),
+    /** Last time the person confirmed it is them on this device (a fresh code) before a sensitive action. */
+    reauthAt: timestamp("reauthAt"),
   },
   (t) => ({ user: index("us_user").on(t.userId, t.revokedAt) }),
 );

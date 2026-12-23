@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertRecentlyConfirmed } from "./auth/reauth";
 import { nextAccountNo } from "../domain/docnum";
 import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -354,6 +355,22 @@ export const providerRouter = router({
     return { on: input.on, live };
   }),
 
+  /**
+   * «Busy»: no new matched opportunities until the date (at most 90 days), for the profile of the account in use
+   * (the service profile, or a merchant's). Offers, projects and direct invitations carry on. null ends it now.
+   */
+  setBusy: actorProcedure.input(z.object({ until: z.string().datetime().nullable() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const until = input.until ? new Date(input.until) : null;
+    if (until && (until.getTime() <= Date.now() || until.getTime() > Date.now() + 90 * 86_400_000)) throw badRequest("Choose a date within the next 90 days");
+    const d = db();
+    await d.update(s.providerProfiles).set({ busyUntil: until }).where(eq(s.providerProfiles.id, a.provider.id));
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: until ? "provider.busy.on" : "provider.busy.off", entityType: "provider_profile", entityId: a.provider.id, after: { busyUntil: until } });
+    return { busyUntil: until };
+  }),
+
   docs: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     if (!a.provider) return [];
@@ -551,6 +568,7 @@ export const orgRouter = router({
   }),
 
   revokeInvite: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
     requireOrgCap(ctx.actor, input.orgId, "org.members.remove");
     const d = db();
     const r = await d.update(s.organizationMembers).set({ status: "removed" }).where(and(eq(s.organizationMembers.id, input.memberId), eq(s.organizationMembers.orgId, input.orgId)));
@@ -559,6 +577,7 @@ export const orgRouter = router({
   }),
 
   updateRole: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26), orgRole: z.enum(["manager", "procurement", "project_manager", "finance", "approver", "employee", "reader"]) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
     requireOrgCap(ctx.actor, input.orgId, "org.members.invite");
     const d = db();
     const target = (await d.select().from(s.organizationMembers).where(and(eq(s.organizationMembers.id, input.memberId), eq(s.organizationMembers.orgId, input.orgId))))[0];

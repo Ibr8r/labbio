@@ -9,6 +9,7 @@
  * a resend cooldown and hourly/daily caps per number, an hourly cap per IP, and a platform-wide daily cap.
  * start() answers the same way whether or not the number has an account.
  */
+import { assertRecentlyConfirmed } from "./reauth";
 import crypto from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, eq, gt, gte, isNull, lt, sql } from "drizzle-orm";
@@ -70,11 +71,11 @@ function smsBody(code: string, locale: "ar" | "en"): string {
   return host ? `${text}\n\n@${host} #${code}` : text;
 }
 
-async function phoneLoginAvailable() {
+export async function phoneLoginAvailable() {
   return (await flagEnabled(FLAGS.phoneLogin)) && smsSendingConfigured();
 }
 
-async function startChallenge(opts: { phone: string; purpose: Purpose; userId: number | null; ip: string | null; locale: "ar" | "en" }) {
+export async function startChallenge(opts: { phone: string; purpose: Purpose; userId: number | null; ip: string | null; locale: "ar" | "en" }) {
   const d = db();
   const now = Date.now();
   const ipHash = opts.ip ? hmac(`ip:${opts.ip}`) : null;
@@ -110,7 +111,7 @@ async function startChallenge(opts: { phone: string; purpose: Purpose; userId: n
 }
 
 /** Counts one attempt, checks the code, and consumes the challenge on success. Returns the verified phone. */
-async function checkChallenge(challengeId: string, rawCode: string, purpose: Purpose, userId: number | null): Promise<string> {
+export async function checkChallenge(challengeId: string, rawCode: string, purpose: Purpose, userId: number | null): Promise<string> {
   const d = db();
   const code = normalizeDigits(rawCode).replace(/\s/g, "");
   if (!/^\d{6}$/.test(code)) throw badRequest("Enter the 6-digit code");
@@ -214,6 +215,8 @@ export const phoneAuthRouter = router({
     const phone = normalizeUaeMobile(input.phone);
     if (!phone) throw invalidPhone();
     if (ctx.actor.user.phone === phone) throw badRequest("This number is already verified on your account");
+    // replacing a verified number moves the sign-in: confirm it is them first
+    if (ctx.actor.user.phone && ctx.actor.user.phoneVerifiedAt) await assertRecentlyConfirmed(ctx);
     return startChallenge({ phone, purpose: "link", userId: ctx.actor.user.id, ip: clientIp(ctx.req), locale: input.locale });
   }),
 
