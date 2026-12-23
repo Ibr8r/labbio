@@ -40,6 +40,7 @@ export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L
   tender_bond_due: { icon: Landmark, label: (L) => L("المناقصة تتطلب ضمان عطاء قبل إرسال العرض", "The tender needs a bid bond before you submit"), action: (L) => L("تسجيل الضمان", "Record bond") },
   approve_request: { icon: ShieldCheck, label: (L) => L("طلب بانتظار موافقتك", "Request awaiting your approval"), action: (L) => L("مراجعة والموافقة", "Review & approve") },
   invoice_period: { icon: BadgeCheck, label: (L, i) => L(`فترة الصيانة #${i.meta?.period ?? ""} جاهزة للفوترة`, `Maintenance period #${i.meta?.period ?? ""} ready to invoice`), action: (L) => L("إصدار الفاتورة", "Issue invoice") },
+  claim_stage: { icon: BadgeCheck, label: (L, i) => L(`الدفعة ${i.meta?.seq ?? ""} «${i.meta?.label ?? ""}» مستحقة: أصدر مطالبتها`, `Payment stage ${i.meta?.seq ?? ""} "${i.meta?.label ?? ""}" is due: claim it`), action: (L) => L("إصدار المطالبة", "Issue claim") },
 };
 
 /** What needs the signed-in user's action in the account in use; other accounts are listed with their counts, one tap away. */

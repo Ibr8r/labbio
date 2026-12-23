@@ -31,6 +31,8 @@ import { issueReturnCredits } from "./services/credits";
 import { seedCms } from "./seed";
 import { CMS_TERMS_REVISIONS } from "./seedCmsContent";
 import { pendingTerms } from "./services/legal";
+import { sweepPaymentStages } from "./services/paymentStages";
+import { pendingFor } from "./services/pending";
 import { recordError, trpcError } from "./services/monitoring";
 import { TRPCError } from "@trpc/server";
 import { matchProviders } from "./services/requests";
@@ -6116,5 +6118,179 @@ suite("scenario 68: bid withdrawal in reverse auctions — staff review, out of 
     expect(rules2.bodyAr.split("8. **سحب المزايدة**").length - 1).toBe(1);
     expect(rules2.bodyEn.split("8. **Bid withdrawal**").length - 1).toBe(1);
     expect((await pendingTerms(db(), wBuyer.id)).map((x) => `${x.slug}:${x.version}`)).toContain("terms:4");
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 69: agreed payment schedule — buyer proposes, provider counters, contract stages, one claim per due stage", () => {
+  let pb: User, pbC: Caller;
+  let reqId = "";
+  let items: Array<{ id: string; itemNo: number }> = [];
+  let total = "";
+  let amounts: string[] = [];
+  let projectId = "";
+  type Stage = { id: string; seq: number; label: string; pct: string; trigger: string; amount: string; state: string; invoice: { id: string; total: string; status: string } | null };
+  const stagesOf = async () => ((await pbC.project.get({ id: projectId })) as unknown as { paymentStages: Stage[] | null }).paymentStages!;
+  const tomorrow = () => new Date(Date.now() + 86400_000 * 2).toISOString().slice(0, 10);
+  const buyerPlan = { stages: [
+    { label: "Advance on signing", pct: "40", trigger: "signing" as const },
+    { label: "AC units installed", pct: "30", trigger: "milestone" as const, itemNo: 1 },
+    { label: "On final acceptance", pct: "30", trigger: "acceptance" as const },
+  ] };
+
+  it("the buyer proposes a plan on the request; shares must add up, amounts and unknown items are refused", async () => {
+    pb = await mkUser("Plan buyer");
+    pbC = caller(pb);
+    const cat = catIds["air-conditioning-installation"];
+    await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "Half", pct: "50", trigger: "signing" }, { label: "Some", pct: "40", trigger: "acceptance" }] } }))).rejects.toMatchObject({ message: "The payment stage shares must add up to 100%" });
+    await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "All", pct: "100", amount: "5000", trigger: "signing" }] } }))).rejects.toMatchObject({ message: "Fixed amounts can be set only in an offer, where the price is known" });
+    await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "All", pct: "100", trigger: "milestone", itemNo: 9 }] } }))).rejects.toMatchObject({ message: "A payment stage refers to an item that is not in the request" });
+    reqId = (await publish(pbC, reqInput(cat, { paymentPlan: buyerPlan }))).id;
+    const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    expect((r.paymentPlan as { stages: unknown[] }).stages).toHaveLength(3);
+    items = (await reqItems(reqId)).map((x) => ({ id: x.id, itemNo: x.itemNo }));
+  });
+
+  it("one provider accepts the buyer's plan, another counters with fixed amounts of its total (which must add up)", async () => {
+    const lines = (a: string, b: string) => [{ description: "Split AC 1.5 ton supply and install", quantity: "2", unitPrice: a, requestItemId: items[0].id }, { description: "Copper piping", quantity: "1", unitPrice: b, requestItemId: items[1].id }];
+    await quoteFor(ac[0].c, reqId, lines("3000", "500"));
+    expect((await q1(reqId, ac[0].u.id)).paymentPlan).toEqual((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].paymentPlan);
+    const dr = (await ac[1].c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: lines("2800", "450") } as never)) as { id: string; grandTotal: string };
+    total = dr.grandTotal;
+    const T = Math.round(Number(total) * 100);
+    const a1 = Math.round(T * 0.5), a2 = Math.round(T * 0.2);
+    amounts = [a1, a2, T - a1 - a2].map((f) => (f / 100).toFixed(2));
+    const counter = (am: string[]) => ({ stages: [
+      { label: "Half on signing", pct: "50", amount: am[0], trigger: "signing" },
+      { label: "On delivery", pct: "20", amount: am[1], trigger: "delivery" },
+      { label: "Balance on a date", pct: "30", amount: am[2], trigger: "date", dueDate: tomorrow() },
+    ] });
+    await expect(ac[1].c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: lines("2800", "450"), paymentPlan: counter([amounts[0], amounts[1], "1.00"]) } as never)).rejects.toMatchObject({ message: "The payment stage amounts must add up to the offer total" });
+    await ac[1].c.quote.saveDraft({ requestId: reqId, pricingModel: "fixed", taxInclusive: false, items: lines("2800", "450"), paymentPlan: counter(amounts) } as never);
+    await ac[1].c.quote.submit({ quotationId: dr.id, confirmAccuracy: true } as never);
+    const cmp = (await pbC.quote.compare({ requestId: reqId })) as unknown as { offers: Array<{ alias: string; paymentPlanDiffers: boolean; paymentPlan: { stages: Array<{ amount?: string }> } | null }> };
+    const mine = (await q1(reqId, ac[1].u.id)).alias;
+    expect(cmp.offers.find((o) => o.alias === mine)!.paymentPlanDiffers).toBe(true);
+    expect(cmp.offers.find((o) => o.alias !== mine)!.paymentPlanDiffers).toBe(false);
+    expect(cmp.offers.find((o) => o.alias === mine)!.paymentPlan!.stages.map((x) => x.amount)).toEqual(amounts);
+  });
+
+  it("the award turns the accepted offer's plan into contract stages that add up to the contract total", async () => {
+    const q = await q1(reqId, ac[1].u.id);
+    const res = (await pbC.award.accept({ quotationId: q.id, confirm: true })) as unknown as { projectId: string; contractId: string; amount: string };
+    projectId = res.projectId;
+    expect(money(res.amount)).toBe(money(total));
+    const st = await stagesOf();
+    expect(st.map((x) => [x.seq, x.trigger, money(x.amount), x.state])).toEqual([[1, "signing", amounts[0], "waiting"], [2, "delivery", amounts[1], "waiting"], [3, "date", amounts[2], "waiting"]]);
+    const c = (await db().select().from(s.contracts).where(eq(s.contracts.id, res.contractId)))[0];
+    expect(((c.snapshot as { quotation: { paymentPlan: { stages: unknown[] } } }).quotation.paymentPlan.stages)).toHaveLength(3);
+    await expect(ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[0].id })).rejects.toMatchObject({ message: "Contract must be signed before invoicing" });
+  });
+
+  it("signing makes the advance due (both sides told, shown in 'waiting for you'); claims follow the schedule only", async () => {
+    await pbC.contract.sign({ id: (await db().select().from(s.projects).where(eq(s.projects.id, projectId)))[0].contractId, confirmRead: true, typedName: "Plan Buyer" });
+    await ac[1].c.contract.sign({ id: (await db().select().from(s.projects).where(eq(s.projects.id, projectId)))[0].contractId, confirmRead: true, typedName: "Provider Bravo" });
+    const st = await stagesOf();
+    expect(st.map((x) => x.state)).toEqual(["due", "waiting", "waiting"]);
+    const nb = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, pb.id), eq(s.notifications.type, "payment_stage.due")));
+    const np = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[1].u.id), eq(s.notifications.type, "payment_stage.due")));
+    expect([nb.length, np.length]).toEqual([1, 1]);
+    expect((await pendingFor(ac[1].u.id)).filter((i) => i.kind === "claim_stage").map((i) => i.meta?.seq)).toEqual([1]);
+    await expect(ac[1].c.billing.createInvoice({ projectId })).rejects.toMatchObject({ message: "This contract has an agreed payment schedule: claim one due payment stage at a time" });
+    await expect(ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[1].id })).rejects.toMatchObject({ message: "This payment stage is not due yet" });
+    await expect(pbC.billing.createInvoice({ projectId, paymentStageId: st[0].id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // the advance is claimed before work starts, once
+    const inv = (await ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[0].id, type: "payment_claim" })) as { id: string; total: string };
+    expect(money(inv.total)).toBe(amounts[0]);
+    await expect(ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[0].id })).rejects.toMatchObject({ message: "This payment stage was already claimed" });
+    expect((await pendingFor(ac[1].u.id)).filter((i) => i.kind === "claim_stage")).toHaveLength(0);
+    // the buyer pays it in two parts; the stage is paid when the claim is
+    const half = (Math.round(Number(amounts[0]) * 50) / 100).toFixed(2);
+    const rest = ((Math.round(Number(amounts[0]) * 100) - Math.round(Number(half) * 100)) / 100).toFixed(2);
+    for (const [i, amt] of [half, rest].entries()) {
+      const pay = (await pbC.billing.reportPayment({ invoiceId: inv.id, amount: amt, method: "bank_transfer", idempotencyKey: `plan-pay-${i}-${Date.now()}` })) as { id: string };
+      await ac[1].c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+      expect((await stagesOf())[0].state).toBe(i === 0 ? "claimed" : "paid");
+    }
+  });
+
+  it("the final delivery makes stage 2 due; two simultaneous claims give exactly one invoice", async () => {
+    await ac[1].c.project.start({ id: projectId });
+    const proj = (await pbC.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string }> };
+    for (const m of proj.milestones) await ac[1].c.project.completeMilestone({ projectId, milestoneId: m.id });
+    await ac[1].c.project.submitDelivery({ projectId, type: "service_receipt" });
+    const st = await stagesOf();
+    expect(st.map((x) => x.state)).toEqual(["paid", "due", "waiting"]);
+    const both = await Promise.allSettled([0, 1].map(() => ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[1].id })));
+    expect(both.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(String((both.find((x) => x.status === "rejected") as PromiseRejectedResult).reason?.message)).toMatch(/already claimed/);
+    const invs = await db().select().from(s.invoices).where(eq(s.invoices.paymentStageId, st[1].id));
+    expect(invs).toHaveLength(1);
+    expect(money(invs[0].total)).toBe(amounts[1]);
+  });
+
+  it("a dated stage falls due on its day (sweep); as the last stage it also carries an approved change order", async () => {
+    const st = await stagesOf();
+    await expect(ac[1].c.billing.createInvoice({ projectId, paymentStageId: st[2].id })).rejects.toMatchObject({ message: "This payment stage is not due yet" });
+    await sweepPaymentStages(db(), new Date());
+    expect((await stagesOf())[2].state).toBe("waiting");
+    // an approved change order (+150) is added to what is left
+    const co = (await ac[1].c.project.proposeChange({ projectId, description: "Extra drain pump fitted", priceDelta: "150", timeDeltaDays: 0 })) as { id: string };
+    await pbC.project.decideChange({ changeOrderId: co.id, approve: true });
+    const coRow = (await db().select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id)))[0];
+    if (coRow.status !== "approved") await ac[1].c.project.decideChange({ changeOrderId: co.id, approve: true });
+    expect(await sweepPaymentStages(db(), new Date(Date.now() + 3 * 86400_000))).toBe(1);
+    const st3 = (await stagesOf())[2];
+    expect(st3.state).toBe("due");
+    const expected = ((Math.round(Number(amounts[2]) * 100) + 15000) / 100).toFixed(2);
+    expect(money(st3.amount)).toBe(expected);
+    const inv = (await ac[1].c.billing.createInvoice({ projectId, paymentStageId: st3.id })) as { total: string };
+    expect(money(inv.total)).toBe(expected);
+    const all = await db().select().from(s.invoices).where(and(eq(s.invoices.projectId, projectId), sql`${s.invoices.type} IN ('invoice','payment_claim')`));
+    expect(all.reduce((a, x) => a + Math.round(Number(x.total) * 100), 0)).toBe(Math.round(Number(total) * 100) + 15000);
+    await expect(ac[1].c.billing.createInvoice({ projectId, paymentStageId: st3.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("a stage tied to an item's work falls due when the buyer accepts that work stage", async () => {
+    const r2 = (await publish(pbC, reqInput(catIds["air-conditioning-installation"], { title: "Second villa AC with staged payment", paymentPlan: buyerPlan }))).id;
+    const its = await reqItems(r2);
+    await quoteFor(ac[2].c, r2, [{ description: "Split AC", quantity: "2", unitPrice: "2000", requestItemId: its[0].id }, { description: "Piping", quantity: "1", unitPrice: "300", requestItemId: its[1].id }]);
+    const res = (await pbC.award.accept({ quotationId: (await q1(r2, ac[2].u.id)).id, confirm: true })) as unknown as { projectId: string; contractId: string };
+    const pid = res.projectId;
+    await pbC.contract.sign({ id: res.contractId, confirmRead: true, typedName: "Plan Buyer" });
+    await ac[2].c.contract.sign({ id: res.contractId, confirmRead: true, typedName: "Provider Charlie" });
+    await ac[2].c.project.start({ id: pid });
+    const proj = (await pbC.project.get({ id: pid })) as unknown as { milestones: Array<{ id: string; title: string }>; paymentStages: Stage[] };
+    expect(proj.paymentStages.map((x) => x.state)).toEqual(["due", "waiting", "waiting"]);
+    // accepting the piping stage does not make the AC-units payment due; accepting the AC units does
+    await ac[2].c.project.completeMilestone({ projectId: pid, milestoneId: proj.milestones[1].id });
+    await pbC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: true });
+    expect(((await pbC.project.get({ id: pid })) as unknown as { paymentStages: Stage[] }).paymentStages[1].state).toBe("waiting");
+    await ac[2].c.project.completeMilestone({ projectId: pid, milestoneId: proj.milestones[0].id });
+    await pbC.project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true });
+    expect(((await pbC.project.get({ id: pid })) as unknown as { paymentStages: Stage[] }).paymentStages[1].state).toBe("due");
+  });
+
+  it("an auction takes the request's plan as announced terms (no item stages); a cancelled award cancels its stages", async () => {
+    const auction = (plan: unknown, title: string) => reqInput(catIds["it-support-and-hardware-maintenance"], {
+      title, description: "Managed IT support for a small office with monthly visits and a helpdesk line for twelve months.", requestType: "service", competitionMode: "auction", budget: "6000", quotesDeadline: inSec(600), emirateCode: "DXB",
+      items: [{ description: "IT support (lot)", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+      auction: { startAt: agoSec(30), endAt: inSec(600), decrementType: "amount", decrementValue: "5", minBid: "500", maxBid: "5000", antiSnipeEnabled: false, antiSnipeWindowSec: 60, antiSnipeExtendSec: 60, maxExtensions: 0, showBestPrice: false, rulesText: "Plan test." },
+      paymentPlan: plan,
+    });
+    await expect(publish(pbC, auction({ stages: [{ label: "Item", pct: "100", trigger: "milestone", itemNo: 1 }] }, "Auction with an item stage"))).rejects.toMatchObject({ message: expect.stringMatching(/cannot be tied/) });
+    const plan = { stages: [{ label: "Advance", pct: "25", trigger: "signing" }, { label: "Rest", pct: "75", trigger: "acceptance" }] };
+    const rid = (await publish(pbC, auction(plan, "Auction with a payment plan"))).id;
+    await auctionP[0].c.auction.bid({ requestId: rid, amount: "1000", idempotencyKey: `plan-bid-${Date.now()}`, confirm: true });
+    const q = await q1(rid, auctionP[0].u.id);
+    expect((q.paymentPlan as { stages: Array<{ pct: string }> }).stages.map((x) => x.pct)).toEqual(["25.00", "75.00"]);
+    // a cancelled award: its stages are cancelled and kept
+    const r3 = (await publish(pbC, reqInput(catIds["air-conditioning-installation"], { title: "Third villa AC, award later cancelled", paymentPlan: buyerPlan }))).id;
+    const its = await reqItems(r3);
+    await quoteFor(ac[0].c, r3, [{ description: "Split AC", quantity: "2", unitPrice: "2100", requestItemId: its[0].id }, { description: "Piping", quantity: "1", unitPrice: "250", requestItemId: its[1].id }]);
+    const res = (await pbC.award.accept({ quotationId: (await q1(r3, ac[0].u.id)).id, confirm: true })) as unknown as { awardId: string; projectId: string };
+    await pbC.award.cancel({ id: res.awardId, reason: "Budget moved to next quarter" });
+    const rows = await db().select().from(s.paymentStages).where(eq(s.paymentStages.projectId, res.projectId));
+    expect(rows.map((x) => x.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
   });
 });

@@ -19,7 +19,7 @@ import { noOfferAlertDue } from "../../shared/noOffers";
 
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "accept_milestone" | "approve_plan" | "confirm_visit" | "pay_invoice"
-  | "final_offer" | "reconfirm_quote" | "extend_quote" | "warranty_claim" | "confirm_warranty_fix" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
+  | "final_offer" | "reconfirm_quote" | "extend_quote" | "warranty_claim" | "confirm_warranty_fix" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period" | "claim_stage"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
   | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due";
 
@@ -162,6 +162,12 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
       }
     }
   }
+
+  // agreed payment stages that are due and not claimed yet: the provider issues the stage's claim
+  const dueStages = await d.select({ id: s.paymentStages.id, seq: s.paymentStages.seq, label: s.paymentStages.label, amount: s.paymentStages.amount, dueAt: s.paymentStages.dueAt, pid: s.projects.id, no: s.projects.projectNo, title: s.projects.title })
+    .from(s.paymentStages).innerJoin(s.projects, eq(s.projects.id, s.paymentStages.projectId))
+    .where(and(eq(s.projects.providerUserId, userId), eq(s.paymentStages.status, "active"), sql`${s.paymentStages.dueAt} IS NOT NULL`, sql`NOT EXISTS (SELECT 1 FROM invoices i WHERE i.paymentStageId = ${s.paymentStages.id} AND i.status <> 'cancelled')`)).limit(LIMIT);
+  for (const st of dueStages) items.push({ key: `pst:${st.id}`, kind: "claim_stage", side: "provider", priority: "normal", title: st.title, ref: st.no, dueAt: st.dueAt, path: `projects/${st.pid}?tab=payments`, meta: { seq: st.seq, label: st.label, amount: st.amount } });
 
   const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
   return items.sort((a, b) => rank(a) - rank(b) || (a.dueAt?.getTime() ?? Infinity) - (b.dueAt?.getTime() ?? Infinity));

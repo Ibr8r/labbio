@@ -19,6 +19,7 @@ const verificationLink = (slot: string) => { const { base, org } = profileBase(s
 import { noOfferAlertDue } from "../../shared/noOffers";
 import { QUOTE_REMIND_BEFORE_MS, hoursLeft, quoteReminderWindow, viewerIsDue } from "../../shared/quoteReminder";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
+import { sweepPaymentStages } from "./paymentStages";
 
 /**
  * In-process worker: outbox dispatcher + deadline sweeper.
@@ -72,9 +73,9 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number; paymentStagesDue: number };
 
-const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0 };
+const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0, paymentStagesDue: 0 };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -201,7 +202,7 @@ export async function sweepDocumentExpiry(now = new Date()): Promise<number> {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0, paymentStagesDue: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -289,6 +290,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 5c. invoices: a reminder before the due date, overdue once it passes (both sides hear), later reminders to the buyer
   out.invoicesDue = await sweepInvoiceDue(now);
+
+  // 5d. agreed payment stages whose date (or moment) has come: both sides hear once
+  out.paymentStagesDue = await sweepPaymentStages(d, now);
 
   // 6. disputes past due → escalated
   const dsp = await d.execute(sql`UPDATE disputes SET status='escalated' WHERE status IN ('open','awaiting_response') AND dueAt IS NOT NULL AND dueAt < ${now}`);

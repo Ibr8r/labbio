@@ -1,4 +1,6 @@
 import { ownerNames, ownerView, withOwner } from "./projectOwner";
+import { cancelStages, claimFor, createStages, stagesOf, stageView, syncStages } from "./paymentStages";
+import type { PaymentPlan } from "../../shared/paymentPlan";
 import { createHash } from "node:crypto";
 import { partyProfileIs } from "./partyProfile";
 import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
@@ -180,7 +182,7 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
   // amount calculation
   let amount = "0.00";
   let lineItems: Array<{ requestItemId: string; quotationId: string; quantity: string; unitPrice: string; lineTotal: string }> = [];
-  let itemsSnapshot: Array<{ description: string; quantity: string; unit: string | null; unitPrice: string; taxRatePct: string; lineNet: string; taxAmount: string; lineTotal: string }> = [];
+  let itemsSnapshot: Array<{ requestItemId?: string | null; description: string; quantity: string; unit: string | null; unitPrice: string; taxRatePct: string; lineNet: string; taxAmount: string; lineTotal: string }> = [];
   if (r.competitionMode === "auction") {
     const bid = await first(tx.select().from(s.bids).where(and(eq(s.bids.quotationId, q.id), eq(s.bids.status, "active"))).orderBy(desc(s.bids.seq)));
     if (!bid) throw badRequest("This provider has no active bid");
@@ -200,7 +202,7 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
     for (const it of qItems) {
       if (!it.requestItemId) {
         if (isPartial) continue; // free-form lines belong to a full award
-        itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(it.lineNet), taxAmount: round2(it.taxAmount), lineTotal: round2(it.lineTotal) });
+        itemsSnapshot.push({ requestItemId: null, description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(it.lineNet), taxAmount: round2(it.taxAmount), lineTotal: round2(it.lineTotal) });
         net = net.plus(it.lineNet); tax = tax.plus(it.taxAmount);
         continue;
       }
@@ -215,7 +217,7 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
       const netR = D(round2(netLine));
       const taxR = D(round2(netR.mul(rate)));
       net = net.plus(netR); tax = tax.plus(taxR);
-      itemsSnapshot.push({ description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
+      itemsSnapshot.push({ requestItemId: ri.id, description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
       lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: netR.plus(taxR).toFixed(2) });
     }
     // the tax the offer charges on its transport and installation fees (quote tax total minus its line taxes)
@@ -281,7 +283,7 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
   const snapshot = {
     request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
     paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: r.privateAddress },
-    quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
+    quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, paymentPlan: q.paymentPlan ?? null, requestedPaymentPlan: r.paymentPlan ?? null, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
     items: itemsSnapshot,
     provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
     partial: isPartial,
@@ -293,9 +295,15 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
   const projectNo = await nextDocNo(tx, "LAB-PRJ", now);
   await tx.insert(s.projects).values({ id: projectId, projectNo, requestId: r.id, awardId, contractId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: itemsSnapshot, description: r.description } as object, priceSnapshot: { total: amount, currency: r.currency, lines: itemsSnapshot } as object, startDate: r.startDate ?? null });
   const msSource = itemsSnapshot.length ? itemsSnapshot : [{ description: r.title, quantity: "1", unit: null, unitPrice: amount, taxRatePct: "0", lineNet: amount, taxAmount: "0.00", lineTotal: amount }];
+  const milestoneByItem = new Map<string, string>();
   for (const [i, it] of msSource.entries()) {
-    await tx.insert(s.milestones).values({ id: newId(), projectId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
+    const mid = newId();
+    await tx.insert(s.milestones).values({ id: mid, projectId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
+    const rid = (it as { requestItemId?: string | null }).requestItemId;
+    if (rid) milestoneByItem.set(rid, mid);
   }
+  // the accepted offer's payment schedule becomes the contract's stages (one invoice per stage once it is due)
+  await createStages(tx, { projectId, contractId, plan: (q.paymentPlan as PaymentPlan | null) ?? null, total: amount, itemIdByNo: new Map(reqItems.map((x) => [x.itemNo, x.id])), milestoneByItem });
   // identity reveal (both directions) — only parties of this deal
   const buyerMembers = await orgUserIds(tx, r.buyerOrgId);
   const providerMembers = await orgUserIds(tx, provider.orgId);
@@ -371,6 +379,7 @@ export const awardRouter = router({
       if (side === "provider") throw forbidden("Only the buyer or staff can cancel an award");
       await tx.update(s.awards).set({ status: "cancelled", reason: input.reason }).where(eq(s.awards.id, x.id));
       if (c) await tx.update(s.contracts).set({ status: "cancelled" }).where(eq(s.contracts.id, c.id));
+      if (c) await cancelStages(tx, c.id);
       if (p) await tx.update(s.projects).set({ status: "cancelled" }).where(eq(s.projects.id, p.id));
       // restore items
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
@@ -479,6 +488,7 @@ export const contractRouter = router({
         const p = await first(tx.select().from(s.projects).where(eq(s.projects.contractId, c.id)));
         await notifySides(tx, { buyers: [c.buyerUserId], providers: [c.providerUserId] }, { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.` }, { buyer: `/app/contracts/${c.id}`, provider: `/provider/contracts/${c.id}` });
         if (p) await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "project.scheduled", entityType: "project", entityId: p.id });
+        if (p) await syncStages(tx, p.id); // a stage due on signing
       }
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "contract.sign", entityType: "contract", entityId: c.id, after: { side, typedName: input.typedName.slice(0, 60), status: updated.status } });
       return { status: updated.status, side };
@@ -622,6 +632,7 @@ export const projectRouter = router({
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
       canStart: side === "provider" && contract.status === "active",
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
+      paymentStages: await stageView(d, p, round2(D(contract.total).plus(changeTotal))),
       ownerInfo: await ownerView(d, a, p),
     };
   }),
@@ -680,6 +691,7 @@ export const projectRouter = router({
         await tx.update(s.milestones).set({ status: "in_progress", notes: input.comment }).where(eq(s.milestones.id, m.id));
       }
       await refreshProgress(tx, p.id);
+      if (input.accept) await syncStages(tx, p.id); // a payment stage tied to this item's work
       await notify(tx, withOwner(p, "provider"), { type: input.accept ? "milestone.accepted" : "milestone.rejected", titleEn: input.accept ? "Milestone accepted" : "Milestone needs more work", titleAr: input.accept ? "قُبلت المرحلة" : "تحتاج المرحلة عملاً إضافياً", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo}.`, bodyAr: `مرحلة على ${p.projectNo}.`, link: `/provider/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: input.accept ? "milestone.accept" : "milestone.reject", entityType: "milestone", entityId: m.id, reason: input.comment ?? null });
       return { ok: true };
@@ -720,6 +732,7 @@ export const projectRouter = router({
       await tx.update(s.milestones).set({ status: "completed", completedAt: new Date() }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "in_progress")));
       await notify(tx, withOwner(p, "buyer"), { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit", entityType: "project", entityId: p.id });
+      await syncStages(tx, p.id); // a payment stage due on the final delivery
       return { receiptId, receiptNo };
     });
   }),
@@ -767,6 +780,7 @@ export const projectRouter = router({
       await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
       await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });
+      await syncStages(tx, p.id); // payment stages due on final acceptance
       return { ok: true, projectStatus: "completed" as const, requestCompleted: allDone };
     });
   }),
@@ -860,15 +874,19 @@ async function netPaid(tx: DbOrTx, invoiceId: string) {
 
 export const billingRouter = router({
   /** Provider (or finance role of a provider org) issues an invoice/claim for a project. Tax comes from tax_rules (data). */
-  createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional() })).mutation(async ({ ctx, input }) => {
+  createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional(), paymentStageId: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const p = await loadProject(tx, input.projectId);
+      // the project row is locked: two claims of the same project are made one after the other (no double billing)
+      const p = must(await first(tx.select().from(s.projects).where(eq(s.projects.id, input.projectId)).for("update")), "Project");
       partyAccess(a, await projectParties(p), "provider", "invoice.create");
       const c = await loadContract(tx, p.contractId);
+      const stages = await stagesOf(tx, p.id);
       if (!["active", "signed_buyer", "signed_provider", "completed", "disputed"].includes(c.status)) throw badRequest("Contract must be signed before invoicing");
-      if (!["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
+      // an agreed stage may fall due before work starts (e.g. on signing); other invoices wait for the work
+      const okStatus = input.paymentStageId || stages.length ? ["scheduled", "in_progress", "awaiting_acceptance", "completed", "disputed"] : ["in_progress", "awaiting_acceptance", "completed"];
+      if (!okStatus.includes(p.status)) throw badRequest(`Project is ${p.status}`);
       // credit notes reduce an invoice; they are not invoices of the contract value
       const existing = await tx.select().from(s.invoices).where(and(eq(s.invoices.projectId, p.id), inArray(s.invoices.type, [...BILLABLE_TYPES]), sql`${s.invoices.status} NOT IN ('cancelled')`));
       const changes = await tx.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), eq(s.changeOrders.status, "approved")));
@@ -881,6 +899,17 @@ export const billingRouter = router({
       let lineDesc = `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for ${p.projectNo}`;
       const plan = await activePlan(tx, p.id);
       if (plan && !input.maintenancePeriod) throw badRequest("This project has a maintenance plan: invoice one billing period at a time");
+      // an agreed payment schedule: one due stage per invoice, for that stage's amount (the last one takes what is left)
+      let stageRef: { id: string; seq: number; label: string } | null = null;
+      if (!plan && stages.length && !input.paymentStageId) throw badRequest("This contract has an agreed payment schedule: claim one due payment stage at a time");
+      if (input.paymentStageId) {
+        if (plan || !stages.length) throw badRequest("This project has no agreed payment schedule");
+        const cl = await claimFor(tx, p, input.paymentStageId, round2(remaining));
+        if ("error" in cl) throw badRequest(cl.error!);
+        gross = D(cl.gross);
+        stageRef = { id: cl.stage.id, seq: cl.stage.seq, label: cl.stage.label };
+        lineDesc = `Payment stage ${cl.stage.seq} of ${cl.count}: ${cl.stage.label} (${p.projectNo})`;
+      }
       if (input.maintenancePeriod) {
         if (!plan) throw badRequest("This project has no active maintenance plan");
         const row = billingSchedule(plan, c.total).find((b) => b.period === input.maintenancePeriod);
@@ -901,10 +930,10 @@ export const billingRouter = router({
       const invoiceNo = await nextDocNo(tx, input.type === "payment_claim" ? "LAB-PAY" : "LAB-INV");
       const now = new Date();
       const due = new Date(now.getTime() + input.dueInDays * 86400_000);
-      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
+      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, paymentStageId: stageRef?.id ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
       await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
-      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id } });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id, paymentStage: stageRef?.seq ?? null } });
       // goods returns approved before this invoice existed are credited against it now (B8)
       const credits = await issueReturnCredits(tx, p.id, a.user.id);
       return { id, invoiceNo, total: round2(gross), creditNotes: credits };

@@ -165,6 +165,9 @@ export const maintenanceRouter = router({
       if (!contract || ["cancelled", "draft"].includes(contract.status)) throw badRequest("The project needs a contract");
       const live = await tx.select({ id: s.maintenancePlans.id }).from(s.maintenancePlans).where(and(eq(s.maintenancePlans.projectId, project.id), inArray(s.maintenancePlans.status, [...LIVE_PLAN])));
       if (live.length) throw badRequest("This project already has a proposed or active maintenance plan");
+      // the contract's agreed payment schedule already says how it is billed; a maintenance plan would bill it twice
+      const agreed = await tx.select({ id: s.paymentStages.id }).from(s.paymentStages).where(and(eq(s.paymentStages.projectId, project.id), eq(s.paymentStages.status, "active"))).limit(1);
+      if (agreed.length) throw badRequest("This contract has an agreed payment schedule; a maintenance plan cannot bill it again");
       if (input.startDate.getTime() < Date.now() - 30 * 86400_000) throw badRequest("The start date cannot be more than 30 days in the past");
       if (MONTHS[input.visitFrequency] > input.termMonths) throw badRequest("The visit interval is longer than the term");
       if (input.billingCycle !== "upfront" && MONTHS[input.billingCycle] > input.termMonths) throw badRequest("The billing cycle is longer than the term");

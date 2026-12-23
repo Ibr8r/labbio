@@ -658,6 +658,8 @@ export const serviceRequests = mysqlTable(
     quotesDeadline: timestamp("quotesDeadline").notNull(),
     warrantyMonths: int("warrantyMonths"),
     paymentTerms: varchar("paymentTerms", { length: 400 }),
+    /** The buyer's proposed payment schedule (shared/paymentPlan.ts), if any. Free-text paymentTerms stays as a note. */
+    paymentPlan: json("paymentPlan"),
     siteVisitRequired: boolean("siteVisitRequired").default(false).notNull(),
     visitWindow: varchar("visitWindow", { length: 200 }),
     evaluationCriteria: json("evaluationCriteria"),
@@ -932,6 +934,8 @@ export const quotations = mysqlTable(
     warrantyMonths: int("warrantyMonths"),
     validUntil: timestamp("validUntil"),
     paymentTerms: varchar("paymentTerms", { length: 400 }),
+    /** The offer's payment schedule: the buyer's plan accepted as is, or the provider's own proposal. */
+    paymentPlan: json("paymentPlan"),
     inclusions: text("inclusions"),
     exclusions: text("exclusions"),
     alternatives: text("alternatives"),
@@ -1279,9 +1283,39 @@ export const invoices = mysqlTable("invoices", {
   creditForInvoiceId: varchar("creditForInvoiceId", { length: 26 }),
   /** Credit notes only: the approved goods return it comes from (one credit note per return, enforced by a unique index). */
   sourceReturnId: varchar("sourceReturnId", { length: 26 }),
+  /** The agreed payment stage this invoice claims, if the contract has a payment schedule. */
+  paymentStageId: varchar("paymentStageId", { length: 26 }),
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId) }));
+}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId), byPaymentStage: index("inv_payment_stage").on(t.paymentStageId) }));
+
+/**
+ * One stage of a contract's agreed payment schedule (from the accepted offer's plan). It becomes due when its moment
+ * comes (signing, an item's work stage accepted, final delivery submitted, final acceptance, or a date); the provider
+ * then claims it on its own invoice. Stages are never deleted; a cancelled contract cancels its stages.
+ */
+export const paymentStages = mysqlTable(
+  "payment_stages",
+  {
+    id: id(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    contractId: varchar("contractId", { length: 26 }).notNull(),
+    seq: int("seq").notNull(),
+    label: varchar("label", { length: 120 }).notNull(),
+    pct: decimal("pct", { precision: 5, scale: 2 }).notNull(),
+    /** the stage's amount when the contract was made (the last stage also absorbs approved change orders when claimed) */
+    amount: money("amount").notNull(),
+    trigger: mysqlEnum("trigger", ["signing", "milestone", "delivery", "acceptance", "date"]).notNull(),
+    /** trigger "milestone": the project milestone whose acceptance makes the stage due (null if the item was not awarded: then due on final delivery) */
+    milestoneId: varchar("milestoneId", { length: 26 }),
+    dueDate: timestamp("dueDate"),
+    /** when the stage's moment came (set once; also marks that both sides were told) */
+    dueAt: timestamp("dueAt"),
+    status: mysqlEnum("status", ["active", "cancelled"]).default("active").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ byProject: index("pay_stage_project").on(t.projectId), oneSeq: uniqueIndex("pay_stage_seq").on(t.projectId, t.seq) }),
+);
 
 export const invoiceItems = mysqlTable("invoice_items", {
   id: id(),

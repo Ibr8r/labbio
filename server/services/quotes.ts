@@ -14,6 +14,8 @@ import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
 import { assertQuotableProducts, priceForQty } from "./supplier";
 import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
+import { normalizePlan, paymentPlanInput, planProblems, samePlan, type PaymentPlan } from "../../shared/paymentPlan";
+import { uaeDay } from "../../shared/dateOnly";
 import { assertTenderMayQuote, assertTenderViewer, technicalResultsOf, tenderFor, tenderHidesPrice } from "./tenderCore";
 
 const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
@@ -42,6 +44,8 @@ export const quoteDraftInput = z.object({
   warrantyMonths: z.number().int().min(0).max(120).optional(),
   validUntil: z.coerce.date().optional(),
   paymentTerms: z.string().max(400).optional(),
+  /** the offer's payment schedule; omitted = the buyer's plan as proposed; null = one invoice for the whole value */
+  paymentPlan: paymentPlanInput.nullable().optional(),
   inclusions: z.string().max(4000).optional(),
   exclusions: z.string().max(4000).optional(),
   alternatives: z.string().max(4000).optional(),
@@ -175,8 +179,22 @@ async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision
   const prov = a.provider!;
   const texts = [input.notes, input.inclusions, input.exclusions, input.alternatives, ...input.items.map((i) => `${i.description}`)].filter(Boolean) as string[];
   for (const t of texts) if (containsIdentityLeak(t, prov)) throw badRequest("Remove your business name, email or phone from the quotation text — offers are anonymous until award");
+  // payment schedule: in an auction or a tender the request's plan is part of the announced terms; elsewhere the
+  // provider accepts the buyer's plan (default) or proposes its own, in shares or in fixed amounts of this offer's total
+  const reqPlan = (r.paymentPlan as PaymentPlan | null) ?? null;
+  let paymentPlan: PaymentPlan | null = reqPlan;
+  const fixedTerms = r.competitionMode === "auction" || Boolean(await tenderFor(tx, r.id));
+  if (!fixedTerms && input.paymentPlan !== undefined) {
+    if (input.paymentPlan) {
+      const itemNos = (await tx.select({ n: s.requestItems.itemNo }).from(s.requestItems).where(eq(s.requestItems.requestId, r.id))).map((x) => x.n);
+      const problems = planProblems(input.paymentPlan, { itemNos, total: totals.grandTotal, allowAmounts: true, allowMilestones: true, today: uaeDay(new Date()) });
+      if (problems.length) throw badRequest(problems[0]);
+      paymentPlan = normalizePlan(input.paymentPlan);
+    } else paymentPlan = null;
+  }
   let id = existing?.id;
   const vals = {
+    paymentPlan,
     pricingModel: input.pricingModel, taxInclusive: input.taxInclusive, subtotal: totals.subtotal, discountTotal: totals.discountTotal,
     transportFee: totals.transportFee, installationFee: totals.installationFee, taxTotal: totals.taxTotal, grandTotal: totals.grandTotal,
     timelineDays: input.timelineDays ?? null, warrantyMonths: input.warrantyMonths ?? null, validUntil: input.validUntil ?? null, paymentTerms: input.paymentTerms ?? null,
@@ -375,7 +393,7 @@ export const quoteRouter = router({
           });
     const base = {
       id: q.id, quoteNo: q.quoteNo, alias: q.alias, status: q.status, version: q.version, pricingModel: q.pricingModel, timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, validUntil: q.validUntil,
-      paymentTerms: hidePrice ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
+      paymentTerms: hidePrice ? null : q.paymentTerms, paymentPlan: hidePrice ? null : ((q.paymentPlan as PaymentPlan | null) ?? null), inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
       grandTotal: hidePrice ? null : latestBid?.amount ?? q.grandTotal, subtotal: hidePrice ? null : q.subtotal, taxTotal: hidePrice ? null : q.taxTotal, discountTotal: hidePrice ? null : q.discountTotal,
       transportFee: hidePrice ? null : q.transportFee, installationFee: hidePrice ? null : q.installationFee, taxSnapshot: hidePrice ? null : q.taxSnapshot, currency: q.currency, extensionRequestedAt: isProvider ? q.extensionRequestedAt : null, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
       items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, catalogUnitPrice: _catalogPrice, ...rest }) => (hidePrice ? { ...rest, unitPrice: null, discountPct: null, lineNet: null, taxAmount: null, lineTotal: null } : rest)), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
@@ -461,7 +479,7 @@ export const quoteRouter = router({
       const expired = Boolean(q.validUntil && q.validUntil.getTime() < Date.now());
       return {
         id: q.id, alias: q.alias, label: aliasLabel(q.alias, "en"), status: q.status, total, currency: q.currency, subtotal: q.subtotal, taxTotal: q.taxTotal, taxInclusive: q.taxInclusive, transportFee: q.transportFee, installationFee: q.installationFee, discountTotal: q.discountTotal,
-        timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
+        timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, paymentPlan: (q.paymentPlan as PaymentPlan | null) ?? null, paymentPlanDiffers: !samePlan(q.paymentPlan as PaymentPlan | null, r.paymentPlan as PaymentPlan | null), inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
         verification: p.verificationStatus, rating: rating === null ? null : Math.round(rating * 10) / 10, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears,
         response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },
         /** finished projects: completion, on-time delivery, disputes lost (rates only from 3 projects; identity stays hidden) */

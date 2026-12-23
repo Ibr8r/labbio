@@ -309,6 +309,13 @@
       "when": 1798051838150,
       "tag": "0043_auction_withdrawal_review",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "5",
+      "when": 1798053596366,
+      "tag": "0044_payment_plan",
+      "breakpoints": true
     }
   ]
 }

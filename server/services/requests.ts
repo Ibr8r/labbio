@@ -20,6 +20,8 @@ import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { contractPartnerIds } from "./favorites";
 import { assertTenderPublishable, tenderFor, tenderQualifiedProviders } from "./tenderCore";
 import { tenderStage } from "../../shared/tender";
+import { normalizePlan, paymentPlanInput, planProblems, samePlan, type PaymentPlan } from "../../shared/paymentPlan";
+import { uaeDay } from "../../shared/dateOnly";
 
 const dec = z.string().regex(/^-?\d+(\.\d+)?$/, "Invalid number").max(24);
 const posDec = z.string().regex(/^\d+(\.\d+)?$/, "Invalid number").max(24);
@@ -80,6 +82,8 @@ const saveInput = z.object({
   quotesDeadline: z.coerce.date(),
   warrantyMonths: z.number().int().min(0).max(120).optional(),
   paymentTerms: z.string().max(400).optional(),
+  /** proposed payment schedule tied to signing, item work stages, delivery, acceptance or dates; null clears it */
+  paymentPlan: paymentPlanInput.nullable().optional(),
   siteVisitRequired: z.boolean().default(false),
   visitWindow: z.string().max(200).optional(),
   allowPartialAward: z.boolean().default(false),
@@ -464,7 +468,7 @@ export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$i
     title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: (isChoosableRequestType(r.requestType) ? r.requestType : "service") as never, competitionMode: "rfq",
     currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
     privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
-    quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
+    quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, paymentPlan: (r.paymentPlan as never) ?? undefined, siteVisitRequired: r.siteVisitRequired,
     visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined, costCenterId: r.costCenterId ?? undefined, internalRef: r.internalRef ?? undefined,
     items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
     fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: [], attachmentIds: [], sourceTemplateId: r.id,
@@ -483,6 +487,13 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     if (status !== "draft") await assertTenderPublishable(tx, tender, input);
   }
   if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");
+  // payment schedule: shares only (the price is not known yet); an auction has one work stage, so no item stages
+  let paymentPlan: PaymentPlan | null = null;
+  if (input.paymentPlan) {
+    const problems = planProblems(input.paymentPlan, { itemNos: input.items.map((_, i) => i + 1), allowAmounts: false, allowMilestones: input.competitionMode !== "auction", today: status === "draft" ? undefined : uaeDay(new Date()) });
+    if (problems.length) throw badRequest(problems[0]);
+    paymentPlan = normalizePlan(input.paymentPlan);
+  }
   if (input.visibility === "invited" && input.invitedUserIds.length === 0 && status !== "draft") throw badRequest("Add at least one invited provider");
   if (input.buyerOrgId) requireOrgCap(actor, input.buyerOrgId, status === "published" ? "request.publish" : "request.create");
   if (input.buyerOrgId && status !== "draft") await assertOrgMayPublish(tx, input.buyerOrgId, input.id);
@@ -534,7 +545,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       status, version: 1, currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible,
       emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null, privateAddress: input.privateAddress ?? null,
       executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
-      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
+      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, paymentPlan, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility,
       contactName: input.contact?.name ?? actor.buyerProfile?.fullName ?? actor.user.name ?? null, contactPhone: input.contact?.phone ?? actor.buyerProfile?.phone ?? null, contactEmail: input.contact?.email ?? actor.user.email ?? null,
       searchText, createdByUserId: actor.user.id, publishedAt: null, sourceTemplateId: input.sourceTemplateId ?? null,
@@ -569,7 +580,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
       currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
       privateAddress: input.privateAddress ?? null, executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
-      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
+      warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, paymentPlan: input.paymentPlan === undefined ? existing.paymentPlan : paymentPlan, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility, contactName: input.contact?.name ?? existing.contactName, contactPhone: input.contact?.phone ?? existing.contactPhone, contactEmail: input.contact?.email ?? existing.contactEmail,
       searchText, ...placement, status,
     }).where(eq(s.serviceRequests.id, existing.id));
@@ -737,7 +748,7 @@ export const requestRouter = router({
         if (f === "quotesDeadline") return new Date(String(before)).getTime() !== new Date(String(after ?? before)).getTime();
         if (f === "budget") return (before ?? null) !== (after ?? null);
         return (before ?? null) !== (after ?? null);
-      });
+      }) || (input.paymentPlan !== undefined && !samePlan(existing.paymentPlan as PaymentPlan | null, input.paymentPlan ? normalizePlan(input.paymentPlan) : null));
       const prev = existing.version;
       const saved = await saveInto(tx, a, input, (existing.status === "closed" ? "published" : existing.status) as "published" | "draft", "update");
       const newVersion = prev + 1;
