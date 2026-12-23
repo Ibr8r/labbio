@@ -1,0 +1,103 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "at": "2026-12-23T05:09:49.151Z",
+  "v": 1
+ },
+ "title": "Dashboards and settings mockup",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Artboard-m2z8.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 860,
+   "title": "المشتري الفرد",
+   "expand": "fill",
+   "handmade": true
+  },
+  "Company.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 960,
+   "title": "الشركة المشترية",
+   "expand": "fill"
+  },
+  "Mobile.dc.html": {
+   "x": 2720,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "الشركة على الموبايل"
+  },
+  "Provider.dc.html": {
+   "x": 0,
+   "y": 1300,
+   "w": 1280,
+   "h": 900,
+   "title": "مزوّد الخدمة",
+   "expand": "fill"
+  },
+  "Supplier.dc.html": {
+   "x": 1360,
+   "y": 1300,
+   "w": 1280,
+   "h": 880,
+   "title": "التاجر المورّد",
+   "expand": "fill"
+  },
+  "Settings.dc.html": {
+   "x": 0,
+   "y": 2560,
+   "w": 1280,
+   "h": 900,
+   "title": "الإعدادات الموحّدة",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Artboard-m2z8.dc.html",
+  "Company.dc.html",
+  "Mobile.dc.html",
+  "Provider.dc.html",
+  "Supplier.dc.html",
+  "Settings.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -300,
+   "text": "لوحات الحسابات: نفس الهيكل للجميع",
+   "kind": "title1",
+   "maxW": 3110
+  },
+  "t2": {
+   "x": 0,
+   "y": 1000,
+   "text": "المزوّد والتاجر",
+   "kind": "title1",
+   "maxW": 2640
+  },
+  "t3": {
+   "x": 0,
+   "y": 2260,
+   "text": "الإعدادات: كل شيء في مكان واحد",
+   "kind": "title1",
+   "maxW": 2640
+  },
+  "s1": {
+   "x": 1360,
+   "y": 2560,
+   "w": 420,
+   "text": "ملاحظة: الأرقام والأسماء من البيانات التجريبية حيث وُجدت؛ بعض الفرص والمنتجات أمثلة توضيحية فقط.",
+   "fill": "orange",
+   "size": "m"
+  }
+ },
+ "designSystems": [],
+ "attachments": {}
+}
