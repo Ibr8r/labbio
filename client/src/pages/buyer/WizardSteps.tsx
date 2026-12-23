@@ -876,7 +876,7 @@ export function TermsStep({
             className="sm:col-span-2"
           >
             <PaymentPlanEditor
-              idPrefix="request-plan"
+              idPrefix="request-plan-quick"
               mode="request"
               value={form.paymentPlan ?? null}
               onChange={paymentPlan => setForm(f => ({ ...f, paymentPlan }))}
