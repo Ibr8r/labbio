@@ -34,10 +34,13 @@ export default function DemoLogin() {
     if (email === "khalid.approver@demo.labbio.test") return { key: "approver", label: L("معتمد — فريق الشركة", "Approver — company team") };
     if (email === "sara.finance@demo.labbio.test") return { key: "finance", label: L("مالية — فريق الشركة", "Finance — company team") };
     if (email === "ahmed.school@demo.labbio.test") return { key: "company", label: L("عضو فريق الشركة", "Company team member") };
+    if (email.startsWith("company.") && email.endsWith("@demo.labbio.test")) return { key: "company", label: L("مالك شركة مشترية", "Buyer company owner") };
+    if (email.startsWith("personal.") && email.endsWith("@demo.labbio.test")) return { key: "buyer", label: L("مشترٍ فرد", "Individual buyer") };
+    if (email.startsWith("merchant.") && email.endsWith("@demo.labbio.test")) return { key: "merchant", label: L("تاجر مورد", "Merchant supplier") };
     return { key: "other", label: L("مستخدم تجريبي", "Demo user") };
   };
   const groups = useMemo(() => {
-    const ordered = ["buyer", "approver", "finance", "company", "provider", "staff", "other"];
+    const ordered = ["buyer", "approver", "finance", "company", "provider", "merchant", "staff", "other"];
     const map = new Map<string, { key: string; label: string; users: DemoUser[] }>();
     for (const user of users) {
       const role = roleFor(user.email);
