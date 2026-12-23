@@ -92,6 +92,9 @@ function Toasts() {
   return <Toaster theme={theme} dir={dir} position={dir === "rtl" ? "bottom-left" : "bottom-right"} richColors closeButton toastOptions={{ duration: 5000, className: locale === "ar" ? "font-arabic" : "" }} />;
 }
 
+// older builds copied the signed-in person's details into browser storage for the Manus runtime: remove that copy
+try { localStorage.removeItem("manus-runtime-user-info"); } catch { /* storage unavailable */ }
+
 createRoot(document.getElementById("root")!).render(
   <I18nProvider>
     <trpc.Provider client={trpcClient} queryClient={queryClient}>

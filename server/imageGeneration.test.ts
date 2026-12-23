@@ -116,7 +116,7 @@ describe("raster layer images", () => {
     expect(keys[1]).toMatch(/\/002_[0-9a-f]{8}\.png$/);
     for (let i = 0; i < 2; i++) {
       expect(result.layers[i]).toEqual({
-        url: `/manus-storage/${keys[i]}`,
+        url: `/files/${keys[i]}`,
         mimeType: "image/png",
       });
       const put = request.mock.calls[2 + 2 * i][1]!;
@@ -253,7 +253,7 @@ describe("raster layer images", () => {
     const request = requestFor({ image: layer() });
     const result = await generateImage({ prompt: "ordinary" });
     expectTypeOf(result).toEqualTypeOf<{ url?: string }>();
-    expect(result.url).toMatch(/^\/manus-storage\/public\/generated\//);
+    expect(result.url).toMatch(/^\/files\/public\/generated\//);
     expect(JSON.parse(String(request.mock.calls[0][1]!.body))).toEqual({
       prompt: "ordinary",
       originalImages: [],

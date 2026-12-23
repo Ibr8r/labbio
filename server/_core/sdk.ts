@@ -499,6 +499,8 @@ export class SDKServer {
 
     // If user not in DB, sync from OAuth server automatically
     if (!user) {
+      // only the old Manus sign-in creates accounts this way; without it, an unknown session simply signs in again
+      if (!ENV.manusLoginEnabled && !sessionUserId.startsWith(CRON_OPEN_ID_PREFIX)) throw ForbiddenError("Invalid session");
       const state = this.roleState(sessionUserId);
       if (!state) throw ForbiddenError("User sync capacity exceeded");
       try {

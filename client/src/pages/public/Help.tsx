@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { ArrowUpRight, FileText, HelpCircle, MessageSquare } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
+import { signInMethodsText, useSignInMethods } from "@/lib/signInMethods";
 import { EmptyState, ErrorState, Note, PageHeader, SkeletonRows, Tag } from "@/components/app/ui";
 import { FaqAccordion, SessionLink } from "./_shared";
 
@@ -9,6 +10,7 @@ export default function Help() {
   const { t, L, locale } = useI18n();
   const faq = trpc.cms.faq.useQuery(undefined, { staleTime: 60_000 });
   const pages = trpc.cms.pages.useQuery(undefined, { staleTime: 60_000 });
+  const methods = useSignInMethods();
   const policyPages = (pages.data ?? []).filter((page) => page.kind === "help" || page.kind === "policy");
   return (
     <div className="container py-8 sm:py-12">
@@ -30,7 +32,7 @@ export default function Help() {
         {pages.data && !policyPages.length && <EmptyState title={L("لا توجد أدلة منشورة بعد", "No published guides yet")} />}
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{policyPages.map((page) => <Link key={page.slug} href={`/page/${page.slug}`} className="group surface flex items-start gap-3 p-5 hover:border-teal/40 hover:bg-accent/20"><FileText className="mt-0.5 size-5 shrink-0 text-teal" aria-hidden /><div className="min-w-0 flex-1"><h3 className="text-sm font-semibold text-foreground group-hover:text-teal">{locale === "ar" ? page.titleAr : page.titleEn}</h3><div className="mt-2 flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">{page.kind === "help" ? L("دليل استخدام", "Usage guide") : L("سياسة منصة", "Platform policy")}</span>{page.needsLegalReview && <Tag tone="amber" className="whitespace-normal text-start">{t("legal.draft")}</Tag>}</div></div><ArrowUpRight className="mt-0.5 size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden /></Link>)}</div>
       </section>
-      <Note className="mt-8" tone="legal">{L("هذه المنصة وسيط رقمي ولا تقدم مشورة قانونية أو تحكماً قضائياً. تسجيل الدخول المتاح حالياً عبر Manus، وتظهر الميزات غير المهيأة بحالتها الحقيقية.", "This is a digital intermediary, not a legal adviser or court. Sign-in is currently through Manus; unconfigured features display their actual status.")}</Note>
+      <Note className="mt-8" tone="legal">{L("هذه المنصة وسيط رقمي ولا تقدم مشورة قانونية أو تحكماً قضائياً. تظهر الميزات غير المهيأة بحالتها الحقيقية.", "This is a digital intermediary, not a legal adviser or court. Features that are not set up show their actual status.")} {signInMethodsText(L, methods)}</Note>
     </div>
   );
 }

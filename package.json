@@ -10,7 +10,7 @@
     "check": "tsc --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:integration": "MANUS_WEBDEV_TEST_ACTIVE=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/integration.acceptance.test.ts",
+    "test:integration": "LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/integration.acceptance.test.ts",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:prod": "node scripts/migrate.mjs",

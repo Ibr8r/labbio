@@ -6,6 +6,11 @@ export const ENV = {
   get cookieSecret() { return process.env.SESSION_SECRET || process.env.MANUS_JWT_SECRET || ""; },
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
   get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
+  /**
+   * The old Manus sign-in: on only where it is configured, and LABBIO_MANUS_LOGIN=off turns it off even then.
+   * Accounts it created keep working: they sign in by email code with the same address (same id, companies, roles).
+   */
+  get manusLoginEnabled() { return Boolean(process.env.MANUS_OAUTH_API_URL) && (process.env.LABBIO_MANUS_LOGIN ?? "").trim().toLowerCase() !== "off"; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
   get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },
   get isProduction() { return process.env.NODE_ENV === "production"; },
@@ -13,6 +18,12 @@ export const ENV = {
   get cronSecret() { return process.env.LABBIO_CRON_SECRET ?? ""; },
   get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
+  /**
+   * AI (smart request, voice to text): any OpenAI-compatible service — AI_API_URL (e.g. https://api.openai.com)
+   * and AI_API_KEY. Falls back to the Manus gateway only where that is still configured. Without either, AI is off.
+   */
+  get aiApiUrl() { return process.env.AI_API_URL || process.env.MANUS_API_URL || ""; },
+  get aiApiKey() { return process.env.AI_API_KEY || process.env.MANUS_API_KEY || ""; },
   // Email notifications (SMTP works with SES, SendGrid, Mailgun, Microsoft 365, ...).
   get smtpUrl() { return process.env.SMTP_URL ?? ""; },
   get smtpFrom() { return process.env.SMTP_FROM ?? ""; },

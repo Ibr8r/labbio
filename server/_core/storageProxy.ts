@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { ENV } from "./env";
 import { s3Configured } from "../storageS3";
 import { storageGetSignedUrl } from "../storage";
+import { localConfigured, registerLocalFileRoute, sendLocalFile } from "../storageLocal";
 
 function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined): boolean {
   if (!rawKey) return false;
@@ -22,14 +23,16 @@ function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined)
     current = decoded;
   }
   const normalized = current.replace(/^\/+/, "");
-  const mode = (modeRaw ?? "").trim() || (s3Configured() ? "strict_public_only" : "");
+  const mode = (modeRaw ?? "").trim() || (s3Configured() || localConfigured() ? "strict_public_only" : "");
   if (mode === "") return false;
   if (mode === "strict_public_only") return normalized.startsWith("public/");
   return false;
 }
 
+/** Public files by path at /files/*; /manus-storage/* is the older path of the same files (links already stored keep working). */
 export function registerStorageProxy(app: Express) {
-  app.get("/manus-storage/*", async (req, res) => {
+  registerLocalFileRoute(app);
+  app.get(["/files/*", "/manus-storage/*"], async (req, res) => {
     const key = (req.params as Record<string, string>)[0];
     if (!key) {
       res.status(400).send("Missing storage key");
@@ -39,6 +42,10 @@ export function registerStorageProxy(app: Express) {
       res.set("Cache-Control", "no-store");
       res.status(404).send("Not Found");
       return;
+    }
+
+    if (localConfigured() && !s3Configured()) {
+      try { return await sendLocalFile(res, key); } catch (err) { console.error("[StorageProxy] local failed:", err); return res.status(500).send("Storage error"); }
     }
 
     if (s3Configured()) {

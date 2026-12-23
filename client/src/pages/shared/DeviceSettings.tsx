@@ -26,7 +26,7 @@ export default function DeviceSettings() {
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const rows = q.data;
   const otherCount = rows.filter((r) => !r.current).length;
-  const method = (m: string) => ({ email_otp: L("رمز البريد", "Email code"), phone_otp: L("رمز SMS", "SMS code"), oauth: L("حساب Manus", "Manus account"), demo: L("دخول تجريبي", "Demo sign-in"), upgraded: L("دخول سابق", "Earlier sign-in") }[m] ?? m);
+  const method = (m: string) => ({ email_otp: L("رمز البريد", "Email code"), phone_otp: L("رمز SMS", "SMS code"), oauth: L("طريقة الدخول السابقة", "Previous sign-in"), demo: L("دخول تجريبي", "Demo sign-in"), upgraded: L("دخول سابق", "Earlier sign-in") }[m] ?? m);
   const kindName = (k: string) => ({ phone: L("موبايل", "Phone"), tablet: L("جهاز لوحي", "Tablet"), desktop: L("كمبيوتر", "Computer") }[k] ?? k);
   const name = (r: (typeof rows)[number]) => [r.device.browser, r.device.os].filter(Boolean).join(" · ") || kindName(r.device.kind);
 

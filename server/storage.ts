@@ -1,12 +1,18 @@
-// Preconfigured storage helpers for Manus WebDev templates (V2 dual-space: public/ vs private/)
-// Uploads via Forge Server presigned URL to S3 (PUT direct).
-// - Public assets: use storagePutPublic() -> stored under public/..., rendered via /manus-storage/public/...
-// - Private assets: use storagePutPrivate() -> stored under private/... (never exposed via /manus-storage/*);
+// File storage (two spaces: public/ and private/), on one of three stores, chosen in this order:
+//   1. S3_BUCKET set          -> your own S3-compatible bucket (storageS3.ts)
+//   2. LOCAL_STORAGE_DIR set  -> the server's own disk (storageLocal.ts)
+//   3. MANUS_API_URL + MANUS_API_KEY -> the Manus storage gateway (only when hosted on Manus)
+// - Public assets: storagePutPublic() -> stored under public/..., served at /files/public/...
+// - Private assets: storagePutPrivate() -> stored under private/... (never served by path);
 //   persist only the object key in DB and issue short-lived signed URLs via storageGetSignedUrl(key, 300)
 //   after authenticating & authorizing the end-user in your backend.
 
 import { ENV } from "./_core/env";
 import { s3Configured, s3Put, s3SignedGet } from "./storageS3";
+import { localConfigured, localPut, localSignedGet } from "./storageLocal";
+
+/** Where files are served by path (public/ only). The old /manus-storage/ path keeps working for stored links. */
+export const FILES_PATH = "/files";
 
 function getForgeConfig() {
   const forgeUrl = ENV.forgeApiUrl;
@@ -14,7 +20,7 @@ function getForgeConfig() {
 
   if (!forgeUrl || !forgeKey) {
     throw new Error(
-      "Storage config missing: set MANUS_API_URL and MANUS_API_KEY",
+      "File storage is not configured: set S3_BUCKET or LOCAL_STORAGE_DIR",
     );
   }
 
@@ -44,7 +50,7 @@ function appendHashSuffix(relKey: string): string {
 /**
  * @deprecated Prefer `storagePutPublic()` for publicly deliverable assets or
  * `storagePutPrivate()` for access-controlled files. Bare keys without a
- * `public/` prefix return `404` on `/manus-storage/*` under `strict_public_only`
+ * `public/` prefix return `404` on `/files/*` under `strict_public_only`
  * and remain publicly reachable under `legacy_all`.
  */
 export async function storagePut(
@@ -53,10 +59,14 @@ export async function storagePut(
   contentType = "application/octet-stream",
 ): Promise<{ key: string; url: string }> {
   const key = appendHashSuffix(normalizeKey(relKey));
-  // own bucket (AWS S3 or any S3-compatible store) when configured; Manus Forge otherwise
+  // own bucket (AWS S3 or any S3-compatible store), else the server's disk, else the Manus gateway
   if (s3Configured()) {
     await s3Put(key, data, contentType);
-    return { key, url: `/manus-storage/${key}` };
+    return { key, url: `${FILES_PATH}/${key}` };
+  }
+  if (localConfigured()) {
+    await localPut(key, data, contentType);
+    return { key, url: `${FILES_PATH}/${key}` };
   }
   const { forgeUrl, forgeKey } = getForgeConfig();
 
@@ -92,12 +102,12 @@ export async function storagePut(
     throw new Error(`Storage upload to S3 failed (${uploadResp.status})`);
   }
 
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: `${FILES_PATH}/${key}` };
 }
 
 /**
  * Upload a publicly deliverable asset under `public/`.
- * Returns `{ key, url }` where `url` is `/manus-storage/public/...`.
+ * Returns `{ key, url }` where `url` is `/files/public/...`.
  */
 export async function storagePutPublic(
   relKey: string,
@@ -109,7 +119,7 @@ export async function storagePutPublic(
 
 /**
  * Upload an access-controlled private file under `private/`.
- * Returns `{ key }` only — `/manus-storage/private/*` is permanently blocked (404).
+ * Returns `{ key }` only — `/files/private/*` is permanently blocked (404).
  * Store `key` in your DB and issue short-lived URLs via `storageGetSignedUrl(key, 300)`
  * after authorizing the requesting user in your backend.
  */
@@ -123,17 +133,17 @@ export async function storagePutPrivate(
 }
 
 /**
- * @deprecated Prefer rendering `/manus-storage/public/...` returned by
+ * @deprecated Prefer rendering `/files/public/...` returned by
  * `storagePutPublic()` for public assets, or issuing a short-lived URL via
  * `storageGetSignedUrl(key, 300)` after backend authorization for `private/` files.
  */
 export async function storageGet(relKey: string): Promise<{ key: string; url: string }> {
   const key = normalizeKey(relKey);
-  return { key, url: `/manus-storage/${key}` };
+  return { key, url: `${FILES_PATH}/${key}` };
 }
 
 /**
- * Issue a temporary signed CDN download URL via Forge.
+ * Issue a temporary signed download URL.
  * `expiresSeconds` is clamped to Forge's valid range `[60, 3600]` seconds when provided.
  */
 export async function storageGetSignedUrl(
@@ -144,6 +154,10 @@ export async function storageGetSignedUrl(
   if (s3Configured()) {
     const secs = typeof expiresSeconds === "number" && Number.isFinite(expiresSeconds) && expiresSeconds > 0 ? Math.min(3600, Math.max(60, Math.floor(expiresSeconds))) : 300;
     return s3SignedGet(key, secs);
+  }
+  if (localConfigured()) {
+    const secs = typeof expiresSeconds === "number" && Number.isFinite(expiresSeconds) && expiresSeconds > 0 ? Math.min(3600, Math.max(60, Math.floor(expiresSeconds))) : 300;
+    return localSignedGet(key, secs);
   }
   const { forgeUrl, forgeKey } = getForgeConfig();
 

@@ -45,7 +45,7 @@ const START_CHIPS = [opt("today", "اليوم", "Today"), opt("week", "خلال 
 const BUILD_PATHS = ["01", "02"];
 
 export function capabilities() {
-  const forge = Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey.trim());
+  const forge = Boolean(ENV.aiApiUrl.trim() && ENV.aiApiKey.trim());
   return { transcription: forge && process.env.LABBIO_TRANSCRIPTION !== "off", emirates: UAE_EMIRATES.map((e) => ({ code: e.code, ar: e.ar, en: e.en })) };
 }
 

@@ -97,6 +97,11 @@ function vitePluginManusDebugCollector(): Plugin {
     },
 
     configureServer(server: ViteDevServer) {
+      // the collector script lives outside client/public, so it is never part of the built site
+      server.middlewares.use("/__manus__/debug-collector.js", (_req, res) => {
+        res.setHeader("Content-Type", "application/javascript");
+        res.end(fs.readFileSync(path.join(PROJECT_ROOT, "scripts/dev/debug-collector.js")));
+      });
       // POST /__manus__/logs: Browser sends logs (written directly to files)
       server.middlewares.use("/__manus__/logs", (req, res, next) => {
         if (req.method !== "POST") {
@@ -154,7 +159,7 @@ function vitePluginManusDebugCollector(): Plugin {
 // serving this path dynamically when the application server is selected.
 function vitePluginPublicPlatformConfig(): Plugin {
   return {
-    name: "manus-public-platform-config",
+    name: "labbio-public-platform-config",
     configureServer(server) {
       server.middlewares.use("/api/platform/config.js", (_req, res) => {
         res.setHeader("Content-Type", "application/javascript");
@@ -168,7 +173,8 @@ function vitePluginPublicPlatformConfig(): Plugin {
   };
 }
 
-const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
+// The Manus sandbox's browser-log collector runs only when asked for (LABBIO_DEBUG_COLLECTOR=1); labbio does not need it.
+const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLocPlugin(), ...(process.env.LABBIO_DEBUG_COLLECTOR === "1" ? [vitePluginManusDebugCollector()] : [])];
 
 export default defineConfig({
   plugins,

@@ -29,6 +29,7 @@ const CmsPage = lazy(() => import("./pages/public/CmsPage"));
 const Login = lazy(() => import("./pages/public/Login"));
 import SmartRequest from "./pages/public/SmartRequest";
 const DemoLogin = lazy(() => import("./pages/public/DemoLogin"));
+const DemoMailbox = lazy(() => import("./pages/public/DemoMailbox"));
 const NotFound = lazy(() => import("./pages/public/NotFound"));
 
 /* buyer */
@@ -204,6 +205,7 @@ const CmsPagePage = pub(CmsPage);
 const LoginPage = pub(Login);
 const SmartRequestPage = pub(SmartRequest);
 const DemoLoginPage = pub(DemoLogin);
+const DemoMailboxPage = pub(DemoMailbox);
 const InvitePage = pub(InviteAccept);
 const NotFoundPage = pub(NotFound);
 
@@ -454,6 +456,7 @@ export default function App() {
       <Route path="/request" component={SmartRequestPage} />
       <Route path="/login/" component={LoginPage} />
       <Route path="/dev/demo" component={DemoLoginPage} />
+      <Route path="/dev/mailbox" component={DemoMailboxPage} />
       <Route path="/invite/:token" component={InvitePage} />
       <Route path="/account/*?" component={AccountArea} />
       <Route path="/start">{() => <Redirect to="/account/types" />}</Route>

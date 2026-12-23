@@ -15,7 +15,7 @@ import { getDb } from "./db";
 import * as s from "../drizzle/schema";
 import { FLAGS, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, UAE_CITIES, GCC_COUNTRIES, brandDefaults } from "./domain/constants";
 import { newId } from "./domain/ids";
-import { CMS_PAGES } from "./seedCmsContent";
+import { CMS_PAGES, CMS_TEXT_FIXES } from "./seedCmsContent";
 import { applyCatalogLinks } from "./services/catalogLinks";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -109,6 +109,12 @@ async function seedCms(db: Db) {
   await bulk(db, "cms_pages", ["id", "slug", "kind", "titleAr", "titleEn", "bodyAr", "bodyEn", "isPublished", "needsLegalReview", "sortOrder"],
     pages.map((p) => [exMap.get(p.slug) ?? newId(), p.slug, p.kind, p.titleAr, p.titleEn, p.bodyAr, p.bodyEn, true, p.needsLegalReview, p.sortOrder]),
     [], 30);
+  // pages seeded by an older version: replace only the outdated sentences, keep everything else as it is
+  for (const [from, to] of CMS_TEXT_FIXES) {
+    for (const col of ["bodyAr", "bodyEn"] as const) {
+      await db.execute(sql`UPDATE cms_pages SET ${sql.raw(`\`${col}\``)} = REPLACE(${sql.raw(`\`${col}\``)}, ${from}, ${to}) WHERE INSTR(${sql.raw(`\`${col}\``)}, ${from}) > 0`);
+    }
+  }
 
   const faqs = (await db.select({ id: s.faqEntries.id }).from(s.faqEntries)) as Array<{ id: string }>;
   if (!faqs.length) {

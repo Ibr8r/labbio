@@ -27,7 +27,7 @@ const isProduction = () => process.env.NODE_ENV === "production" || process.env.
 export function missingSmsSettings(): string[] {
   if (testSender) return [];
   const missing: string[] = [];
-  if (!ENV.otpSecret) missing.push("OTP_SECRET or MANUS_JWT_SECRET");
+  if (!ENV.otpSecret) missing.push("OTP_SECRET or SESSION_SECRET");
   const p = ENV.smsProvider;
   if (p === "twilio") {
     if (!ENV.twilioAccountSid) missing.push("TWILIO_ACCOUNT_SID");

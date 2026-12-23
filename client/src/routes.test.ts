@@ -30,7 +30,7 @@ const USES = [
   /\b(?:to|href):\s*["'`](\/[^"'`]*)["'`]/g,
   /\b\w*[Hh]ref\(\s*["'`](\/[^"'`]*)["'`]/g, // helpers such as orgHref("/company/settings", id)
 ];
-const NOT_PAGES = /^\/(api|manus-storage|storage|assets|uploads)\b/;
+const NOT_PAGES = /^\/(api|files|manus-storage|storage|assets|uploads)\b/;
 
 function normalise(raw: string): string {
   const p = raw

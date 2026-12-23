@@ -1,4 +1,5 @@
 import { COOKIE_NAME, ONE_YEAR_MS, OAUTH_STATE_COOKIE, decodeOAuthState } from "@shared/const";
+import { ENV } from "./env";
 import { parse as parseCookieHeader } from "cookie";
 import type { Express, Request, Response } from "express";
 import { getSessionCookieOptions } from "./cookies";
@@ -12,6 +13,11 @@ function getQueryParam(req: Request, key: string): string | undefined {
 
 export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/callback", async (req: Request, res: Response) => {
+    // switched off (or never configured): this sign-in no longer exists here; accounts use email codes
+    if (!ENV.manusLoginEnabled) {
+      res.redirect(302, "/login");
+      return;
+    }
     const code = getQueryParam(req, "code");
     const state = getQueryParam(req, "state");
 

@@ -11,7 +11,11 @@ import { COOKIE_NAME } from "../shared/const";
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("current platform integration", () => {
   it("exposes only named public runtime configuration", () => {
-    const env = { MANUS_PROJECT_ID: "project-test", MANUS_API_KEY: "server-only-test", MANUS_JWT_SECRET: "signing-only-test", DATABASE_URL: "db-only-test", MANUS_API_BROWSER_KEY: "public-browser-test", MANUS_ANALYTICS_ENDPOINT: "https://analytics.example", MANUS_ANALYTICS_WEBSITE_ID: "site-test" };
+    // the old sign-in's values reach the browser only while that sign-in is configured and not switched off
+    expect(publicPlatformConfig({ MANUS_PROJECT_ID: "p", MANUS_OAUTH_PORTAL_URL: "https://portal.example" })).toMatchObject({ projectId: "", oauthPortalUrl: "" });
+    expect(publicPlatformConfig({ MANUS_PROJECT_ID: "p", MANUS_OAUTH_PORTAL_URL: "https://portal.example", MANUS_OAUTH_API_URL: "https://api.example", LABBIO_MANUS_LOGIN: "off" })).toMatchObject({ projectId: "", oauthPortalUrl: "" });
+    expect(publicPlatformScript({})).toMatch(/^window\.__LABBIO_CONFIG__=/);
+    const env = { MANUS_OAUTH_API_URL: "https://api.example", MANUS_PROJECT_ID: "project-test", MANUS_API_KEY: "server-only-test", MANUS_JWT_SECRET: "signing-only-test", DATABASE_URL: "db-only-test", MANUS_API_BROWSER_KEY: "public-browser-test", MANUS_ANALYTICS_ENDPOINT: "https://analytics.example", MANUS_ANALYTICS_WEBSITE_ID: "site-test" };
     expect(publicPlatformConfig(env)).toMatchObject({ projectId: "project-test", apiBrowserKey: "public-browser-test" });
     const script = publicPlatformScript(env);
     for (const value of [env.MANUS_API_KEY, env.MANUS_JWT_SECRET, env.DATABASE_URL]) expect(script).not.toContain(value);
@@ -23,9 +27,9 @@ describe("current platform integration", () => {
     expect(appended).toHaveLength(0);
   });
   it("does not guess a production API when the project environment is absent", async () => {
-    vi.stubEnv("MANUS_API_URL", ""); vi.stubEnv("MANUS_API_KEY", "test-only");
+    vi.stubEnv("AI_API_URL", ""); vi.stubEnv("MANUS_API_URL", ""); vi.stubEnv("MANUS_API_KEY", "test-only");
     const request = vi.fn(); vi.stubGlobal("fetch", request);
-    await expect(listLLMModels()).rejects.toThrow("MANUS_API_URL");
+    await expect(listLLMModels()).rejects.toThrow("AI_API_URL");
     expect(request).not.toHaveBeenCalled();
   });
   it("persists URL-only image results through current managed storage", async () => {
@@ -37,7 +41,7 @@ describe("current platform integration", () => {
       .mockResolvedValueOnce(new Response(""));
     vi.stubGlobal("fetch", request);
     const image = await generateImage({ prompt: "test", originalImages: [] });
-    expect(image.url).toMatch(/^\/manus-storage\/public\/generated\//);
+    expect(image.url).toMatch(/^\/files\/public\/generated\//);
     expect(request).toHaveBeenCalledTimes(4);
     expect(JSON.parse(request.mock.calls[0][1].body)).toHaveProperty("originalImages");
   });
@@ -54,7 +58,7 @@ describe("current platform integration", () => {
     vi.stubGlobal("fetch", request);
     const pub = await storagePutPublic("avatars/a.png", "ok", "image/png");
     expect(pub.key).toMatch(/^public\/avatars\/a_[0-9a-f]{8}\.png$/);
-    expect(pub.url).toBe(`/manus-storage/${pub.key}`);
+    expect(pub.url).toBe(`/files/${pub.key}`);
     const priv = await storagePutPrivate("invoices/inv.pdf", "secret", "application/pdf");
     expect(priv.key).toMatch(/^private\/invoices\/inv_[0-9a-f]{8}\.pdf$/);
     expect("url" in priv).toBe(false);

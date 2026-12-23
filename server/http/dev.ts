@@ -13,6 +13,13 @@ import { db } from "../services/core";
 export function registerDevRoutes(app: Express) {
   const isProd = () => process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
   const enabled = () => !isProd() && process.env.LABBIO_ENABLE_DEMO_LOGIN === "true";
+  // Demo mailbox: messages the demo would have emailed (sign-in codes), kept on the server instead of being sent
+  app.get("/api/dev/mailbox", async (_req, res) => {
+    const { demoMailbox, demoMailboxOn } = await import("../services/email/send");
+    if (!enabled() || !demoMailboxOn()) return res.status(404).json({ error: "Not found" });
+    res.set("Cache-Control", "no-store");
+    res.json({ messages: demoMailbox().slice(0, 30) });
+  });
   app.get("/api/dev/demo-users", async (_req, res) => {
     if (!enabled()) return res.status(404).json({ error: "Not found" });
     // a stable order (admin, then the buyers, then the rest) so every seeded buyer is on the list

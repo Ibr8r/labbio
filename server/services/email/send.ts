@@ -25,24 +25,47 @@ export function setEmailSenderForTests(sender: Sender | null) {
   testSender = sender;
 }
 
+/**
+ * Demo mailbox: EMAIL_TRANSPORT=demo-mailbox keeps every message on the server (last 100, in memory) instead of
+ * sending it, so sign-in codes can be tried on the demo without SMTP and without mailing anyone.
+ * Refused in production and wherever demo sign-in is off.
+ */
+export type MailboxMessage = { id: number; at: string; to: string; subject: string; text: string };
+const mailbox: MailboxMessage[] = [];
+let mailboxSeq = 0;
+export function demoMailboxOn(): boolean {
+  const prod = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
+  return !prod && process.env.LABBIO_ENABLE_DEMO_LOGIN === "true" && (process.env.EMAIL_TRANSPORT ?? "").trim() === "demo-mailbox";
+}
+export function demoMailbox(): MailboxMessage[] {
+  return demoMailboxOn() ? [...mailbox].reverse() : [];
+}
+const mailboxSender: Sender = {
+  async sendMail(m) {
+    mailbox.push({ id: ++mailboxSeq, at: new Date().toISOString(), to: m.to, subject: m.subject, text: m.text });
+    if (mailbox.length > 100) mailbox.shift();
+  },
+};
+
 let cached: { url: string; transport: Transporter } | null = null;
 function sender(): Sender {
   if (testSender) return testSender;
+  if (demoMailboxOn()) return mailboxSender;
   if (!cached || cached.url !== ENV.smtpUrl) cached = { url: ENV.smtpUrl, transport: nodemailer.createTransport(ENV.smtpUrl) };
   return cached.transport as unknown as Sender;
 }
 
 /** Everything needed to send is present (SMTP_URL, SMTP_FROM, APP_BASE_URL and a link-signing secret). */
 export function emailSendingConfigured(): boolean {
-  return Boolean((ENV.smtpUrl || testSender) && ENV.smtpFrom && /^https?:\/\//.test(ENV.appBaseUrl) && ENV.emailLinkSecret);
+  return Boolean((ENV.smtpUrl || testSender || demoMailboxOn()) && ENV.smtpFrom && /^https?:\/\//.test(ENV.appBaseUrl) && ENV.emailLinkSecret);
 }
 
 export function missingEmailSettings(): string[] {
   const missing: string[] = [];
-  if (!ENV.smtpUrl && !testSender) missing.push("SMTP_URL");
+  if (!ENV.smtpUrl && !testSender && !demoMailboxOn()) missing.push("SMTP_URL");
   if (!ENV.smtpFrom) missing.push("SMTP_FROM");
   if (!/^https?:\/\//.test(ENV.appBaseUrl)) missing.push("APP_BASE_URL");
-  if (!ENV.emailLinkSecret) missing.push("EMAIL_LINK_SECRET or MANUS_JWT_SECRET");
+  if (!ENV.emailLinkSecret) missing.push("EMAIL_LINK_SECRET or SESSION_SECRET");
   return missing;
 }
 
@@ -53,7 +76,7 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function sendTransactionalEmail(m: { to: string; subject: string; text: string; html: string }): Promise<void> {
   if (!emailSendingConfigured()) throw new Error(`email_not_configured: missing ${missingEmailSettings().join(", ")}`);
   if (!EMAIL_SHAPE.test(m.to)) throw new Error("invalid_address");
-  if (RESERVED_TLD.test(m.to) && !ENV.emailAllowReservedDomains && !testSender) throw new Error("reserved_domain");
+  if (RESERVED_TLD.test(m.to) && !ENV.emailAllowReservedDomains && !testSender && !demoMailboxOn()) throw new Error("reserved_domain");
   await sender().sendMail({ from: ENV.smtpFrom, to: m.to, ...(ENV.emailReplyTo ? { replyTo: ENV.emailReplyTo } : {}), subject: m.subject, text: m.text, html: m.html, headers: { "Auto-Submitted": "auto-generated" } });
 }
 

@@ -16,17 +16,20 @@ case "$DATABASE_URL" in
 esac
 
 # Throwaway defaults for the demo; real deployments never use this script.
+# The demo runs on labbio's own pieces only: its own session secret, files on its own disk, and email-code
+# sign-in whose messages stay in the demo mailbox (/dev/mailbox) instead of being sent. No Manus settings.
 export APP_ENV="${APP_ENV:-development}"
 export LABBIO_ENABLE_DEMO_LOGIN=true
-export MANUS_PROJECT_ID="${MANUS_PROJECT_ID:-labbio-demo}"
-export STORAGE_STUB_PORT="${STORAGE_STUB_PORT:-4599}"
-export MANUS_API_URL="http://127.0.0.1:${STORAGE_STUB_PORT}"
-export MANUS_API_KEY="${MANUS_API_KEY:-local-demo}"
-export STORAGE_STUB_PUBLIC_URL="/api/dev/storage"
-if [ -z "$MANUS_JWT_SECRET" ]; then
-  MANUS_JWT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
-  export MANUS_JWT_SECRET
-  echo "[demo] no MANUS_JWT_SECRET set: generated one (demo sessions reset on restart)"
+export LABBIO_APP_ID="${LABBIO_APP_ID:-labbio-demo}"
+export LOCAL_STORAGE_DIR="${LOCAL_STORAGE_DIR:-/tmp/labbio-files}"
+export EMAIL_TRANSPORT=demo-mailbox
+export SMTP_FROM="${SMTP_FROM:-labbio <no-reply@labbio.test>}"
+if [ -z "$APP_BASE_URL" ] && [ -n "$RAILWAY_PUBLIC_DOMAIN" ]; then export APP_BASE_URL="https://$RAILWAY_PUBLIC_DOMAIN"; fi
+export APP_BASE_URL="${APP_BASE_URL:-http://localhost:${PORT:-3000}}"
+if [ -z "$SESSION_SECRET" ]; then
+  SESSION_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+  export SESSION_SECRET
+  echo "[demo] no SESSION_SECRET set: generated one (demo sessions reset on restart)"
 fi
 
 echo "[demo] applying migrations..."
@@ -35,7 +38,6 @@ node scripts/demo-migrate.mjs
 node scripts/demo-reset-accounts.mjs
 echo "[demo] loading demo data (safe to re-run)..."
 pnpm -s seed:demo
-node scripts/test-storage-stub.mjs &
 echo "[demo] ready: open /dev/demo on this site"
 # NODE_ENV=demo serves the built site (not Vite) while keeping demo sign-in enabled.
 NODE_ENV=demo exec node dist/index.js

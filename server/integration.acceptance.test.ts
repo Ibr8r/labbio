@@ -3,7 +3,7 @@
  * Integration acceptance tests (spec §23 scenarios 1–10) against a REAL MySQL-compatible database.
  *
  * They only run inside the isolated test environment (`manus-webdev-test run -- pnpm exec vitest run server/integration.acceptance.test.ts`),
- * because they WRITE data. Outside it (MANUS_WEBDEV_TEST_ACTIVE !== "1") the suite is skipped, so a plain `pnpm test` never touches the
+ * because they WRITE data. Outside it (LABBIO_INTEGRATION !== "1") the suite is skipped, so a plain `pnpm test` never touches the
  * managed database. The test seed refuses to run unless APP_ENV=test.
  *
  * Run:  manus-webdev-test run -- pnpm exec vitest run server/integration.acceptance.test.ts
@@ -38,7 +38,8 @@ import { invalidateFlags } from "./services/core";
 import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
 
-const ISOLATED = process.env.MANUS_WEBDEV_TEST_ACTIVE === "1";
+// LABBIO_INTEGRATION=1 (the older MANUS_WEBDEV_TEST_ACTIVE=1 still works)
+const ISOLATED = process.env.LABBIO_INTEGRATION === "1" || process.env.MANUS_WEBDEV_TEST_ACTIVE === "1";
 const suite = ISOLATED ? describe : describe.skip;
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -195,8 +196,8 @@ function runSeed() {
 
 beforeAll(async () => {
   if (!ISOLATED) return;
-  process.env.MANUS_JWT_SECRET = process.env.MANUS_JWT_SECRET || "integration-test-secret-0123456789abcdef";
-  process.env.MANUS_PROJECT_ID = process.env.MANUS_PROJECT_ID || "it-project";
+  process.env.SESSION_SECRET = process.env.SESSION_SECRET || "integration-test-secret-0123456789abcdef";
+  process.env.LABBIO_APP_ID = process.env.LABBIO_APP_ID || "it-project";
   _db = (await getDb()) as Db;
   runSeed();
   seedRan = true;
@@ -247,8 +248,16 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json({ limit: "5mb" }));
   app.get("/api/health", (_q, r) => r.json({ status: "ok" }));
+  // the same routes as the real server (sign-in return address, files, API), with no Manus settings
+  const { registerOAuthRoutes } = await import("./_core/oauth");
+  const { registerStorageProxy } = await import("./_core/storageProxy");
+  const { createExpressMiddleware } = await import("@trpc/server/adapters/express");
+  const { createContext } = await import("./_core/context");
+  registerOAuthRoutes(app);
   registerAppRoutes(app);
+  registerStorageProxy(app);
   registerDevRoutes(app);
+  app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
   server = createServer(app);
   await new Promise<void>((res) => server.listen(0, "127.0.0.1", () => res()));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -4491,6 +4500,84 @@ suite("scenario 48: signed-in devices", () => {
     expect(rows.every((r) => r.revokedReason === "account_closed")).toBe(true);
     await adminC.admin.setUserStatus({ userId: u.id, status: "active", reason: "Reopened for the check" });
     expect((await ctxFor(a.cookie)).ctx.user).toBeNull();
+  });
+});
+
+suite("scenario 52: without Manus, an account Manus created signs in by email code and keeps everything", () => {
+  it("same id, same companies and roles, same requests, every account switchable; the old sign-in is gone; sign-out ends the session", async () => {
+    type Mail = { to: string; subject: string; text: string };
+    const mails: Mail[] = [];
+    setEmailSenderForTests({ sendMail: async (m: Mail) => { mails.push(m); } });
+    process.env.SMTP_FROM = "labbio <no-reply@labbio.example>";
+    process.env.APP_BASE_URL = "https://labbio.example";
+    const d = db();
+    try {
+      // the server runs with no Manus settings at all
+      for (const k of ["MANUS_OAUTH_API_URL", "MANUS_API_URL", "MANUS_API_KEY", "MANUS_JWT_SECRET"]) expect(process.env[k] ?? "").toBe("");
+      // an account as Manus sign-in created it (Manus identity, Google method), with a provider, a merchant, a company and a request
+      const cat = catIds["air-conditioning-installation"];
+      const email = `manus.era-${Date.now()}@labbio.test`;
+      const p = await newProvider("manus-era", cat, ["DXB"]);
+      await d.update(s.users).set({ email, openId: `mOpen${Date.now()}x${Math.random().toString(36).slice(2, 10)}`, loginMethod: "google" }).where(eq(s.users.id, p.u.id));
+      const merchant = (await registerMerchant(p.c, { ...biz("Manus Era Trading"), emirateCode: "DXB", categoryIds: [cat] })) as { orgId: string };
+      const companyId = await companyFor(p.c, { ...biz("Manus Era Holding"), emirateCode: "DXB" });
+      const mate = await mkUser("Manus Era Approver");
+      await d.insert(s.organizationMembers).values({ id: newId(), orgId: companyId, userId: mate.id, orgRole: "approver", status: "active" });
+      const own = (await publish(p.c, reqInput(cat, { title: `Manus era request ${Date.now()}` }))) as { id: string };
+      const before = (await d.select().from(s.users).where(eq(s.users.id, p.u.id)))[0];
+
+      // 1. sign in through the real server with an email code (any letter case)
+      const rpc = async (path: string, init: { cookie?: string; account?: string; body?: unknown } = {}) => {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (init.cookie) headers.cookie = init.cookie;
+        if (init.account) headers["x-labbio-account"] = init.account;
+        const r = await fetch(`${base}/api/trpc/${path}`, init.body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify({ json: init.body }) });
+        return { r, data: ((await r.json()) as { result?: { data?: { json?: unknown } } }).result?.data?.json as any };
+      };
+      const started = await rpc("auth.email.start", { body: { email: email.toUpperCase(), locale: "ar" } });
+      expect(started.r.status).toBe(200);
+      const code = /\b(\d{6})\b/.exec(mails.find((m) => m.to === email)?.text ?? "")?.[1];
+      expect(code).toBeTruthy();
+      const verified = await rpc("auth.email.verify", { body: { challengeId: started.data.challengeId, code } });
+      expect(verified.data).toMatchObject({ ok: true, isNew: false, needsProfile: false });
+      const setCookie = verified.r.headers.get("set-cookie") ?? "";
+      const cookie = setCookie.split(";")[0];
+      expect(cookie.startsWith(`${COOKIE_NAME}=`)).toBe(true);
+
+      // 2. the same person: same id, account number, role and identity; no second account for the address
+      const me = (await rpc("auth.me", { cookie })).data;
+      expect(me).toMatchObject({ id: p.u.id, accountNo: before.accountNo, role: before.role, openId: before.openId });
+      expect(await d.select({ id: s.users.id }).from(s.users).where(sql`LOWER(${s.users.email}) = ${email}`)).toHaveLength(1);
+
+      // 3. every account is still theirs and opens: buyer, the company (as owner, with its approver), provider, merchant
+      const boot = (await rpc("me.bootstrap", { cookie })).data;
+      expect(boot.provider?.id).toBe(p.profileId);
+      expect(boot.merchantProfiles.map((x: { orgId: string }) => x.orgId)).toEqual([merchant.orgId]);
+      const mine = (await rpc(`request.mine?input=${encodeURIComponent(JSON.stringify({ json: { page: 1, pageSize: 50 } }))}`, { cookie, account: "buyer" })).data;
+      expect(mine.items.map((x: { id: string }) => x.id)).toContain(own.id);
+      const members = (await rpc(`org.members?input=${encodeURIComponent(JSON.stringify({ json: { orgId: companyId } }))}`, { cookie, account: `company:${companyId}` })).data as Array<{ userId: number; role: string }>;
+      expect(members.find((m) => m.userId === p.u.id)?.role).toBe("owner");
+      expect(members.find((m) => m.userId === mate.id)?.role).toBe("approver");
+      expect((await rpc("provider.profile", { cookie, account: "provider" })).data?.id).toBe(p.profileId);
+      expect((await rpc("provider.profile", { cookie, account: `supplier:${merchant.orgId}` })).data?.slot).toBe(`merchant:${merchant.orgId}`);
+
+      // 4. the old sign-in no longer exists here: its return address sends people to the sign-in page
+      const old = await fetch(`${base}/api/oauth/callback?code=x&state=y`, { redirect: "manual" });
+      expect(old.status).toBe(302);
+      expect(old.headers.get("location")).toBe("/login");
+      // a session for an identity this server does not know is simply signed out (no call to an outside service)
+      const stranger = `${COOKIE_NAME}=${encodeURIComponent(await sdk.createSessionToken("unknown-outside-identity", { name: "x" }))}`;
+      expect((await rpc("auth.me", { cookie: stranger })).data).toBeNull();
+
+      // 5. sign out ends this session on the server, not only in the browser
+      await rpc("auth.logout", { cookie, body: null });
+      expect((await rpc("auth.me", { cookie })).data).toBeNull();
+      const after = (await d.select().from(s.users).where(eq(s.users.id, p.u.id)))[0];
+      expect({ ...after, lastSignedIn: null, updatedAt: null }).toEqual({ ...before, lastSignedIn: null, updatedAt: null });
+    } finally {
+      setEmailSenderForTests(null);
+      delete process.env.APP_BASE_URL;
+    }
   });
 });
 

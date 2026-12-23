@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { signInMethodsText, useSignInMethods } from "@/lib/signInMethods";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { TermsGate } from "./TermsGate";
 import { Link, useLocation, useSearch } from "wouter";
@@ -252,6 +253,7 @@ function FootList({ ws, loc, onNavigate }: { ws: Exclude<Workspace, "admin">; lo
 
 function SignInCard({ next }: { next: string }) {
   const { t, L } = useI18n();
+  const methods = useSignInMethods();
   return (
     <div className="mx-auto max-w-md py-16">
       <div className="surface p-6 text-center sm:p-8">
@@ -259,7 +261,7 @@ function SignInCard({ next }: { next: string }) {
           <Wordmark />
         </div>
         <h1 className="text-xl font-bold">{t("auth.title")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("auth.subtitle")}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{methods.loading ? t("auth.subtitle") : signInMethodsText(L, methods)}</p>
         <Button className="mt-6 w-full" size="lg" asChild>
           <Link href={`/login?next=${encodeURIComponent(next)}`}><LogIn className="size-4" aria-hidden /> {t("nav.login")}</Link>
         </Button>
@@ -423,7 +425,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!me.data) {
     return (
       <div className="min-h-screen bg-background">
-        <SignInCard next={path} />
+        <SignInCard next={search ? `${path}?${search}` : path} />
       </div>
     );
   }

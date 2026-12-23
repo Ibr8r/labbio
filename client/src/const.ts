@@ -2,7 +2,7 @@ import { OAUTH_STATE_COOKIE, encodeOAuthState } from "@shared/const";
 
 export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 
-// Start the Manus OAuth login. Call this from an event handler or effect at the
+// Start the older external (Manus) sign-in, only where it is still switched on. Call this from an event handler or effect at the
 // moment you want to navigate, e.g. `onClick={() => startLogin()}`.
 //
 // It has SIDE EFFECTS — it mints a one-time nonce, writes the __Host- state
@@ -12,8 +12,8 @@ export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 // call would desync it from an in-flight login and the callback would reject it
 // with "invalid oauth state". It returns void by design, so there is no URL to
 // stash across renders.
-/** Whether Manus OAuth is set up in this environment (portal URL and project id are present). */
-export const manusLoginConfigured = () => Boolean(window.__MANUS_CONFIG__?.oauthPortalUrl && window.__MANUS_CONFIG__?.projectId);
+/** Whether the older external sign-in is set up in this environment (portal URL and project id are present). */
+export const manusLoginConfigured = () => Boolean(window.__LABBIO_CONFIG__?.oauthPortalUrl && window.__LABBIO_CONFIG__?.projectId);
 
 /** A same-origin path to continue to after sign-in (query string allowed). */
 export function isSafeNext(next: string): boolean {
@@ -21,9 +21,9 @@ export function isSafeNext(next: string): boolean {
 }
 
 export const startLogin = (next = "/app") => {
-  const oauthPortalUrl = window.__MANUS_CONFIG__?.oauthPortalUrl;
-  const appId = window.__MANUS_CONFIG__?.projectId;
-  if (!oauthPortalUrl || !appId) throw new Error("Manus login is not configured");
+  const oauthPortalUrl = window.__LABBIO_CONFIG__?.oauthPortalUrl;
+  const appId = window.__LABBIO_CONFIG__?.projectId;
+  if (!oauthPortalUrl || !appId) throw new Error("This sign-in method is not available");
   const redirectUri = `${window.location.origin}/api/oauth/callback`;
 
   const nonce = crypto.randomUUID();
