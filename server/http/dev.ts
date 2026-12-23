@@ -26,15 +26,6 @@ export function registerDevRoutes(app: Express) {
     const rows = await db().select({ email: s.users.email, name: s.users.name }).from(s.users).where(eq(s.users.loginMethod, "demo")).orderBy(asc(s.users.email)).limit(60);
     res.json({ users: rows });
   });
-  // Demo deployments only: relay downloads from the in-memory storage stub, so a hosted demo
-  // needs a single public port. Off unless demo sign-in is on and the stub port is configured.
-  app.get("/api/dev/storage/obj", async (req, res) => {
-    const stubPort = Number(process.env.STORAGE_STUB_PORT || 0);
-    if (!enabled() || !process.env.STORAGE_STUB_PUBLIC_URL || !Number.isInteger(stubPort) || stubPort <= 0) return res.status(404).json({ error: "Not found" });
-    const r = await fetch(`http://127.0.0.1:${stubPort}/obj?path=${encodeURIComponent(String(req.query.path ?? ""))}`).catch(() => null);
-    if (!r || !r.ok) return res.status(404).end();
-    res.set("Cache-Control", "no-store").send(Buffer.from(await r.arrayBuffer()));
-  });
   app.post("/api/dev/login", async (req, res) => {
     if (!enabled()) return res.status(404).json({ error: "Not found" });
     const email = String(req.body?.email ?? "").trim().toLowerCase();

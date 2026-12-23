@@ -17,7 +17,7 @@ esac
 
 # Throwaway defaults for the demo; real deployments never use this script.
 # The demo runs on labbio's own pieces only: its own session secret, files on its own disk, and email-code
-# sign-in whose messages stay in the demo mailbox (/dev/mailbox) instead of being sent. No Manus settings.
+# sign-in whose messages stay in the demo mailbox (/dev/mailbox) instead of being sent.
 export APP_ENV="${APP_ENV:-development}"
 export LABBIO_ENABLE_DEMO_LOGIN=true
 export LABBIO_APP_ID="${LABBIO_APP_ID:-labbio-demo}"

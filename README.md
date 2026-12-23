@@ -9,7 +9,7 @@ This documentation reflects code reviewed on **2026-12-15**. A server procedure 
 - **No funds held or processed.** Parties settle externally; labbio records a reported payment and the counterparty's confirmation. `online_provider` is only a payment-method value, not an integrated PSP. Escrow cannot be enabled through the admin API.
 - **No labbio tax invoice.** The provider is responsible for its commercial/tax invoice. PDFs are generated application documents, not proof of tax registration or legal compliance.
 - **Email over SMTP; no SMS/WhatsApp/push notifications.** Every in-app notification can also be emailed (see "Email notifications" below). SMS is used only for sign-in codes; SMS, WhatsApp and push notifications are not implemented.
-- **Manus OAuth and phone sign-in.** UAE mobile numbers can sign in with a one-time SMS code once an SMS provider is configured and the `auth.phone_otp` flag is on (see "Phone sign-in" below). UAE PASS, Apple, Google and password accounts are not implemented. Development demo login is not production authentication.
+- **Email and phone sign-in.** UAE mobile numbers can sign in with a one-time SMS code once an SMS provider is configured and the `auth.phone_otp` flag is on (see "Phone sign-in" below). UAE PASS, Apple, Google and password accounts are not implemented. Development demo login is not production authentication.
 - **AI OFF by default.** The built-in model adapter is used when flags are enabled, not an external LLM key. The assistant cannot award or accept work or modify records.
 - **Free at launch.** Billing flags are off; no subscription checkout/commission flow is implemented. A `subscriptions` table does not establish billing functionality.
 - Regulated categories are catalog flags and save/publish blockers pending licensing/market review, not legal approval.
@@ -18,7 +18,7 @@ This documentation reflects code reviewed on **2026-12-15**. A server procedure 
 
 ## Stack and architecture
 
-React 19, Vite 7, Tailwind CSS 4, Wouter, TanStack Query, tRPC 11, Zod, Express 4, Multer, Drizzle ORM, MySQL2, MySQL/TiDB, Manus OAuth/platform services. Node.js **20+** is the prerequisite; the Dockerfile uses Node 22. Decimal.js handles money, ULID domain IDs, PDFKit/Fontkit/Bidi-js Arabic/English PDF layout.
+React 19, Vite 7, Tailwind CSS 4, Wouter, TanStack Query, tRPC 11, Zod, Express 4, Multer, Drizzle ORM, MySQL2, MySQL/TiDB. Node.js **20+** is the prerequisite; the Dockerfile uses Node 22. Decimal.js handles money, ULID domain IDs, PDFKit/Fontkit/Bidi-js Arabic/English PDF layout.
 
 The SPA builds to `dist/public`. Express serves API/OAuth/PDF/private-file routes and the client/static fallback. `/api/trpc` assembles routers in `server/routers.ts`. `actorProcedure` loads active roles, memberships, profiles and settings; `staffProcedure` applies staff capabilities. Business logic is in `server/domain` (pure rules) and `server/services` (DB transactions/APIs). The schema has 67 tables with **no database foreign keys**; app-level integrity, explicit transactions and locks apply. See [ERD](docs/ERD.md), [API](docs/API.md), [state machines](docs/state-machines.md) and [permissions](docs/permissions.md).
 
@@ -28,16 +28,11 @@ An in-process worker runs every 30 seconds unless `APP_ENV=test` or `DISABLE_WOR
 
 Install Node.js 20+ and pnpm. The package manager is pinned to `10.18.0` through Corepack. Provide a MySQL/TiDB `DATABASE_URL`; migrations/seeds do not provision a DB. Use secure TLS-capable credentials if the provider requires encryption.
 
-Copy `.env.example` to `.env.local` or inject production values through the platform. **Never commit environment files, database credentials, cookies, JWTs or API keys.** `.gitignore` excludes `.env*` except `.env.example`. Code reads runtime variables; do not assume every script automatically loads `.env.local`. Export them in your shell or use the Manus environment.
+Copy `.env.example` to `.env.local` or inject production values through the platform. **Never commit environment files, database credentials, cookies, JWTs or API keys.** `.gitignore` excludes `.env*` except `.env.example`. Code reads runtime variables; do not assume every script automatically loads `.env.local`. Export them in your shell or set them on the host.
 
 | Variable | Required | Purpose / development value | Handling |
 |---|---|---|---|
 | `DATABASE_URL` | Yes for DB work | `mysql://labbio:CHANGE_ME@127.0.0.1:3306/labbio_dev` | Secret. Drizzle CLI and MySQL2 pool use it directly. |
-| `MANUS_PROJECT_ID` | Platform/OAuth runtime | Empty unless supplied by Manus; project identifier | Deployment-specific. |
-| `MANUS_JWT_SECRET` | Platform/OAuth runtime | Empty unless supplied; unique random session-signing secret | Secret. |
-| `MANUS_OAUTH_API_URL` | Manus OAuth runtime | Empty unless supplied; OAuth base URL | Non-secret platform endpoint. |
-| `MANUS_API_URL` | Platform adapter runtime | Empty unless supplied; built-in model/platform endpoint | Non-secret endpoint. |
-| `MANUS_API_KEY` | Platform adapter runtime | Empty unless supplied; platform credential | Secret. AI flags still OFF. |
 | `NODE_ENV` | Recommended | `development`; `production` disables demo login | Runtime mode. |
 | `APP_ENV` | Optional | Empty normally; `test` for isolated tests; `production` for guards | Not a DB boundary. |
 | `PORT` | Optional | `3000` | Express/static listener. |
@@ -49,13 +44,13 @@ Copy `.env.example` to `.env.local` or inject production values through the plat
 | `SMTP_FROM` | For email | `labbio <no-reply@your-domain.ae>` | Must be a verified sender/domain at the provider (SPF, DKIM, DMARC). |
 | `EMAIL_REPLY_TO` | Optional | Empty or `support@your-domain.ae` | Reply-To header. |
 | `APP_BASE_URL` | For email | `https://labibid.com` | Public origin for links in emails. |
-| `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
+| `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `SESSION_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
 | `SMS_PROVIDER` | For phone sign-in | `twilio` (production) or `log` (development: codes go to the server log; refused in production) | |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | For phone sign-in | From the Twilio console | Secret (auth token). |
 | `TWILIO_MESSAGING_SERVICE_SID` | For phone sign-in (recommended) | `MG...` | A Messaging Service holding the UAE-registered sender ID. Takes precedence over `SMS_FROM`. |
 | `SMS_FROM` | For phone sign-in (if no messaging service) | Registered alphanumeric sender ID, e.g. `labbio` | UAE operators drop SMS from unregistered senders. |
 | `SMS_DAILY_CAP` | Optional | `1000` | Platform-wide ceiling on codes per UTC day (protects against SMS pumping fraud). |
-| `OTP_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Hashes codes and IP addresses. |
+| `OTP_SECRET` | Optional | Empty; falls back to `SESSION_SECRET` | Secret. Hashes codes and IP addresses. |
 | `TRUSTED_PROXY_HOPS` | Optional | `1` | Reverse proxies in front of the app; the client IP for rate limits is read from `X-Forwarded-For` accordingly. `0` uses the socket address. |
 
 These are all `process.env` names found in reviewed app/config source. Test-harness environment variables are injected by the harness, not application configuration. No PSP, push or provider-directory variables exist.
@@ -87,8 +82,7 @@ PORT=3000 pnpm start
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request: typecheck, unit tests and build, then the acceptance scenarios against a throwaway MySQL 8.0 service with an in-memory storage stub. To run the acceptance suite locally, use an **empty, isolated** database (the suite writes data and seeds test accounts). The PDF checks also need `pdftotext` (package `poppler-utils`):
 
 ```bash
-node scripts/test-storage-stub.mjs &      # in-memory stand-in for the platform storage API
-export DATABASE_URL=mysql://USER:PASS@127.0.0.1:3306/labbio_it MANUS_API_URL=http://127.0.0.1:4599 MANUS_API_KEY=local-test
+export DATABASE_URL=mysql://USER:PASS@127.0.0.1:3306/labbio_it LOCAL_STORAGE_DIR=/tmp/labbio-it-files SESSION_SECRET=it-only-secret-0123456789abcdef
 pnpm db:migrate
 pnpm test:integration
 ```
@@ -145,7 +139,7 @@ curl -c /tmp/labbio-cookies.txt \
   http://localhost:3000/api/dev/login
 ```
 
-`GET /api/dev/demo-users` returns at most 30 demo users; `POST /api/dev/login` sets a one-year session cookie. Both return **404 if `NODE_ENV=production` or `APP_ENV=production`**. Cookies are secrets; do not commit the output. Production login uses Manus OAuth.
+`GET /api/dev/demo-users` returns at most 30 demo users; `POST /api/dev/login` sets a one-year session cookie. Both return **404 if `NODE_ENV=production` or `APP_ENV=production`**. Cookies are secrets; do not commit the output. Production sign-in uses email or SMS codes.
 
 ## Real business flow
 
@@ -224,7 +218,7 @@ Try the whole site on your computer with Arabic demo data and one-click demo sig
 `docker compose -f docker-compose.demo.yml up --build`, then open http://localhost:3000/dev/demo.
 See [docs/local-demo.md](docs/local-demo.md). It uses its own database and never touches production.
 
-## Docker and Manus deployment
+## Docker deployment
 
 The Dockerfile installs pnpm/frozen lockfile dependencies, runs `pnpm build`, keeps fonts, uses non-root `node`, serves `dist/public`, exposes/honors 3000 and runs `node dist/index.js`. No application secrets are baked in. Runtime DB/OAuth/storage values must be injected securely.
 
@@ -237,7 +231,7 @@ docker run --rm -p 3000:3000 \
 
 No DB container or secret fixtures are bundled. Unauthenticated health path: **`GET /api/health`**. The reviewed entrypoint does not perform a blocking database health probe, so process health does not prove DB availability. Docker build/run and PDF runtime verification status will be recorded in the delivery report.
 
-Publish through the Manus project flow with platform-managed runtime/configuration. This documentation assignment did not publish, checkpoint, commit, push, restart the dev server or change application code. Dockerfile presence is not proof of a completed platform publish.
+Hosting steps: [docs/hosting-railway-aws-ar.md](docs/hosting-railway-aws-ar.md). Nothing is published without the owner's approval.
 
 ## Backup and testing
 
@@ -245,18 +239,7 @@ See [backup/restore](docs/backup-restore.md). Both scripts read `DATABASE_URL`; 
 
 Verification results are recorded in [docs/test-results.md](docs/test-results.md). The current suite includes unit/domain tests, a 43-test isolated acceptance suite, and a 107-visit Playwright smoke pass covering guest/buyer/provider/company/admin routes in Arabic and English, desktop and mobile. “Not yet” in the feature matrix means no adequate coverage exists for that specific edge, not that the feature is broken.
 
-**Shared managed DB:** do not run write tests or seeds just because `APP_ENV=test` is set. Use `manus-webdev-test` for isolated writes, DDL, HTTP and browser tests. It supplies an ephemeral DB/secrets, strips live third-party keys and cleans processes.
-
-Conceptual future commands (not run):
-
-```bash
-manus-webdev-test run --env APP_ENV=test -- pnpm seed:test
-manus-webdev-test run -- pnpm test
-manus-webdev-test run --empty-db --setup "pnpm db:migrate" -- pnpm test
-manus-webdev-test run --server "PORT=\$PORT NODE_ENV=test pnpm dev" --with-auth -- pnpm exec playwright test
-```
-
-The wrapper injects its own DB/secret context; use it with the intended isolated harness, not resident port 3000. No resident server receives E2E writes. If unavailable, use `manus-test-db run --empty -- ...` for migration checks or read-only/rolled-back tests. Reference: `/home/ubuntu/skills/webdev/references/isolated-test-environment.md`.
+**Isolated databases only:** run write tests and seeds against a fresh database (see the integration commands above), never a shared one.
 
 ## Limitations / unverified items
 

@@ -1,12 +1,10 @@
 import type React from "react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { ArrowRight, LockKeyhole, LogIn, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowRight, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { errMsg } from "@/lib/format";
-import { manusLoginConfigured, startLogin } from "@/const";
 import { Button } from "@/components/ui/button";
 import { ErrorState, Note, PageSkeleton, Spinner, Tag, Wordmark } from "@/components/app/ui";
 import { safeNext } from "./_shared";
@@ -35,8 +33,6 @@ export default function Login() {
   const [demo, setDemo] = useState<DemoAvailability>("loading");
   const [demoError, setDemoError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [loginError, setLoginError] = useState("");
-  const manusOn = manusLoginConfigured();
   // already signed in (e.g. back from the demo) with a saved destination: go there
   useEffect(() => {
     if (me.data && next && phoneStep !== "name" && emailStep !== "name") navigate(next, { replace: true });
@@ -62,10 +58,6 @@ export default function Login() {
     })();
     return () => controller.abort();
   }, [L, t, retry]);
-  function signIn() {
-    setLoginError("");
-    try { startLogin(next || "/app"); } catch (error) { const message = errMsg(error, t); setLoginError(message); toast.error(message); }
-  }
   const unavailable = [L("كلمة المرور", "Password"), ...(emailOn ? [] : [L("رمز عبر البريد", "Email code")]), ...(phoneOn ? [] : ["SMS"]), L("التحقق الثنائي (2FA)", "Two-factor authentication (2FA)"), "Google", "Apple", "UAE PASS"];
   if (me.isLoading) return <div className="container max-w-3xl py-12"><PageSkeleton /></div>;
   if (me.isError) return <div className="container max-w-3xl py-12"><ErrorState error={me.error} onRetry={() => void me.refetch()} /></div>;
@@ -84,7 +76,6 @@ export default function Login() {
             const done = (r: { isNew: boolean }) => navigate(r.isNew ? (next ? next : "/account/types?new=1") : next || "/app");
             if (emailOn && flow !== "sms") parts.push({ key: "email", node: <PhoneSignIn key="email" channel="email" mode="login" onStepChange={setEmailStep} onDone={done} /> });
             if (phoneOn && flow !== "email") parts.push({ key: "sms", node: <PhoneSignIn key="sms" mode="login" onStepChange={setPhoneStep} onDone={done} /> });
-            if (manusOn && !flow) parts.push({ key: "previous", node: <div key="previous" className="space-y-3"><Button size="lg" variant={emailOn || phoneOn ? "outline" : "default"} className="w-full sm:w-auto" onClick={signIn}><LogIn className="size-4" aria-hidden />{L("الدخول بالطريقة السابقة", "Continue with the previous sign-in")}</Button><p className="text-xs leading-relaxed text-muted-foreground">{L("قد تحتاج إلى تأكيد الدخول مع مزود الهوية. تُحفظ الجلسة في ملف ارتباط HttpOnly آمن.", "You may need to confirm sign-in with the identity provider. Your session uses a secure HttpOnly cookie.")}</p>{loginError && <p role="alert" className="text-sm text-destructive">{loginError}</p>}</div> });
             if (!parts.length) return <Note tone="warn" title={L("تسجيل الدخول غير مُهيأ في هذه البيئة", "Sign-in is not configured in this environment")}><p>{L("يتطلب الدخول إعداد إرسال البريد (SMTP) لرموز الدخول بالبريد، أو تفعيل الدخول برقم الموبايل مع مزود رسائل SMS. لم تُضبط هذه الإعدادات هنا.", "Sign-in needs email sending (SMTP) for email codes, or mobile sign-in with an SMS provider. These are not set up here.")}{demo === "available" ? " " + L("يمكنك تجربة المنصة بالحسابات التجريبية أدناه.", "You can try the platform with the demo accounts below.") : ""}</p></Note>;
             return parts.flatMap((p, i) => (i ? [or(`or-${p.key}`), p.node] : [p.node]));
           })()}</div>}

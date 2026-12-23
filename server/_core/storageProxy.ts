@@ -1,10 +1,9 @@
 import type { Express } from "express";
-import { ENV } from "./env";
 import { s3Configured } from "../storageS3";
 import { storageGetSignedUrl } from "../storage";
 import { localConfigured, registerLocalFileRoute, sendLocalFile } from "../storageLocal";
 
-function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined): boolean {
+function isStorageGatewayKeyAllowed(rawKey: string): boolean {
   if (!rawKey) return false;
   let current = rawKey;
   for (let i = 0; i < 3; i++) {
@@ -23,13 +22,12 @@ function isStorageGatewayKeyAllowed(rawKey: string, modeRaw: string | undefined)
     current = decoded;
   }
   const normalized = current.replace(/^\/+/, "");
-  const mode = (modeRaw ?? "").trim() || (s3Configured() || localConfigured() ? "strict_public_only" : "");
-  if (mode === "") return false;
-  if (mode === "strict_public_only") return normalized.startsWith("public/");
-  return false;
+  // only public/ files are served by path, and only once a store is configured
+  if (!s3Configured() && !localConfigured()) return false;
+  return normalized.startsWith("public/");
 }
 
-/** Public files by path at /files/*; /manus-storage/* is the older path of the same files (links already stored keep working). */
+/** Public files by path at /files/*; the second path is an older path of the same files (links already stored keep working). */
 export function registerStorageProxy(app: Express) {
   registerLocalFileRoute(app);
   app.get(["/files/*", "/manus-storage/*"], async (req, res) => {
@@ -38,7 +36,7 @@ export function registerStorageProxy(app: Express) {
       res.status(400).send("Missing storage key");
       return;
     }
-    if (!isStorageGatewayKeyAllowed(key, process.env.MANUS_STORAGE_GATEWAY_MODE)) {
+    if (!isStorageGatewayKeyAllowed(key)) {
       res.set("Cache-Control", "no-store");
       res.status(404).send("Not Found");
       return;
@@ -58,40 +56,6 @@ export function registerStorageProxy(app: Express) {
       }
     }
 
-    if (!ENV.forgeApiUrl || !ENV.forgeApiKey) {
-      res.status(500).send("Storage proxy not configured");
-      return;
-    }
-
-    try {
-      const forgeUrl = new URL(
-        "v1/storage/presign/get",
-        ENV.forgeApiUrl.replace(/\/+$/, "") + "/",
-      );
-      forgeUrl.searchParams.set("path", key);
-
-      const forgeResp = await fetch(forgeUrl, {
-        headers: { Authorization: `Bearer ${ENV.forgeApiKey}` },
-      });
-
-      if (!forgeResp.ok) {
-        const body = await forgeResp.text().catch(() => "");
-        console.error(`[StorageProxy] forge error: ${forgeResp.status} ${body}`);
-        res.status(502).send("Storage backend error");
-        return;
-      }
-
-      const { url } = (await forgeResp.json()) as { url: string };
-      if (!url) {
-        res.status(502).send("Empty signed URL from backend");
-        return;
-      }
-
-      res.set("Cache-Control", "no-store");
-      res.redirect(307, url);
-    } catch (err) {
-      console.error("[StorageProxy] failed:", err);
-      res.status(502).send("Storage proxy error");
-    }
+    res.status(500).send("File storage is not configured");
   });
 }

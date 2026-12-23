@@ -1,12 +1,12 @@
 /**
- * Email sign-in with one-time codes: the sign-in that needs no outside identity provider (independent
- * hosting without Manus OAuth). Same rules as phone codes, in the same challenges table (channel = "email"):
+ * Email sign-in with one-time codes: no outside identity provider is needed.
+ * Same rules as phone codes, in the same challenges table (channel = "email"):
  * only an HMAC of the code is stored, 5 tries within 5 minutes, single use, resend cooldown, per-address,
  * per-IP and platform-wide daily limits. start() answers the same way whether or not the address has an account.
  *
  * Available when email sending is configured (SMTP_URL, SMTP_FROM, APP_BASE_URL); LABBIO_EMAIL_LOGIN=off hides it.
  * LABBIO_ADMIN_EMAILS (comma separated) makes those verified addresses platform admins on sign-in, so the
- * first administrator can be created without Manus.
+ * first administrator can be created.
  */
 import crypto from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -123,7 +123,7 @@ async function userByEmail(email: string): Promise<User | undefined> {
   return (await db().select().from(s.users).where(sql`LOWER(${s.users.email}) = ${email}`).orderBy(asc(s.users.id)).limit(1))[0];
 }
 
-/** Finds the account that holds a verified address (linking accounts created by Manus or by phone), or creates one. */
+/** Finds the account that holds a verified address (linking accounts created earlier, by phone or by the old sign-in), or creates one. */
 export async function findOrCreateEmailUser(email: string): Promise<{ user: User; created: boolean }> {
   const existing = await userByEmail(email);
   if (existing) return { user: existing, created: false };

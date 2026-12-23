@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Read-only check before switching sign-in away from Manus: can every existing account sign in with
+ * Read-only check of the sign-in by email code: can every existing account sign in with
  * email codes (or SMS codes) and land on the same account? Changes nothing.
  *
  *   DATABASE_URL=mysql://... node scripts/auth-readiness.mjs

@@ -76,7 +76,7 @@ const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex"
 async function reqActor(req: Request): Promise<Actor | null> {
   try {
     const user = await sdk.authenticateRequest(req);
-    if (!user || user.isCron || user.status !== "active") return null;
+    if (!user || user.status !== "active") return null;
     if (!(await (await import("../services/auth/sessions")).sessionAllowed(req, user)).ok) return null;
     return await loadActor(user, accountHeader(req as never));
   } catch {

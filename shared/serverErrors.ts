@@ -149,8 +149,6 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Give the buyer a reason": "اكتب سبباً للعميل",
   "Give the reason": "اكتب السبب",
   "Give the reason for rejecting the application": "اكتب سبب رفض طلب التأهيل",
-  "Heartbeat service API key is not configured (MANUS_API_KEY).": "مفتاح خدمة المراقبة غير مُعدّ.",
-  "Heartbeat service URL is not configured (MANUS_API_URL).": "عنوان خدمة المراقبة غير مُعدّ.",
   "In an auction use the bid withdrawal request; a confirmed bid cannot be raised or silently removed": "في المزاد استخدم طلب سحب المزايدة؛ لا يمكن رفع مزايدة مؤكدة أو حذفها",
   "Incorrect code. Request a new code": "الرمز غير صحيح. اطلب رمزاً جديداً",
   "Invalid expiry date": "تاريخ الانتهاء غير صحيح",
