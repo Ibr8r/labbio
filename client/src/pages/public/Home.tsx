@@ -1,19 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
-import { ArrowUpRight, BadgeCheck, Building2, Check, EyeOff, LayoutGrid, Lock, Package, PlusCircle, Search, ShieldCheck, Star, Timer, Wallet, Wrench, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Building2, Check, EyeOff, LayoutGrid, Package, PlusCircle, Search, Star, Wrench, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { errMsg, fmtDate } from "@/lib/format";
+import { errMsg } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CatIcon } from "@/components/app/CatIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { EmptyState, ErrorState, Note, Num, SkeletonRows, Spinner } from "@/components/app/ui";
+import { EmptyState, ErrorState, Num, SkeletonRows, Spinner } from "@/components/app/ui";
 import { SmartRequestBox } from "@/components/smart/SmartRequestBox";
 import { useDebounced } from "@/pages/buyer/_shared";
-import { FaqAccordion, Heading, ServiceCount, TextLink, categoryServiceCount, type CategoryNode } from "./_shared";
+import { Heading, ServiceCount, TextLink, categoryServiceCount, type CategoryNode } from "./_shared";
 
 /* ------------------------------------------------------------------ hero */
 
@@ -205,7 +205,64 @@ function CategoryTiles({ categories }: { categories: CategoryNode[] }) {
 
 /* ------------------------------------------------------------------ comparison */
 
+type Criterion = "price" | "speed" | "warranty" | "rating";
 
+/** «أي عرض يناسبك؟» An educational example with made-up numbers: the best offer depends on what matters to you. */
+function WhichOffer() {
+  const { L } = useI18n();
+  const [by, setBy] = useState<Criterion>("price");
+  const offers = [
+    { key: "A", alias: L("المزود أ", "Provider A"), price: 4850, days: 5, warranty: 12, rating: 4.9, match: 100 },
+    { key: "B", alias: L("المزود ب", "Provider B"), price: 4400, days: 9, warranty: 3, rating: 4.5, match: 90 },
+    { key: "C", alias: L("المزود ج", "Provider C"), price: 5300, days: 3, warranty: 6, rating: 4.7, match: 100 },
+  ];
+  const best = by === "price" ? offers.reduce((a, b) => (b.price < a.price ? b : a)) : by === "speed" ? offers.reduce((a, b) => (b.days < a.days ? b : a)) : by === "warranty" ? offers.reduce((a, b) => (b.warranty > a.warranty ? b : a)) : offers.reduce((a, b) => (b.rating > a.rating ? b : a));
+  const why: Record<Criterion, string> = {
+    price: L("المزود ب هو الأقل سعراً (4,400 درهم)، لكن ضمانه 3 أشهر فقط ومدته 9 أيام، ومطابقته للمواصفات 90%.", "Provider B is the cheapest (AED 4,400), but its warranty is only 3 months, it takes 9 days and matches 90% of the specs."),
+    speed: L("المزود ج ينجز خلال 3 أيام، مقابل سعر أعلى (5,300 درهم).", "Provider C finishes in 3 days, at a higher price (AED 5,300)."),
+    warranty: L("المزود أ يقدّم أطول ضمان (12 شهراً) بفارق 450 درهماً عن الأرخص.", "Provider A gives the longest warranty (12 months), AED 450 more than the cheapest."),
+    rating: L("المزود أ الأعلى تقييماً (4.9 من مشاريع مكتملة) ويطابق المواصفات بالكامل.", "Provider A has the highest rating (4.9 from completed projects) and fully matches the specs."),
+  };
+  const toggles: Array<[Criterion, string]> = [["price", L("الأقل سعراً", "Lowest price")], ["speed", L("الأسرع تنفيذاً", "Fastest")], ["warranty", L("أطول ضمان", "Longest warranty")], ["rating", L("الأعلى تقييماً", "Highest rated")]];
+  return (
+    <section className="py-14 sm:py-20" aria-labelledby="which-h">
+      <div className="container">
+        <div className="mx-auto max-w-4xl">
+          <Heading eyebrow={L("المقارنة", "Comparison")} title={<span id="which-h">{L("أي عرض يناسبك؟", "Which offer fits you?")}</span>} description={L("الأرخص ليس دائماً الأنسب. اختر ما يهمك ولاحظ كيف يتغير العرض الأنسب.", "The cheapest isn't always the best fit. Pick what matters to you and see the best fit change.")} />
+          <div className="surface overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border p-3 sm:p-4" role="radiogroup" aria-label={L("ما الأهم لك؟", "What matters most?")}>
+              {toggles.map(([k, label]) => (
+                <button key={k} type="button" role="radio" aria-checked={by === k} onClick={() => setBy(k)} className={cn("min-h-10 rounded-full border px-3.5 text-sm transition-colors", by === k ? "border-teal bg-teal text-white" : "border-border bg-card text-foreground hover:border-teal/60")}>{label}</button>
+              ))}
+              <span className="ms-auto rounded-full bg-muted px-2.5 py-1 text-[11px] text-muted-foreground">{L("مثال تعليمي بأرقام افتراضية", "Educational example, made-up numbers")}</span>
+            </div>
+            <ul className="grid gap-3 p-3 sm:grid-cols-3 sm:p-4">
+              {offers.map((o) => {
+                const on = o.key === best.key;
+                return (
+                  <li key={o.key} className={cn("rounded-xl border p-4 transition-colors", on ? "border-teal bg-accent/60 ring-1 ring-teal" : "border-border")}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-sm font-semibold text-foreground"><span className="grid size-7 place-items-center rounded-full bg-muted"><EyeOff className="size-3.5 text-muted-foreground" aria-hidden /></span>{o.alias}</span>
+                      {on && <span className="rounded-full bg-teal px-2 py-0.5 text-[10px] font-semibold text-white">{L("الأنسب لاختيارك", "Best for your choice")}</span>}
+                    </div>
+                    <p className="mt-3 text-xl font-bold text-foreground" dir="ltr">AED <Num>{o.price.toLocaleString("en")}</Num></p>
+                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                      <dt className="text-muted-foreground">{L("المدة", "Timeline")}</dt><dd className={cn("text-foreground", by === "speed" && on && "font-semibold")}><Num>{o.days}</Num> {L("أيام", "days")}</dd>
+                      <dt className="text-muted-foreground">{L("الضمان", "Warranty")}</dt><dd className={cn("text-foreground", by === "warranty" && on && "font-semibold")}><Num>{o.warranty}</Num> {L("شهر", "mo")}</dd>
+                      <dt className="text-muted-foreground">{L("التقييم", "Rating")}</dt><dd className={cn("inline-flex items-center gap-1 text-foreground", by === "rating" && on && "font-semibold")}><Star className="size-3 fill-amber-400 text-amber-400" aria-hidden /><Num>{o.rating}</Num></dd>
+                      <dt className="text-muted-foreground">{L("مطابقة المواصفات", "Spec match")}</dt><dd className="text-foreground"><Num>{o.match}</Num>%</dd>
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="border-t border-border bg-muted/40 px-4 py-3 text-sm leading-relaxed text-foreground" aria-live="polite"><span className="font-semibold">{L("لماذا؟ ", "Why? ")}</span>{why[by]} <span className="text-muted-foreground">{L("وفي طلبك الحقيقي، القرار لك: يمكنك اختيار أي عرض أو عدم الترسية.", "In your real request, you decide: choose any offer, or none.")}</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 /* ------------------------------------------------------------------ how + trust */
 
@@ -218,14 +275,14 @@ function HowItWorks() {
     { n: "04", title: L("تابع التنفيذ", "Follow delivery"), body: L("عقد أو أمر شراء، مراحل وتسليم وقبول، ثم تقييم التجربة.", "Contract or LPO, milestones, delivery and acceptance, then a review.") },
   ];
   return (
-    <section className="border-y border-border bg-white py-10 dark:bg-card sm:py-16" aria-labelledby="how-h">
+    <section className="border-y border-border bg-white py-14 dark:bg-card sm:py-20" aria-labelledby="how-h">
       <div className="container">
         <Heading eyebrow={L("الخطوات", "The steps")} title={<span id="how-h">{L("كيف تعمل المنصة", "How it works")}</span>} action={<TextLink href="/how-it-works">{L("التفاصيل الكاملة", "Full details")}</TextLink>} />
-        <ol className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4" data-testid="home-steps">
+        <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {steps.map((s) => (
-            <li key={s.n} className="relative w-[78%] shrink-0 snap-start rounded-2xl border border-border bg-background p-5 sm:w-auto">
-              <span className="text-2xl font-extrabold text-teal dark:text-turquoise sm:text-3xl" aria-hidden>{s.n}</span>
-              <h3 className="mt-2 text-base font-bold text-foreground sm:mt-3">{s.title}</h3>
+            <li key={s.n} className="relative rounded-2xl border border-border bg-background p-5">
+              <span className="text-3xl font-extrabold text-teal dark:text-turquoise" aria-hidden>{s.n}</span>
+              <h3 className="mt-3 text-base font-bold text-foreground">{s.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
             </li>
           ))}
@@ -236,63 +293,11 @@ function HowItWorks() {
 }
 
 
-/** One line of the promises that matter most; the full explanation is on /how-it-works#trust. */
-function TrustStrip() {
-  const { L } = useI18n();
-  const items: Array<{ icon: LucideIcon; text: string }> = [
-    { icon: EyeOff, text: L("اسمك ورقمك مخفيان حتى الترسية", "Your name and number stay hidden until award") },
-    { icon: BadgeCheck, text: L("القرار لك، ولا إلزام بالأرخص", "You decide; no obligation to take the cheapest") },
-    { icon: ShieldCheck, text: L("مزودون موثّقون برخصهم", "Providers verified by licence") },
-    { icon: Wallet, text: L("لا نحتفظ بأموالك", "We never hold your money") },
-  ];
-  return (
-    <section className="py-10 sm:py-14" aria-labelledby="trust-strip-h" data-testid="trust-strip">
-      <div className="container">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><h2 id="trust-strip-h" className="text-xl font-bold text-foreground sm:text-2xl">{L("واضح من البداية", "Clear from the start")}</h2><TextLink href="/how-it-works#trust">{L("كيف نحمي خصوصيتك وكم تدفع", "How we protect you and what it costs")}</TextLink></div>
-        <ul className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {items.map((it) => (
-            <li key={it.text} className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-3 text-sm leading-snug text-foreground sm:p-4">
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-teal-brand"><it.icon className="size-4" aria-hidden /></span>{it.text}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  );
-}
-
-function RecentReviews() {
-  const { L, t, locale } = useI18n();
-  const reviews = trpc.cms.recentReviews.useQuery(undefined, { staleTime: 60_000 });
-  if (reviews.isError) return <div className="container py-10"><ErrorState error={reviews.error} onRetry={() => void reviews.refetch()} /></div>;
-  if (!reviews.data?.length) return null; // real, published reviews only; nothing shown otherwise
-  return (
-    <section className="pb-14 sm:pb-20">
-      <div className="container"><Heading eyebrow={L("تجارب حقيقية", "Real experiences")} title={L("تقييمات من مشاريع مكتملة", "Reviews from completed projects")} description={L("تقييمات منشورة فقط، مرتبطة بمشاريع مكتملة، دون أسماء أصحابها.", "Only published reviews linked to completed projects, without reviewers' names.")} />
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {reviews.data.map((review, index) => (
-          <article key={`${review.createdAt}-${index}`} className="surface p-6">
-            <div className="flex items-center gap-2"><span className="flex gap-0.5" aria-hidden>{[1, 2, 3, 4, 5].map((star) => <Star key={star} className={`size-4 ${star <= review.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"}`} />)}</span><span aria-label={`${L("التقييم", "Rating")}: ${review.rating} / 5`}><Num className="text-xs text-muted-foreground">{review.rating} / 5</Num></span></div>
-            <blockquote className="mt-4 text-sm leading-relaxed text-foreground">{review.comment ? `“${review.comment}”` : L("تقييم منشور بدون تعليق.", "Published rating without a comment.")}</blockquote>
-            <p className="mt-5 text-xs text-muted-foreground">{t("r.completed")} · <Num>{fmtDate(review.createdAt, locale)}</Num></p>
-          </article>
-        ))}
-      </div></div>
-    </section>
-  );
-}
 
 
-function FaqTeaser() {
-  const { L } = useI18n();
-  const faq = trpc.cms.faq.useQuery(undefined, { staleTime: 60_000 });
-  if (faq.isError) return <ErrorState error={faq.error} onRetry={() => void faq.refetch()} />;
-  if (!faq.data?.length) return null;
-  return <div><FaqAccordion entries={faq.data} limit={4} /><TextLink href="/help" className="mt-5">{L("كل الأسئلة والمساعدة", "All questions & help")}</TextLink></div>;
-}
 
 export default function Home() {
-  const { L, t } = useI18n();
+  const { L } = useI18n();
   const tree = trpc.catalog.tree.useQuery(undefined, { staleTime: 60_000 });
   const categories = (tree.data ?? []) as CategoryNode[];
   return (
@@ -300,7 +305,7 @@ export default function Home() {
       <Hero />
       <StartCards />
       <div className="container">
-        <section className="py-10 sm:py-16" id="catalog" aria-labelledby="catalog-h">
+        <section className="py-14 sm:py-20" id="catalog" aria-labelledby="catalog-h">
           <Heading eyebrow={L("الكتالوج", "Catalog")} title={<span id="catalog-h">{L("تصفّح الخدمات", "Browse services")}</span>} description={L("كل التصنيفات من الكتالوج الفعلي، مع عدد الخدمات في كل منها.", "Every category from the live catalog, with the number of services in each.")} />
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="w-full max-w-xl"><CatalogSearch /></div><SuggestService /></div>
           {tree.isLoading && <SkeletonRows rows={4} />}
@@ -310,24 +315,7 @@ export default function Home() {
         </section>
       </div>
       <HowItWorks />
-      <TrustStrip />
-      <RecentReviews />
-      <section className="container py-10 sm:py-14"><div className="mx-auto max-w-3xl"><Heading title={t("nav.faq")} description={L("أسئلة منشورة من مركز المساعدة.", "Published questions from the help center.")} /><FaqTeaser /><Note tone="privacy" className="mt-6"><span className="inline-flex items-center gap-1.5"><Lock className="size-3.5" aria-hidden /><Link href="/how-it-works" className="font-medium underline underline-offset-4">{L("تعرّف على الخصوصية وطرق المنافسة", "Understand privacy and competition modes")}</Link></span></Note></div></section>
-      <section className="container pb-16 sm:pb-20">
-        <div className="hero-gradient relative overflow-hidden rounded-3xl px-6 py-10 text-center text-white sm:px-12 sm:py-14">
-          <h2 className="text-2xl font-bold sm:text-3xl">{L("جاهز؟ صف احتياجك الآن", "Ready? Describe what you need")}</h2>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-slate-300 sm:text-base">{L("المسودة تبقى على جهازك حتى تقرر النشر.", "The draft stays on your device until you decide to publish.")}</p>
-          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-            <Button asChild size="lg" className="bg-white text-navy hover:bg-slate-100"><Link href="/request"><Timer className="size-4" aria-hidden />{L("ابدأ طلبك", "Start your request")}</Link></Button>
-            <Button asChild size="lg" variant="outline" className="border-white/30 bg-transparent text-white hover:bg-white/10 hover:text-white"><Link href="/providers/join">{t("nav.forProviders")}</Link></Button>
-          </div>
-          <p className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-slate-300" data-testid="home-paths">
-            <Link href="/suppliers/join" className="underline-offset-4 hover:text-white hover:underline">{L("انضم كمورد أو تاجر", "Join as a supplier")}</Link>
-            <Link href="/business" className="underline-offset-4 hover:text-white hover:underline">{L("للشركات: مناقصات وموافقات", "For business: tenders and approvals")}</Link>
-            <Link href="/how-it-works" className="underline-offset-4 hover:text-white hover:underline">{L("كيف تعمل المنصة", "How it works")}</Link>
-          </p>
-        </div>
-      </section>
+      <WhichOffer />
     </div>
   );
 }
