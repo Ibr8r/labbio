@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { AddToCalendar } from "@/components/app/CalendarShare";
 import { Link } from "wouter";
 import { toast } from "sonner";
 import { Ban, FileText, ShieldCheck, ShieldOff } from "lucide-react";
@@ -135,7 +136,7 @@ export function WarrantyPanel({ d, side, onOpenDispute }: { d: ProjectData; side
         <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold" dir="ltr">{c.claimNo}</p><p className="text-xs text-muted-foreground">{fmtDateTime(c.createdAt, locale)}</p></div><Tag tone={claimTone(c.status)}>{label(c.status)}</Tag></div>
         <p className="mt-2 whitespace-pre-wrap text-sm">{c.description}</p>
         {c.providerNote && <p className="mt-2 rounded-md bg-muted p-2 text-sm"><span className="font-medium">{L("المزوّد: ", "Provider: ")}</span>{c.providerNote}</p>}
-        {c.visitAt && <p className="mt-2 text-xs text-muted-foreground">{L("موعد الزيارة: ", "Visit: ")}{fmtDateTime(c.visitAt, locale)}</p>}
+        {c.visitAt && <div className="mt-2 flex flex-wrap items-center gap-2"><p className="text-xs text-muted-foreground">{L("موعد الزيارة: ", "Visit: ")}{fmtDateTime(c.visitAt, locale)}</p>{["open", "accepted"].includes(c.status) && new Date(c.visitAt).getTime() > Date.now() && <AddToCalendar variant="ghost" testId="warranty-visit-calendar" filename={`warranty-visit-${c.id}`} events={[{ uid: `wv-${c.id}`, title: L("زيارة ضمان", "Warranty visit"), start: new Date(c.visitAt), url: window.location.href }]} />}</div>}
         <ProofFiles files={c.files} label={L("صور وملفات", "Photos and files")} />
         <div className="mt-3 flex flex-wrap gap-2">
           {side === "provider" && c.status === "open" && <Button size="sm" onClick={() => setAction({ kind: "respond", claim: c })} data-testid="warranty-respond-btn">{L("الرد على الطلب", "Answer")}</Button>}

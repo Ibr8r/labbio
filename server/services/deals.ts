@@ -1,3 +1,4 @@
+import { ownerNames, ownerView, withOwner } from "./projectOwner";
 import { createHash } from "node:crypto";
 import { partyProfileIs } from "./partyProfile";
 import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
@@ -529,6 +530,9 @@ export const projectRouter = router({
     const buyerOrgIds = [...new Set(rows.map((p) => p.buyerOrgId).filter(Boolean))] as string[];
     const orgRows = buyerOrgIds.length ? await d.select({ id: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(inArray(s.organizations.id, buyerOrgIds)) : [];
     const buyerUsers = rows.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...new Set(rows.map((p) => p.buyerUserId))])) : [];
+    // the person in charge on the caller's own side only
+    const ownerOf = (p: (typeof rows)[number]) => (isBuyer(p) ? p.buyerOwnerUserId : p.providerOwnerUserId) ?? null;
+    const owners = await ownerNames(d, rows.map(ownerOf).filter((x): x is number => x !== null));
     return {
       items: rows.map((p) => {
         const r = reqs.find((x) => x.id === p.requestId);
@@ -543,6 +547,7 @@ export const projectRouter = router({
           // a company's branches are its own business: only its own side sees them
           branch: buyer && r?.branchId ? (branchRows.find((b) => b.id === r.branchId)?.name ?? null) : null,
           stage: stages.get(p.id)!,
+          owner: ownerOf(p) ? { userId: ownerOf(p)!, name: owners.get(ownerOf(p)!) ?? null, isMe: ownerOf(p) === a.user.id } : null,
         };
       }),
     };
@@ -584,6 +589,7 @@ export const projectRouter = router({
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
       canStart: side === "provider" && contract.status === "active",
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
+      ownerInfo: await ownerView(d, a, p),
     };
   }),
 
@@ -601,7 +607,7 @@ export const projectRouter = router({
       await tx.update(s.milestones).set({ status: "in_progress" }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "pending")));
       const req = await loadRequest(tx, p.requestId);
       if (req.status === "awarded" || req.status === "partially_awarded") await tx.update(s.serviceRequests).set({ status: "in_progress" }).where(eq(s.serviceRequests.id, req.id));
-      await notify(tx, [p.buyerUserId], { type: "project.started", titleEn: "Work has started", titleAr: "بدأ العمل", bodyEn: `The provider started work on ${p.projectNo}.`, bodyAr: `بدأ مزود الخدمة العمل على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "project.started", titleEn: "Work has started", titleAr: "بدأ العمل", bodyEn: `The provider started work on ${p.projectNo}.`, bodyAr: `بدأ مزود الخدمة العمل على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "project.start", entityType: "project", entityId: p.id });
       return { ok: true };
     });
@@ -620,7 +626,7 @@ export const projectRouter = router({
       await tx.update(s.milestones).set({ status: "completed", completedAt: new Date(), notes: input.notes ?? m.notes }).where(eq(s.milestones.id, m.id));
       // photos or files that show the work (taken before the buyer decides)
       const files = await linkProofFiles(tx, a.user.id, p.id, input.attachmentIds, { milestoneId: m.id });
-      await notify(tx, [p.buyerUserId], { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "milestone.complete", entityType: "milestone", entityId: m.id, after: { files } });
       return { ok: true };
     });
@@ -641,7 +647,7 @@ export const projectRouter = router({
         await tx.update(s.milestones).set({ status: "in_progress", notes: input.comment }).where(eq(s.milestones.id, m.id));
       }
       await refreshProgress(tx, p.id);
-      await notify(tx, [p.providerUserId], { type: input.accept ? "milestone.accepted" : "milestone.rejected", titleEn: input.accept ? "Milestone accepted" : "Milestone needs more work", titleAr: input.accept ? "قُبلت المرحلة" : "تحتاج المرحلة عملاً إضافياً", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo}.`, bodyAr: `مرحلة على ${p.projectNo}.`, link: `/provider/projects/${p.id}` });
+      await notify(tx, withOwner(p, "provider"), { type: input.accept ? "milestone.accepted" : "milestone.rejected", titleEn: input.accept ? "Milestone accepted" : "Milestone needs more work", titleAr: input.accept ? "قُبلت المرحلة" : "تحتاج المرحلة عملاً إضافياً", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo}.`, bodyAr: `مرحلة على ${p.projectNo}.`, link: `/provider/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: input.accept ? "milestone.accept" : "milestone.reject", entityType: "milestone", entityId: m.id, reason: input.comment ?? null });
       return { ok: true };
     });
@@ -664,7 +670,7 @@ export const projectRouter = router({
       const p2 = await loadProject(tx, p.id);
       await setProjectStatus(tx, p2, "awaiting_acceptance", "provider");
       await tx.update(s.milestones).set({ status: "completed", completedAt: new Date() }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "in_progress")));
-      await notify(tx, [p.buyerUserId], { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}`, priority: "high" });
+      await notify(tx, withOwner(p, "buyer"), { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit", entityType: "project", entityId: p.id });
       return { receiptId, receiptNo };
     });
@@ -683,7 +689,7 @@ export const projectRouter = router({
         if (!input.reason || input.reason.length < 3) throw badRequest("A reason is required");
         await tx.update(s.deliveryReceipts).set({ status: "rejected", rejectionReason: input.reason, acceptedByUserId: a.user.id }).where(eq(s.deliveryReceipts.id, rc.id));
         await setProjectStatus(tx, p, "in_progress", "buyer");
-        await notify(tx, [p.providerUserId], { type: "delivery.rejected", titleEn: "Delivery receipt rejected", titleAr: "رُفض إيصال التسليم", bodyEn: input.reason.slice(0, 160), bodyAr: input.reason.slice(0, 160), link: `/provider/projects/${p.id}` });
+        await notify(tx, withOwner(p, "provider"), { type: "delivery.rejected", titleEn: "Delivery receipt rejected", titleAr: "رُفض إيصال التسليم", bodyEn: input.reason.slice(0, 160), bodyAr: input.reason.slice(0, 160), link: `/provider/projects/${p.id}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.reject", entityType: "delivery_receipt", entityId: rc.id, reason: input.reason });
         return { ok: true, projectStatus: "in_progress" as const };
       }
@@ -700,8 +706,8 @@ export const projectRouter = router({
       const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));
       const allDone = siblings.every((x) => x.id === p.id || x.status === "completed");
       if (allDone) await tx.update(s.serviceRequests).set({ status: "completed" }).where(eq(s.serviceRequests.id, p.requestId));
-      await notify(tx, [p.providerUserId], { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
-      await notify(tx, [p.buyerUserId], { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
+      await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
+      await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });
       return { ok: true, projectStatus: "completed" as const, requestCompleted: allDone };
     });
@@ -801,7 +807,7 @@ export const billingRouter = router({
       const due = new Date(now.getTime() + input.dueInDays * 86400_000);
       await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
-      await notify(tx, [p.buyerUserId], { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
+      await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id } });
       return { id, invoiceNo, total: round2(gross) };
     });

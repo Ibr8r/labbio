@@ -1,4 +1,5 @@
 import { Copy, ExternalLink, Globe } from "lucide-react";
+import { ShareLink } from "@/components/app/CalendarShare";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -33,6 +34,7 @@ export function PublicPageCard({ profile }: { profile: { id: string; publicProfi
       {profile.publicProfile && !verified && <p className="text-xs text-amber-700 dark:text-amber-300">{L("الصفحة مفعّلة لكنها لا تظهر قبل توثيق حسابك.", "Turned on, but hidden until your account is verified.")}</p>}
       {live && <div className="flex flex-wrap gap-2">
         <Button asChild size="sm" variant="outline"><a href={path} target="_blank" rel="noreferrer" data-testid="public-page-open"><ExternalLink className="size-4" aria-hidden />{L("فتح الصفحة", "Open page")}</a></Button>
+        <ShareLink path={path} text={L("صفحتي على labbio", "My page on labbio")} testId="public-page-share" />
         <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(url).then(() => toast.success(L("نُسخ الرابط", "Link copied")), () => toast.error(L("تعذّر النسخ", "Could not copy"))); }}><Copy className="size-4" aria-hidden />{L("نسخ الرابط", "Copy link")}</Button>
       </div>}
       {!profile.publicProfile && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Globe className="size-3.5" aria-hidden />{L("مخفية الآن: لا يظهر اسمك لأحد قبل الترسية.", "Hidden now: nobody sees your name before an award.")}</p>}

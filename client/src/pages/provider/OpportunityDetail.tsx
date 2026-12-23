@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ShareLink } from "@/components/app/CalendarShare";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { RequestQuestions } from "../shared/RequestQuestions";
 import TenderProviderPanel, { TenderBlockers, useTenderForProvider } from "./TenderProviderPanel";
@@ -62,7 +63,7 @@ export default function OpportunityDetail() {
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities`}>{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && offerActions} />
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities`}>{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && <>{offerActions}<ShareLink path={`${providerBase()}/opportunities/${r.id}`} text={`${r.requestNo} — ${r.title}`} label={L("شارك مع فريقك", "Share with your team")} note={L("يفتح الرابط لفريق حسابك فقط، ولا يكشف الفرصة لغيرهم.", "The link opens for your account's team only; nobody else can see the opportunity.")} testId="share-opportunity" /></>} />
       {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
         {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
         {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}

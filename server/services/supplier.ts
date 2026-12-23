@@ -10,6 +10,7 @@
  * This module adds what a merchant needs on top: catalog with prices and quantity breaks, warehouses,
  * an append-only stock ledger, dispatch of goods against orders, goods returns, and sales reports.
  */
+import { withOwner } from "./projectOwner";
 import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
 import { canonicalIds } from "./catalogLinks";
 import { TRPCError } from "@trpc/server";
@@ -559,7 +560,7 @@ export const supplierRouter = router({
         if (D(ordered.dispatched).plus(l.quantity).gt(ordered.quantity)) throw badRequest(`Cannot dispatch more than ordered for ${ordered.description}`);
         await applyStock(tx, { orgId, productId: l.productId, warehouseId: input.warehouseId, type: "shipment", quantityDelta: round4(D(l.quantity).neg()), reason: input.note ?? `Dispatch for ${p.projectNo}`, refType: "project", refId: p.id, userId: ctx.actor.user.id });
       }
-      await notify(tx, [p.buyerUserId], { type: "delivery.dispatched", titleAr: "تم شحن جزء من طلبك", titleEn: "Goods dispatched for your order", bodyAr: `شُحنت بضائع للطلب ${p.projectNo}.`, bodyEn: `Goods were dispatched for ${p.projectNo}.`, link: `/app/projects/${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "delivery.dispatched", titleAr: "تم شحن جزء من طلبك", titleEn: "Goods dispatched for your order", bodyAr: `شُحنت بضائع للطلب ${p.projectNo}.`, bodyEn: `Goods were dispatched for ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "supplier.order.dispatch", entityType: "project", entityId: p.id, after: { warehouseId: input.warehouseId, lines: input.lines } });
       return { ok: true };
     });
@@ -603,7 +604,7 @@ export const supplierRouter = router({
       const returnNo = await nextDocNo(tx as never, "LAB-RMA");
       const priced = (p.priceSnapshot ?? {}) as { currency?: string };
       await tx.insert(s.supplierReturns).values({ id, returnNo, orgId: org.id, projectId: p.id, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, items: items as object, reason: input.reason, currency: priced.currency ?? "AED", requestedByUserId: a.user.id });
-      await notify(tx, [p.providerUserId], { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: `/supplier/returns?org=${encodeURIComponent(org.id)}`, priority: "high" });
+      await notify(tx, withOwner(p, "provider"), { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: `/supplier/returns?org=${encodeURIComponent(org.id)}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "return.request", entityType: "supplier_return", entityId: id, after: { projectId: p.id, items: items.length } });
       return { id, returnNo };
     });

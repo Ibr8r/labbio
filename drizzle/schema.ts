@@ -1123,6 +1123,9 @@ export const projects = mysqlTable("projects", {
   /** Agreed warranty (from the contract) and when it ends, counted from the accepted handover. */
   warrantyMonths: int("warrantyMonths"),
   warrantyEndsAt: timestamp("warrantyEndsAt"),
+  /** The team member each side put in charge (company / provider company only); gets the project's notifications too. */
+  buyerOwnerUserId: int("buyerOwnerUserId"),
+  providerOwnerUserId: int("providerOwnerUserId"),
   createdAt: created(),
   updatedAt: updated(),
 });

@@ -1,3 +1,4 @@
+import { projectOwnerRouter } from "./services/projectOwner";
 import { COOKIE_NAME } from "@shared/const";
 import { requestQaRouter } from "./services/requestQa";
 import { tenderRouter } from "./services/tender";
@@ -88,6 +89,7 @@ export const appRouter = router({
   requestTemplate: requestTemplateRouter,
   warranty: warrantyRouter,
   providerExclusion: providerExclusionRouter,
+  projectOwner: projectOwnerRouter,
   search: quickSearchRouter,
   delegation: delegationRouter,
   opportunityAlerts: opportunityAlertsRouter,

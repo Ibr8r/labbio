@@ -5534,3 +5534,57 @@ suite("scenario 63: a project's stage follows what happened; the client never se
     expect((await get(bc, id)).stage).toBe("done");
   });
 });
+
+suite("scenario 64: each company puts a team member in charge of a project; that person gets the project's notifications", () => {
+  it("assigns on the buyer side, notifies the person in charge, keeps each side's person private, refuses readers and outsiders", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("Owner co", "user", `own-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    const mate = await mkUser("Mate PM", "user", `own-m-${Date.now()}@labbio.test`);
+    const rdr = await mkUser("Mate reader", "user", `own-r-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: mate.id, orgRole: "project_manager", status: "active" } as never);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: rdr.id, orgRole: "reader", status: "active" } as never);
+    const prov = await newProvider("Owner", cat);
+    const req = await publish(oc, reqInput(cat, { buyerOrgId: orgId }));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "5000" }]);
+    await oc.quote.close({ requestId: req.id });
+    const aw = (await oc.award.accept({ quotationId: qid, confirm: true } as never)) as unknown as { contractId: string; projectId: string };
+    const id = aw.projectId;
+    type OI = { ownerInfo: { company: boolean; owner: { userId: number; isMe: boolean } | null; canAssign: boolean } };
+    const oi = async (c: Caller) => ((await c.project.get({ id })) as unknown as OI).ownerInfo;
+
+    expect(await oi(oc)).toEqual({ company: true, owner: null, canAssign: true });
+    // the reader is not offered and cannot be put in charge; the reader cannot assign either
+    const opts = (await oc.projectOwner.options({ projectId: id })).items.map((x) => x.userId);
+    expect(opts).toContain(mate.id);
+    expect(opts).not.toContain(rdr.id);
+    await expect(oc.projectOwner.set({ projectId: id, userId: rdr.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(rdr).projectOwner.set({ projectId: id, userId: mate.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // outsiders and the provider (no company membership on the buyer side) cannot touch the buyer's person in charge
+    await expect(caller(await mkUser("Own outsider", "user", `own-x-${Date.now()}@labbio.test`)).projectOwner.set({ projectId: id, userId: mate.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(oc.projectOwner.set({ projectId: id, userId: prov.u.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    await oc.projectOwner.set({ projectId: id, userId: mate.id });
+    const mc = caller(mate);
+    const assigned = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, mate.id), eq(s.notifications.type, "project.owner_assigned")));
+    expect(assigned).toHaveLength(1);
+    expect(await oi(mc)).toMatchObject({ owner: { userId: mate.id, isMe: true }, canAssign: true });
+    expect((await mc.project.board({ side: "buyer", account: `company:${orgId}` } as never)).items.find((x) => x.id === id)?.owner).toMatchObject({ userId: mate.id, isMe: true });
+    // the provider never sees the buyer's person in charge (on its board or its project page)
+    const provViews = JSON.stringify([await prov.c.project.get({ id }), await prov.c.project.board()]);
+    expect(provViews).not.toContain(String(mate.name));
+
+    // project notifications for the buyer side now reach the person in charge too
+    await oc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Owner Co" });
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Owner Provider" });
+    await prov.c.project.start({ id });
+    const started = await db().select().from(s.notifications).where(and(eq(s.notifications.type, "project.started"), inArray(s.notifications.userId, [owner.id, mate.id])));
+    expect(started.map((n) => n.userId).sort()).toEqual([owner.id, mate.id].sort());
+
+    // clearing it stops nothing else and is recorded
+    await oc.projectOwner.set({ projectId: id, userId: null });
+    expect((await oi(oc)).owner).toBeNull();
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, id), eq(s.auditLogs.action, "project.set_owner")))).length).toBe(2);
+  });
+});

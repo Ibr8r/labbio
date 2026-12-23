@@ -281,6 +281,13 @@
       "when": 1798024284741,
       "tag": "0039_warranty_proof_exclusions",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "5",
+      "when": 1798030301770,
+      "tag": "0040_project_owner",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,10 @@
  * Where each project stands: the stage bar on a project, and the follow-up board for companies and providers.
  * The stage is worked out on the server from what happened (server/services/projectStage.ts); nothing here sets it.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { UserRound } from "lucide-react";
+import { errMsg } from "@/lib/format";
 import { Link } from "wouter";
 import { AlertTriangle, Award, CheckCircle2, FileSignature, Hammer, PackageCheck, ShieldCheck, Truck, Scale } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -42,7 +45,7 @@ export function StageFlags({ info, side }: { info: StageInfo; side: "buyer" | "p
 }
 
 /** The stage bar at the top of a project. */
-export function ProjectStageBar({ info, side }: { info: StageInfo; side: "buyer" | "provider" }) {
+export function ProjectStageBar({ info, side, actions }: { info: StageInfo; side: "buyer" | "provider"; actions?: ReactNode }) {
   const { L } = useI18n();
   const label = useStageLabels();
   const steps = info.steps;
@@ -61,6 +64,7 @@ export function ProjectStageBar({ info, side }: { info: StageInfo; side: "buyer"
       <h2 className="text-sm font-semibold">{L("أين وصل المشروع؟", "Where is the project now?")}</h2>
       <Tag tone={info.stage === "done" || info.stage === "warranty" ? "green" : "teal"}>{label(info.stage)}</Tag>
       <StageFlags info={info} side={side} />
+      {actions && <div className="ms-auto flex flex-wrap gap-2">{actions}</div>}
     </div>
     <div className="scroll-x pb-1"><Stepper className="flex-nowrap gap-x-1 sm:flex-wrap" steps={steps.map((st) => {
       const Icon = ICON[st];
@@ -80,7 +84,8 @@ export function ProjectsBoard({ side, base }: { side: "buyer" | "provider"; base
   const account = useAccountKey();
   const q = trpc.project.board.useQuery({ side, account }, { enabled: Boolean(account), retry: 1 });
   const [branch, setBranch] = useState("all");
-  const items = useMemo(() => (q.data?.items ?? []).filter((x) => branch === "all" || x.branch === branch), [q.data, branch]);
+  const [mine, setMine] = useState(false);
+  const items = useMemo(() => (q.data?.items ?? []).filter((x) => (branch === "all" || x.branch === branch) && (!mine || x.owner?.isMe)), [q.data, branch, mine]);
   const branches = useMemo(() => [...new Set((q.data?.items ?? []).map((x) => x.branch).filter(Boolean))] as string[], [q.data]);
   // the client never sees the provider's materials sourcing, so that column is the provider's only
   const cols = COLUMNS.filter((c) => c !== "sourcing" || side === "provider");
@@ -91,6 +96,7 @@ export function ProjectsBoard({ side, base }: { side: "buyer" | "provider"; base
   return <div className="space-y-3" data-testid="projects-board">
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {cols.map((c) => <a key={c} href={`#stage-${c}`} className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted lg:hidden">{label(c)} · <span dir="ltr">{items.filter((x) => x.stage.stage === c).length}</span></a>)}
+      {q.data.items.some((x) => x.owner) && <label className="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" className="size-4 accent-[var(--teal)]" checked={mine} onChange={(e) => setMine(e.target.checked)} data-testid="board-mine" />{L("مشاريعي فقط", "Only mine")}</label>}
       {late > 0 && <Tag tone="red"><AlertTriangle className="size-3" aria-hidden />{L("مشاريع متأخرة", "Late projects")}: <span dir="ltr">{late}</span></Tag>}
       {branches.length > 0 && <div className="ms-auto w-56"><SimpleSelect value={branch} onChange={setBranch} ariaLabel={L("الفرع", "Branch")} options={[{ value: "all", label: L("كل الفروع", "All branches") }, ...branches.map((b) => ({ value: b, label: b }))]} /></div>}
     </div>
@@ -115,6 +121,7 @@ function BoardCard({ x, base, side, locale }: { x: BoardItem; base: string; side
   return <Link href={`${base}/projects/${x.id}`} className="block rounded-lg border border-border bg-card p-3 text-sm shadow-xs transition hover:border-teal focus-visible:outline-2 focus-visible:outline-teal" data-testid="board-card" data-stage={x.stage.stage}>
     <p className="text-xs font-semibold text-teal" dir="ltr">{x.projectNo}</p>
     <p className="mt-0.5 line-clamp-2 font-medium">{x.title}</p>
+    {x.owner && <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground" data-testid="board-owner"><UserRound className="size-3" aria-hidden />{x.owner.isMe ? L("أنت المسؤول", "You are in charge") : x.owner.name}</p>}
     {who && <p className="mt-0.5 truncate text-xs text-muted-foreground">{side === "buyer" ? L("المزود: ", "Provider: ") : L("العميل: ", "Client: ")}{who}</p>}
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       {x.total && <span className="text-xs"><Money value={x.total} currency={x.currency ?? "AED"} /></span>}
@@ -122,4 +129,30 @@ function BoardCard({ x, base, side, locale }: { x: BoardItem; base: string; side
       <StageFlags info={x.stage} side={side} />
     </div>
   </Link>;
+}
+
+type OwnerInfo = Outputs["project"]["get"]["ownerInfo"];
+
+/** Who is in charge of the project on the caller's side (companies only); owners and managers can change it. */
+export function ProjectOwnerControl({ projectId, info }: { projectId: string; info: OwnerInfo }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [editing, setEditing] = useState(false);
+  const opts = trpc.projectOwner.options.useQuery({ projectId }, { enabled: editing && info.canAssign });
+  const set = trpc.projectOwner.set.useMutation({
+    onSuccess: () => { toast.success(L("تم تحديث المسؤول عن المشروع", "Person in charge updated")); setEditing(false); void utils.project.invalidate(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  if (!info.company) return null;
+  return <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="project-owner">
+    <UserRound className="size-4 text-teal" aria-hidden />
+    <span className="text-muted-foreground">{L("المسؤول عن المشروع:", "In charge:")}</span>
+    <span className="font-medium" data-testid="project-owner-name">{info.owner ? (info.owner.isMe ? L("أنت", "You") : info.owner.name) : L("لم يُحدَّد بعد", "Not set yet")}</span>
+    {info.canAssign && !editing && <button type="button" className="text-xs font-medium text-teal underline-offset-4 hover:underline" onClick={() => setEditing(true)} data-testid="project-owner-edit">{info.owner ? L("تغيير", "Change") : L("تعيين", "Assign")}</button>}
+    {editing && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div className="w-60"><SimpleSelect value={info.owner ? String(info.owner.userId) : "none"} onChange={(v) => set.mutate({ projectId, userId: v === "none" ? null : Number(v) })} disabled={set.isPending || opts.isLoading} ariaLabel={L("المسؤول عن المشروع", "Person in charge")}
+        options={[{ value: "none", label: L("بدون مسؤول", "Nobody") }, ...(opts.data?.items ?? []).map((m) => ({ value: String(m.userId), label: m.name ?? `#${m.userId}` }))]} /></div>
+      <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => setEditing(false)}>{t("a.cancel")}</button>
+    </div>}
+  </div>;
 }

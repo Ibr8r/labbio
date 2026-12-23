@@ -510,6 +510,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "The visit date is in the past": "موعد الزيارة في الماضي",
   "Say what is still wrong": "اكتب ما الذي ما زال غير سليم",
   "Only the company owner or a manager can manage excluded providers": "مالك الشركة أو مديرها فقط يدير المزوّدين المستبعدين",
+  "Only the owner, a manager or a project manager can put someone in charge": "مالك الشركة أو مديرها أو مدير المشاريع فقط يعيّن المسؤول عن المشروع",
+  "Choose an active member of your company": "اختر عضواً نشطاً في شركتك",
   "A provider you invited is on your company's excluded list": "أحد المزوّدين المدعوين مستبعد من طلبات شركتك",
   "Something went wrong": "حدث خطأ غير متوقع. حاول مرة أخرى.",
   "Error not found": "لم يُعثر على الخطأ",
