@@ -6,7 +6,6 @@ import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import { useMe } from "@/lib/me";
 import { getActiveOrg, pickOrg, setActiveOrg } from "@/lib/activeOrg";
-import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { useI18n } from "@/i18n";
 import { ErrorState, Field, Note, PageHeader, SimpleSelect } from "@/components/app/ui";
 import { Input } from "@/components/ui/input";
@@ -102,7 +101,7 @@ export function orgCan(role: string, cap: "manage" | "invite" | "remove" | "bran
 }
 
 export function CompanyHeader({ title, subtitle, actions, tabs = false }: { title: string; subtitle?: string; actions?: ReactNode; tabs?: boolean }) {
-  return <>{tabs && <SettingsTabs />}<PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
+  return <><PageHeader title={title} subtitle={subtitle} actions={actions} /></>;
 }
 
 export function CompanyLink({ href, children, orgId, className }: { href: string; children: ReactNode; orgId: string; className?: string }) {

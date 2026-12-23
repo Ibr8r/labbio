@@ -1,6 +1,5 @@
 import { Link } from "wouter";
 import { useActingProvider } from "@/components/app/HeaderMenus";
-import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { InheritedVerification, VerificationPanel } from "@/components/app/VerificationPanel";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
@@ -27,7 +26,6 @@ export default function Verification() {
 
   return (
     <div className="space-y-6">
-      <SettingsTabs className="!mb-0" />
       <PageHeader
         title={t("nav.verification")}
         badge={<StatusBadge kind="verif" status={status} />}

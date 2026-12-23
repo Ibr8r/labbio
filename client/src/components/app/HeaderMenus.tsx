@@ -16,6 +16,7 @@ import { providerBase, useMe, workspaceOf, type Workspace } from "@/lib/me";
 import { fmtRel } from "@/lib/format";
 import { Spinner } from "./ui";
 import { startTour } from "./Tour";
+import { accountHref, settingsHome } from "./SettingsTabs";
 
 export const WS_ICON: Record<Workspace, LucideIcon> = { buyer: Inbox, provider: Wrench, company: Building2, supplier: Truck, admin: ShieldCheck };
 export const WS_HOME: Record<Workspace, string> = { buyer: "/app", provider: "/provider", company: "/company", supplier: "/supplier", admin: "/admin" };
@@ -325,7 +326,7 @@ function notificationPath(link: string, workspace: Workspace): string {
 
 /* ------------------------------------------------------------------- menus */
 
-export function UserMenu({ name, email, tour = false }: { name: string | null; email: string | null; tour?: boolean }) {
+export function UserMenu({ name, email, tour = false, ws }: { name: string | null; email: string | null; tour?: boolean; ws?: Workspace }) {
   const { t, L } = useI18n();
   const { logout, pending } = useAuthLogout();
   const me = useMe();
@@ -347,25 +348,11 @@ export function UserMenu({ name, email, tour = false }: { name: string | null; e
           </p>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {me.data?.provider && (
-          <DropdownMenuItem asChild>
-            <Link href="/provider/profile">{t("nav.profile")}</Link>
-          </DropdownMenuItem>
-        )}
+        {/* every setting lives on one settings page; the menu only points there */}
         <DropdownMenuItem asChild>
-          <Link href="/account/notifications">{L("إشعارات البريد", "Email notifications")}</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/account/types">{t("nav.addAccount")}</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/account/phone">{L("رقم الموبايل", "Mobile number")}</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/account/devices">{L("الأجهزة المسجّلة", "Signed-in devices")}</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/account/privacy">{L("بياناتي وحذف الحساب", "My data and account deletion")}</Link>
+          <Link href={ws ? (settingsHome(ws).startsWith("/account") ? accountHref(settingsHome(ws), ws) : settingsHome(ws)) : "/account/phone"} data-testid="menu-settings">
+            <Settings className="size-4" aria-hidden /> {L("الإعدادات", "Settings")}
+          </Link>
         </DropdownMenuItem>
         {tour && <DropdownMenuItem onClick={() => startTour()} data-testid="start-tour">{L("جولة سريعة في هذا الحساب", "Quick tour of this account")}</DropdownMenuItem>}
         <DropdownMenuSeparator />

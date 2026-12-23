@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { Plus, Save, Star, Tags } from "lucide-react";
 import { toast } from "sonner";
-import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { CancelCreate } from "@/components/app/CancelCreate";
 import { useI18n } from "@/i18n";
 import { useMe, providerBase } from "@/lib/me";
@@ -144,7 +143,7 @@ export default function Profile() {
 
   return (
     <div className="space-y-6">
-      {profile && <SettingsTabs />}
+      
       <PageHeader title={profile ? L("الملف التعريفي", "Public profile") : t("onb.providerTitle")} badge={<StatusBadge kind="verif" status={currentStatus} />} subtitle={L("عرّف المشترين بخبرتك وتخصصاتك ومناطق خدمتك، دون كشف هويتك قبل الترسية.", "Describe your experience, specializations and service areas without revealing your identity before award.")} />
       {!profile && !merchantWs && <CreateSteps steps={independent ? [L("بيانات النشاط", "Business details"), L("الوثائق الثبوتية", "Documents"), L("المراجعة", "Review")] : [L("الشركة والتخصصات", "Company and specialties"), L("التوثيق من شركتك", "Verified through your company")]} current={0} />}
       <PrivacyNote>{L("الاسم ورقم الترخيص تفاصيل خاصة للمراجعة، وليسا معاينة علنية. يرى المشتري الاسم المستعار والتحقق والخبرة والتقييمات فقط قبل الترسية.", "Your name and licence number are private review details, not a public preview. Buyers see an alias, verification, experience and reviews before award.")}</PrivacyNote>

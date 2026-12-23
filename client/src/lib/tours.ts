@@ -18,7 +18,7 @@ export const TOURS: Partial<Record<Workspace, TourStep[]>> = {
   ],
   provider: [
     { ar: ["أهلاً بك كمزود خدمة", "تصلك طلبات تطابق تخصصك ومناطقك، فترسل عرضك، ويختار العميل. لا عمولة إلزامية."], en: ["Welcome, provider", "Requests matching your specialties and areas reach you; you send an offer and the client chooses. No mandatory commission."] },
-    { anchor: "nav:/provider/verification", ar: ["وثّق حسابك أولاً", "ارفع الرخصة التجارية وهوية المالك. الحساب الموثّق يظهر بشارة التوثيق ويثق به العملاء أكثر."], en: ["Verify your account first", "Upload the trade licence and the owner's ID. A verified account shows the badge and earns more trust."] },
+    { anchor: "nav:/provider/profile", ar: ["الإعدادات والتوثيق", "كل إعداداتك في مكان واحد، ومنها التوثيق: ارفع الرخصة وهوية المالك ليظهر حسابك موثّقاً."], en: ["Settings & verification", "All your settings in one place, verification included: upload the licence and owner ID to show as verified."] },
     { anchor: "nav:/provider/opportunities", ar: ["الفرص", "طلبات العملاء المطابقة لك. افتح الطلب واقرأ التفاصيل ثم أرسل عرضك."], en: ["Opportunities", "Client requests that match you. Open one, read the details and send your offer."] },
     { anchor: "nav:/provider/quotes", ar: ["عروضي", "كل عروضك وحالتها: مرسل، في القائمة المختصرة، مقبول."], en: ["My offers", "All your offers and their status: sent, shortlisted, accepted."] },
     { anchor: "nav:/provider/pending", ar: ["بانتظارك", "ما يحتاج ردك: أسئلة العملاء، جولة العرض النهائي، ومواعيد تقترب."], en: ["Waiting for you", "What needs your reply: client questions, final-offer rounds and close deadlines."] },
@@ -26,10 +26,9 @@ export const TOURS: Partial<Record<Workspace, TourStep[]>> = {
   ],
   company: [
     { ar: ["أهلاً بك في حساب الشركة", "اطلبوا الخدمات باسم الشركة، بموافقات وفريق وفروع، وكل شيء في سجل واحد."], en: ["Welcome to the company account", "Request services in the company's name, with approvals, a team and branches, all in one record."] },
-    { anchor: "nav:/company/members", ar: ["الفريق", "ادعُ زملاءك وحدد دور كل واحد: مشتريات، مالية، أو موافقة."], en: ["Team", "Invite colleagues and set each one's role: procurement, finance or approver."] },
-    { anchor: "nav:/company/approvals", ar: ["الموافقات", "حدد متى يحتاج الطلب موافقة قبل نشره، ومن يوافق عليه."], en: ["Approvals", "Set when a request needs approval before it is published, and who approves it."] },
+    { anchor: "nav:/company/approvals", ar: ["الفريق والموافقات", "ادعُ زملاءك وحدد دور كل واحد، ومتى يحتاج الطلب موافقة قبل نشره."], en: ["Team & approvals", "Invite colleagues, set each one's role, and when a request needs approval first."] },
     { anchor: "nav:/company/requests", ar: ["طلبات الشركة", "كل طلبات الشركة وعروضها في مكان واحد."], en: ["Company requests", "All the company's requests and their offers in one place."] },
-    { anchor: "nav:/company/verification", ar: ["توثيق الشركة", "ارفع الرخصة التجارية ليظهر حساب الشركة موثّقاً للمزودين."], en: ["Company verification", "Upload the trade licence so providers see the company as verified."] },
+    { anchor: "nav:/company/settings", ar: ["الإعدادات والتوثيق", "ملف الشركة والتوثيق والفروع في مكان واحد. ارفع الرخصة ليظهر حساب الشركة موثّقاً."], en: ["Settings & verification", "Company profile, verification and branches in one place. Upload the licence to show as verified."] },
     { anchor: "switcher", ar: ["حساباتك", "تنتقل من هنا بين الشركة وحسابك الشخصي وحساباتك الأخرى."], en: ["Your accounts", "Switch here between the company, your personal account and your other accounts."] },
   ],
   supplier: [
@@ -37,7 +36,7 @@ export const TOURS: Partial<Record<Workspace, TourStep[]>> = {
     { anchor: "nav:/supplier/catalog", ar: ["الكتالوج", "أضف منتجاتك بأسعارها ووحداتها."], en: ["Catalogue", "Add your products with prices and units."] },
     { anchor: "nav:/supplier/orders", ar: ["الطلبات", "تابع طلبات الشراء من الاستلام حتى التسليم."], en: ["Orders", "Follow purchase orders from receipt to delivery."] },
     { anchor: "nav:/supplier/opportunities", ar: ["الفرص", "طلبات توريد تطابق ما تبيعه. أرسل عرضك عليها."], en: ["Opportunities", "Supply requests that match what you sell. Send your offer."] },
-    { anchor: "nav:/supplier/verification", ar: ["التوثيق", "ارفع الرخصة التجارية ليظهر متجرك موثّقاً."], en: ["Verification", "Upload the trade licence so your store shows as verified."] },
+    { anchor: "nav:/supplier/company", ar: ["الإعدادات والتوثيق", "ملف المتجر والتوثيق والموظفون والفروع في مكان واحد."], en: ["Settings & verification", "Store profile, verification, staff and branches in one place."] },
     { anchor: "switcher", ar: ["حساباتك", "تنتقل من هنا بين المتجر وحساباتك الأخرى."], en: ["Your accounts", "Switch here between the store and your other accounts."] },
   ],
 };

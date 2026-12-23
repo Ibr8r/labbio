@@ -3,7 +3,6 @@ import { useActingProvider } from "@/components/app/HeaderMenus";
 import { Link } from "wouter";
 import { ChevronDown, ChevronLeft, ChevronRight, MapPin, Save, Search, Star, Tags, X } from "lucide-react";
 import { toast } from "sonner";
-import { SettingsTabs } from "@/components/app/SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { providerBase, useMe } from "@/lib/me";
@@ -170,7 +169,6 @@ export default function Specialties() {
 
   return (
     <div className="space-y-6">
-      <SettingsTabs className="!mb-0" />
       <PageHeader
         title={L("التخصصات ونطاق العمل", "Specialties & coverage")}
         subtitle={L(
