@@ -59,6 +59,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Addenda can be issued only before the offers deadline": "تُصدر الملاحق قبل موعد إغلاق العروض فقط",
   "All milestones must be reported complete before submitting the delivery receipt": "يجب الإبلاغ عن اكتمال كل المراحل قبل تقديم إيصال التسليم",
   "A delivery document is already waiting for the client's decision": "يوجد مستند تسليم بانتظار قرار العميل",
+  "A credit note is not paid; it reduces the invoice it belongs to": "الإشعار الدائن لا يُدفع؛ إنه يخفض الفاتورة المرتبط بها",
   "Already cancelled": "ملغى بالفعل",
   "Amount exceeds the outstanding balance": "المبلغ أكبر من الرصيد المستحق",
   "Amount must be positive": "يجب أن يكون المبلغ أكبر من صفر",
