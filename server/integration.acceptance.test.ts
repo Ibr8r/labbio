@@ -5020,3 +5020,133 @@ suite("scenario 50: accepting the terms and the privacy policy by version", () =
     expect((await (await freshCaller(u)).privacy.exportData()).data.termsAccepted.length).toBe(3);
   });
 });
+
+suite("scenario 55: the approver sees where a request leaves its cost center's budget", () => {
+  it("shows the yearly budget, what was awarded, other pending requests and what is left, only to the company", async () => {
+    const owner = await mkUser("Budget Owner", "user", `bud-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const approver = await mkUser("Budget Approver", "user", `bud-a-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: approver.id, orgRole: "approver", status: "active" });
+    const ac = caller(approver);
+    const cc = await oc.org.saveCostCenter({ orgId, code: "BUD-1", name: "Maintenance", budgetAmount: "10000", isActive: true });
+    const free = await oc.org.saveCostCenter({ orgId, code: "BUD-2", name: "No budget", isActive: true });
+    await oc.org.saveApprovalPolicy({ orgId, name: "All purchases", entityType: "service_request", steps: [{ step: 1, orgRole: "approver" }], preventSelfApproval: true, isActive: true });
+    // an earlier award this year against the same cost center
+    const done = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id, budget: "1000" }));
+    const doneAr = (await ac.org.myApprovals({ orgId })).find((x) => x.entityId === done.id)!;
+    await ac.request.decideApproval({ approvalRequestId: doneAr.id, decision: "approved" });
+    await db().insert(s.awards).values({ id: newId(), awardNo: `AW-BUD-${Date.now()}`, requestId: done.id, quotationId: newId(), providerUserId: owner.id, buyerUserId: owner.id, buyerOrgId: orgId, amount: "6000", currency: "AED", status: "active", decidedByUserId: owner.id } as never);
+    const a = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id, budget: "2500" }));
+    const b = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: cc.id, budget: "3000" }));
+    const c = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId, costCenterId: free.id, budget: "700" }));
+    expect([a.status, b.status, c.status]).toEqual(["pending_approval", "pending_approval", "pending_approval"]);
+
+    const rows = await ac.org.myApprovals({ orgId });
+    const ra = rows.find((x) => x.entityId === a.id)!.budget!;
+    // 10000 - 6000 awarded - 3000 waiting (b) - 2500 this one = -1500
+    expect(ra).toMatchObject({ costCenterCode: "BUD-1", budget: "10000.00", spentThisYear: "6000.00", otherPending: "3000.00", otherPendingCount: 1, remainingAfter: "-1500.00", state: "over", amountCounted: true });
+    const rb = rows.find((x) => x.entityId === b.id)!.budget!;
+    expect(rb).toMatchObject({ otherPending: "2500.00", remainingAfter: "-1500.00", state: "over" });
+    expect(rows.find((x) => x.entityId === c.id)!.budget).toMatchObject({ costCenterCode: "BUD-2", state: "no_budget", budget: null });
+
+    // rejecting b frees its amount: a now fits, but is above 80%
+    const arB = rows.find((x) => x.entityId === b.id)!;
+    await ac.request.decideApproval({ approvalRequestId: arB.id, decision: "rejected" });
+    const after = (await ac.org.myApprovals({ orgId })).find((x) => x.entityId === a.id)!.budget!;
+    expect(after).toMatchObject({ otherPending: "0.00", remainingAfter: "1500.00", state: "near" });
+
+    // a member of another company never sees these approvals
+    const stranger = caller(await mkUser("Budget Stranger", "user", `bud-x-${Date.now()}@labbio.test`));
+    expect((await stranger.org.myApprovals({ orgId })).length).toBe(0);
+  });
+});
+
+suite("scenario 56: maintenance (read-only) mode keeps the site readable and saves nothing", () => {
+  it("refuses every change for everyone, keeps browsing and sign-out, pauses jobs, then lets everything through again", async () => {
+    const { runSweep } = await import("./services/workers");
+    const { invalidateReadOnly } = await import("./services/readOnly");
+    const u = await mkUser("RO Buyer", "user", `ro-b-${Date.now()}@labbio.test`);
+    const uc = caller(u);
+    const before = await uc.request.mine({ page: 1, pageSize: 5 } as never);
+    try {
+      await adminC.admin.setReadOnly({ enabled: true, messageAr: "صيانة قصيرة", messageEn: "Short maintenance" });
+      // everyone sees why
+      const info = await caller(null).catalog.publicInfo();
+      expect(info.readOnly).toMatchObject({ messageAr: "صيانة قصيرة", messageEn: "Short maintenance" });
+      // a change is refused with a clear code; staff are refused too
+      await expect(publish(uc, reqInput(catIds["air-conditioning-installation"]))).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: expect.stringMatching(/maintenance mode/) });
+      await expect(adminC.admin.saveAnnouncement({ enabled: false, tone: "teal", messageAr: "", messageEn: "" })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      // reading still works
+      expect(await uc.request.mine({ page: 1, pageSize: 5 } as never)).toEqual(before);
+      // uploads outside tRPC wait as well
+      const up = await fetch(`${base}/api/files`, { method: "POST", headers: { accept: "application/json" } });
+      expect(up.status).toBe(503);
+      expect(up.headers.get("retry-after")).toBe("300");
+      // background jobs pause
+      const sw = await runSweep("test");
+      expect(Object.values(sw).every((n) => n === 0)).toBe(true);
+      // signing out stays possible
+      const out = await fetch(`${base}/api/trpc/auth.logout`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(out.status).toBe(200);
+      // the server setting wins over the switch
+      process.env.LABBIO_READ_ONLY = "1";
+      await expect(adminC.admin.setReadOnly({ enabled: false })).rejects.toThrow(/can only be switched off there/);
+      expect((await adminC.admin.getReadOnly()).lockedByServer).toBe(true);
+      delete process.env.LABBIO_READ_ONLY;
+      // switched off: saving works again
+      const off = await adminC.admin.setReadOnly({ enabled: false });
+      expect(off.enabled).toBe(false);
+      expect((await caller(null).catalog.publicInfo()).readOnly).toBeNull();
+      const r = await publish(uc, reqInput(catIds["air-conditioning-installation"]));
+      expect(r.id).toBeTruthy();
+      const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, "read_only"), inArray(s.auditLogs.action, ["read_only.on", "read_only.off"])));
+      expect(log.map((x) => x.action)).toEqual(expect.arrayContaining(["read_only.on", "read_only.off"]));
+    } finally {
+      delete process.env.LABBIO_READ_ONLY;
+      await db().execute(sql`DELETE FROM system_settings WHERE \`key\` = 'read_only'`);
+      invalidateReadOnly();
+    }
+  });
+});
+
+suite("scenario 57: public pages describe themselves to search engines (JSON-LD) from what they show", () => {
+  it("service, service × emirate and provider pages carry structured data, with ratings only when real and no contact details", async () => {
+    const { serviceHead, applyJsonLd, siteJsonLd } = await import("./services/servicePages");
+    const B = "https://labbio.example";
+    const ld = (h: { jsonLd?: Array<Record<string, unknown>> } | null) => h?.jsonLd ?? [];
+    const cat = catIds["scaffolding-rental"];
+    const prov = await newProvider("LdPage", cat, ["RAK"]);
+
+    const svc = ld(await serviceHead("/categories/scaffolding-rental", B));
+    expect(svc[0]).toMatchObject({ "@type": "Service", serviceType: expect.any(String), url: `${B}/categories/scaffolding-rental`, areaServed: { "@type": "Country" } });
+    const crumbs = svc.find((x) => x["@type"] === "BreadcrumbList") as { itemListElement: Array<{ position: number; item: string }> };
+    expect(crumbs.itemListElement[0]).toMatchObject({ position: 1, item: `${B}/` });
+    expect(crumbs.itemListElement.at(-1)!.item).toBe(`${B}/categories/scaffolding-rental`);
+
+    const place = ld(await serviceHead("/categories/scaffolding-rental/ras-al-khaimah", B));
+    expect(place[0]).toMatchObject({ "@type": "Service", areaServed: { "@type": "AdministrativeArea", name: "Ras Al Khaimah" }, url: `${B}/categories/scaffolding-rental/ras-al-khaimah` });
+
+    await prov.c.provider.setPublicProfile({ on: true });
+    const p1 = ld(await providerHead(`/providers/${prov.profileId}`, B));
+    expect(p1[0]).toMatchObject({ "@type": "Organization", name: prov.displayName, url: `${B}/providers/${prov.profileId}` });
+    expect((p1[0].areaServed as Array<{ name: string }>).map((a) => a.name)).toEqual(["Ras Al Khaimah"]);
+    // no reviews yet: no rating at all
+    expect(p1[0].aggregateRating).toBeUndefined();
+    const json = JSON.stringify(p1).toLowerCase();
+    for (const secret of ["licen", "phone", "email", "@labbio.test", "+971", "userid", "address"]) expect(json).not.toContain(secret);
+    // real reviews: the same numbers the page shows
+    await db().update(s.providerProfiles).set({ ratingSum: 9, reviewCount: 2 }).where(eq(s.providerProfiles.id, prov.profileId));
+    const p2 = ld(await providerHead(`/providers/${prov.profileId}`, B));
+    expect(p2[0].aggregateRating).toEqual({ "@type": "AggregateRating", ratingValue: 4.5, reviewCount: 2, bestRating: 5, worstRating: 1 });
+    expect((await anon.providerPage.get({ id: prov.profileId }))!.rating).toBe(4.5);
+    await prov.c.provider.setPublicProfile({ on: false });
+
+    // the home page names the site; nothing a visitor typed can close the script tag
+    expect(siteJsonLd(B).map((x) => x["@type"])).toEqual(["Organization", "WebSite"]);
+    const html = applyJsonLd("<head></head>", [{ name: "</script><script>alert(1)</script>" }]);
+    expect(html).not.toContain("</script><script>");
+    expect(JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1]).name).toBe("</script><script>alert(1)</script>");
+  });
+});

@@ -1387,6 +1387,23 @@ export const adminRouter = router({
     });
   }),
 
+  /* ------------------------------------------ maintenance (read-only) mode */
+  getReadOnly: staffProcedure("settings.manage").query(async () => {
+    const { readOnlyState, envReadOnly } = await import("./readOnly");
+    return { ...(await readOnlyState()), lockedByServer: envReadOnly() };
+  }),
+
+  setReadOnly: staffProcedure("settings.manage")
+    .input(z.object({ enabled: z.boolean(), messageAr: z.string().trim().max(300).optional(), messageEn: z.string().trim().max(300).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const { saveReadOnly, readOnlyState, envReadOnly } = await import("./readOnly");
+      if (envReadOnly() && !input.enabled) throw badRequest("Maintenance mode is set on the server (LABBIO_READ_ONLY) and can only be switched off there");
+      const before = await readOnlyState();
+      const after = await saveReadOnly(input, ctx.actor.user.id);
+      await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.enabled ? "read_only.on" : "read_only.off", entityType: "system_setting", entityId: "read_only", before: { enabled: before.enabled }, after });
+      return { ...(await readOnlyState()), lockedByServer: envReadOnly() };
+    }),
+
   getAnnouncement: staffProcedure("settings.manage").query(async () => {
     const settings = await getSettings();
     return settings.announcement;

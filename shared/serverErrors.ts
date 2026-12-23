@@ -215,6 +215,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Settings value is too large": "قيمة الإعداد كبيرة جداً",
   "Staff only": "لفريق المنصة فقط",
   "Staff permission required": "تحتاج صلاحية فريق المنصة",
+  "The site is in maintenance mode: changes cannot be saved right now": "الموقع في وضع الصيانة: لا يمكن حفظ التغييرات الآن. حاول لاحقاً",
+  "Maintenance mode is set on the server (LABBIO_READ_ONLY) and can only be switched off there": "وضع الصيانة مفعّل من إعدادات الخادم، ولا يُطفأ إلا من هناك",
   "Staff permission required to list all disputes": "عرض كل النزاعات يحتاج صلاحية فريق المنصة",
   "Supplier organization membership required": "يجب أن تكون عضواً في جهة موردة",
   "TENDER_COI_CONFLICT: you declared a conflict of interest and cannot view the offers": "أفصحت عن تعارض مصالح، لذلك لا يمكنك عرض العروض",

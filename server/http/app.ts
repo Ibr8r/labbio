@@ -195,6 +195,15 @@ export function sniffAudio(b: Buffer): string | null {
 const transcribeBuckets = new Map<number, { n: number; reset: number }>();
 
 export function registerAppRoutes(app: Express) {
+  // maintenance (read-only) mode: uploads, unsubscribes and scheduled jobs wait too (tRPC has its own guard)
+  app.use("/api", async (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method) || /^\/(trpc|dev|oauth)\b/.test(req.path) || req.path === "/intake/transcribe") return next();
+    const { writeAllowed, READ_ONLY_ERROR } = await import("../services/readOnly");
+    if (await writeAllowed(null)) return next();
+    res.setHeader("Retry-After", "300");
+    if (req.accepts(["json", "html"]) === "html") return res.status(503).type("text/plain; charset=utf-8").send("الموقع في وضع الصيانة ولا يمكن حفظ التغيير الآن. حاول لاحقاً.\nThe site is under maintenance: the change cannot be saved now. Please try again later.");
+    return res.status(503).json({ error: READ_ONLY_ERROR });
+  });
   /**
    * Smart request voice note → text. Signed-in people only, only when a transcription service is configured, and only
    * with the person's consent (sent by the client when they press "convert to text"). The audio is sent to the

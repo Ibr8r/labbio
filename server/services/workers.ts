@@ -1,3 +1,4 @@
+import { writeAllowed } from "./readOnly";
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
 import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
@@ -68,6 +69,8 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
 }
 
 export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number };
+
+const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0 };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -434,6 +437,7 @@ export async function sweepVerificationLate(now = new Date()): Promise<number> {
 
 export async function runSweep(reason: string): Promise<SweepResult> {
   const t0 = Date.now();
+  if (!(await writeAllowed(null))) return { ...EMPTY_SWEEP };
   const ob = await processOutbox(50);
   const sw = await sweepDeadlines();
   if (ob.processed || ob.failed || sw.requestsClosed || sw.auctionsClosed) console.log(`[worker:${reason}] outbox=${ob.processed}/${ob.failed} sweep=${JSON.stringify(sw)} ${Date.now() - t0}ms`);
@@ -448,6 +452,8 @@ export function startWorkers() {
     if (running) return;
     running = true;
     try {
+      // maintenance (read-only) mode: deadlines, emails and numbering wait until it is switched off
+      if (!(await writeAllowed(null))) return;
       await processOutbox(50);
       await sweepDeadlines();
       await assignRecordNumbers();

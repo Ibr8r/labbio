@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
-import { applyHead, serviceHead } from "../services/servicePages";
+import { applyHead, applyJsonLd, serviceHead, siteJsonLd } from "../services/servicePages";
 import { providerHead } from "../services/providerPages";
 
 /** The public address the page is served at (for canonical links). */
@@ -18,7 +18,10 @@ function siteBase(req: express.Request): string {
 export async function shellFor(req: express.Request, html: string): Promise<string> {
   let head = null;
   try { const path = new URL(req.originalUrl, "http://local").pathname; head = (await serviceHead(path, siteBase(req))) ?? (await providerHead(path, siteBase(req))); } catch (e) { console.warn("[seo] head failed", (e as Error).message); }
-  return applyHead(html, head);
+  let out = applyHead(html, head);
+  // the home page says who runs the site
+  try { if (new URL(req.originalUrl, "http://local").pathname === "/") out = applyJsonLd(out, siteJsonLd(siteBase(req))); } catch { /* never fail the page */ }
+  return out;
 }
 
 export async function setupVite(app: Express, server: Server) {

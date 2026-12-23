@@ -261,3 +261,41 @@ async function awardAndWork(buyer: User, p: Prov, requestId: string, quotationId
   const inv = (await d.select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.projectId, project.id)).limit(1))[0];
   if (!inv) await pc.billing.createInvoice({ projectId: project.id, type: "invoice", dueInDays: 14 }).catch((e) => log("invoice", (e as Error).message));
 }
+
+/**
+ * Two company requests waiting for approval against the same cost center, so the approver's budget view can be
+ * tried on the demo: a policy for purchases of AED 20,000 or more (the owner may decide, as the demo company has
+ * no other member), and requests that together go past the yearly budget of FM-01.
+ */
+export async function seedDemoApprovals() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY2 = "demo_budget_approvals_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY2)).limit(1))[0]) return;
+  const owner = (await d.select().from(s.users).where(eq(s.users.email, DEMO_MARKET_EMAILS.company)).limit(1))[0];
+  const org = (await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.licenseNo, "DEMO-TL-7301")).limit(1))[0];
+  if (!owner || !org) { log("approvals skipped: the demo company is missing"); return; }
+  const cc = (await d.select({ id: s.costCenters.id, branchId: s.costCenters.branchId }).from(s.costCenters).where(and(eq(s.costCenters.orgId, org.id), eq(s.costCenters.code, "FM-01"))).limit(1))[0];
+  if (!cc) { log("approvals skipped: cost center FM-01 is missing"); return; }
+  const oc = caller(owner);
+  const name = "مشتريات 20,000 درهم فأكثر (تجريبي)";
+  const has = (await d.select({ id: s.approvalPolicies.id }).from(s.approvalPolicies).where(and(eq(s.approvalPolicies.orgId, org.id), eq(s.approvalPolicies.name, name))).limit(1))[0];
+  if (!has) await oc.org.saveApprovalPolicy({ orgId: org.id, name, entityType: "service_request", minAmount: "20000", steps: [{ step: 1, orgRole: "owner" }], preventSelfApproval: false, isActive: true } as never);
+  const cat = await catIds(["hvac-maintenance-cleaning", "office-commercial-cleaning"]);
+  const company = { buyerOrgId: org.id, branchId: cc.branchId ?? undefined, costCenterId: cc.id, emirateCode: "AUH", city: "Abu Dhabi", privateAddress: { line1: "المقر الرئيسي، شارع المطار (تجريبي)", notes: "بيانات تجريبية" } };
+  await requestFor(owner, "استبدال 12 وحدة تكييف مركزي في المستودع", {
+    ...company, categoryId: cat["hvac-maintenance-cleaning"], requestType: "service", budget: "78000", budgetVisible: false, internalRef: "PR-2026-030",
+    description: "إزالة 12 وحدة قديمة وتوريد وتركيب وحدات بديلة بنفس السعة، مع التشغيل التجريبي وضمان سنتين.",
+    quotesDeadline: soon(8), paymentTerms: "30% مقدم، 70% بعد الاستلام",
+    items: [{ description: "توريد وتركيب وحدة تكييف مركزي", quantity: "12", unit: "unit", isMandatory: true, sortOrder: 0 }],
+  });
+  await requestFor(owner, "تنظيف عميق للمستودع بعد أعمال الصيانة", {
+    ...company, categoryId: cat["office-commercial-cleaning"], requestType: "service", budget: "35000", budgetVisible: false, internalRef: "PR-2026-031",
+    description: "تنظيف عميق لمستودع بمساحة 1,500 م² بعد أعمال الصيانة، مع إزالة المخلفات.",
+    quotesDeadline: soon(8), paymentTerms: "بعد الاستلام",
+    items: [{ description: "تنظيف عميق للمستودع", quantity: "1", unit: "job", isMandatory: true, sortOrder: 0 }],
+  });
+  await d.insert(s.systemSettings).values({ key: KEY2, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo approvals ready: two requests wait for approval against cost center FM-01");
+}
+

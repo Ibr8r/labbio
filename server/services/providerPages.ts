@@ -12,7 +12,7 @@ import * as s from "../../drizzle/schema";
 import { router, publicProcedure } from "../_core/trpc";
 import { db, type DbOrTx } from "./core";
 import { allCategories } from "./catalog";
-import { indexingOn, type PageHead } from "./servicePages";
+import { breadcrumbJsonLd, indexingOn, type PageHead } from "./servicePages";
 import { responseStatsFor } from "./responseTime";
 import { EMIRATE_PLACES } from "../../shared/places";
 
@@ -109,7 +109,17 @@ export async function providerHead(pathname: string, base: string): Promise<Page
   const servicesEn = p.services.slice(0, 3).map((x) => x.nameEn).join(", ");
   const title = `${p.nameAr} — مزود موثّق | ${p.nameEn} — verified provider | labbio`;
   const description = `${p.nameAr}: مزود موثّق على labbio${servicesAr ? ` في ${servicesAr}` : ""}. اطلب عروض أسعار وقارن بينها. ${p.nameEn}: verified provider on labbio${servicesEn ? ` for ${servicesEn}` : ""}.`;
-  return { title, description, canonical: `${base}${providerPagePath(p.id)}`, index: indexingOn() };
+  const canonical = `${base}${providerPagePath(p.id)}`;
+  const org: Record<string, unknown> = {
+    "@context": "https://schema.org", "@type": "Organization", name: p.nameAr, alternateName: p.nameEn, url: canonical,
+    description: p.aboutAr || p.aboutEn || p.headline || undefined,
+    areaServed: p.emirates.map((code) => { const pl = EMIRATE_PLACES.find((e) => e.code === code)!; return { "@type": "AdministrativeArea", name: pl.en, alternateName: pl.ar }; }),
+    knowsAbout: p.services.map((x) => x.nameEn),
+    // only ratings people really left on labbio, and only when there is at least one
+    ...(p.rating != null && p.reviewCount > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: p.rating, reviewCount: p.reviewCount, bestRating: 5, worstRating: 1 } } : {}),
+  };
+  const crumbs = breadcrumbJsonLd([{ name: "labbio", url: `${base}/` }, { name: p.nameAr, url: canonical }]);
+  return { title, description, canonical, index: indexingOn(), jsonLd: [org, crumbs] };
 }
 
 export async function sitemapProviderPaths(): Promise<string[]> {

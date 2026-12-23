@@ -26,6 +26,42 @@ function eligibility(a: ApprovalRow, role: string, userId: number | undefined, p
   return allowed ? null : L("المرحلة الحالية مكلّفة بعضو آخر. يظهر هذا الطلب للشركة، لكن القرار يتم عند خطوتك المكلّف بها.", "This step belongs to another assignee. The request is visible to the organization, but only its assigned approver can decide.");
 }
 
+/** Where this approval leaves the cost center's yearly budget, before the approver decides. */
+function BudgetImpact({ b }: { b: NonNullable<ApprovalRow["budget"]> }) {
+  const { L } = useI18n();
+  const budget = Number(b.budget ?? 0);
+  const used = Number(b.spentThisYear ?? 0), pending = Number(b.otherPending ?? 0);
+  const after = b.remainingAfter == null ? null : Number(b.remainingAfter);
+  const thisOne = budget > 0 && after != null ? Math.max(0, budget - used - pending - after) : 0;
+  const pct = (n: number) => (budget > 0 ? `${Math.min(100, Math.max(0, (n / budget) * 100))}%` : "0%");
+  const tone = b.state === "over" ? "border-destructive/40 bg-destructive/5" : b.state === "near" ? "border-amber-400/50 bg-amber-50 dark:bg-amber-950/20" : "border-border bg-muted/30";
+  const msg = b.state === "over"
+    ? L(`الموافقة على هذا الطلب تتجاوز ميزانية مركز التكلفة بمقدار`, "Approving this request goes over the cost center budget by")
+    : b.state === "near" ? L("بعد هذه الموافقة يصل الصرف إلى 80% أو أكثر من الميزانية السنوية.", "After this approval, spending reaches 80% or more of the yearly budget.")
+    : b.state === "within" ? L("ضمن ميزانية مركز التكلفة.", "Within the cost center budget.")
+    : L("لم تُحدَّد ميزانية لمركز التكلفة هذا.", "No budget is set for this cost center.");
+  return <div className={`mt-4 rounded-lg border p-3 sm:p-4 ${tone}`} data-testid="approval-budget" data-state={b.state}>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <p className="text-sm font-semibold">{L("مركز التكلفة", "Cost center")}: <span className="num">{b.costCenterCode}</span> · {b.costCenterName}</p>
+      {budget > 0 ? <p className="text-xs text-muted-foreground">{L("الميزانية السنوية", "Yearly budget")} <Money value={b.budget!} /></p> : null}
+    </div>
+    {budget > 0 ? <>
+      <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-background ring-1 ring-border" role="img" aria-label={L("توزيع الميزانية", "Budget split")}>
+        <span className="bg-teal" style={{ width: pct(used) }} />
+        <span className="bg-teal/45" style={{ width: pct(pending) }} />
+        <span className={b.state === "over" ? "bg-destructive" : "bg-amber-500"} style={{ width: pct(thisOne) }} />
+      </div>
+      <dl className="mt-3 grid max-w-xl gap-y-1.5 text-xs">
+        <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{L("المُرسّى هذه السنة", "Awarded this year")}</dt><dd><Money value={b.spentThisYear!} /></dd></div>
+        <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{L(`طلبات أخرى بانتظار الموافقة (${b.otherPendingCount})`, `Other requests awaiting approval (${b.otherPendingCount})`)}</dt><dd><Money value={b.otherPending!} /></dd></div>
+        <div className="flex justify-between gap-2 border-t border-border/70 pt-1.5 font-semibold"><dt>{L("المتبقي بعد هذه الموافقة", "Left after this approval")}</dt><dd className={after != null && after < 0 ? "text-destructive" : undefined} data-testid="approval-budget-left"><Money value={b.remainingAfter!} /></dd></div>
+      </dl>
+    </> : null}
+    <p className={`mt-2 text-xs ${b.state === "over" ? "font-medium text-destructive" : "text-muted-foreground"}`}>{msg}{b.state === "over" && after != null ? <> <Money value={String(Math.abs(after).toFixed(2))} />.</> : null}{!b.amountCounted ? ` ${L("مبلغ هذا الطلب غير محسوب لأنه غير محدد أو بعملة غير الدرهم.", "This request's amount is not counted: it has none, or it is not in AED.")}` : ""}</p>
+    <p className="mt-1 text-[11px] text-muted-foreground">{L("الميزانية للإرشاد فقط ولا تمنع القرار.", "The budget is guidance only and does not block the decision.")}</p>
+  </div>;
+}
+
 function PendingApproval({ approval, members, policies, canDecide, reason }: { approval: ApprovalRow; members: MemberRow[]; policies: PolicyRow[]; canDecide: boolean; reason: string | null }) {
   const { L, t, locale } = useI18n();
   const { orgId, me } = useOrg();
@@ -67,6 +103,7 @@ function PendingApproval({ approval, members, policies, canDecide, reason }: { a
       { k: L("تاريخ الطلب", "Created"), v: fmtDateTime(approval.createdAt, locale) },
       { k: L("الملاحظة", "Note"), v: approval.note || "—" },
     ]} />
+    {approval.budget ? <BudgetImpact b={approval.budget} /> : null}
     {reason || request.error || !supported ? <Note tone="warn" className="mt-4">{reason}{request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} className="mt-3" /> : null}{!supported ? L("تنفيذ قرارات أوامر الشراء وأوامر التغيير والترسية غير متاح حالياً؛ الصفحة تعرض بيانات الموافقة الخام.", "Decision execution for purchase orders, change orders and awards is not currently available. The raw approval record is shown.") : null}</Note> : null}
     <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("approved"); }}><CheckCheck className="size-4" aria-hidden />{t("a.approve")}</Button><Button size="sm" variant="destructive" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("rejected"); }}><XCircle className="size-4" aria-hidden />{t("a.reject")}</Button>{supported ? <Button size="sm" variant="outline" asChild><Link href={`/company/requests/${approval.entityId}`}><ClipboardList className="size-4" aria-hidden />{L("فتح الطلب في مساحة المشتري", "Open in buyer workspace")}</Link></Button> : null}</div>
     <Dialog open={Boolean(decision)} onOpenChange={(v) => { if (!v && !decide.isPending) { setDecision(null); setComment(""); } }}><DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>{decision === "rejected" ? t("a.reject") : t("a.approve")}</DialogTitle><DialogDescription>{decision === "rejected" ? L("سيعود الطلب إلى المسودة ولن يُنشر. ينتقل إلى منشئه أو الشركة للمراجعة.", "The request returns to draft and is not published. The requester or organization can revise it.") : L("عند الموافقة على الخطوة الأخيرة، سيُنشر الطلب. وإلا ينتقل إلى خطوة الموافقة التالية.", "Approving the last step publishes the request. Otherwise it advances to the next approval step.")}</DialogDescription></DialogHeader><div className="space-y-3"><KV items={[{ k: L("الطلب", "Request"), v: title }, { k: L("صاحب الطلب", "Requested by"), v: requesterName }]} /><div className="space-y-2"><label htmlFor="approval-comment" className="text-sm font-medium">{L("ملاحظة القرار (اختيارية)", "Decision comment (optional)")}</label><Textarea id="approval-comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={500} rows={3} disabled={decide.isPending} /></div></div><DialogFooter className="gap-2"><Button variant="outline" disabled={decide.isPending} onClick={() => { setDecision(null); setComment(""); }}>{t("a.cancel")}</Button><Button variant={decision === "rejected" ? "destructive" : "default"} disabled={!canDecide || decide.isPending || !decision} onClick={() => void submit()}>{decide.isPending ? <Spinner /> : decision === "rejected" ? <XCircle className="size-4" /> : <CheckCheck className="size-4" />}{decision === "rejected" ? t("a.reject") : t("a.approve")}</Button></DialogFooter></DialogContent></Dialog>

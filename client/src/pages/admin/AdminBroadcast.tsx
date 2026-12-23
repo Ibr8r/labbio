@@ -335,6 +335,8 @@ function BroadcastContent() {
         </Section>
       </div>
 
+      <ReadOnlySection />
+
       {/* Section 3: Campaign history */}
       <Section title={L("سجل الإشعارات الجماعية السابقة", "Recent broadcast history")}>
         {historyQ.error ? (
@@ -385,6 +387,55 @@ function BroadcastContent() {
         </div>
       </ConfirmDialog>
     </div>
+  );
+}
+
+/** Maintenance (read-only) mode: browsing stays open, saving is paused for everyone, staff included. */
+function ReadOnlySection() {
+  const { L, t } = useI18n();
+  const utils = trpc.useUtils();
+  const q = trpc.admin.getReadOnly.useQuery();
+  const [ar, setAr] = useState("");
+  const [en, setEn] = useState("");
+  const [confirm, setConfirm] = useState<null | boolean>(null);
+  useEffect(() => { if (q.data) { setAr(q.data.source === "setting" ? q.data.messageAr : ""); setEn(q.data.source === "setting" ? q.data.messageEn : ""); } }, [q.data]);
+  const save = trpc.admin.setReadOnly.useMutation({
+    onSuccess: (r) => { toast.success(r.enabled ? L("وضع الصيانة مفعّل", "Maintenance mode is on") : L("عاد الموقع للعمل الطبيعي", "The site is back to normal")); void utils.admin.getReadOnly.invalidate(); void utils.catalog.publicInfo.invalidate(); setConfirm(null); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  if (q.error) return <Section title={L("وضع الصيانة", "Maintenance mode")}><ErrorState error={q.error} onRetry={() => void q.refetch()} /></Section>;
+  const on = Boolean(q.data?.enabled);
+  return (
+    <Section
+      title={L("وضع الصيانة (قراءة فقط)", "Maintenance mode (read-only)")}
+      description={L("يبقى التصفح والدخول متاحين، لكن لا يُحفظ أي تغيير لأي شخص (فريق المنصة أيضاً)، وتتوقف المهام الخلفية. استخدمه أثناء نقل البيانات أو الترقية.", "Browsing and sign-in stay open, but nothing is saved for anyone (staff included) and background jobs pause. Use it while moving data or upgrading.")}
+    >
+      <div className="space-y-4" data-testid="read-only-section" data-on={on ? "1" : "0"}>
+        <div className="flex flex-wrap items-center gap-2">
+          {q.isLoading ? <Spinner /> : on ? <Tag tone="amber">{L("مفعّل", "On")}</Tag> : <Tag tone="green">{L("الموقع يعمل طبيعياً", "Site works normally")}</Tag>}
+          {q.data?.lockedByServer ? <span className="text-xs text-muted-foreground">{L("مفعّل من إعدادات الخادم (LABBIO_READ_ONLY) ولا يُطفأ من هنا.", "Set on the server (LABBIO_READ_ONLY); it cannot be switched off here.")}</span> : null}
+        </div>
+        {!on ? <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={L("الرسالة بالعربية (اختيارية)", "Arabic message (optional)")}><Textarea value={ar} onChange={(e) => setAr(e.target.value)} maxLength={300} rows={2} dir="rtl" placeholder="الموقع في وضع الصيانة. يمكنك التصفح، لكن لا يمكن حفظ أي تغيير مؤقتاً." /></Field>
+          <Field label={L("الرسالة بالإنجليزية (اختيارية)", "English message (optional)")}><Textarea value={en} onChange={(e) => setEn(e.target.value)} maxLength={300} rows={2} dir="ltr" placeholder="The site is under maintenance. You can browse, but changes cannot be saved for now." /></Field>
+        </div> : <p className="text-sm">{q.data?.messageAr}</p>}
+        <div className="flex justify-end">
+          {on
+            ? <Button variant="outline" disabled={save.isPending || q.data?.lockedByServer} onClick={() => setConfirm(false)} data-testid="read-only-off">{L("إيقاف وضع الصيانة", "Switch maintenance mode off")}</Button>
+            : <Button variant="destructive" disabled={save.isPending || q.isLoading} onClick={() => setConfirm(true)} data-testid="read-only-on">{L("تفعيل وضع الصيانة", "Switch maintenance mode on")}</Button>}
+        </div>
+      </div>
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(v) => { if (!v) setConfirm(null); }}
+        title={confirm ? L("تفعيل وضع الصيانة؟", "Switch maintenance mode on?") : L("إيقاف وضع الصيانة؟", "Switch maintenance mode off?")}
+        description={confirm ? L("خلال ثوانٍ لن يتمكن أحد من حفظ أي شيء: لا طلبات ولا عروض ولا رسائل ولا ملفات. يظهر شريط للجميع يشرح السبب.", "Within seconds nobody can save anything: no requests, offers, messages or files. Everyone sees a banner explaining why.") : L("يعود الحفظ والمهام الخلفية للعمل فوراً.", "Saving and background jobs resume right away.")}
+        confirmLabel={confirm ? L("تفعيل", "Switch on") : L("إيقاف", "Switch off")}
+        destructive={Boolean(confirm)}
+        pending={save.isPending}
+        onConfirm={() => save.mutate(confirm ? { enabled: true, messageAr: ar, messageEn: en } : { enabled: false })}
+      />
+    </Section>
   );
 }
 

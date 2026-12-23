@@ -143,7 +143,9 @@ export const catalogRouter = router({
       one(sql`SELECT COUNT(*) as c FROM provider_profiles WHERE verificationStatus='verified' AND status='active'`),
       one(sql`SELECT COUNT(*) as c FROM projects WHERE status='completed'`),
     ]);
+    const ro = await (await import("./readOnly")).readOnlyState();
     return {
+      readOnly: ro.enabled ? { messageAr: ro.messageAr, messageEn: ro.messageEn, since: ro.since } : null,
       brand: settings.brand,
       platform: { defaultCurrency: settings.platform.defaultCurrency ?? "AED", defaultLocale: settings.platform.defaultLocale ?? "ar" },
       announcement:

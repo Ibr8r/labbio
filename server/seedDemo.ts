@@ -10,7 +10,7 @@ import { appRouter } from "./routers";
 import { sweepDeadlines } from "./services/workers";
 import { invalidateMatchCache } from "./services/requests";
 import type { User } from "../drizzle/schema";
-import { seedDemoMarketplace } from "./seedDemoMarket";
+import { seedDemoApprovals, seedDemoMarketplace } from "./seedDemoMarket";
 
 const DAY = 86400_000;
 const log = (...a: unknown[]) => console.log("[seed:demo]", ...a);
@@ -208,6 +208,7 @@ export async function seedDemo() {
     await seedFreshBuyers();
     // ready-made providers, a merchant and requests at every stage, in their own demo accounts (once per database)
     await seedDemoMarketplace().catch((e) => log("demo marketplace incomplete (retried on the next start):", (e as Error).message));
+    await seedDemoApprovals().catch((e) => log("demo approvals incomplete (retried on the next start):", (e as Error).message));
     return;
   }
   const done =await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);

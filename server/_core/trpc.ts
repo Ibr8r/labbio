@@ -8,7 +8,18 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 export const router = t.router;
-export const publicProcedure = t.procedure;
+
+/** Maintenance (read-only) mode: refuses changes while it is on (services/readOnly.ts). */
+const readOnlyGuard = t.middleware(async ({ type, path, next }) => {
+  if (type === "mutation") {
+    const { writeAllowed, READ_ONLY_ERROR } = await import("../services/readOnly");
+    if (!(await writeAllowed(path))) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: READ_ONLY_ERROR });
+  }
+  return next();
+});
+const base = t.procedure.use(readOnlyGuard);
+
+export const publicProcedure = base;
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -25,9 +36,9 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = base.use(requireUser);
 
-export const adminProcedure = t.procedure.use(
+export const adminProcedure = base.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 

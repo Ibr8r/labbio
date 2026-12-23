@@ -625,14 +625,10 @@ export const orgRouter = router({
     if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
     const d = db();
     const rows = await d.select().from(s.costCenters).where(eq(s.costCenters.orgId, input.orgId)).orderBy(asc(s.costCenters.code));
-    const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
-    const spent = rows.length ? await d.select({ cc: s.serviceRequests.costCenterId, total: sql<string>`COALESCE(SUM(${s.awards.amount}),0)`, n: sql<number>`COUNT(*)` })
-      .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
-      .where(and(eq(s.awards.buyerOrgId, input.orgId), eq(s.awards.status, "active"), eq(s.awards.currency, "AED"), sql`${s.awards.createdAt} >= ${yearStart}`, sql`${s.serviceRequests.costCenterId} IS NOT NULL`))
-      .groupBy(s.serviceRequests.costCenterId) : [];
+    const spent = rows.length ? await costCenterSpend(d, input.orgId) : new Map<string, { total: number; n: number }>();
     return rows.map((c) => {
-      const sp = spent.find((x) => x.cc === c.id);
-      return { ...c, spentThisYear: String(Number(sp?.total ?? 0).toFixed(2)), awardsThisYear: Number(sp?.n ?? 0) };
+      const sp = spent.get(c.id);
+      return { ...c, spentThisYear: String((sp?.total ?? 0).toFixed(2)), awardsThisYear: sp?.n ?? 0 };
     });
   }),
 
@@ -699,7 +695,8 @@ export const orgRouter = router({
   /** Approvals inbox for the signed-in approver. */
   myApprovals: actorProcedure.input(z.object({ orgId: z.string().max(26) }).optional()).query(async ({ ctx, input }) => {
     const d = db();
-    const orgIds = input?.orgId ? [input.orgId] : ctx.actor.memberships.map((m) => m.orgId);
+    // only companies the person belongs to (another company's approvals, amounts and budgets stay hidden)
+    const orgIds = input?.orgId ? (orgMembership(ctx.actor, input.orgId) ? [input.orgId] : []) : ctx.actor.memberships.map((m) => m.orgId);
     if (!orgIds.length) return [];
     const rows = await d.select().from(s.approvalRequests).where(sql`${s.approvalRequests.orgId} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)}) AND ${s.approvalRequests.status}='pending'`).orderBy(asc(s.approvalRequests.createdAt));
     // the server says who decides: this member themselves, or as the stand-in of an away approver (named)
@@ -710,10 +707,54 @@ export const orgRouter = router({
       if (r.policyId && !policies.has(r.policyId)) policies.set(r.policyId, (await d.select({ steps: s.approvalPolicies.steps }).from(s.approvalPolicies).where(eq(s.approvalPolicies.id, r.policyId)).limit(1))[0]?.steps);
       const as = m ? await decidesAs(d, { orgId: r.orgId, steps: r.policyId ? policies.get(r.policyId) : undefined, currentStep: r.currentStep, userId: ctx.actor.user.id, role: m.role }) : false;
       const onBehalfOfName = typeof as === "number" ? (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, as)).limit(1))[0]?.name ?? "—" : null;
-      out.push({ ...r, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName });
+      out.push({ ...r, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName, budget: await approvalBudget(d, r) });
     }
     return out;
   }),
 });
+
+/** What a company awarded this calendar year per cost center (AED, active awards). */
+async function costCenterSpend(d: ReturnType<typeof db>, orgId: string, ccId?: string) {
+  const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+  const rows = await d.select({ cc: s.serviceRequests.costCenterId, total: sql<string>`COALESCE(SUM(${s.awards.amount}),0)`, n: sql<number>`COUNT(*)` })
+    .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
+    .where(and(eq(s.awards.buyerOrgId, orgId), eq(s.awards.status, "active"), eq(s.awards.currency, "AED"), sql`${s.awards.createdAt} >= ${yearStart}`,
+      ccId ? eq(s.serviceRequests.costCenterId, ccId) : sql`${s.serviceRequests.costCenterId} IS NOT NULL`))
+    .groupBy(s.serviceRequests.costCenterId);
+  return new Map(rows.filter((x) => x.cc).map((x) => [x.cc as string, { total: Number(x.total), n: Number(x.n) }]));
+}
+
+/**
+ * The cost center a pending request is charged to, as the approver needs it before deciding: its yearly budget,
+ * what was awarded against it this year, what other requests waiting for approval would add, and what is left
+ * after this one. Only AED amounts are counted, like the cost centers page.
+ */
+async function approvalBudget(d: ReturnType<typeof db>, a: typeof s.approvalRequests.$inferSelect) {
+  if (a.entityType !== "service_request") return null;
+  const [r] = await d.select({ costCenterId: s.serviceRequests.costCenterId, currency: s.serviceRequests.currency }).from(s.serviceRequests)
+    .where(and(eq(s.serviceRequests.id, a.entityId), eq(s.serviceRequests.buyerOrgId, a.orgId))).limit(1);
+  if (!r?.costCenterId) return null;
+  const [cc] = await d.select().from(s.costCenters).where(and(eq(s.costCenters.id, r.costCenterId), eq(s.costCenters.orgId, a.orgId))).limit(1);
+  if (!cc) return null;
+  const spent = (await costCenterSpend(d, a.orgId, cc.id)).get(cc.id)?.total ?? 0;
+  const [pend] = await d.select({ total: sql<string>`COALESCE(SUM(${s.approvalRequests.amount}),0)`, n: sql<number>`COUNT(*)` })
+    .from(s.approvalRequests).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.approvalRequests.entityId))
+    .where(and(eq(s.approvalRequests.orgId, a.orgId), eq(s.approvalRequests.status, "pending"), eq(s.approvalRequests.entityType, "service_request"),
+      sql`${s.approvalRequests.id} <> ${a.id}`, eq(s.serviceRequests.costCenterId, cc.id), eq(s.serviceRequests.currency, "AED")));
+  const budget = cc.budgetAmount == null ? null : Number(cc.budgetAmount);
+  const counted = r.currency === "AED";
+  const amount = counted && a.amount != null ? Number(a.amount) : 0;
+  const otherPending = Number(pend?.total ?? 0);
+  const after = budget == null ? null : budget - spent - otherPending - amount;
+  const state = budget == null || budget <= 0 ? "no_budget" : after! < 0 ? "over" : (spent + otherPending + amount) / budget >= 0.8 ? "near" : "within";
+  const f = (n: number | null) => (n == null ? null : n.toFixed(2));
+  return {
+    costCenterCode: cc.code, costCenterName: cc.name, budget: f(budget), spentThisYear: f(spent),
+    otherPending: f(otherPending), otherPendingCount: Number(pend?.n ?? 0), remainingAfter: f(after),
+    state: state as "no_budget" | "within" | "near" | "over",
+    /** this request is in another currency or has no amount, so it is not added */
+    amountCounted: counted && a.amount != null,
+  };
+}
 
 export { ensureRole };
