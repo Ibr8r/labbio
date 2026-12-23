@@ -10,6 +10,8 @@ import { Switch } from "@/components/ui/switch";
 import { EmptyState, Money, Note, Num, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { ResponseSpeed, responseText } from "@/components/app/ResponseSpeed";
 import { TrackRecord, trackText } from "@/components/app/TrackRecord";
+import { PaymentPlanView } from "@/components/app/PaymentPlan";
+import { TRIGGER_LABEL, type PaymentPlan } from "@shared/paymentPlan";
 import { aliasText, evaluationLabel, pricingLabel, type Compare, type RequestFull } from "./_shared";
 
 type Data = Extract<Compare, { sealed: false }>;
@@ -123,7 +125,7 @@ function CoverageMeter({ o, compact }: { o: Offer; compact?: boolean }) {
 
 /* ------------------------------------------------------------------ card */
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-0.5 break-words text-sm font-medium text-foreground">{children}</dd></div>;
 }
 
@@ -174,6 +176,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <Fact label={L("مطابقة البنود", "Item match")}><CoverageMeter o={o} compact /></Fact>
         <Fact label={L("صالح حتى", "Valid until")}>{o.validUntil ? <span className={cn("num", o.expired && "text-destructive")}>{fmtDate(o.validUntil, locale)}</span> : notGiven(L)}{o.extensionRequestedAt ? <span className="block text-xs font-normal text-muted-foreground" data-testid="extension-asked">{L("طلبتَ التمديد", "Extension asked")} · {fmtDate(o.extensionRequestedAt, locale)}</span> : null}</Fact>
         <Fact label={L("شروط الدفع", "Payment terms")}>{o.paymentTerms || notGiven(L)}</Fact>
+        <div className="col-span-2" data-testid="offer-plan"><Fact label={<span className="inline-flex flex-wrap items-center gap-1.5">{L("خطة الدفعات", "Payment schedule")}{o.paymentPlanDiffers && <Tag tone="amber">{L("تختلف عن خطتك", "Differs from your plan")}</Tag>}</span>}><PaymentPlanView plan={o.paymentPlan as PaymentPlan | null} total={String(o.total)} currency={o.currency} /></Fact></div>
         <Fact label={L("المرفقات", "Attachments")}><span className="inline-flex items-center gap-1"><Paperclip className="size-3.5" aria-hidden /><Num>{o.attachmentsCount}</Num></span></Fact>
       </dl>
       {open && <div className="space-y-3 border-t border-border pt-3 text-sm">
@@ -251,6 +254,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
   const bCov = bestOf(offers.map((o) => o.coverage.pct), "max");
   const bVal = bestOf(offers.map((o) => o.valueScore), "max");
   const txt = (v: string | null | undefined) => v?.trim() || "—";
+  const planRaw = (p: PaymentPlan | null) => (p?.stages?.length ? p.stages.map((x) => `${x.label} ${Number(x.pct)}% (${L(TRIGGER_LABEL[x.trigger].ar, TRIGGER_LABEL[x.trigger].en)})`).join(" / ") : L("دفعة واحدة", "Single payment"));
   const rows: Row[] = [
     { key: "total", label: L("السعر النهائي", "Final price"), values: offers.map((o) => ({ node: <span className="text-base font-bold"><Money value={o.total} currency={o.currency} /></span>, raw: String(o.total), best: o.total === bTotal })) },
     { key: "diff", label: L("الفرق عن الأقل", "Difference from lowest"), values: offers.map((o) => { const d = o.total - minTotal; return { node: d === 0 ? L("الأقل", "Lowest") : <>+{fmtMoney(d, o.currency)} <span className="text-muted-foreground">({fmtNum(Math.round((d / minTotal) * 1000) / 10)}%)</span></>, raw: String(d) }; }) },
@@ -264,6 +268,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
     { key: "track", label: L("سجل التنفيذ على labbio", "labbio track record"), values: offers.map((o) => ({ node: <span className="text-xs">{trackText(o.track, L)}</span>, raw: trackText(o.track, L), best: o.track.completionPct != null && o.track.completionPct === bTrack })) },
     { key: "speed", label: L("سرعة الاستجابة", "Responsiveness"), values: offers.map((o) => ({ node: <span className="text-xs">{responseText(o.response, L, locale)}</span>, raw: responseText(o.response, L, locale) })) },
     { key: "value", label: L("درجة القيمة (أوزانك)", "Value score (your weights)"), values: offers.map((o) => ({ node: <><Num>{o.valueScore.toFixed(1)}</Num> / 100</>, raw: String(o.valueScore), best: o.valueScore === bVal })) },
+    { key: "plan", label: L("خطة الدفعات", "Payment schedule"), values: offers.map((o) => ({ node: <div className="space-y-1">{o.paymentPlanDiffers && <Tag tone="amber">{L("تختلف عن خطتك", "Differs from your plan")}</Tag>}<PaymentPlanView plan={o.paymentPlan as PaymentPlan | null} total={String(o.total)} currency={o.currency} /></div>, raw: planRaw(o.paymentPlan as PaymentPlan | null) })) },
     { key: "payment", label: L("شروط الدفع", "Payment terms"), values: offers.map((o) => ({ node: txt(o.paymentTerms), raw: txt(o.paymentTerms) })) },
     { key: "inclusions", label: L("البنود المشمولة", "Included"), values: offers.map((o) => ({ node: <span className="whitespace-pre-line">{txt(o.inclusions)}</span>, raw: txt(o.inclusions) })) },
     { key: "exclusions", label: L("البنود المستثناة", "Excluded"), values: offers.map((o) => ({ node: <span className="whitespace-pre-line">{txt(o.exclusions)}</span>, raw: txt(o.exclusions) })) },

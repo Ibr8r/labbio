@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { PaymentPlanView } from "@/components/app/PaymentPlan";
+import type { PaymentPlan } from "@shared/paymentPlan";
 import { ShareLink } from "@/components/app/CalendarShare";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { RequestQuestions } from "../shared/RequestQuestions";
@@ -93,6 +95,7 @@ export default function OpportunityDetail() {
             { k: t("m.budget"), v: r.budgetVisible || r.revealed ? <Money value={r.budget} currency={r.currency} /> : <Tag>{L("مخفية", "Hidden")}</Tag> },
             { k: L("الضمان المطلوب", "Requested warranty"), v: r.warrantyMonths == null ? "—" : <><Num>{r.warrantyMonths}</Num> {L("شهر", "months")}</> },
             { k: L("شروط الدفع", "Payment terms"), v: r.paymentTerms },
+            { k: L("خطة الدفعات المقترحة", "Proposed payment schedule"), v: <PaymentPlanView plan={r.paymentPlan as PaymentPlan | null} items={(r.items ?? []).map((it: { itemNo: number; description: string }) => ({ itemNo: it.itemNo, description: it.description }))} /> },
             { k: L("زيارة الموقع", "Site visit"), v: r.siteVisitRequired ? L("مطلوبة", "Required") : L("غير مطلوبة", "Not required") },
             { k: L("نافذة الزيارة", "Visit window"), v: r.visitWindow },
             { k: L("الترسية الجزئية", "Partial award"), v: r.allowPartialAward ? L("مسموحة", "Allowed") : L("غير مسموحة", "Not allowed") },

@@ -1,4 +1,5 @@
 import { routeError } from "../services/monitoring";
+import { TRIGGER_LABEL } from "../../shared/paymentPlan";
 import { partyProfileIs } from "../services/partyProfile";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
@@ -559,6 +560,17 @@ function registerPdfRoutes(app: Express) {
             provider: signatures.find((x) => x.side === "provider") ? { typedName: signatures.find((x) => x.side === "provider")!.typedName, signedAt: signatures.find((x) => x.side === "provider")!.signedAt, documentHash: signatures.find((x) => x.side === "provider")!.documentHash } : null,
           },
           partial: Boolean(snap.partial),
+          paymentStages: await (async () => {
+            const loc = localeOf(req.query.locale);
+            const st = await d.select().from(s.paymentStages).where(and(eq(s.paymentStages.contractId, c.id), eq(s.paymentStages.status, "active"))).orderBy(s.paymentStages.seq);
+            if (!st.length) return undefined;
+            const ms = p ? await d.select({ id: s.milestones.id, title: s.milestones.title }).from(s.milestones).where(eq(s.milestones.projectId, p.id)) : [];
+            return st.map((x) => {
+              const w = TRIGGER_LABEL[x.trigger][loc === "ar" ? "ar" : "en"];
+              const when = x.trigger === "milestone" ? `${w}: ${ms.find((m) => m.id === x.milestoneId)?.title ?? ""}` : x.trigger === "date" && x.dueDate ? `${loc === "ar" ? "في" : "on"} ${x.dueDate.toISOString().slice(0, 10)}` : w;
+              return { seq: x.seq, label: x.label, pct: x.pct, amount: x.amount, when };
+            });
+          })(),
         },
         await brandOf(),
       );

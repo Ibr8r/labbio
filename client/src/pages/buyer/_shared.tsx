@@ -1,3 +1,4 @@
+import type { PaymentPlan } from "@shared/paymentPlan";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../server/routers";
 import { useEffect, useState, type ReactNode } from "react";
@@ -371,6 +372,8 @@ export type FormState = {
   quotesDeadline: string;
   warrantyMonths: string;
   paymentTerms: string;
+  /** agreed payment schedule proposed to providers (null = a single invoice) */
+  paymentPlan: PaymentPlan | null;
   siteVisitRequired: boolean;
   visitWindow: string;
   allowPartialAward: boolean;
@@ -469,6 +472,7 @@ export function emptyForm(): FormState {
     quotesDeadline: toLocalInput(new Date(Date.now() + 7 * 86400_000)),
     warrantyMonths: "",
     paymentTerms: "",
+    paymentPlan: null,
     siteVisitRequired: false,
     visitWindow: "",
     allowPartialAward: false,
@@ -536,6 +540,7 @@ export function formFromRequest(r: RequestFull): FormState {
     quotesDeadline: toLocalInput(r.quotesDeadline),
     warrantyMonths: r.warrantyMonths?.toString() ?? "",
     paymentTerms: r.paymentTerms ?? "",
+    paymentPlan: (r.paymentPlan as PaymentPlan | null) ?? null,
     siteVisitRequired: r.siteVisitRequired,
     visitWindow: r.visitWindow ?? "",
     allowPartialAward: r.allowPartialAward,

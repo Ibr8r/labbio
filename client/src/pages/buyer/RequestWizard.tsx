@@ -624,6 +624,7 @@ function FormEditor({
       quotesDeadline: fromLocalInput(f.quotesDeadline)!,
       warrantyMonths: f.warrantyMonths ? Number(f.warrantyMonths) : undefined,
       paymentTerms: f.paymentTerms || undefined,
+      paymentPlan: f.paymentPlan,
       siteVisitRequired: f.siteVisitRequired,
       visitWindow: f.visitWindow || undefined,
       allowPartialAward: f.allowPartialAward,

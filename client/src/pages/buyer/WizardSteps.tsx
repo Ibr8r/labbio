@@ -60,6 +60,7 @@ import {
   Tag,
 } from "@/components/app/ui";
 import type { UploadedFile } from "@/lib/upload";
+import { PaymentPlanEditor, PaymentPlanView } from "@/components/app/PaymentPlan";
 import {
   AuctionRules,
   CategoryCrumb,
@@ -868,6 +869,20 @@ export function TermsStep({
               }
               maxLength={400}
               rows={3}
+            />
+          </Field>
+          <Field
+            label={L("خطة الدفعات", "Payment schedule")}
+            className="sm:col-span-2"
+          >
+            <PaymentPlanEditor
+              idPrefix="request-plan"
+              mode="request"
+              value={form.paymentPlan ?? null}
+              onChange={paymentPlan => setForm(f => ({ ...f, paymentPlan }))}
+              currency={form.currency}
+              allowMilestones={form.competitionMode !== "auction"}
+              items={[{ itemNo: 1, description: form.title || L("الخدمة", "The service") }]}
             />
           </Field>
           {memberships.length > 0 && (
@@ -1691,6 +1706,20 @@ export function LocationStep({
               maxLength={400}
             />
           </Field>
+          <Field
+            label={L("خطة الدفعات", "Payment schedule")}
+            className="sm:col-span-2"
+          >
+            <PaymentPlanEditor
+              idPrefix="request-plan"
+              mode="request"
+              value={form.paymentPlan ?? null}
+              onChange={paymentPlan => setForm(f => ({ ...f, paymentPlan }))}
+              currency={form.currency}
+              allowMilestones={form.competitionMode !== "auction"}
+              items={form.items.map((it, i) => ({ itemNo: i + 1, description: it.description || `${L("بند", "Item")} ${i + 1}` }))}
+            />
+          </Field>
         </div>
         <div className="mt-5 space-y-4 border-t border-border pt-5">
           <label
@@ -2394,6 +2423,14 @@ export function ReviewStep(props: StepProps) {
                 "—"
               )}{" "}
               · {form.paymentTerms || "—"}
+            </dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-muted-foreground">
+              {L("خطة الدفعات", "Payment schedule")}
+            </dt>
+            <dd className="mt-1">
+              <PaymentPlanView plan={form.paymentPlan} currency={form.currency} />
             </dd>
           </div>
           <div>

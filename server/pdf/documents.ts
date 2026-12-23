@@ -152,6 +152,8 @@ export type ContractDocInput = {
   changeOrders?: Array<{ changeNo: number; description: string; priceDelta: string }>;
   signatures?: { buyer?: { typedName: string; signedAt: Date; documentHash: string } | null; provider?: { typedName: string; signedAt: Date; documentHash: string } | null };
   partial?: boolean;
+  /** the agreed payment schedule (one claim per stage), already worded in the document's language */
+  paymentStages?: Array<{ seq: number; label: string; pct: string; amount: string; when: string }>;
 };
 
 export async function buildContractPdf(input: ContractDocInput, brand = "labbio") {
@@ -185,6 +187,17 @@ export async function buildContractPdf(input: ContractDocInput, brand = "labbio"
   y += 10;
   const total = input.changeOrders?.length ? (input.items.reduce((a, i) => a + Number(i.lineTotal), 0) + input.changeOrders.reduce((a, c) => a + Number(c.priceDelta), 0)).toFixed(2) : input.contract.total;
   y = drawKeyValue(doc, rtl ? left : left + width / 2, y, width / 2, [{ label: t.grand, value: money(input.contract.currency, total) }], { font, rtl, cols: 1, size: 11 });
+  if (input.paymentStages?.length) {
+    y += 10;
+    y = drawParagraph(doc, locale === "ar" ? "خطة الدفعات المتفق عليها (مطالبة مستقلة لكل دفعة عند استحقاقها)" : "Agreed payment schedule (one claim per stage when it falls due)", left, y, width, { font, size: 10, bold: true, rtl, align: rtl ? "right" : "left" }).height + y + 4;
+    y = drawTable(doc, left, y, width, [
+      { key: "n", label: "#", width: 0.06 },
+      { key: "l", label: locale === "ar" ? "الدفعة" : "Stage", width: 0.3 },
+      { key: "w", label: locale === "ar" ? "تستحق" : "Due", width: 0.34 },
+      { key: "p", label: "%", width: 0.1, align: "end" as const },
+      { key: "a", label: t.grand, width: 0.2, align: "end" as const },
+    ], input.paymentStages.map((x) => [String(x.seq), x.label, x.when, Number(x.pct).toFixed(2), Number(x.amount).toFixed(2)]), { font, rtl, zebra: true });
+  }
   y += 10;
   y = drawParagraph(doc, t.contractTitle, left, y, width, { font, size: 10, bold: true, rtl, align: rtl ? "right" : "left" }).height + y;
   y = drawParagraph(doc, t.terms, left, y, width, { font, size: 8.5, color: "#64748B", rtl, align: rtl ? "right" : "left" }).height + y + 14;

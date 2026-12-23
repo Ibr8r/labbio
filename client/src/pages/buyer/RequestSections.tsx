@@ -1,4 +1,6 @@
 import { useBuyerBase } from "@/pages/shared/common";
+import { PaymentPlanView } from "@/components/app/PaymentPlan";
+import type { PaymentPlan } from "@shared/paymentPlan";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Check, Clock3, FileText, Landmark, LockKeyhole, ShieldCheck, X } from "lucide-react";
@@ -51,6 +53,7 @@ export function OverviewPanel({ request, categories, regions }: { request: Reque
       { k: L("إغلاق العروض", "Offers deadline"), v: <span className="num">{fmtDateTime(request.quotesDeadline, locale)}</span> },
       { k: L("الضمان", "Warranty"), v: request.warrantyMonths == null ? "—" : <><Num>{request.warrantyMonths}</Num> {L("شهر", "months")}</> },
       { k: L("شروط الدفع", "Payment terms"), v: request.paymentTerms || "—" },
+      { k: L("خطة الدفعات", "Payment schedule"), v: <PaymentPlanView plan={request.paymentPlan as PaymentPlan | null} items={request.items.map((it: { itemNo: number; description: string }) => ({ itemNo: it.itemNo, description: it.description }))} /> },
       { k: L("زيارة الموقع", "Site visit"), v: request.siteVisitRequired ? `${L("مطلوبة", "Required")} · ${request.visitWindow ?? L("لم تُحدد نافذة", "Window not specified")}` : L("غير مطلوبة", "Not required") },
       { k: L("الترسية الجزئية", "Partial award"), v: request.allowPartialAward ? L("مسموحة وفق بنود وكميات الخادم", "Allowed under server items and quantities") : L("غير مسموحة", "Not allowed") },
       { k: L("معايير القيمة", "Value weights"), v: criteria.length ? <div className="flex flex-wrap gap-1">{criteria.map((c) => <Tag key={c.key}>{c.key === "price" ? L("السعر", "Price") : c.key === "timeline" ? L("المدة", "Timeline") : c.key === "warranty" ? L("الضمان", "Warranty") : c.key === "rating" ? L("التقييم", "Rating") : L("التوثيق", "Verification")} <Num>{totalWeight > 0 ? Math.round(c.weight / totalWeight * 1000) / 10 : 0}%</Num></Tag>)}</div> : "—" },

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { PaymentPlanEditor, PaymentPlanView } from "@/components/app/PaymentPlan";
+import { samePlan, type PaymentPlan } from "@shared/paymentPlan";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Paperclip, Save, Send, ShieldCheck } from "lucide-react";
@@ -19,10 +21,10 @@ type FormLine = { requestItemId: string; supplierProductId: string; description:
 type FormState = {
   pricingModel: PricingModel; taxInclusive: boolean; defaultTaxRatePct: string;
   transportFee: string; installationFee: string; transportTaxRatePct: string; installationTaxRatePct: string;
-  timelineDays: string; warrantyMonths: string; validUntil: string; paymentTerms: string; inclusions: string; exclusions: string; alternatives: string; notes: string;
+  timelineDays: string; warrantyMonths: string; validUntil: string; paymentTerms: string; paymentPlan: PaymentPlan | null; inclusions: string; exclusions: string; alternatives: string; notes: string;
   lines: FormLine[];
 };
-const blankForm = (): FormState => ({ pricingModel: "fixed", taxInclusive: false, defaultTaxRatePct: "0", transportFee: "0", installationFee: "0", transportTaxRatePct: "0", installationTaxRatePct: "0", timelineDays: "", warrantyMonths: "", validUntil: "", paymentTerms: "", inclusions: "", exclusions: "", alternatives: "", notes: "", lines: [] });
+const blankForm = (): FormState => ({ pricingModel: "fixed", taxInclusive: false, defaultTaxRatePct: "0", transportFee: "0", installationFee: "0", transportTaxRatePct: "0", installationTaxRatePct: "0", timelineDays: "", warrantyMonths: "", validUntil: "", paymentTerms: "", paymentPlan: null, inclusions: "", exclusions: "", alternatives: "", notes: "", lines: [] });
 const decimalInput = (value: string) => value.replace(/[٠-٩]/g, (n) => String("٠١٢٣٤٥٦٧٨٩".indexOf(n))).replace(/[۰-۹]/g, (n) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(n))).replace(/[٫،]/g, ".").replace(/[,\s]/g, "");
 const isDecimal = (value: string, max = 24) => value.length > 0 && value.length <= max && /^\d+(\.\d+)?$/.test(value) && Number.isFinite(Number(value));
 const optionalInt = (value: string, max: number) => value === "" ? { valid: true, value: undefined } : { valid: /^\d+$/.test(value) && Number(value) <= max, value: Number(value) };
@@ -122,7 +124,7 @@ export default function QuoteEditor() {
       transportFee: saved?.transportFee ?? "0", installationFee: saved?.installationFee ?? "0",
       transportTaxRatePct: "0", installationTaxRatePct: "0",
       timelineDays: saved?.timelineDays == null ? "" : String(saved.timelineDays), warrantyMonths: saved?.warrantyMonths == null ? "" : String(saved.warrantyMonths),
-      validUntil: toLocalInput(saved?.validUntil), paymentTerms: saved?.paymentTerms ?? request.paymentTerms ?? "", inclusions: saved?.inclusions ?? "", exclusions: saved?.exclusions ?? "", alternatives: saved?.alternatives ?? "", notes: saved?.notes ?? "",
+      validUntil: toLocalInput(saved?.validUntil), paymentTerms: saved?.paymentTerms ?? request.paymentTerms ?? "", paymentPlan: saved ? ((saved as { paymentPlan?: PaymentPlan | null }).paymentPlan ?? null) : ((request.paymentPlan as PaymentPlan | null) ?? null), inclusions: saved?.inclusions ?? "", exclusions: saved?.exclusions ?? "", alternatives: saved?.alternatives ?? "", notes: saved?.notes ?? "",
       lines: request.items.map((item, index) => {
         const line = saved?.items.find((candidate) => candidate.requestItemId === item.id) ?? saved?.items[index];
         return { requestItemId: item.id, supplierProductId: (line as { supplierProductId?: string | null } | undefined)?.supplierProductId ?? "", description: item.description, quantity: item.quantity, unit: item.unit ?? "", unitPrice: line?.unitPrice ?? "", discountPct: line?.discountPct ?? "0", taxRatePct: line?.taxRatePct ?? tax };
@@ -160,6 +162,11 @@ export default function QuoteEditor() {
   const validDate = form.validUntil ? new Date(form.validUntil) : undefined;
   const validUntilInvalid = Boolean(form.validUntil && (!validDate || !Number.isFinite(validDate.getTime())));
   const estimate = estimateEntered(form);
+  // the agreed payment schedule: fixed in auctions and tenders, otherwise the provider keeps the buyer's or proposes another
+  const buyerPlan = (request?.paymentPlan as PaymentPlan | null | undefined) ?? null;
+  const planFixed = request?.competitionMode === "auction" || Boolean((request as { isTender?: boolean } | undefined)?.isTender);
+  const planItems = (request?.items ?? []).map((it) => ({ itemNo: (it as { itemNo: number }).itemNo, description: it.description }));
+  const planTotal = savedTotals?.grandTotal ?? detail?.grandTotal ?? null;
 
   function lineError(line: FormLine, field: "unitPrice" | "discountPct" | "taxRatePct"): string | null {
     const value = line[field];
@@ -184,6 +191,7 @@ export default function QuoteEditor() {
       transportFee: form.transportFee || "0", installationFee: form.installationFee || "0",
       transportTaxRatePct: form.transportTaxRatePct || undefined, installationTaxRatePct: form.installationTaxRatePct || undefined,
       timelineDays: timeline.value, warrantyMonths: warranty.value, validUntil: validDate, paymentTerms: form.paymentTerms.trim() || undefined,
+      ...(planFixed ? {} : { paymentPlan: form.paymentPlan }),
       inclusions: form.inclusions.trim() || undefined, exclusions: form.exclusions.trim() || undefined, alternatives: form.alternatives.trim() || undefined, notes: form.notes.trim() || undefined,
       items: form.lines.map((line) => ({ requestItemId: line.requestItemId, supplierProductId: line.supplierProductId || undefined, description: line.description, quantity: line.quantity, unit: line.unit || undefined, unitPrice: line.unitPrice, discountPct: line.discountPct || "0", taxRatePct: line.taxRatePct || form.defaultTaxRatePct || "0" })),
     };
@@ -307,6 +315,12 @@ export default function QuoteEditor() {
         <Section title={L("شروط العرض والملاحظات", "Offer terms and notes")}>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={L("شروط الدفع", "Payment terms")} htmlFor="quote-payment-terms" className="sm:col-span-2"><Textarea id="quote-payment-terms" value={form.paymentTerms} maxLength={400} rows={2} onChange={(e) => update("paymentTerms", e.target.value)} disabled={busy} /></Field>
+            <Field label={L("خطة الدفعات", "Payment schedule")} className="sm:col-span-2" hint={planFixed ? undefined : samePlan(form.paymentPlan, buyerPlan) ? L("مطابقة لخطة المشتري.", "Same as the buyer's plan.") : L("تختلف عن خطة المشتري؛ سيرى المشتري الفرق عند المقارنة.", "Differs from the buyer's plan; the buyer sees the difference when comparing.")}>
+              {planFixed ? <div className="space-y-2" data-testid="quote-plan-fixed"><Note tone="info">{L("خطة الدفعات جزء من شروط هذا الطلب المعلنة، والتنافس على السعر فقط.", "The payment schedule is part of this request's announced terms; you compete on price only.")}</Note><PaymentPlanView plan={buyerPlan} items={planItems} total={planTotal} currency={request.currency} /></div>
+                : <><div className="mb-2 flex flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">{L("خطة المشتري:", "Buyer's plan:")}</span>{buyerPlan ? <Button type="button" size="sm" variant="ghost" className="h-7" disabled={busy} onClick={() => update("paymentPlan", buyerPlan)} data-testid="quote-plan-accept">{L("اعتماد خطة المشتري", "Use the buyer's plan")}</Button> : <span>{L("دفعة واحدة", "Single payment")}</span>}</div>
+                <PaymentPlanEditor idPrefix="quote-plan" mode="offer" value={form.paymentPlan} onChange={(v) => update("paymentPlan", v)} items={planItems} total={planTotal} currency={request.currency} />
+                {!planTotal && <p className="mt-1 text-xs text-muted-foreground">{L("احفظ المسودة أولاً لتظهر مبالغ الدفعات ويمكنك إدخالها بالمبالغ.", "Save the draft first to see stage amounts and to enter them as amounts.")}</p>}</>}
+            </Field>
             <Field label={L("ما يشمله العرض", "Inclusions")} htmlFor="quote-inclusions"><Textarea id="quote-inclusions" value={form.inclusions} maxLength={4000} rows={4} onChange={(e) => update("inclusions", e.target.value)} disabled={busy} /></Field>
             <Field label={L("المستثنى من العرض", "Exclusions")} htmlFor="quote-exclusions"><Textarea id="quote-exclusions" value={form.exclusions} maxLength={4000} rows={4} onChange={(e) => update("exclusions", e.target.value)} disabled={busy} /></Field>
             <Field label={L("البدائل المقترحة", "Proposed alternatives")} htmlFor="quote-alternatives" hint={L("اذكر البدائل بوضوح وبأسمائها الفنية، دون بيانات تواصل.", "Describe alternatives clearly using technical names, without contact details.")}><Textarea id="quote-alternatives" value={form.alternatives} maxLength={4000} rows={3} onChange={(e) => update("alternatives", e.target.value)} disabled={busy} /></Field>
