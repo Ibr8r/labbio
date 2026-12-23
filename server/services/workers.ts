@@ -1,3 +1,4 @@
+import { sweepWarrantyEnding } from "./warranty";
 import { writeAllowed } from "./readOnly";
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
@@ -68,9 +69,9 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number };
 
-const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0 };
+const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0 };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -197,7 +198,7 @@ export async function sweepDocumentExpiry(now = new Date()): Promise<number> {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -279,6 +280,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   out.verificationsExpired = ver.providersExpired;
   out.licencesExpired = ver.licencesExpired;
   out.expiryReminders = ver.reminders;
+
+  // 5b. warranties ending within a month: the buyer hears once, while defects can still be reported
+  out.warrantyEnding = await sweepWarrantyEnding(d, now);
 
   // 6. disputes past due → escalated
   const dsp = await d.execute(sql`UPDATE disputes SET status='escalated' WHERE status IN ('open','awaiting_response') AND dueAt IS NOT NULL AND dueAt < ${now}`);

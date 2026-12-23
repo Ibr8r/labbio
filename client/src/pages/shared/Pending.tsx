@@ -21,6 +21,8 @@ export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L
   confirm_visit: { icon: ClipboardCheck, label: (L, i) => L(`زيارة الصيانة #${i.meta?.seq ?? ""} تمت — أكّدها`, `Maintenance visit #${i.meta?.seq ?? ""} done — confirm it`), action: (L) => L("تأكيد", "Confirm") },
   pay_invoice: { icon: Receipt, label: (L, i) => i.meta?.overdue ? L("فاتورة متأخرة", "Overdue invoice") : L("فاتورة بانتظار الدفع", "Invoice to pay"), action: (L) => L("عرض الفاتورة", "View invoice") },
   final_offer: { icon: Trophy, label: (L) => L("دعوة لتقديم عرض نهائي", "Invited to give a final offer"), action: (L) => L("تقديم العرض النهائي", "Give final offer") },
+  warranty_claim: { icon: ShieldCheck, label: (L, i) => i.meta?.status === "accepted" ? L("طلب ضمان قبلته ينتظر المعالجة", "A warranty claim you accepted awaits the fix") : L("العميل أبلغ عن مشكلة ضمن الضمان", "The client reported a problem under warranty"), action: (L) => L("فتح طلب الضمان", "Open warranty claim") },
+  confirm_warranty_fix: { icon: ShieldCheck, label: (L) => L("المزوّد عالج مشكلة الضمان — أكّد من فضلك", "The provider fixed a warranty problem — please confirm"), action: (L) => L("تأكيد المعالجة", "Confirm the fix") },
   extend_quote: { icon: CalendarClock, label: (L) => L("المشتري يطلب تمديد صلاحية عرضك", "The buyer asks you to extend your offer"), action: (L) => L("تمديد العرض", "Extend offer") },
   reconfirm_quote: { icon: RefreshCcw, label: (L) => L("تغيّر الطلب — أعد تأكيد عرضك", "Request changed — reconfirm your offer"), action: (L) => L("مراجعة العرض", "Review offer") },
   start_work: { icon: Hammer, label: (L) => L("العقد ساري — ابدأ العمل", "Contract active — start work"), action: (L) => L("فتح المشروع", "Open project") },

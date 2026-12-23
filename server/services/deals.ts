@@ -39,6 +39,7 @@ import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../do
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
+import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
 import type { OrgCapability } from "../domain/permissions";
 
 const dec = z.string().regex(/^\d+(\.\d+)?$/).max(24);
@@ -514,15 +515,19 @@ export const projectRouter = router({
     const buyerUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, p.buyerUserId)));
     const provUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, p.providerUserId)));
     const changeTotal = changes.filter((x) => x.status === "approved").reduce((acc, x) => acc.plus(x.priceDelta), D(0));
+    const proof = await proofFilesOf(d, p.id);
+    const warranty = warrantyOf(p, contract.snapshot);
     return {
-      ...p, side, milestones: ms, contract: { id: contract.id, contractNo: contract.contractNo, type: contract.type, status: contract.status, buyerSignedAt: contract.buyerSignedAt, providerSignedAt: contract.providerSignedAt, total: contract.total, currency: contract.currency, snapshot: contract.snapshot },
+      ...p, side, milestones: ms.map((m) => ({ ...m, files: proof.byMilestone.get(m.id) ?? [] })),
+      warranty: { months: warranty.months, endsAt: warranty.endsAt, active: warranty.active, daysLeft: warranty.daysLeft },
+      warrantyClaims: await claimsOf(d, p.id, proof.byClaim), contract: { id: contract.id, contractNo: contract.contractNo, type: contract.type, status: contract.status, buyerSignedAt: contract.buyerSignedAt, providerSignedAt: contract.providerSignedAt, total: contract.total, currency: contract.currency, snapshot: contract.snapshot },
       request: { id: req.id, requestNo: req.requestNo, title: req.title, emirateCode: req.emirateCode, city: req.city, privateAddress: side === "provider" || side === "buyer" ? req.privateAddress : null },
       deliveryReceipts: receipts, changeOrders: changes, invoices,
       contractTotal: round2(D(contract.total).plus(changeTotal)),
       reviews: reviewRows.map((x) => ({ id: x.id, authorUserId: x.authorUserId, targetType: x.targetType, rating: x.rating, comment: x.comment, status: x.status, createdAt: x.createdAt, replyText: x.replyText, mine: x.authorUserId === a.user.id })),
       disputes: disputesRows.map((x) => ({ id: x.id, disputeNo: x.disputeNo, status: x.status, reason: x.reason, openedByUserId: x.openedByUserId, createdAt: x.createdAt })),
       conversationIds: convos.map((c) => c.id),
-      provider: prov ? { userId: prov.userId, displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, rating: prov.reviewCount ? Math.round((prov.ratingSum / prov.reviewCount) * 10) / 10 : null, reviewCount: prov.reviewCount } : null,
+      provider: prov ? { profileId: prov.id, userId: prov.userId, displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, rating: prov.reviewCount ? Math.round((prov.ratingSum / prov.reviewCount) * 10) / 10 : null, reviewCount: prov.reviewCount } : null,
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
       canStart: side === "provider" && contract.status === "active",
     };
@@ -549,7 +554,7 @@ export const projectRouter = router({
   }),
 
   /** Provider reports a milestone complete. */
-  completeMilestone: actorProcedure.input(z.object({ projectId: z.string().max(26), milestoneId: z.string().max(26), notes: z.string().max(2000).optional() })).mutation(async ({ ctx, input }) => {
+  completeMilestone: actorProcedure.input(z.object({ projectId: z.string().max(26), milestoneId: z.string().max(26), notes: z.string().max(2000).optional(), attachmentIds: z.array(z.string().max(26)).max(MAX_PROOF_FILES).default([]) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -559,8 +564,10 @@ export const projectRouter = router({
       const m = must(await first(tx.select().from(s.milestones).where(and(eq(s.milestones.id, input.milestoneId), eq(s.milestones.projectId, p.id)))), "Milestone");
       if (!["pending", "in_progress"].includes(m.status)) throw badRequest(`Milestone is ${m.status}`);
       await tx.update(s.milestones).set({ status: "completed", completedAt: new Date(), notes: input.notes ?? m.notes }).where(eq(s.milestones.id, m.id));
+      // photos or files that show the work (taken before the buyer decides)
+      const files = await linkProofFiles(tx, a.user.id, p.id, input.attachmentIds, { milestoneId: m.id });
       await notify(tx, [p.buyerUserId], { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
-      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "milestone.complete", entityType: "milestone", entityId: m.id });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "milestone.complete", entityType: "milestone", entityId: m.id, after: { files } });
       return { ok: true };
     });
   }),
@@ -629,8 +636,11 @@ export const projectRouter = router({
       await tx.update(s.deliveryReceipts).set({ status: "accepted", acceptedByUserId: a.user.id, acceptedAt: new Date() }).where(eq(s.deliveryReceipts.id, rc.id));
       await tx.update(s.milestones).set({ status: "accepted", acceptedAt: new Date() }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "completed")));
       await setProjectStatus(tx, p, "completed", "buyer");
-      await tx.update(s.projects).set({ progress: 100, endDate: new Date() }).where(eq(s.projects.id, p.id));
       const c = await loadContract(tx, p.contractId);
+      // the agreed warranty starts on the accepted handover
+      const handover = new Date();
+      const warrantyMonths = agreedWarrantyMonths(c.snapshot);
+      await tx.update(s.projects).set({ progress: 100, endDate: handover, warrantyMonths, warrantyEndsAt: warrantyMonths ? addMonths(handover, warrantyMonths) : null }).where(eq(s.projects.id, p.id));
       await tx.update(s.contracts).set({ status: "completed" }).where(eq(s.contracts.id, c.id));
       await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(partyProfileIs(p.providerUserId, p.providerOrgId));
       const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));

@@ -1,3 +1,4 @@
+import { assertInviteesAllowed, excludedProfileIds, orgsExcluding } from "./exclusions";
 import { TRPCError } from "@trpc/server";
 import { alertsFor, recordHits } from "./opportunityAlerts";
 import { decidesAs, withStandIns } from "./approvalDelegation";
@@ -301,7 +302,7 @@ export async function loadMatchRules(tx: DbOrTx): Promise<Partial<MatchRules>> {
   return out;
 }
 
-export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "invitedUserIds" | "quantities"> & { visibility: string; id: string }): Promise<Array<{ userId: number; profileId?: string; score: number; reasons: string[] }>> {
+export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "invitedUserIds" | "quantities"> & { visibility: string; id: string; buyerOrgId?: string | null }): Promise<Array<{ userId: number; profileId?: string; score: number; reasons: string[] }>> {
   const data = await loadMatchData(tx);
   let invited: number[] | null = null;
   if (req.visibility === "invited") {
@@ -309,7 +310,10 @@ export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "in
   }
   // line quantities feed the soft capacity check (one indexed read for one request)
   const quantities = req.id ? (await tx.select({ q: s.requestItems.quantity, u: s.requestItems.unit }).from(s.requestItems).where(eq(s.requestItems.requestId, req.id))).map((r) => ({ qty: Number(r.q), unit: r.u })) : undefined;
-  return evaluateMatches(data, { ...req, invitedUserIds: invited, quantities });
+  const out = evaluateMatches(data, { ...req, invitedUserIds: invited, quantities });
+  // a company's excluded providers never match its requests
+  const excluded = await excludedProfileIds(tx, req.buyerOrgId);
+  return excluded.size ? out.filter((m) => !m.profileId || !excluded.has(m.profileId)) : out;
 }
 
 async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | null) {
@@ -369,12 +373,15 @@ export async function providerRequestAccess(d: DbOrTx, a: Actor, r: typeof s.ser
     hit = evaluateMatches(pmd, r).find((m) => m.profileId === pid);
     if (hit) previewOnly = true;
   }
+  // excluded by the buying company: the request no longer reaches this provider (an offer already sent stays theirs)
+  if (pid && r.buyerOrgId && (await excludedProfileIds(d, r.buyerOrgId)).has(pid)) { hit = undefined; previewOnly = false; }
   const anyMine = (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0];
   // one offer per person: an offer made from the person's other account (service / merchant) stays there
   const mine = anyMine && anyMine.providerProfileId === pid ? anyMine : undefined;
   const otherAccountOffer = Boolean(anyMine && !mine);
-  const canSee = !!a.provider && (Boolean(hit) || Boolean(anyMine) || invited);
-  return { invited, previewOnly, hit, mine, canSee, otherAccountOffer };
+  const excludedHere = Boolean(pid && r.buyerOrgId && !hit && !anyMine && (await excludedProfileIds(d, r.buyerOrgId)).has(pid));
+  const canSee = !!a.provider && (Boolean(hit) || Boolean(anyMine) || (invited && !excludedHere));
+  return { invited: invited && !excludedHere, previewOnly, hit, mine, canSee, otherAccountOffer };
 }
 
 export async function recordRequestView(d: DbOrTx, requestId: string, providerUserId: number) {
@@ -549,6 +556,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     await tx.insert(s.requestItems).values({ id: newId(), requestId: rid, itemNo: i + 1, description: it.description, specs: it.specs ?? null, quantity: it.quantity, unit: it.unit ?? null, deliveryDate: it.deliveryDate ?? null, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? null, rentalPeriodUnit: it.rentalPeriodUnit ?? null, sortOrder: it.sortOrder || i });
   }
   for (const v of input.fieldValues) await tx.insert(s.requestFieldValues).values({ id: newId(), requestId: rid, fieldId: v.fieldId, value: v.value as object });
+  await assertInviteesAllowed(tx, input.buyerOrgId, input.invitedUserIds.filter((u) => u !== actor.user.id));
   for (const u of [...new Set(input.invitedUserIds)]) {
     if (u === actor.user.id) continue;
     await tx.insert(s.requestInvitations).values({ id: newId(), requestId: rid, providerUserId: u, invitedByUserId: actor.user.id });
@@ -873,6 +881,7 @@ export const requestRouter = router({
     const qMap = new Map(myQuotes.filter((q) => q.pid === a.provider!.id).map((q) => [q.requestId, q.status]));
     const otherSet = new Set(myQuotes.filter((q) => q.pid !== a.provider!.id).map((q) => q.requestId));
     const invSet = new Set(invited.map((i) => i.requestId));
+    const excludedBy = await orgsExcluding(d, a.provider.id);
     const matchData = await loadMatchData(d);
     const isVerifiedProvider = a.provider.verificationStatus === "verified";
     const previewData: MatchData | null = !isVerifiedProvider && a.provider.status === "active"
@@ -888,6 +897,7 @@ export const requestRouter = router({
       if (input.minBudget && (!r.budgetVisible || Number(r.budget ?? 0) < Number(input.minBudget))) continue;
       if (input.maxBudget && (!r.budgetVisible || Number(r.budget ?? 0) > Number(input.maxBudget))) continue;
       if (r.visibility === "invited" && !invSet.has(r.id)) continue;
+      if (r.buyerOrgId && excludedBy.has(r.buyerOrgId) && !qMap.has(r.id)) continue;
       const matches = evaluateMatches(matchData, r);
       let hit = matches.find((m) => m.profileId === a.provider!.id);
       let requiresVerification = false;

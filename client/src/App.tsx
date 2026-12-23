@@ -108,6 +108,7 @@ const InvoiceDetail = lazy(() => import("./pages/shared/DealsViews").then((m) =>
 const InvoicesList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.InvoicesList })));
 const MessagesView = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.MessagesView })));
 const ProjectDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectDetail })));
+const MyWarranties = lazy(() => import("./pages/shared/Warranty").then((m) => ({ default: () => <m.MyWarranties base={window.location.pathname.startsWith("/company") ? "/company" : "/app"} /> })));
 const ProjectsList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectsList })));
 const SupportDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportDetail })));
 const SupportList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportList })));
@@ -240,6 +241,7 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app/requests/:id/edit" component={RequestWizard} />
       <Route path="/app/requests/:id" component={RequestDetail} />
       <Route path="/app/projects" component={() => <ProjectsList scope="buyer" />} />
+      <Route path="/app/warranties" component={MyWarranties} />
       <Route path="/app/projects/:id" component={ProjectDetailRoute} />
       <Route path="/app/contracts" component={() => <ContractsList scope="buyer" />} />
       <Route path="/app/contracts/:id" component={ContractDetailRoute} />
@@ -307,6 +309,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/requests/:id/edit" component={RequestWizard} />
       <Route path="/company/requests/:id" component={RequestDetail} />
       <Route path="/company/projects" component={() => <ProjectsList scope="buyer" />} />
+      <Route path="/company/warranties" component={MyWarranties} />
       <Route path="/company/projects/:id" component={ProjectDetailRoute} />
       <Route path="/company/contracts" component={CompanyContracts} />
       <Route path="/company/contracts/:id" component={ContractDetailRoute} />

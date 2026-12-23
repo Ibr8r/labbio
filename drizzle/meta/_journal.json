@@ -274,6 +274,13 @@
       "when": 1798016466560,
       "tag": "0038_offer_extension_templates",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "5",
+      "when": 1798024284741,
+      "tag": "0039_warranty_proof_exclusions",
+      "breakpoints": true
     }
   ]
 }

@@ -745,6 +745,22 @@ export const favoriteProviders = mysqlTable(
   (t) => ({ uniq: uniqueIndex("fav_user_provider").on(t.userId, t.providerUserId) })
 );
 
+/** A company keeps a provider away from its requests (internal reason, never shown to the provider). Removing keeps the row (removedAt). */
+export const orgProviderExclusions = mysqlTable(
+  "org_provider_exclusions",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    reason: varchar("reason", { length: 300 }),
+    createdByUserId: int("createdByUserId").notNull(),
+    removedAt: timestamp("removedAt"),
+    removedByUserId: int("removedByUserId"),
+    createdAt: created(),
+  },
+  (t) => ({ org: index("ope_org").on(t.orgId, t.removedAt), prov: index("ope_provider").on(t.providerProfileId, t.removedAt) }),
+);
+
 export const requestInvitations = mysqlTable("request_invitations", {
   id: id(),
   requestId: varchar("requestId", { length: 26 }).notNull(),
@@ -802,6 +818,10 @@ export const attachments = mysqlTable("attachments", {
   /** Conversation a draft attachment was uploaded to (messages context); set before messageId exists. */
   conversationId: varchar("conversationId", { length: 26 }),
   disputeId: varchar("disputeId", { length: 26 }),
+  /** "delivery" files: the project they belong to, and the milestone or warranty claim they prove (null while still a draft). */
+  projectId: varchar("projectId", { length: 26 }),
+  milestoneId: varchar("milestoneId", { length: 26 }),
+  warrantyClaimId: varchar("warrantyClaimId", { length: 26 }),
   context: mysqlEnum("context", ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"]).notNull(),
   storageKey: varchar("storageKey", { length: 500 }).notNull(),
   displayName: varchar("displayName", { length: 200 }).notNull(),
@@ -812,7 +832,7 @@ export const attachments = mysqlTable("attachments", {
   scanNote: varchar("scanNote", { length: 400 }),
   visibility: mysqlEnum("visibility", ["participants", "buyer_only", "owner_only", "support"]).default("participants").notNull(),
   createdAt: created(),
-}, (t) => ({ byRequest: index("att_request").on(t.requestId), byQuotation: index("att_quotation").on(t.quotationId), byMessage: index("att_message").on(t.messageId) }));
+}, (t) => ({ byRequest: index("att_request").on(t.requestId), byQuotation: index("att_quotation").on(t.quotationId), byMessage: index("att_message").on(t.messageId), byProject: index("att_project").on(t.projectId) }));
 
 /* --------------------------------------------------------------- auctions */
 export const auctions = mysqlTable(
@@ -1100,9 +1120,34 @@ export const projects = mysqlTable("projects", {
   endDate: timestamp("endDate"),
   rentalReturnDate: timestamp("rentalReturnDate"),
   progress: int("progress").default(0).notNull(),
+  /** Agreed warranty (from the contract) and when it ends, counted from the accepted handover. */
+  warrantyMonths: int("warrantyMonths"),
+  warrantyEndsAt: timestamp("warrantyEndsAt"),
   createdAt: created(),
   updatedAt: updated(),
 });
+
+/** A buyer reports a defect under a completed project's warranty; the provider answers, fixes it, and the buyer confirms. */
+export const warrantyClaims = mysqlTable(
+  "warranty_claims",
+  {
+    id: id(),
+    claimNo: varchar("claimNo", { length: 32 }).notNull().unique(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    openedByUserId: int("openedByUserId").notNull(),
+    description: text("description").notNull(),
+    /** open: waiting for the provider; accepted: the provider will fix it; fixed: the provider says it is done; closed: the buyer confirmed; declined: the provider says it is not covered. */
+    status: mysqlEnum("status", ["open", "accepted", "fixed", "closed", "declined"]).default("open").notNull(),
+    providerNote: text("providerNote"),
+    visitAt: timestamp("visitAt"),
+    respondedAt: timestamp("respondedAt"),
+    fixedAt: timestamp("fixedAt"),
+    closedAt: timestamp("closedAt"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ project: index("wc_project").on(t.projectId, t.status) }),
+);
 
 export const milestones = mysqlTable("milestones", {
   id: id(),

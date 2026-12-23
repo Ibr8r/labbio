@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 /**
  * Demo marketplace (demo databases only): ready-made providers, a merchant, and requests at every stage, so the person
  * testing the demo can try comparing offers, awarding, the contract, work in progress and a finished project with a review,
@@ -354,4 +355,77 @@ export async function seedDemoValidityDocsTemplates() {
   }
   await d.insert(s.systemSettings).values({ key: KEY3, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
   log("demo validity/docs/templates ready: an offer to extend, an insurance certificate ending in 20 days, a company template");
+}
+
+/** A small PNG (a coloured band picture) so proof photos show as real images on the demo. */
+function demoPng(w: number, h: number, top: [number, number, number], bottom: [number, number, number]): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const stripe = Math.floor(x / (w / 6)) % 2 === 0 ? 1 : 0.92;
+      for (let k = 0; k < 3; k++) raw[y * (w * 3 + 1) + 1 + x * 3 + k] = Math.round((top[k] * (1 - t) + bottom[k] * t) * stripe);
+    }
+  }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/**
+ * Proof photos on Lamaan's first cleaning milestone (waiting for Al Waha's acceptance), and a warranty claim on the
+ * finished AC maintenance with Al Saqr (agreed warranty 3 months), open so it waits for Al Saqr. Demo database only.
+ */
+export async function seedDemoWarrantyProof() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY4 = "demo_warranty_proof_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY4)).limit(1))[0]) return;
+  const byEmail = async (email: string) => (await d.select().from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  const owner = await byEmail(DEMO_MARKET_EMAILS.company);
+  const saqr = await byEmail("owner.saqr@demo.labbio.test");
+  const lamaan = await byEmail("owner.lamaan@demo.labbio.test");
+  if (!owner || !saqr || !lamaan) { log("warranty/proof skipped: demo accounts are missing"); return; }
+  const { storagePutPrivate } = await import("./storage");
+  const { newId } = await import("./services/core");
+  const photo = async (u: User, projectId: string, name: string, colours: [[number, number, number], [number, number, number]], link: { milestoneId?: string }) => {
+    const buf = demoPng(480, 300, colours[0], colours[1]);
+    const id = newId();
+    const { key } = await storagePutPrivate(`delivery/${projectId}/${id}.png`, buf, "image/png");
+    await d.insert(s.attachments).values({ id, ownerUserId: u.id, projectId, context: "delivery", storageKey: key, displayName: name, mime: "image/png", size: buf.length, scanStatus: "clean", ...link } as never);
+    return id;
+  };
+
+  // 1) proof photos on the cleaning milestone that waits for the company
+  const clean = (await d.select().from(s.projects).where(and(eq(s.projects.buyerUserId, owner.id), eq(s.projects.providerUserId, lamaan.id))).limit(1))[0];
+  if (clean) {
+    const m = (await d.select().from(s.milestones).where(and(eq(s.milestones.projectId, clean.id), eq(s.milestones.status, "completed"))).limit(1))[0];
+    const has = m && (await d.select({ id: s.attachments.id }).from(s.attachments).where(eq(s.attachments.milestoneId, m.id)).limit(1))[0];
+    if (m && !has) {
+      await photo(lamaan, clean.id, "قبل التنظيف — الاستقبال.png", [[150, 140, 120], [110, 100, 85]], { milestoneId: m.id });
+      await photo(lamaan, clean.id, "بعد التنظيف — الاستقبال.png", [[225, 240, 250], [180, 210, 230]], { milestoneId: m.id });
+    }
+  }
+
+  // 2) warranty on the finished AC maintenance, and one open claim from the company
+  const hvac = (await d.select().from(s.projects).where(and(eq(s.projects.buyerUserId, owner.id), eq(s.projects.providerUserId, saqr.id), eq(s.projects.status, "completed"))).limit(1))[0];
+  if (hvac) {
+    if (!hvac.warrantyEndsAt) {
+      const contract = (await d.select().from(s.contracts).where(eq(s.contracts.id, hvac.contractId)).limit(1))[0];
+      const { agreedWarrantyMonths, addMonths } = await import("./services/warranty");
+      const months = agreedWarrantyMonths(contract?.snapshot ?? null) ?? 3;
+      await d.update(s.projects).set({ warrantyMonths: months, warrantyEndsAt: addMonths(hvac.endDate ?? new Date(), months) }).where(eq(s.projects.id, hvac.id));
+    }
+    const open = (await d.select({ id: s.warrantyClaims.id }).from(s.warrantyClaims).where(eq(s.warrantyClaims.projectId, hvac.id)).limit(1))[0];
+    if (!open) {
+      const att = await photo(owner, hvac.id, "تسريب مياه — مكيف الطابق الثاني.png", [[200, 205, 210], [120, 130, 140]], {});
+      await caller(owner).warranty.open({ projectId: hvac.id, description: "مكيف غرفة الاجتماعات في الطابق الثاني يسرّب مياهاً من الوحدة الداخلية منذ يومين (تجريبي).", attachmentIds: [att] })
+        .catch((e) => log("warranty claim", (e as Error).message));
+    }
+  }
+  await d.insert(s.systemSettings).values({ key: KEY4, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo warranty/proof ready: proof photos on a milestone, a warranty with an open claim");
 }

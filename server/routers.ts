@@ -21,6 +21,8 @@ import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
 import { requestTemplateRouter } from "./services/requestTemplates";
+import { warrantyRouter } from "./services/warranty";
+import { providerExclusionRouter } from "./services/exclusions";
 import { quickSearchRouter } from "./services/quickSearch";
 import { delegationRouter } from "./services/approvalDelegation";
 import { opportunityAlertsRouter } from "./services/opportunityAlerts";
@@ -84,6 +86,8 @@ export const appRouter = router({
   maintenance: maintenanceRouter,
   pending: pendingRouter,
   requestTemplate: requestTemplateRouter,
+  warranty: warrantyRouter,
+  providerExclusion: providerExclusionRouter,
   search: quickSearchRouter,
   delegation: delegationRouter,
   opportunityAlerts: opportunityAlertsRouter,

@@ -24,6 +24,7 @@ import { registerAppRoutes, sniffFile } from "./http/app";
 import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
+import { sweepWarrantyEnding } from "./services/warranty";
 import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
 import { recordError, trpcError } from "./services/monitoring";
@@ -1040,7 +1041,7 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
   it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
     const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
     const victim = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Victim request for injection test", description: "A buyer request whose attachment list must only contain the buyer's own files." }))) as { id: string };
-    // "delivery" uploads are no longer accepted (no project-scoped link exists)
+    // "delivery" uploads need a project of the uploader (a request id alone is never enough)
     const del = new FormData();
     del.append("context", "delivery");
     del.append("requestId", victim.id);
@@ -5317,5 +5318,158 @@ suite("scenario 60: company request templates", () => {
     expect((await db().select().from(s.requestTemplates).where(eq(s.requestTemplates.id, tplId)))[0]).toMatchObject({ name: "AC maintenance — all branches", archivedAt: expect.any(Date) });
     // the draft made from it is untouched
     expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0].status).toBe("draft");
+  });
+});
+
+suite("scenario 61: proof photos on milestones, then the warranty: report, answer, fix, confirm, remind", () => {
+  it("links proof files to milestones and claims, starts the warranty at handover, runs a claim to the end and reminds once", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const buyer = await mkUser("Wty buyer", "user", `wty-b-${Date.now()}@labbio.test`);
+    const bc = caller(buyer);
+    const prov = await newProvider("Wty", cat);
+    const outsider = await mkUser("Wty outsider", "user", `wty-x-${Date.now()}@labbio.test`);
+    const xc = caller(outsider);
+    const up = async (u: User, projectId: string, name = "proof.png") => {
+      const f = new FormData();
+      f.append("context", "delivery");
+      f.append("projectId", projectId);
+      f.append("files", new Blob([PNG], { type: "image/png" }), name);
+      const r = await http(u, "/api/files", { method: "POST", body: f });
+      return { status: r.status, id: ((await r.json().catch(() => ({}))) as { files?: Array<{ id: string }> }).files?.[0]?.id ?? "" };
+    };
+    const req = await publish(bc, reqInput(cat));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "5000" }], { warrantyMonths: 6 });
+    await bc.quote.close({ requestId: req.id });
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true } as never)) as unknown as { contractId: string; projectId: string };
+    const projectId = aw.projectId;
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Wty Buyer" });
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Wty Provider" });
+    await prov.c.project.start({ id: projectId });
+
+    // proof files: only the project's parties upload; a draft is the uploader's alone until it is attached
+    expect((await up(outsider, projectId)).status).toBe(404);
+    const f1 = (await up(prov.u, projectId)).id;
+    expect(f1).toBeTruthy();
+    expect((await http(buyer, `/api/files/${f1}`)).status).toBe(403);
+    type P = { milestones: Array<{ id: string; status: string; files: Array<{ id: string }> }>; warranty: { months: number | null; active: boolean; endsAt: Date | null }; warrantyClaims: Array<{ id: string; status: string; files: Array<{ id: string }> }> };
+    let proj = (await bc.project.get({ id: projectId })) as unknown as P;
+    const fBuyer = (await up(buyer, projectId)).id;
+    await expect(prov.c.project.completeMilestone({ projectId, milestoneId: proj.milestones[0].id, attachmentIds: [fBuyer] })).rejects.toThrow(/does not belong/);
+    await prov.c.project.completeMilestone({ projectId, milestoneId: proj.milestones[0].id, notes: "Units mounted", attachmentIds: [f1] });
+    proj = (await bc.project.get({ id: projectId })) as unknown as P;
+    expect(proj.milestones[0].files.map((f) => f.id)).toEqual([f1]);
+    expect((await http(buyer, `/api/files/${f1}`)).status).toBe(200);
+    expect((await http(outsider, `/api/files/${f1}`)).status).toBe(403);
+    // the same file cannot prove two things
+    for (const m of proj.milestones) {
+      if (m.status !== "completed" && (await db().select().from(s.milestones).where(eq(s.milestones.id, m.id)))[0].status !== "completed") await prov.c.project.completeMilestone({ projectId, milestoneId: m.id });
+      await bc.project.decideMilestone({ milestoneId: m.id, accept: true });
+    }
+    const rc = (await prov.c.project.submitDelivery({ projectId, type: "service_receipt" } as never)) as { receiptId: string };
+    await expect(bc.warranty.open({ projectId, description: "Unit leaks water near the wall." })).rejects.toThrow(/once the work is accepted/);
+    await bc.project.decideDelivery({ receiptId: rc.receiptId, accept: true });
+
+    // the agreed warranty (the offer's 6 months) starts at the accepted handover
+    const p = (await db().select().from(s.projects).where(eq(s.projects.id, projectId)))[0];
+    expect(p.warrantyMonths).toBe(6);
+    const expected = new Date(p.endDate!.getTime());
+    expected.setUTCMonth(expected.getUTCMonth() + 6);
+    expect(Math.abs(p.warrantyEndsAt!.getTime() - expected.getTime())).toBeLessThan(3 * 86400_000);
+    expect((await bc.warranty.mine()).items).toEqual([expect.objectContaining({ id: projectId, months: 6, active: true, openClaims: 0 })]);
+    expect((await xc.warranty.mine()).items).toEqual([]);
+
+    // claim: buyer side only, with photos; the provider hears of it and sees it waiting
+    await expect(prov.c.warranty.open({ projectId, description: "Provider cannot open a claim on own work." })).rejects.toBeTruthy();
+    await expect(xc.warranty.open({ projectId, description: "Outsiders cannot open a claim here." })).rejects.toBeTruthy();
+    const photo = (await up(buyer, projectId, "leak.png")).id;
+    const cl = await bc.warranty.open({ projectId, description: "Unit leaks water near the wall.", attachmentIds: [photo] });
+    expect(cl.claimNo).toMatch(/^LAB-WCL-/);
+    expect(await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, "warranty.claim_opened")))).toHaveLength(1);
+    expect((await prov.c.pending.list()).items.some((i) => i.kind === "warranty_claim" && i.key === `pw:${cl.id}`)).toBe(true);
+    await expect(bc.warranty.respond({ claimId: cl.id, accept: true })).rejects.toBeTruthy();
+    await expect(prov.c.warranty.respond({ claimId: cl.id, accept: false })).rejects.toThrow(/Explain why/);
+    await prov.c.warranty.respond({ claimId: cl.id, accept: true, note: "Visit on Sunday", visitAt: inDays(2) });
+    await expect(bc.warranty.confirm({ claimId: cl.id, resolved: true })).rejects.toThrow(/Claim is accepted/);
+    const fixedPhoto = (await up(prov.u, projectId, "fixed.png")).id;
+    await expect(prov.c.warranty.markFixed({ claimId: cl.id, attachmentIds: [f1] })).rejects.toThrow(/already attached/);
+    await prov.c.warranty.markFixed({ claimId: cl.id, note: "Drain pipe re-sealed", attachmentIds: [fixedPhoto] });
+    expect((await bc.pending.list()).items.some((i) => i.kind === "confirm_warranty_fix" && i.key === `bw:${cl.id}`)).toBe(true);
+    // not fixed: back to the provider with what is still wrong
+    await expect(bc.warranty.confirm({ claimId: cl.id, resolved: false })).rejects.toThrow(/still wrong/);
+    await bc.warranty.confirm({ claimId: cl.id, resolved: false, comment: "Still dripping at night" });
+    expect((await db().select().from(s.warrantyClaims).where(eq(s.warrantyClaims.id, cl.id)))[0].status).toBe("accepted");
+    await prov.c.warranty.markFixed({ claimId: cl.id });
+    await bc.warranty.confirm({ claimId: cl.id, resolved: true });
+    proj = (await prov.c.project.get({ id: projectId })) as unknown as P;
+    expect(proj.warrantyClaims[0]).toMatchObject({ id: cl.id, status: "closed" });
+    expect(proj.warrantyClaims[0].files.map((f) => f.id).sort()).toEqual([photo, fixedPhoto].sort());
+    expect((await bc.pending.list()).items.some((i) => i.key === `bw:${cl.id}`)).toBe(false);
+    const trail = await db().select().from(s.auditLogs).where(eq(s.auditLogs.entityId, cl.id));
+    expect(trail.map((x) => x.action).sort()).toEqual(["warranty.claim_accept", "warranty.claim_close", "warranty.claim_fixed", "warranty.claim_fixed", "warranty.claim_open", "warranty.claim_reopen"].sort());
+
+    // a month before the end the buyer hears once; after the end no new claim
+    await db().update(s.projects).set({ warrantyEndsAt: inDays(20) }).where(eq(s.projects.id, projectId));
+    await sweepWarrantyEnding(db());
+    await sweepWarrantyEnding(db());
+    expect(await db().select().from(s.notifications).where(and(eq(s.notifications.userId, buyer.id), eq(s.notifications.type, "warranty.ending")))).toHaveLength(1);
+    await db().update(s.projects).set({ warrantyEndsAt: new Date(Date.now() - 60_000) }).where(eq(s.projects.id, projectId));
+    await expect(bc.warranty.open({ projectId, description: "Another leak after the warranty ended." })).rejects.toThrow(/warranty has ended/);
+    expect((await bc.warranty.mine()).items[0]).toMatchObject({ active: false });
+  });
+});
+
+suite("scenario 62: a company keeps a provider away from its requests", () => {
+  it("excludes from a past project, hides future company requests from that provider only, refuses invitations, restores on removal", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("Exc Owner", "user", `exc-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const staff = await mkUser("Exc Employee", "user", `exc-e-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: staff.id, orgRole: "procurement", status: "active" });
+    const sc = caller(staff);
+    const prov = await newProvider("Exc1", cat);
+    const prov2 = await newProvider("Exc2", cat);
+    const line = [{ description: "AC install", quantity: "1", unitPrice: "3000" }];
+
+    const r1 = await publish(oc, reqInput(cat, { buyerOrgId: orgId, title: "First company request for exclusion" }));
+    const q1 = await quoteFor(prov.c, r1.id, line);
+    await oc.quote.close({ requestId: r1.id });
+    const aw = (await oc.award.accept({ quotationId: q1, confirm: true } as never)) as unknown as { projectId: string };
+
+    await expect(sc.providerExclusion.add({ orgId, projectId: aw.projectId })).rejects.toThrow(/owner or a manager/);
+    await expect(sc.providerExclusion.list({ orgId })).rejects.toThrow(/owner or a manager/);
+    const ex = await oc.providerExclusion.add({ orgId, projectId: aw.projectId, reason: "Late twice" });
+    expect(ex.already).toBe(false);
+    expect((await oc.providerExclusion.add({ orgId, projectId: aw.projectId })).already).toBe(true);
+    expect((await oc.providerExclusion.list({ orgId })).items).toEqual([expect.objectContaining({ providerProfileId: prov.profileId, reason: "Late twice" })]);
+
+    // a new company request: the excluded provider neither sees nor hears of it, the other provider does
+    const r2 = await publish(oc, reqInput(cat, { buyerOrgId: orgId, title: "Second company request for exclusion" }));
+    const sees = async (c: Caller, id: string) => (await c.request.opportunities({ page: 1, pageSize: 100 } as never)).items.some((x: { id: string }) => x.id === id);
+    expect(await sees(prov.c, r2.id)).toBe(false);
+    expect(await sees(prov2.c, r2.id)).toBe(true);
+    expect(await prov.c.request.providerView({ id: r2.id })).toBeNull();
+    await expect(quoteFor(prov.c, r2.id, line)).rejects.toThrow(/not eligible/);
+    const told = async (u: User, id: string) => (await db().select().from(s.notifications).where(and(eq(s.notifications.userId, u.id), eq(s.notifications.type, "request.matched")))).filter((n) => (n.link ?? "").includes(id)).length;
+    expect(await told(prov.u, r2.id)).toBe(0);
+    expect(await told(prov2.u, r2.id)).toBeGreaterThan(0);
+    // inviting them is refused; their offer already sent stays theirs; a personal request of the same person still reaches them
+    await expect(publish(oc, reqInput(cat, { buyerOrgId: orgId, visibility: "invited", invitedUserIds: [prov.u.id], title: "Invitation to an excluded provider" }))).rejects.toThrow(/excluded list/);
+    expect(await prov.c.request.providerView({ id: r1.id })).not.toBeNull();
+    const r3 = await publish(oc, reqInput(cat, { title: "Personal request of the company owner" }));
+    expect(await sees(prov.c, r3.id)).toBe(true);
+    // the provider is never told
+    expect(JSON.stringify(await db().select().from(s.notifications).where(eq(s.notifications.userId, prov.u.id)))).not.toMatch(/excluded|provider_exclusion|Late twice|مستبعد/i);
+
+    // removing keeps the row and brings the requests back
+    await expect(sc.providerExclusion.remove({ id: ex.id! })).rejects.toBeTruthy();
+    await oc.providerExclusion.remove({ id: ex.id! });
+    expect((await db().select().from(s.orgProviderExclusions).where(eq(s.orgProviderExclusions.id, ex.id!)))[0].removedAt).toBeInstanceOf(Date);
+    expect((await oc.providerExclusion.list({ orgId })).items).toEqual([]);
+    expect(await sees(prov.c, r2.id)).toBe(true);
+    const trail = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, orgId), inArray(s.auditLogs.action, ["provider_exclusion.add", "provider_exclusion.remove"])));
+    expect(trail.map((x) => x.action).sort()).toEqual(["provider_exclusion.add", "provider_exclusion.remove"]);
   });
 });

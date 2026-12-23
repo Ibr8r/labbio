@@ -862,6 +862,7 @@ export function FileUploader({
   docType,
   note,
   orgId,
+  projectId,
   value,
   onChange,
   accept,
@@ -881,6 +882,7 @@ export function FileUploader({
   docType?: string;
   note?: string;
   orgId?: string;
+  projectId?: string;
   value: UploadedFile[];
   onChange: (files: UploadedFile[]) => void;
   accept?: string;
@@ -919,6 +921,7 @@ export function FileUploader({
         docType,
         note,
         orgId,
+        projectId,
       });
       for (const f of out)
         if (f.warning) toast.warning(`${f.name}: ${f.warning}`);

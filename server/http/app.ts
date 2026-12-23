@@ -157,6 +157,13 @@ async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "
     try { await assertTenderViewer(db(), a, r[0]); } catch { return "denied"; }
     return "ok";
   }
+  if (att.context === "delivery" && att.projectId) {
+    // a draft (not yet attached to a milestone or warranty claim) is the uploader's alone
+    if (!att.milestoneId && !att.warrantyClaimId && att.ownerUserId !== a.user.id) return "denied";
+    const p = await db().select().from(s.projects).where(eq(s.projects.id, att.projectId)).limit(1);
+    if (!p[0]) return "denied";
+    return (await isBuyerOf(a, p[0].buyerUserId, p[0].buyerOrgId)) || (await isProviderOf(a, p[0].providerUserId, p[0].providerOrgId)) ? "ok" : "denied";
+  }
   if (att.context === "delivery" && att.requestId) {
     const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
     if (!p[0]) return "denied";
@@ -269,17 +276,25 @@ export function registerAppRoutes(app: Express) {
         const files = (req.files as Express.Multer.File[] | undefined) ?? [];
         if (!files.length) return res.status(400).json({ error: "No files" });
         const context = String((req.body?.context ?? "message")) as Att["context"];
-        // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
+        // "delivery": proof for a milestone or a warranty claim, linked to one project (never request-wide); either party of the project
         // "logo" is a company logo (owner/manager, images only), stored on the organization, not as an attachment
         if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
         // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
         const tenderUpload = (context as string) === "tender";
-        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
+        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio", "delivery"];
         if (!tenderUpload && !allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
         const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
         // Link ids are never copied from the request body as-is: each one is the id of a row the actor was just authorized for,
         // and every id that does not belong to the context stays null (otherwise any user could attach a file to someone else's request).
-        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null };
+        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null; projectId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null, projectId: null };
+        if (context === "delivery") {
+          const projectId = bodyId("projectId");
+          if (!projectId) return res.status(400).json({ error: "projectId required" });
+          const p = (await db().select().from(s.projects).where(eq(s.projects.id, projectId)).limit(1))[0];
+          if (!p || !((await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) || (await isProviderOf(actor, p.providerUserId, p.providerOrgId)))) return deny(res, 404);
+          if (!["scheduled", "in_progress", "awaiting_acceptance", "completed"].includes(p.status)) return res.status(400).json({ error: "Files can be added once the work is scheduled" });
+          ids.projectId = p.id;
+        }
         if (context === "request") {
           const requestId = bodyId("requestId");
           if (!requestId) return res.status(400).json({ error: "requestId required" });
@@ -377,7 +392,7 @@ export function registerAppRoutes(app: Express) {
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {
-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: tenderUpload ? "buyer_only" : "participants" });
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, projectId: ids.projectId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: tenderUpload ? "buyer_only" : "participants" });
             } catch (e) {
               if (isDup(e)) continue;
               throw e;
