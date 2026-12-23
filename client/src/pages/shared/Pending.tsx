@@ -12,7 +12,7 @@ import type { RouterOutputs } from "../buyer/_shared";
 type Item = RouterOutputs["pending"]["list"]["items"][number];
 type L = (ar: string, en: string) => string;
 
-const KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => string; action: (L: L) => string }> = {
+export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => string; action: (L: L) => string }> = {
   sign_contract: { icon: FileSignature, label: (L) => L("عقد بانتظار توقيعك", "Contract awaiting your signature"), action: (L) => L("مراجعة وتوقيع", "Review & sign") },
   decide_offers: { icon: Gavel, label: (L, i) => L(`انتهى استقبال العروض — بانتظار قرارك (${i.meta?.offers ?? ""})`, `Offers closed — awaiting your decision (${i.meta?.offers ?? ""})`), action: (L) => L("مقارنة وترسية", "Compare & award") },
   accept_delivery: { icon: PackageCheck, label: (L) => L("سلّم المزود العمل — راجع واقبل", "Work delivered — review and accept"), action: (L) => L("مراجعة التسليم", "Review delivery") },
@@ -63,7 +63,7 @@ export default function Pending() {
         {cur && <h2 className="text-sm font-semibold text-muted-foreground">{cur.title} · <Num>{g.rows.length}</Num></h2>}
         <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
           {g.rows.map((i) => {
-            const k = KIND[i.kind];
+            const k = PENDING_KIND[i.kind];
             const I = k.icon;
             const href = i.href ?? `${base(i.side)}/${i.path}`;
             const late = i.dueAt && new Date(i.dueAt).getTime() < Date.now();

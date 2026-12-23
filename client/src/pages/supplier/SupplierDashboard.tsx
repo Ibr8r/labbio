@@ -5,7 +5,8 @@ import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, Money, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
-import { NextActions } from "@/components/app/NextActions";
+import { DashHeader, Kpis, ListCard, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
+import { useMe } from "@/lib/me";
 import { SetupChecklist } from "@/components/app/SetupChecklist";
 import { roleLabel } from "../company/_shared";
 import { n4, useSupplierOrg } from "./_shared";
@@ -14,34 +15,54 @@ export default function SupplierDashboard() {
   const { L } = useI18n();
   const org = useSupplierOrg();
   const dash = trpc.supplier.dashboard.useQuery(org.input, { enabled: Boolean(org.orgId), retry: false });
+  const me = useMe();
+  const hello = useHello(me.data?.user.name);
 
   if (org.orgs.isLoading || (org.orgId && dash.isLoading)) return <PageSkeleton />;
   if (org.orgs.error) return <ErrorState error={org.orgs.error} onRetry={() => void org.orgs.refetch()} />;
   if (!org.current) return <EmptyState title={L("لا يوجد حساب تاجر بعد", "No merchant account yet")} action={<Button asChild><Link href="/supplier/register">{L("إنشاء حساب تاجر / مورّد", "Create a merchant / supplier account")}</Link></Button>} />;
   if (dash.error) return <ErrorState error={dash.error} onRetry={() => void dash.refetch()} />;
   const d = dash.data!;
+  const isNew = d.products === 0 && d.activeQuotes === 0 && d.openOrders === 0 && (d.recentOrders?.length ?? 0) === 0;
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={d.orgName}
-        subtitle={<div className="flex flex-wrap items-center gap-2"><span>{L("لوحة التاجر والمورّد", "Merchant & supplier dashboard")}</span><Tag tone="teal">{roleLabel(d.role, L)}</Tag></div>}
-        actions={<div className="flex flex-wrap gap-2"><Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("طلبات الشراء المطابقة", "Matching purchase requests")}</Link></Button><Button asChild variant="outline"><Link href="/supplier/auctions"><Gavel className="size-4" aria-hidden />{L("المزادات", "Auctions")}</Link></Button></div>}
-      />
+      <DashHeader title={hello} subtitle={<>{d.orgName} · {L("المتجر والتوريد", "Store & supply")}</>} chip={<Tag tone="teal">{roleLabel(d.role, L)}</Tag>}
+        actions={<Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("فرص التوريد", "Supply opportunities")}</Link></Button>} />
 
-      <SetupChecklist workspace="supplier" orgId={org.orgId} />
+      <SetupChecklist workspace="supplier" orgId={org.orgId} slim />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} icon={<Briefcase className="size-5" />} tone="teal" />
-        <StatCard label={L("نسبة الفوز", "Win rate")} value={d.winRate == null ? "—" : <Num>{`${d.winRate}%`}</Num>} icon={<BarChart3 className="size-5" />} />
-        <StatCard label={L("طلبات قيد التنفيذ", "Open orders")} value={<Num>{d.openOrders}</Num>} icon={<Truck className="size-5" />} tone="gold" />
-        <StatCard label={L("مرتجعات مفتوحة", "Open returns")} value={<Num>{d.openReturns}</Num>} icon={<Undo2 className="size-5" />} tone={d.openReturns ? "danger" : "default"} />
-        <StatCard label={L("منتجات نشطة", "Active products")} value={<Num>{`${d.activeProducts} / ${d.products}`}</Num>} icon={<Library className="size-5" />} />
-        <StatCard label={L("أصناف تحت حد الطلب", "Items below reorder point")} value={<Num>{d.lowStock}</Num>} icon={<AlertTriangle className="size-5" />} tone={d.lowStock ? "danger" : "default"} />
-        {d.revenue != null && <StatCard label={L("المحصّل", "Collected")} value={<Money value={d.revenue} />} icon={<Wallet className="size-5" />} tone="teal" />}
-        {d.outstanding != null && <StatCard label={L("مستحق غير محصّل", "Outstanding")} value={<Money value={d.outstanding} />} icon={<Wallet className="size-5" />} />}
-        {d.stockValue != null && <StatCard label={L("قيمة المخزون (بسعر البيع)", "Stock value (list price)")} value={<Money value={d.stockValue} />} icon={<Boxes className="size-5" />} />}
-      </div>
+      {isNew && (
+        <StartSteps
+          title={L("ثلاث خطوات لأول بيع", "Three steps to your first sale")}
+          subtitle={L("تختفي بعد أول منتج أو عرض، وتظهر مكانها أرقام المتجر.", "They go away after your first product or offer; your store figures show here instead.")}
+          steps={[
+            { title: L("أضف منتجاتك", "Add your products"), hint: L("منتج نشط واحد على الأقل بسعره؛ يملأ عروضك تلقائياً.", "At least one active product with its price; it fills your offers automatically."), href: "/supplier/catalog", cta: L("المنتجات", "Products"), done: d.activeProducts > 0 },
+            { title: L("سجّل المخزون", "Record your stock"), hint: L("كميات متوفرة في مستودعاتك وحد إعادة الطلب.", "Quantities in your warehouses and reorder points."), href: "/supplier/inventory", cta: L("المخزون", "Inventory") },
+            { title: L("قدّم عرضاً على طلب شراء", "Quote on a purchase request"), hint: L("طلبات الشراء المطابقة لما تبيعه تظهر في فرص التوريد.", "Purchase requests matching what you sell show in supply opportunities."), href: "/supplier/opportunities", cta: L("فرص التوريد", "Opportunities") },
+          ]}
+        />
+      )}
+
+      <PendingPreview ws="supplier" />
+
+      {!isNew && (
+        <Kpis>
+          <StatCard label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} hint={d.winRate == null ? undefined : <>{L("نسبة الفوز", "Win rate")} <Num>{`${d.winRate}%`}</Num></>} icon={<Briefcase className="size-5" />} />
+          <StatCard label={L("طلبات قيد التنفيذ", "Open orders")} value={<Num>{d.openOrders}</Num>} icon={<Truck className="size-5" />} />
+          <StatCard label={L("أصناف تحت حد الطلب", "Items below reorder point")} value={<Num>{d.lowStock}</Num>} icon={<AlertTriangle className="size-5" />} tone={d.lowStock ? "danger" : "default"} />
+          <StatCard label={L("مرتجعات مفتوحة", "Open returns")} value={<Num>{d.openReturns}</Num>} icon={<Undo2 className="size-5" />} tone={d.openReturns ? "danger" : "default"} />
+        </Kpis>
+      )}
+      {(d.revenue != null || d.outstanding != null || d.stockValue != null) && !isNew && (
+        <ListCard title={L("المال والمخزون", "Money & stock")} href="/supplier/reports" linkLabel={L("التقارير", "Reports")} testId="dash-money">
+          <dl className="grid gap-4 p-4 sm:grid-cols-3">
+            {d.revenue != null && <div><dt className="text-xs text-muted-foreground">{L("المحصّل", "Collected")}</dt><dd className="mt-1 font-semibold"><Money value={d.revenue} /></dd></div>}
+            {d.outstanding != null && <div><dt className="text-xs text-muted-foreground">{L("مستحق غير محصّل", "Outstanding")}</dt><dd className="mt-1 font-semibold"><Money value={d.outstanding} /></dd></div>}
+            {d.stockValue != null && <div><dt className="text-xs text-muted-foreground">{L("قيمة المخزون (بسعر البيع)", "Stock value (list price)")}</dt><dd className="mt-1 font-semibold"><Money value={d.stockValue} /></dd></div>}
+          </dl>
+        </ListCard>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title={L("تنبيهات المخزون", "Stock alerts")} actions={<Button asChild variant="ghost" size="sm"><Link href="/supplier/inventory">{L("المخزون", "Inventory")}</Link></Button>}>
@@ -54,12 +75,6 @@ export default function SupplierDashboard() {
 
       <LossInsights data={d.lossInsights} />
 
-      <NextActions title={L("إدارة النشاط", "Run your business")} items={[
-        { key: "catalog", title: L("المنتجات والأسعار", "Products & prices"), hint: L("أسعار القائمة وشرائح الكمية تملأ عروضك تلقائياً.", "List prices and quantity breaks fill your offers automatically."), href: "/supplier/catalog", icon: <Library className="size-5" aria-hidden /> },
-        { key: "inventory", title: L("المستودعات والحركات", "Warehouses & movements"), hint: L("استلام، تسوية، تحويل بين المستودعات وسجل كامل لكل حركة.", "Receive, adjust, transfer between warehouses with a full movement log."), href: "/supplier/inventory", icon: <Boxes className="size-5" aria-hidden /> },
-        { key: "orders", title: L("الشحن والتسليم", "Dispatch & delivery"), hint: L("اشحن من المستودع وسلّم الطلب ليؤكده المشتري.", "Dispatch from a warehouse and submit delivery for buyer acceptance."), href: "/supplier/orders", icon: <PackageCheck className="size-5" aria-hidden /> },
-        { key: "staff", title: L("الموظفون والصلاحيات", "Staff & permissions"), hint: L("ادعُ موظفي المبيعات والمستودع والمالية بأدوار محددة.", "Invite sales, warehouse and finance staff with specific roles."), href: "/supplier/staff", icon: <Store className="size-5" aria-hidden /> },
-      ]} />
     </div>
   );
 }

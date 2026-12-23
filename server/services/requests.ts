@@ -3,7 +3,7 @@ import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { accountInput, buyerSideFilter, parseAccount } from "./accountScope";
 import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
 import { canonicalId } from "./catalogLinks";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
 import * as s from "../../drizzle/schema";
@@ -731,7 +731,7 @@ export const requestRouter = router({
   }),
 
   /** List requests the actor owns (or the org owns). */
-  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput })).query(async ({ ctx, input }) => {
+  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput, createdByMe: z.boolean().optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const orgIds = a.memberships.map((m) => m.orgId);
@@ -747,6 +747,8 @@ export const requestRouter = router({
         conds.push(buyerSideFilter(a, scope, s.serviceRequests) ?? sql`1=0`);
       }
     }
+    // a company member who only raises requests sees the ones they raised
+    if (input.createdByMe) conds.push(or(eq(s.serviceRequests.createdByUserId, a.user.id), and(isNull(s.serviceRequests.createdByUserId), eq(s.serviceRequests.buyerUserId, a.user.id)))!);
     if (input.status) conds.push(eq(s.serviceRequests.status, input.status as never));
     if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));
     if (input.mode) conds.push(eq(s.serviceRequests.competitionMode, input.mode));
@@ -755,9 +757,15 @@ export const requestRouter = router({
     const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
-    const counts = ids.length ? await d.select({ requestId: s.quotations.requestId, c: sql<number>`count(*)` }).from(s.quotations).where(and(inArray(s.quotations.requestId, ids), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`)).groupBy(s.quotations.requestId) : [];
-    const cMap = new Map(counts.map((c) => [c.requestId, Number(c.c)]));
-    return paged(rows.map((r) => ({ ...buyerView(r), quotesCount: cMap.get(r.id) ?? 0 })), total, input);
+    // quotesCount: offers still in play (drives "compare offers" and "no offers" hints);
+    // offersReceived: every offer the request got, so awarded and completed requests keep their real number
+    const counts = ids.length ? await d.select({
+      requestId: s.quotations.requestId,
+      open: sql<number>`SUM(${s.quotations.status} IN ('submitted','revised','shortlisted'))`,
+      all: sql<number>`SUM(${s.quotations.status} NOT IN ('draft','withdrawn'))`,
+    }).from(s.quotations).where(inArray(s.quotations.requestId, ids)).groupBy(s.quotations.requestId) : [];
+    const cMap = new Map(counts.map((c) => [c.requestId, { open: Number(c.open ?? 0), all: Number(c.all ?? 0) }]));
+    return paged(rows.map((r) => ({ ...buyerView(r), quotesCount: cMap.get(r.id)?.open ?? 0, offersReceived: cMap.get(r.id)?.all ?? 0 })), total, input);
   }),
 
   /** Buyer detail view. */

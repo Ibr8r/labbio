@@ -400,6 +400,13 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     await expect(buyerC.award.accept({ quotationId: qIds[0], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const statuses = (await db().select().from(s.quotations).where(inArray(s.quotations.id, qIds))).map((q) => q.status).sort();
     expect(statuses).toEqual(["accepted", "rejected", "rejected"]);
+    // after the award no offer is still open, but the list keeps the number of offers the request received
+    const row = ((await buyerC.request.mine({ page: 1, pageSize: 100 })) as { items: Array<{ id: string; quotesCount: number; offersReceived: number }> }).items.find((x) => x.id === reqId)!;
+    expect(row.quotesCount).toBe(0);
+    expect(row.offersReceived).toBe(3);
+    // "my requests only" keeps the ones this person raised
+    const own = (await buyerC.request.mine({ page: 1, pageSize: 100, createdByMe: true })) as { items: Array<{ id: string }> };
+    expect(own.items.map((x) => x.id)).toContain(reqId);
   });
 
   it("blocks IDOR, unauthenticated access and non-participants", async () => {

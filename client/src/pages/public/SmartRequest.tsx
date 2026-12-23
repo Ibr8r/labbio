@@ -242,8 +242,13 @@ export default function SmartRequest() {
   const emirates = caps.data?.emirates ?? [];
   const utils = trpc.useUtils();
 
+  // text typed in a dashboard's quick box starts a fresh draft with it (an unfinished draft is never overwritten)
+  const textParam = (params.get("text") ?? "").trim().slice(0, 2000);
   const [d, setD] = useState<SmartDraft | null>(() => {
-    const x = loadDraft();
+    const saved = loadDraft();
+    const x = textParam && (!saved || (saved.step === "write" && !saved.text.trim())) ? { ...(saved ?? emptyDraft(kindParam)), text: textParam } : saved;
+    // the writing box reads the saved draft, so the quick-box text is saved before it renders
+    if (x && x !== saved) saveDraft(x);
     if (forMe && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), buyerOrgId: "", tender: false, decided: true };
     if (kindParam && (!x || x.step === "write")) return { ...(x ?? emptyDraft(kindParam)), kind: kindParam, requestType: kindParam === "supply" ? "supply" : (x?.requestType ?? "service"), buyerOrgId: orgParam ?? x?.buyerOrgId ?? "", decided: Boolean(orgParam) || x?.decided, ...(tenderMode ? { tender: true } : {}) };
     return x;

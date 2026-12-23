@@ -42,7 +42,7 @@ function itemText(key: string, L: L): { title: string; hint: string } {
  * data, the next step first, and an alert when verification or a document needs attention.
  * Hidden once every required step is done and nothing needs attention.
  */
-export function SetupChecklist({ workspace, orgId }: { workspace: "provider" | "company" | "supplier"; orgId?: string }) {
+export function SetupChecklist({ workspace, orgId, slim = false }: { workspace: "provider" | "company" | "supplier"; orgId?: string; slim?: boolean }) {
   const { L, locale } = useI18n();
   const q = trpc.me.setupChecklist.useQuery({ workspace, orgId }, { enabled: workspace === "provider" || Boolean(orgId), staleTime: 30_000 });
   const [all, setAll] = useState(false);
@@ -66,7 +66,37 @@ export function SetupChecklist({ workspace, orgId }: { workspace: "provider" | "
       case "pending": return { title: L("التوثيق قيد المراجعة", "Verification under review"), body: L("يراجع فريق المنصة مستنداتك يدوياً، وستصلك النتيجة بإشعار.", "The platform team reviews your documents by hand; you will be notified of the result.") };
     }
   };
-  if (!openRequired.length && !c.alerts.length) return null;
+  // on the dashboard: one slim line, and only alerts that ask for an action (verification under review shows in Settings)
+  const alerts = slim ? c.alerts.filter((a) => a.kind !== "pending") : c.alerts;
+  if (!openRequired.length && !alerts.length) return null;
+  if (slim) {
+    const nextItem = openRequired[0];
+    return (
+      <div className="space-y-3" data-testid="setup-checklist">
+        {alerts.map((a) => {
+          const t = alertText(a);
+          return (
+            <Note key={a.kind} tone="warn" icon={<AlertTriangle className="size-4" aria-hidden />} title={t.title}>
+              <span data-testid={`setup-alert-${a.kind}`}>{t.body}</span>{" "}
+              <Button asChild variant="outline" size="sm" className="ms-1 mt-1"><Link href={a.href}>{L("فتح التوثيق", "Open verification")}</Link></Button>
+            </Note>
+          );
+        })}
+        {nextItem && (
+          <div className="surface flex flex-col gap-3 p-4 sm:flex-row sm:items-center" data-testid="setup-slim">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <ListChecks className="size-5 shrink-0 text-teal" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">{L("أكمل حسابك", "Complete your account")} · <span data-testid="setup-progress"><Num>{c.done}</Num> {L("من", "of")} <Num>{c.total}</Num></span></p>
+                <Progress value={c.percent} className="mt-1.5 h-1.5" aria-label={L("نسبة الاكتمال", "Completion")} />
+              </div>
+            </div>
+            {c.canEdit && <Button asChild size="sm" variant="outline" className="self-start sm:self-auto"><Link href={nextItem.href} data-testid={`setup-item-${nextItem.key}`}>{L("التالي:", "Next:")} {itemText(nextItem.key, L).title}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="space-y-3" data-testid="setup-checklist">
       {c.alerts.map((a) => {
