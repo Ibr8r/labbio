@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>دليل الألوان الهادئة</title>
+<meta name="claude:search" content="دليل ألوان هادئة مريحة للعين لمنصة labbio: خلفيات غير ناصعة، نص غير أسود تماماً، قائمة جانبية فاتحة، وألوان حالات خفيفة، بالوضعين العادي والليلي. يقارن نفس اللوحة بثلاث نسخ: الحالية والدليل الأول والهادئة. Calm palette, eye comfort, soft UI colors.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#f6f7f9,#15181d);--ink:light-dark(#1f2933,#d9dee5);--soft:light-dark(#5f6b7a,#9aa5b4);
+  --card:light-dark(#fff,#1c2027);--line:light-dark(#e6e9ee,#2a303a);--act:#2b7a73;--tint:light-dark(#e9f3f1,#1d2d2c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Cairo","Inter",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.in{max-width:1180px;margin-inline:auto}
+h1,h2,h3{line-height:1.2;margin:0;font-weight:700}
+h2{font-size:clamp(24px,3vw,30px);margin-bottom:6px}
+h3{font-size:17px;margin-bottom:6px}
+p{margin:0 0 10px;max-width:70ch}
+.lead{color:var(--soft)}
+code,.mono{font-family:"Inter",ui-monospace,monospace;font-size:13px;direction:ltr;unicode-bidi:isolate}
+
+.hero{background:var(--tint)}
+.hero .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,48px);align-items:center}
+.hero h1{font-size:clamp(32px,4.4vw,48px);font-weight:800}
+.hero p{font-size:17px;color:var(--soft)}
+.rules{display:grid;gap:8px;margin:16px 0 0;padding:0;list-style:none}
+.rules li{display:flex;gap:10px;align-items:flex-start}
+.rules .d{flex:none;width:10px;height:10px;border-radius:50%;background:var(--act);margin-top:9px}
+.links{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.links a{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;font-size:14px}
+
+/* the sample dashboard, drawn from a theme object */
+.mock{border-radius:16px;overflow:hidden;display:grid;grid-template-columns:128px minmax(0,1fr);min-height:300px;background:var(--m-bg);color:var(--m-ink);box-shadow:0 20px 50px -28px #1f293366;border:1px solid var(--m-line)}
+.mock .side{background:var(--m-side);color:var(--m-sideInk);padding:12px 10px;display:grid;gap:5px;align-content:start;font-size:12.5px;border-inline-end:1px solid var(--m-line)}
+.mock .chip{display:flex;gap:6px;align-items:center;padding:6px 8px;border-radius:9px;background:var(--m-chip);margin-bottom:6px;font-weight:600}
+.mock .it{padding:6px 8px;border-radius:8px}
+.mock .it.on{background:var(--m-on);color:var(--m-onInk);font-weight:700}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--acc,var(--m-act));flex:none}
+.mock .main{padding:14px;display:grid;gap:10px;align-content:start}
+.mock .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mock .t{font-weight:800;font-size:16px}
+.mbtn{background:var(--m-act);color:#fff;border:0;border-radius:9px;padding:7px 12px;font:600 12px "Cairo";white-space:nowrap}
+.panel{background:var(--m-card);border-radius:12px;padding:10px 12px;display:grid;gap:8px;border:var(--m-cardBorder)}
+.panel .l{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;align-items:center}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.kpi{background:var(--m-card);border-radius:10px;padding:8px 10px;font-size:11.5px;color:var(--m-soft);border:var(--m-cardBorder)}
+.kpi b{display:block;font-size:17px;color:var(--m-ink)}
+.bd{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.bd::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dotc,currentColor)}
+
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.three figure{margin:0;display:grid;gap:8px}
+.three figcaption{font-weight:700;font-size:15px}
+.three figcaption span{display:block;font-weight:400;color:var(--soft);font-size:13.5px}
+
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.sw{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.swatch{border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--card)}
+.swatch .c{height:74px}
+.swatch .m{padding:8px 10px;font-size:13.5px;font-weight:600}
+.swatch .m span{display:block;color:var(--soft);font-size:12.5px;font-weight:400}
+.cap{font-size:13px;font-weight:700;color:var(--soft);margin:4px 0 8px}
+
+.st{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.st .r{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.st .r:first-child{border-top:0;font-size:13px;font-weight:700;color:var(--soft)}
+.st .ex{color:var(--soft);font-size:14px}
+.cl,.cd{padding:8px;border-radius:10px;display:flex;justify-content:center}
+.cl{background:#f6f7f9}.cd{background:#15181d}
+
+.why{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.why .box b{display:block;font-size:16px;margin-bottom:4px}
+.why .box p{color:var(--soft);font-size:14.5px;margin:0}
+.vs{display:flex;gap:8px;margin-top:12px;font-size:13px}
+.vs span{flex:1;border-radius:8px;padding:8px;text-align:center}
+
+.acc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.accc{border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--card);padding:14px;display:grid;gap:8px}
+.ichip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;justify-self:start}
+.navl{display:grid;gap:4px;font-size:13.5px}
+.navl div{padding:5px 8px;border-radius:7px}
+
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;text-align:start;border-top:1px solid var(--line)}
+th{font-size:13px;color:var(--soft);border-top:0}
+.ok{color:light-dark(#2f6f3e,#9fd3a8);font-weight:700}.no{color:light-dark(#a1392c,#f0a59b);font-weight:700}
+.smp{display:inline-block;padding:3px 10px;border-radius:7px;font-weight:700}
+.note{font-size:13.5px;color:var(--soft);margin-top:10px}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px}
+
+@media(max-width:980px){.three{grid-template-columns:minmax(0,1fr)}.acc{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.hero .in,.grid2,.why{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.acc{grid-template-columns:minmax(0,1fr)}
+  .st .r{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.st .r:first-child{display:none}.st .ex{grid-column:1/-1}
+  .mock{grid-template-columns:92px minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis .kpi:nth-child(3){display:none}.mbtn{white-space:normal;padding:6px 8px}
+  table{font-size:13px}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="in">
+    <div>
+      <h1>دليل الألوان الهادئة</h1>
+      <p>نفس هوية labbio، بس بدرجات أهدأ متل المنتجات الكبيرة اللي الناس بتقضي فيها ساعات: خلفيات مش ناصعة، ونص مش أسود تماماً، وألوان قوية بس للأشياء اللي لازم تنضغط.</p>
+      <ul class="rules">
+        <li><span class="d"></span><span><b>ما في أبيض ناصع ولا أسود حالك</b> بالمساحات الكبيرة.</span></li>
+        <li><span class="d"></span><span><b>القائمة الجانبية فاتحة</b> بدل الكتلة الكحلية الغامقة.</span></li>
+        <li><span class="d"></span><span><b>اللون القوي للأفعال بس</b>، والحالات بألوان خفيفة.</span></li>
+        <li><span class="d"></span><span><b>الوضع الليلي رمادي دافئ</b> مش أسود، والنص فيه مش أبيض ساطع.</span></li>
+      </ul>
+      <nav class="links" aria-label="أقسام الصفحة">
+        <a href="#compare">المقارنة</a><a href="#why">ليش مريح</a><a href="#palette">الألوان</a><a href="#status">الحالات</a><a href="#accounts">الحسابات</a><a href="#contrast">الوضوح</a>
+      </nav>
+    </div>
+    <div id="heroMock"></div>
+  </div>
+</header>
+
+<section class="band" id="compare">
+  <div class="in">
+    <h2>نفس اللوحة بثلاث نسخ</h2>
+    <p class="lead">لوحة شركة الواحة نفسها، بنفس المحتوى، حتى يبيّن الفرق باللون بس.</p>
+    <div class="three" id="three"></div>
+  </div>
+</section>
+
+<section class="band" id="why" style="padding-top:0">
+  <div class="in">
+    <h2>ليش هالألوان بتريّح العين</h2>
+    <div class="why" id="whyCards"></div>
+  </div>
+</section>
+
+<section class="band" id="palette" style="padding-top:0">
+  <div class="in">
+    <h2>الألوان الأساسية</h2>
+    <p class="lead">كل لون وجنبه وظيفته. الأخضر المائل للأزرق بقي لون الهوية، بس بدرجة أنعم شوي.</p>
+    <div class="cap">الوضع العادي</div>
+    <div class="sw" id="swL"></div>
+    <div class="cap" style="margin-top:18px">الوضع الليلي</div>
+    <div class="sw" id="swD"></div>
+  </div>
+</section>
+
+<section class="band" id="status" style="padding-top:0">
+  <div class="in">
+    <h2>الحالات: خلفية خفيفة ونقطة ملوّنة</h2>
+    <p class="lead">بدل شارة مليانة لون، خلفية شبه رمادية ونقطة صغيرة بتحمل المعنى. العين بتقرأ الحالة بدون ما تنشد لكل الشارات بالصفحة.</p>
+    <div class="st" id="statusTbl"></div>
+  </div>
+</section>
+
+<section class="band" id="accounts" style="padding-top:0">
+  <div class="in">
+    <h2>لون كل حساب، بدرجة هادئة</h2>
+    <p class="lead">نفس الفكرة: شارة الحساب والبند المختار بالقائمة. الألوان أخف حتى ما تنافس الأزرار.</p>
+    <div class="acc" id="accCards"></div>
+  </div>
+</section>
+
+<section class="band" id="contrast" style="padding-top:0">
+  <div class="in">
+    <h2>هادئة بس واضحة</h2>
+    <p class="lead">الهدوء ما بيعني نص باهت. كل نص بالجدول محسوب، والمعيار المعتمد للنص العادي 4.5 أو أكثر.</p>
+    <div class="tbl"><table class="stack"><thead><tr><th>العيّنة</th><th>النص على الخلفية</th><th>النسبة</th><th>النتيجة</th></tr></thead><tbody id="ctr"></tbody></table></div>
+    <p class="note">الفرق عن الدليل الأول: القائمة الجانبية فاتحة، والخلفيات والنصوص أنعم، وشارات الحالات أخف. الأزرار والمعاني نفسها بالدليلين، فممكن ناخد من الاثنين.</p>
+  </div>
+</section>
+
+<footer class="band"><div class="in">صفحة مرجعية للمراجعة فقط — لم يُطبّق منها شي على الموقع بعد.</div></footer>
+
+<script>
+{
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  // three versions of the same dashboard
+  const themes = {
+    now: { name: "الحالي", sub: "قائمة كحلية غامقة، إطارات بكل مكان، شارات مليانة", bg: "#f5f8fa", ink: "#18283b", soft: "#566375", side: "#0b1e35", sideInk: "#dfe8f4", chip: "#13294a", on: "#1a3557", onInk: "#fff", act: "#0b1e35", card: "#fff", line: "#e2e8f0", cardBorder: "1px solid #d6dee8",
+      st: { warn: ["#fef3c7", "#92400e"], bad: ["#fee2e2", "#b91c1c"], run: ["#ccfbf1", "#0f766e"], done: ["#dcfce7", "#15803d"], info: ["#dbeafe", "#1d4ed8"] } },
+    g1: { name: "الدليل الأول", sub: "ترتيب الألوان، مع بقاء القائمة الكحلية", bg: "#f5f8fa", ink: "#18283b", soft: "#566375", side: "#0b1e35", sideInk: "#dfe8f4", chip: "#13294a", on: "#1a3557", onInk: "#fff", act: "#0f766e", card: "#fff", line: "#e2e8f0", cardBorder: "0",
+      st: { warn: ["#fdf3dc", "#92600a"], bad: ["#fdeceb", "#b42318"], run: ["#e3f4f1", "#0b5f58"], done: ["#e6f6ec", "#166534"], info: ["#e8f0fe", "#1d4ed8"] } },
+    calm: { name: "الهادئ", sub: "قائمة فاتحة، خلفيات ناعمة، نقاط بدل الشارات المليانة", bg: "#f6f7f9", ink: "#1f2933", soft: "#5f6b7a", side: "#eef1f4", sideInk: "#3b4754", chip: "#fff", on: "#e1efec", onInk: "#1f5f59", act: "#2b7a73", card: "#fff", line: "#e6e9ee", cardBorder: "0",
+      st: { warn: ["#f4f1ea", "#7a5a12", "#d4a23a"], bad: ["#f6eeec", "#9a3b2e", "#d0705f"], run: ["#edf4f3", "#1f5f59", "#3e9a90"], done: ["#eef4ef", "#2f6f3e", "#5aa36b"], info: ["#eef2f8", "#2f528a", "#6a8fca"] } },
+    calmDark: { name: "الهادئ — ليلي", sub: "", bg: "#15181d", ink: "#d9dee5", soft: "#9aa5b4", side: "#1a1e24", sideInk: "#b9c2ce", chip: "#232830", on: "#1f3533", onInk: "#a7dcd5", act: "#2b7a73", card: "#1c2027", line: "#2a303a", cardBorder: "0",
+      st: { warn: ["#2a261d", "#e2c27a", "#d4a23a"], bad: ["#2d2120", "#f0a59b", "#d0705f"], run: ["#1d2d2c", "#9fd8d0", "#3e9a90"], done: ["#1f2a22", "#a9d6b2", "#5aa36b"], info: ["#1f2633", "#a9c1ea", "#6a8fca"] } },
+  };
+  const bd = (t, k, label) => { const [b, f, d] = t.st[k]; return `<span class="bd" style="background:${b};color:${f};${d ? `--dotc:${d}` : ""}">${esc(label)}</span>`; };
+  const mock = (t) => `<div class="mock" style="--m-bg:${t.bg};--m-ink:${t.ink};--m-soft:${t.soft};--m-side:${t.side};--m-sideInk:${t.sideInk};--m-chip:${t.chip};--m-on:${t.on};--m-onInk:${t.onInk};--m-act:${t.act};--m-card:${t.card};--m-line:${t.line};--m-cardBorder:${t.cardBorder}">
+    <div class="side"><div class="chip"><span class="dot" style="--acc:#4a6fa5"></span>شركة</div><div class="it on">الرئيسية</div><div class="it">بانتظارك</div><div class="it">الطلبات</div><div class="it">المشاريع</div><div class="it">الفواتير</div></div>
+    <div class="main">
+      <div class="row"><span class="t">الواحة لإدارة المرافق</span><button class="mbtn" type="button">طلب شراء جديد</button></div>
+      <div class="panel"><div class="row" style="font-size:13px;font-weight:700"><span>اليوم</span>${bd(t, "warn", "2 بانتظارك")}</div>
+        <div class="l"><span>مرحلة أنجزها المزود — راجعها</span>${bd(t, "bad", "عاجل")}</div>
+        <div class="l"><span>فاتورة بانتظار الدفع</span>${bd(t, "warn", "7,980 درهم")}</div></div>
+      <div class="kpis"><div class="kpi"><b>3</b>طلبات</div><div class="kpi"><b>1</b>قيد التنفيذ</div><div class="kpi"><b>4,620</b>وفّرت</div></div>
+      <div class="panel"><div class="l"><span>تنظيف يومي للمقر</span>${bd(t, "run", "قيد التنفيذ")}</div><div class="l"><span>صيانة 20 مكيفاً</span>${bd(t, "done", "مكتمل")}</div><div class="l"><span>مكافحة حشرات</span>${bd(t, "info", "منشور")}</div></div>
+    </div></div>`;
+  document.getElementById("heroMock").innerHTML = mock(themes.calm);
+  document.getElementById("three").innerHTML = ["now", "g1", "calm"].map((k) => `<figure><figcaption>${esc(themes[k].name)}<span>${esc(themes[k].sub)}</span></figcaption>${mock(themes[k])}</figure>`).join("")
+    + `<figure style="grid-column:1/-1;max-width:560px"><figcaption>الهادئ بالوضع الليلي<span>رمادي دافئ بدل الأسود، ونص مريح بدل الأبيض الساطع</span></figcaption>${mock(themes.calmDark)}</figure>`;
+
+  const why = [
+    ["أبيض أنعم", "الخلفية رمادية فاتحة كتير والبطاقات بيضاء، فما في مساحة كبيرة ساطعة بتتعب العين بالساعات الطويلة.", ["#ffffff", "#f6f7f9"]],
+    ["نص مش أسود حالك", "الأسود التام على الأبيض بيعمل وهج. الرمادي الغامق بيضل واضح وأنعم للقراءة.", ["#000000", "#1f2933"]],
+    ["كتل غامقة أقل", "القائمة الكحلية الكبيرة بتشد العين لجنب الشاشة طول الوقت. الفاتحة بتخلّي التركيز على المحتوى.", ["#0b1e35", "#eef1f4"]],
+    ["لون قوي واحد", "الأخضر المائل للأزرق للأزرار بس. كل شي غيره هادي، فالعين بتعرف وين تضغط فوراً.", ["#0b1e35", "#2b7a73"]],
+    ["حالات بنقطة", "شارة مليانة لون بكل سطر بتعمل ضجة. النقطة الصغيرة بتعطي المعنى بدون ضجيج.", ["#dcfce7", "#eef4ef"]],
+    ["ليل رمادي", "الأسود الحالك مع نص أبيض ساطع بيوجّع العين بالعتمة. الرمادي الدافئ مريح أكتر.", ["#0b1422", "#15181d"]],
+  ];
+  document.getElementById("whyCards").innerHTML = why.map(([t, p, [a, b]]) => `<div class="box"><b>${esc(t)}</b><p>${esc(p)}</p><div class="vs"><span style="background:${a};color:${a === "#000000" || a.startsWith("#0") ? "#fff" : "#1f2933"};border:1px solid #e6e9ee">قبل</span><span style="background:${b};color:${b.startsWith("#1") ? "#d9dee5" : "#1f2933"};border:1px solid #e6e9ee">بعد</span></div></div>`).join("");
+
+  const swL = [["#f6f7f9", "الخلفية", "#f6f7f9"], ["#ffffff", "البطاقات", "#ffffff"], ["#eef1f4", "القائمة الجانبية", "#eef1f4"], ["#1f2933", "النص", "#1f2933"], ["#5f6b7a", "النص الثانوي", "#5f6b7a"], ["#2b7a73", "الأفعال والأزرار", "#2b7a73"], ["#e1efec", "البند المختار", "#e1efec"], ["#e6e9ee", "الخطوط الفاصلة", "#e6e9ee"]];
+  const swD = [["#15181d", "الخلفية", "#15181d"], ["#1c2027", "البطاقات", "#1c2027"], ["#1a1e24", "القائمة الجانبية", "#1a1e24"], ["#d9dee5", "النص", "#d9dee5"], ["#9aa5b4", "النص الثانوي", "#9aa5b4"], ["#2b7a73", "الأفعال والأزرار", "#2b7a73"], ["#1f3533", "البند المختار", "#1f3533"], ["#2a303a", "الخطوط الفاصلة", "#2a303a"]];
+  const sw = (list) => list.map(([c, n, h]) => `<div class="swatch"><div class="c" style="background:${c}"></div><div class="m">${esc(n)}<span><code>${h}</code></span></div></div>`).join("");
+  document.getElementById("swL").innerHTML = sw(swL);
+  document.getElementById("swD").innerHTML = sw(swD);
+
+  const L = themes.calm.st, D = themes.calmDark.st;
+  const status = [
+    ["معلومة / منشور", "منشور، يستقبل العروض", "info", "منشور"], ["شغّال", "قيد التنفيذ، العقد ساري", "run", "قيد التنفيذ"],
+    ["تم بنجاح", "مكتمل، موثّق، مدفوع", "done", "مكتمل"], ["يحتاج انتباه", "بانتظار موافقة، قرب الموعد", "warn", "بانتظار موافقة"], ["مشكلة", "مرفوض، متأخر، نزاع", "bad", "متأخر"],
+  ];
+  const neutral = { l: ["#f1f3f5", "#4f5b69", "#9aa5b4"], d: ["#232830", "#b9c2ce", "#6b7685"] };
+  const chip = ([b, f, d], s) => `<span class="bd" style="background:${b};color:${f};--dotc:${d}">${esc(s)}</span>`;
+  document.getElementById("statusTbl").innerHTML = `<div class="r"><span>المعنى</span><span>أمثلة</span><span>العادي</span><span>الليلي</span></div>`
+    + `<div class="r"><b>محايد</b><span class="ex">مسودة، مؤرشف</span><span class="cl">${chip(neutral.l, "مسودة")}</span><span class="cd">${chip(neutral.d, "مسودة")}</span></div>`
+    + status.map(([n, ex, k, s]) => `<div class="r"><b>${esc(n)}</b><span class="ex">${esc(ex)}</span><span class="cl">${chip(L[k], s)}</span><span class="cd">${chip(D[k], s)}</span></div>`).join("");
+
+  const accounts = [["المشتري الفرد", "#3e8f86", "#e7f2f0", "#1f5f59"], ["شركة مشترية", "#4a6fa5", "#ebf0f7", "#2f4f7f"], ["مزود خدمة", "#b8693f", "#f6eee8", "#8a4524"], ["تاجر مورد", "#7d6bb3", "#f0edf7", "#56468c"]];
+  document.getElementById("accCards").innerHTML = accounts.map(([n, c, bg, fg]) => `<div class="accc"><span class="ichip" style="background:${bg};color:${fg}"><span class="dot" style="--acc:${c}"></span>${esc(n)}</span><div class="navl"><div style="background:${bg};color:${fg};font-weight:700;box-shadow:inset -3px 0 0 ${c}">الرئيسية</div><div>الطلبات</div><div>الإعدادات</div></div><code>${c}</code></div>`).join("");
+
+  const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const pairs = [
+    ["نص الزر", "#ffffff", "#2b7a73"], ["النص على الخلفية", "#1f2933", "#f6f7f9"], ["النص الثانوي", "#5f6b7a", "#ffffff"], ["البند المختار بالقائمة", "#1f5f59", "#e1efec"],
+    ["نص القائمة", "#3b4754", "#eef1f4"], ["النص الليلي", "#d9dee5", "#15181d"], ["النص الثانوي الليلي", "#9aa5b4", "#1c2027"],
+    ...status.flatMap(([n, , k]) => [[`${n} (عادي)`, L[k][1], L[k][0]], [`${n} (ليلي)`, D[k][1], D[k][0]]]),
+    ...accounts.map(([n, , bg, fg]) => [`شارة ${n}`, fg, bg]),
+  ];
+  document.getElementById("ctr").innerHTML = pairs.map(([n, f, b]) => { const r = ratio(f, b); const ok = r >= 4.5; return `<tr><td>${esc(n)}</td><td><span class="smp" style="color:${f};background:${b}">نص تجريبي</span></td><td class="mono">${r.toFixed(2)}</td><td class="${ok ? "ok" : "no"}">${ok ? "واضح" : "ضعيف"}</td></tr>`; }).join("");
+}
+</script>
+</body>
+</html>
