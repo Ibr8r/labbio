@@ -114,6 +114,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
     out.providersExpired++;
     await notify(d, [p.userId], { type: "verification.expired", titleAr: "انتهى توثيق حسابك", titleEn: "Your verification has expired", bodyAr: "لا يمكنك تقديم عروض جديدة حتى تُجدّد المستندات ويعتمدها الفريق.", bodyEn: "You cannot submit new offers until renewed documents are approved.", link: verificationLink(p.slot), priority: "high", dedupeKey: `vexpired:${p.id}` });
   }
+  out.reminders += await sweepDocumentExpiry(now);
   await d.execute(sql`UPDATE verification_documents SET status='expired' WHERE status='approved' AND expiresAt IS NOT NULL AND expiresAt < ${now}`);
 
   // companies: trade licence reminders (owners and managers), then expiry of a verified company
@@ -145,6 +146,52 @@ export async function sweepVerificationExpiry(now = new Date()) {
     await notify(d, await managersOf(o.id), { type: "org.licence_expired", titleAr: "انتهت الرخصة التجارية — التوثيق منتهٍ", titleEn: "Trade licence expired — verification expired", bodyAr: `انتهت رخصة ${o.name}. لا يمكن نشر طلبات جديدة باسم المنشأة حتى تُجدّد الرخصة ويعتمدها الفريق.`, bodyEn: `${o.name}'s licence has expired. New requests cannot be published in the company's name until the renewed licence is approved.`, link: orgLink(o), priority: "high", dedupeKey: `licexpired:${o.id}:${dayKey(o.at!)}` });
   }
   return out;
+}
+
+/** Documents with their own expiry date that are not the trade licence (that one is followed above). */
+const DATED_DOCS = ["insurance", "certification"] as const;
+const DOC_NAME = { insurance: { ar: "وثيقة التأمين", en: "insurance certificate" }, certification: { ar: "الشهادة المهنية", en: "professional certificate" } } as const;
+
+/**
+ * Insurance and certificates: reminders 30 and 7 days before the date staff recorded on approval, and a notice on
+ * the day it lapses (the document then reads "expired"). Nothing is suspended: verification itself follows the trade
+ * licence; this keeps the provider and the company informed. No reminder once a newer document of the same kind
+ * was sent. Idempotent through dedupe keys and the status guard.
+ */
+export async function sweepDocumentExpiry(now = new Date()): Promise<number> {
+  const d = db();
+  let sent = 0;
+  const docs = await d.select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, owner: s.verificationDocuments.ownerUserId, providerId: s.verificationDocuments.providerProfileId, orgId: s.verificationDocuments.orgId, at: s.verificationDocuments.expiresAt, status: s.verificationDocuments.status, createdAt: s.verificationDocuments.createdAt })
+    .from(s.verificationDocuments)
+    .where(and(inArray(s.verificationDocuments.type, [...DATED_DOCS]), eq(s.verificationDocuments.status, "approved"), isNotNull(s.verificationDocuments.expiresAt), lte(s.verificationDocuments.expiresAt, new Date(now.getTime() + 30 * DAY))));
+  for (const doc of docs) {
+    const at = doc.at!;
+    const renewed = (await d.select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(and(
+      eq(s.verificationDocuments.type, doc.type), gt(s.verificationDocuments.createdAt, doc.createdAt), inArray(s.verificationDocuments.status, ["pending", "approved"]),
+      doc.providerId ? eq(s.verificationDocuments.providerProfileId, doc.providerId) : doc.orgId ? eq(s.verificationDocuments.orgId, doc.orgId) : eq(s.verificationDocuments.ownerUserId, doc.owner),
+    )).limit(1))[0];
+    if (renewed) continue;
+    // who hears about it: the provider account it belongs to, the company's owners and managers, and whoever uploaded it
+    const prof = doc.providerId ? (await d.select({ userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.id, doc.providerId)).limit(1))[0] : undefined;
+    // an account opened from a company keeps its documents on that company: send people there
+    const viaOrg = !doc.orgId && prof?.orgId ? (await d.select({ src: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, prof.orgId)).limit(1))[0]?.src ?? null : null;
+    const orgId = doc.orgId ?? viaOrg;
+    const org = orgId ? (await d.select({ id: s.organizations.id, type: s.organizations.type }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0] : undefined;
+    const managers = org ? (await d.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers)
+      .where(and(eq(s.organizationMembers.orgId, org.id), eq(s.organizationMembers.status, "active"), inArray(s.organizationMembers.orgRole, ["owner", "manager"])))).map((m) => m.userId) : [];
+    const to = [...new Set([doc.owner, ...(prof ? [prof.userId] : []), ...managers])];
+    const link = org ? (org.type === "supplier" ? `/supplier/verification?org=${org.id}` : `/company/verification?org=${org.id}`) : prof ? verificationLink(prof.slot) : "/provider/verification";
+    const name = DOC_NAME[doc.type as keyof typeof DOC_NAME];
+    if (at.getTime() < now.getTime()) {
+      await notify(d, to, { type: "verification.document_expired", titleAr: `انتهت صلاحية ${name.ar}`, titleEn: `Your ${name.en} has expired`, bodyAr: `انتهت في ${fmtDay(at, "ar")}. ارفع النسخة المجدّدة من صفحة التوثيق ليراجعها الفريق.`, bodyEn: `It expired on ${fmtDay(at, "en")}. Upload the renewed one on the verification page for review.`, link, priority: "high", dedupeKey: `dexp0:${doc.id}:${dayKey(at)}` });
+      sent++;
+      continue;
+    }
+    const n = at.getTime() - now.getTime() <= 7 * DAY ? 7 : 30;
+    await notify(d, to, { type: "verification.document_expiring", titleAr: `${name.ar} تنتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Your ${name.en} expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `تنتهي في ${fmtDay(at, "ar")}. ارفع النسخة المجدّدة من صفحة التوثيق قبل ذلك.`, bodyEn: `It ends on ${fmtDay(at, "en")}. Upload the renewed one on the verification page before then.`, link, priority: n === 7 ? "high" : "normal", dedupeKey: `dexp${n}:${doc.id}:${dayKey(at)}` });
+    sent++;
+  }
+  return sent;
 }
 
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */

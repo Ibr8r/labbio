@@ -31,7 +31,8 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   withdrawn: { to: [], by: [] },
   accepted: { to: [], by: [] },
   rejected: { to: [], by: [] },
-  expired: { to: [], by: [] },
+  // an expired offer comes back only when its provider extends it at the buyer's request (quote.extendValidity)
+  expired: { to: ["submitted", "revised", "shortlisted"], by: ["provider"] },
 };
 
 export const PROJECT_SM: SM<ProjectStatus> = {

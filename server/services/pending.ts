@@ -17,7 +17,7 @@ import { noOfferAlertDue } from "../../shared/noOffers";
 
 export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "accept_milestone" | "approve_plan" | "confirm_visit" | "pay_invoice"
-  | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
+  | "final_offer" | "reconfirm_quote" | "extend_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
   | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due";
 
@@ -73,6 +73,10 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   }
   for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}` });
   for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}` });
+  // the buyer asked to keep an offer valid for longer (or to bring a lapsed one back)
+  const pExtend = await d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, until: s.quotations.validUntil }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
+    .where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.extensionRequestedAt} IS NOT NULL`, sql`${s.quotations.status} IN ('submitted','revised','shortlisted','expired')`, inArray(s.serviceRequests.status, ["published", "closed", "partially_awarded"]))).limit(LIMIT);
+  for (const q of pExtend) items.push({ key: `px:${q.id}`, kind: "extend_quote", side: "provider", priority: "high", title: q.title, ref: q.no, dueAt: q.until, path: `quotes?quote=${q.id}` });
   for (const q of pReconfirm) items.push({ key: `pq:${q.id}`, kind: "reconfirm_quote", side: "provider", priority: "high", title: q.title, ref: q.no, dueAt: q.deadline, path: `quotes?quote=${q.id}` });
 
   // published requests still without an offer past the alert time: the buyer can widen them

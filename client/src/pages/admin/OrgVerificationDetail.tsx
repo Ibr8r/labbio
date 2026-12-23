@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Field, KV, Note, PageHeader, PageSkeleton, RefNo, Section, StatusBadge } from "@/components/app/ui";
-import { CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, useCan, type AdminOutputs, type AuditRow } from "./_shared";
+import { CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, DocExpiryField, useCan, type AdminOutputs, type AuditRow } from "./_shared";
 
 type Detail = AdminOutputs["admin"]["orgVerificationDetail"];
 type Document = Detail["documents"][number];
@@ -35,6 +35,7 @@ function OrgVerificationContent() {
   const [licenceDate, setLicenceDate] = useState("");
   const [docDialog, setDocDialog] = useState<{ document: Document; decision: DocumentDecision } | null>(null);
   const [docNote, setDocNote] = useState("");
+  const [docExpiry, setDocExpiry] = useState("");
   const refresh = () => Promise.all([utils.admin.orgVerificationDetail.invalidate({ orgId: id }), utils.admin.verificationQueue.invalidate(), utils.admin.dashboard.invalidate(), utils.admin.audit.invalidate(), utils.admin.organizations.invalidate()]);
   const decide = trpc.admin.setOrganizationStatus.useMutation({
     onSuccess: () => { toast.success(t("a.saved")); setDialog(null); setReason(""); void refresh(); },
@@ -64,7 +65,7 @@ function OrgVerificationContent() {
     { key: "uploaded", header: L("أُضيف", "Uploaded"), cell: (r) => compactTime(r.createdAt) },
     { key: "note", header: L("ملاحظة المراجعة", "Review note"), cell: (r) => <span className="whitespace-pre-wrap">{r.reviewNote ?? "—"}</span> },
     { key: "actions", header: t("a.actions"), cell: (r) => <div className="flex flex-wrap gap-1">
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDocDialog({ document: r, decision: "approved" }); setDocNote(""); }}>{t("a.approve")}</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDocDialog({ document: r, decision: "approved" }); setDocExpiry(r.expiresAt ? new Date(r.expiresAt).toISOString().slice(0, 10) : ""); setDocNote(""); }}>{t("a.approve")}</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDocDialog({ document: r, decision: "rejected" }); setDocNote(""); }}>{t("a.reject")}</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setDocDialog({ document: r, decision: "quarantined" }); setDocNote(""); }}>{L("عزل", "Quarantine")}</Button>
     </div> },
@@ -129,7 +130,8 @@ function OrgVerificationContent() {
         <Input id="org-approve-lic-exp" type="date" dir="ltr" className="text-start" value={licenceDate} onChange={(e) => setLicenceDate(e.target.value)} />
       </Field>}
     </ReasonDialog>
-    <ReasonDialog open={Boolean(docDialog)} onOpenChange={(open) => { if (!open && !reviewDoc.isPending) setDocDialog(null); }} title={docDialog ? (docDialog.decision === "approved" ? L("اعتماد المستند", "Approve document") : docDialog.decision === "rejected" ? L("رفض المستند", "Reject document") : L("عزل المستند", "Quarantine document")) : ""} description={docDialog ? docTypeLabel(docDialog.document.type, L) : undefined} required={docDialog?.decision !== "approved"} max={500} reason={docNote} setReason={setDocNote} pending={reviewDoc.isPending} destructive={docDialog?.decision !== "approved"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!docDialog) return; if (docDialog.decision !== "approved" && docNote.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } reviewDoc.mutate({ documentId: docDialog.document.id, decision: docDialog.decision, note: docNote.trim() || undefined }); }}>
+    <ReasonDialog open={Boolean(docDialog)} onOpenChange={(open) => { if (!open && !reviewDoc.isPending) setDocDialog(null); }} title={docDialog ? (docDialog.decision === "approved" ? L("اعتماد المستند", "Approve document") : docDialog.decision === "rejected" ? L("رفض المستند", "Reject document") : L("عزل المستند", "Quarantine document")) : ""} description={docDialog ? docTypeLabel(docDialog.document.type, L) : undefined} required={docDialog?.decision !== "approved"} max={500} reason={docNote} setReason={setDocNote} pending={reviewDoc.isPending} destructive={docDialog?.decision !== "approved"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!docDialog) return; if (docDialog.decision !== "approved" && docNote.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } reviewDoc.mutate({ documentId: docDialog.document.id, decision: docDialog.decision, note: docNote.trim() || undefined, expiresOn: docDialog.decision === "approved" && docExpiry ? docExpiry : undefined }); }}>
+      {docDialog?.decision === "approved" && <DocExpiryField type={docDialog.document.type} value={docExpiry} onChange={setDocExpiry} id="org-doc-expiry" />}
       {docDialog?.decision === "approved" && <Field label={L("ملاحظة المراجعة", "Review note")} htmlFor="org-doc-note" hint={t("a.optional")}><Input id="org-doc-note" value={docNote} maxLength={500} onChange={(e) => setDocNote(e.target.value)} /></Field>}
     </ReasonDialog>
   </div>;

@@ -299,3 +299,59 @@ export async function seedDemoApprovals() {
   log("demo approvals ready: two requests wait for approval against cost center FM-01");
 }
 
+
+/**
+ * Demo data for offer validity, document expiry and company templates (demo database only, idempotent):
+ * - Noura's AC request: one offer valid for 5 more days (she can ask to extend it) and one she already asked the
+ *   provider (Al Saqr) to extend, so his «waiting for you» list shows it;
+ * - Al Saqr: an approved insurance certificate that ends in 20 days (the reminder worker tells him);
+ * - Al Waha: the preventive-maintenance request saved as a template.
+ */
+export async function seedDemoValidityDocsTemplates() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY3 = "demo_validity_docs_templates_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY3)).limit(1))[0]) return;
+  const byEmail = async (email: string) => (await d.select().from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  const noura = await byEmail(DEMO_MARKET_EMAILS.personal);
+  const owner = await byEmail(DEMO_MARKET_EMAILS.company);
+  const saqr = await byEmail("owner.saqr@demo.labbio.test");
+  const naseem = await byEmail("owner.naseem@demo.labbio.test");
+  if (!noura || !owner || !saqr || !naseem) { log("validity/docs/templates skipped: demo accounts are missing"); return; }
+
+  // 1) offer validity on Noura's open AC request
+  const ac = (await d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, noura.id), eq(s.serviceRequests.title, "توريد وتركيب 3 مكيفات سبليت لشقة في دبي"))).limit(1))[0];
+  if (ac) {
+    const q = async (u: User) => (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, ac.id), eq(s.quotations.providerUserId, u.id))).limit(1))[0];
+    const qs = await q(saqr), qn = await q(naseem);
+    if (qn && ["submitted", "revised", "shortlisted"].includes(qn.status)) await d.update(s.quotations).set({ validUntil: soon(5) }).where(eq(s.quotations.id, qn.id));
+    if (qs && ["submitted", "revised", "shortlisted"].includes(qs.status)) {
+      await d.update(s.quotations).set({ validUntil: soon(6) }).where(eq(s.quotations.id, qs.id));
+      await caller(noura).quote.requestExtension({ quotationId: qs.id }).catch((e) => log("extension request", (e as Error).message));
+    }
+  }
+
+  // 2) Al Saqr's insurance certificate, approved with its printed end date. His provider account is verified through
+  //    the company it was opened from, so the document belongs to that company (as an upload there would)
+  const prof = (await d.select({ id: s.providerProfiles.id, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, saqr.id)).limit(1))[0];
+  const provOrg = prof?.orgId ? (await d.select({ id: s.organizations.id, sourceOrgId: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, prof.orgId)).limit(1))[0] : undefined;
+  const docOrg = provOrg?.sourceOrgId ?? provOrg?.id ?? null;
+  const hasIns = prof && (await d.select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(and(eq(s.verificationDocuments.ownerUserId, saqr.id), eq(s.verificationDocuments.type, "insurance"))).limit(1))[0];
+  if (prof && !hasIns) {
+    const { storagePutPrivate } = await import("./storage");
+    const pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+    const { key } = await storagePutPrivate(`verification/demo-insurance-${prof.id}.pdf`, Buffer.from(pdf), "application/pdf");
+    const { newId } = await import("./services/core");
+    await d.insert(s.verificationDocuments).values({ id: newId(), ownerUserId: saqr.id, providerProfileId: docOrg ? null : prof.id, orgId: docOrg, type: "insurance", storageKey: key, displayName: "insurance-demo.pdf", mime: "application/pdf", size: pdf.length, status: "approved", expiresAt: soon(20), reviewedAt: new Date(), reviewNote: "وثيقة تجريبية" });
+  }
+
+  // 3) Al Waha keeps its preventive-maintenance request as a template
+  const hvac = (await d.select({ id: s.serviceRequests.id, orgId: s.serviceRequests.buyerOrgId }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, owner.id), eq(s.serviceRequests.title, "صيانة وقائية ربع سنوية لـ 20 مكيفاً — المبنى الإداري"))).limit(1))[0];
+  if (hvac?.orgId) {
+    const name = "صيانة وقائية للمكيفات — المبنى الإداري";
+    const has = (await d.select({ id: s.requestTemplates.id }).from(s.requestTemplates).where(and(eq(s.requestTemplates.orgId, hvac.orgId), eq(s.requestTemplates.name, name))).limit(1))[0];
+    if (!has) await caller(owner).requestTemplate.saveFromRequest({ requestId: hvac.id, name });
+  }
+  await d.insert(s.systemSettings).values({ key: KEY3, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo validity/docs/templates ready: an offer to extend, an insurance certificate ending in 20 days, a company template");
+}

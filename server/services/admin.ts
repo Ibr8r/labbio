@@ -230,12 +230,27 @@ export const adminRouter = router({
     });
   }),
 
-  reviewDocument: staffProcedure("verification.review").input(z.object({ documentId: z.string().max(26), decision: z.enum(["approved", "rejected", "quarantined"]), note: z.string().max(500).optional() })).mutation(async ({ ctx, input }) => {
+  /**
+   * One document: approve, reject or quarantine. On approval staff record the expiry date printed on the document
+   * (required for insurance; optional for the rest) so reminders go out before it lapses. Approving an approved
+   * document again only corrects its date.
+   */
+  reviewDocument: staffProcedure("verification.review").input(z.object({ documentId: z.string().max(26), decision: z.enum(["approved", "rejected", "quarantined"]), note: z.string().max(500).optional(), expiresOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable() })).mutation(async ({ ctx, input }) => {
     const d = db();
     const doc = (await d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, input.documentId)).limit(1))[0];
     if (!doc) throw notFound("Document");
-    await d.update(s.verificationDocuments).set({ status: input.decision, reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.note ?? null }).where(eq(s.verificationDocuments.id, doc.id));
-    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `verification_document.${input.decision}`, entityType: "verification_document", entityId: doc.id, reason: input.note ?? null });
+    let expiresAt: Date | null | undefined;
+    if (input.decision === "approved") {
+      if (input.expiresOn) {
+        // end of that day in the UAE
+        expiresAt = new Date(`${input.expiresOn}T23:59:59+04:00`);
+        if (Number.isNaN(expiresAt.getTime())) throw badRequest("Invalid expiry date");
+        if (expiresAt.getTime() <= Date.now()) throw badRequest("The document has already expired: ask for a valid one instead of approving it");
+        if (expiresAt.getTime() > Date.now() + 10 * 366 * 86400_000) throw badRequest("Check the expiry date: it is more than ten years away");
+      } else if (doc.type === "insurance" && !doc.expiresAt) throw badRequest("Enter the insurance expiry date shown on the document");
+    }
+    await d.update(s.verificationDocuments).set({ status: input.decision, reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.note ?? null, ...(expiresAt !== undefined ? { expiresAt } : {}) }).where(eq(s.verificationDocuments.id, doc.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `verification_document.${input.decision}`, entityType: "verification_document", entityId: doc.id, reason: input.note ?? null, ...(expiresAt !== undefined ? { before: { expiresAt: doc.expiresAt }, after: { expiresAt } } : {}) });
     return { ok: true };
   }),
 

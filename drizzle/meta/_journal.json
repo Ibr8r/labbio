@@ -267,6 +267,13 @@
       "when": 1798008504422,
       "tag": "0037_delegation_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "5",
+      "when": 1798016466560,
+      "tag": "0038_offer_extension_templates",
+      "breakpoints": true
     }
   ]
 }

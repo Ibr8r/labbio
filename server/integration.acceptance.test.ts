@@ -5150,3 +5150,172 @@ suite("scenario 57: public pages describe themselves to search engines (JSON-LD)
     expect(JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1]).name).toBe("</script><script>alert(1)</script>");
   });
 });
+
+suite("scenario 58: the buyer asks to keep an offer valid longer; the provider extends it (also once it lapsed)", () => {
+  it("asks within two weeks of the date, once a day; the provider extends at the same prices; a lapsed offer comes back only on request", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const buyer = await mkUser("Ext buyer", "user", `ext-b-${Date.now()}@labbio.test`);
+    const bc = caller(buyer);
+    const p1 = await newProvider("Ext1", cat);
+    const p2 = await newProvider("Ext2", cat);
+    const req = await publish(bc, reqInput(cat, { quotesDeadline: inDays(5) }));
+    const q1 = await quoteFor(p1.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "4000" }], { validUntil: inDays(30) });
+    const q2 = await quoteFor(p2.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "4200" }], { validUntil: inDays(10) });
+
+    // more than two weeks left: too early to ask; inside the window: allowed, then not again the same day
+    await expect(bc.quote.requestExtension({ quotationId: q1 })).rejects.toThrow(/more than two weeks/);
+    let cmp = await bc.quote.compare({ requestId: req.id });
+    if (cmp.sealed) throw new Error("not sealed");
+    expect(cmp.offers.find((o) => o.id === q1)!.canAskExtension).toBe(false);
+    expect(cmp.offers.find((o) => o.id === q2)!.canAskExtension).toBe(true);
+    await bc.quote.requestExtension({ quotationId: q2 });
+    await expect(bc.quote.requestExtension({ quotationId: q2 })).rejects.toThrow(/already asked/);
+    // a provider (or anyone not on the buyer side) cannot ask
+    await expect(p1.c.quote.requestExtension({ quotationId: q2 })).rejects.toBeTruthy();
+    const told = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, p2.u.id), eq(s.notifications.type, "quote.extension_requested")));
+    expect(told).toHaveLength(1);
+    expect(JSON.stringify(told[0])).not.toContain(buyer.email!);
+    expect((await p2.c.pending.list()).items.some((i) => i.kind === "extend_quote" && i.key === `px:${q2}`)).toBe(true);
+
+    // provider extends: later than now and than the current date, within 180 days; only the owner can
+    await expect(p1.c.quote.extendValidity({ quotationId: q2, validUntil: inDays(40) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(p2.c.quote.extendValidity({ quotationId: q2, validUntil: inDays(5) })).rejects.toThrow(/later than the current/);
+    await expect(p2.c.quote.extendValidity({ quotationId: q2, validUntil: inDays(200) })).rejects.toThrow(/within 180 days/);
+    const before = (await db().select().from(s.quotations).where(eq(s.quotations.id, q2)))[0];
+    await p2.c.quote.extendValidity({ quotationId: q2, validUntil: inDays(40) });
+    const after = (await db().select().from(s.quotations).where(eq(s.quotations.id, q2)))[0];
+    expect(after.validUntil!.getTime()).toBeGreaterThan(inDays(39).getTime());
+    expect([after.grandTotal, after.status, after.version, after.extensionRequestedAt]).toEqual([before.grandTotal, before.status, before.version, null]);
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, buyer.id), eq(s.notifications.type, "quote.extended"))))).toHaveLength(1);
+    expect((await p2.c.pending.list()).items.some((i) => i.key === `px:${q2}`)).toBe(false);
+
+    // an offer that lapsed after the request closed: out of the comparison, listed apart, renewable only on request
+    await db().update(s.quotations).set({ validUntil: new Date(Date.now() - 60_000) }).where(eq(s.quotations.id, q1));
+    await bc.quote.close({ requestId: req.id });
+    await sweepDeadlines(new Date());
+    expect((await db().select().from(s.quotations).where(eq(s.quotations.id, q1)))[0].status).toBe("expired");
+    await expect(p1.c.quote.extendValidity({ quotationId: q1, validUntil: inDays(20) })).rejects.toThrow(/only at the buyer's request/);
+    cmp = await bc.quote.compare({ requestId: req.id });
+    if (cmp.sealed) throw new Error("not sealed");
+    expect(cmp.offers.map((o) => o.id)).toEqual([q2]);
+    expect(cmp.expiredOffers).toEqual([expect.objectContaining({ id: q1, canAskExtension: true, extensionRequestedAt: null })]);
+    await expect(bc.award.accept({ quotationId: q1, confirm: true } as never)).rejects.toBeTruthy();
+    await bc.quote.requestExtension({ quotationId: q1 });
+    const r = await p1.c.quote.extendValidity({ quotationId: q1, validUntil: inDays(20) });
+    expect(r.status).toBe("submitted");
+    cmp = await bc.quote.compare({ requestId: req.id });
+    if (cmp.sealed) throw new Error("not sealed");
+    expect(cmp.offers.map((o) => o.id).sort()).toEqual([q1, q2].sort());
+    expect(cmp.expiredOffers).toEqual([]);
+    // it can be awarded again
+    await bc.award.accept({ quotationId: q1, confirm: true, lossReasons: ["price"] } as never);
+    expect((await db().select().from(s.quotations).where(eq(s.quotations.id, q1)))[0].status).toBe("accepted");
+    // once awarded, nothing left to extend or ask for
+    await expect(bc.quote.requestExtension({ quotationId: q2 })).rejects.toBeTruthy();
+    const trail = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, q1), inArray(s.auditLogs.action, ["quote.requestExtension", "quote.extendValidity"])));
+    expect(trail.map((x) => x.action).sort()).toEqual(["quote.extendValidity", "quote.requestExtension"]);
+  });
+});
+
+suite("scenario 59: insurance and certificates remind before they lapse, using the date staff record on approval", () => {
+  it("needs the insurance date on approval, reminds at 30 and 7 days, tells on the day, stops once a renewal is sent", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const prov = await newProvider("DocExp", cat);
+    const doc = async (type: "insurance" | "certification") => {
+      const id = newId();
+      await db().insert(s.verificationDocuments).values({ id, ownerUserId: prov.u.id, providerProfileId: prov.profileId, type, storageKey: `test/${id}`, displayName: "doc.pdf", mime: "application/pdf", size: 10, status: "pending" });
+      return id;
+    };
+    const ins = await doc("insurance");
+    const ymd = (d: Date) => d.toISOString().slice(0, 10);
+    await expect(adminC.admin.reviewDocument({ documentId: ins, decision: "approved" })).rejects.toThrow(/insurance expiry date/);
+    await expect(adminC.admin.reviewDocument({ documentId: ins, decision: "approved", expiresOn: ymd(inDays(-2)) })).rejects.toThrow(/already expired/);
+    await adminC.admin.reviewDocument({ documentId: ins, decision: "approved", expiresOn: ymd(inDays(25)) });
+    const row = (await db().select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, ins)))[0];
+    expect(row.status).toBe("approved");
+    expect(row.expiresAt!.toISOString().slice(0, 10)).toBe(ymd(inDays(25)));
+    // a certificate may be approved without a date (no reminders for it)
+    const cert = await doc("certification");
+    await adminC.admin.reviewDocument({ documentId: cert, decision: "approved" });
+
+    const notes = async (type: string) => db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, type)));
+    await sweepVerificationExpiry(new Date());
+    await sweepVerificationExpiry(new Date());
+    expect((await notes("verification.document_expiring")).map((n) => n.titleEn)).toEqual(["Your insurance certificate expires within a month"]);
+    // a week before: one more
+    await sweepVerificationExpiry(inDays(20));
+    expect((await notes("verification.document_expiring")).map((n) => n.titleEn)).toEqual(["Your insurance certificate expires within a month", "Your insurance certificate expires within a week"]);
+    // the day after: told once, and the document reads expired; the account itself is not suspended
+    await sweepVerificationExpiry(inDays(26));
+    await sweepVerificationExpiry(inDays(27));
+    expect(await notes("verification.document_expired")).toHaveLength(1);
+    expect((await db().select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, ins)))[0].status).toBe("expired");
+    expect((await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, prov.profileId)))[0].verificationStatus).toBe("verified");
+
+    // a second insurance with its renewal already uploaded: no reminder
+    const ins2 = await doc("insurance");
+    await adminC.admin.reviewDocument({ documentId: ins2, decision: "approved", expiresOn: ymd(inDays(10)) });
+    await sleep(1100);
+    await doc("insurance");
+    const before = (await notes("verification.document_expiring")).length;
+    await sweepVerificationExpiry(new Date());
+    expect((await notes("verification.document_expiring")).length).toBe(before);
+    // only staff can record a date
+    await expect(prov.c.admin.reviewDocument({ documentId: ins2, decision: "approved", expiresOn: ymd(inDays(300)) })).rejects.toBeTruthy();
+  });
+});
+
+suite("scenario 60: company request templates", () => {
+  it("saves a company request as a template, starts drafts from it, keeps it to the company, archives instead of deleting", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("Tpl Owner", "user", `tpl-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const cc = await oc.org.saveCostCenter({ orgId, code: "TPL-1", name: "Facilities", isActive: true });
+    const staff = await mkUser("Tpl Employee", "user", `tpl-e-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: staff.id, orgRole: "procurement", status: "active" });
+    const finance = await mkUser("Tpl Finance", "user", `tpl-f-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: finance.id, orgRole: "finance", status: "active" });
+    const stranger = caller(await mkUser("Tpl Stranger", "user", `tpl-x-${Date.now()}@labbio.test`));
+    const sc = caller(staff);
+    const fc = caller(finance);
+
+    const src = await publish(oc, reqInput(cat, { buyerOrgId: orgId, costCenterId: cc.id, internalRef: "PO-77", title: "Monthly AC maintenance for the head office" }));
+    // personal requests cannot become company templates
+    const personal = await publish(oc, reqInput(cat));
+    await expect(oc.requestTemplate.saveFromRequest({ requestId: personal.id, name: "Personal" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(stranger.requestTemplate.saveFromRequest({ requestId: src.id, name: "Stolen" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(fc.requestTemplate.saveFromRequest({ requestId: src.id, name: "Finance" })).rejects.toBeTruthy();
+    const { id: tplId } = await oc.requestTemplate.saveFromRequest({ requestId: src.id, name: "AC maintenance — HQ" });
+    await expect(oc.requestTemplate.saveFromRequest({ requestId: src.id, name: "AC maintenance — HQ" })).rejects.toThrow(/already exists/);
+
+    const list = await sc.requestTemplate.list({ orgId });
+    expect(list).toEqual([expect.objectContaining({ id: tplId, name: "AC maintenance — HQ", itemsCount: 2, useCount: 0, canManage: false })]);
+    await expect(stranger.requestTemplate.list({ orgId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the stored copy has no dates, invitations or files
+    const stored = (await db().select().from(s.requestTemplates).where(eq(s.requestTemplates.id, tplId)))[0].payload as Record<string, unknown>;
+    for (const k of ["quotesDeadline", "startDate", "invitedUserIds", "attachmentIds"]) expect(stored[k]).toBeUndefined();
+
+    // a member who may create requests starts a draft from it
+    const draft = await sc.requestTemplate.use({ templateId: tplId });
+    const r = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0];
+    expect(r).toMatchObject({ status: "draft", buyerOrgId: orgId, costCenterId: cc.id, internalRef: "PO-77", title: "Monthly AC maintenance for the head office", sourceTemplateId: tplId, createdByUserId: staff.id });
+    expect(r.quotesDeadline.getTime()).toBeGreaterThan(inDays(6).getTime());
+    expect(await reqItems(draft.id)).toHaveLength(2);
+    await expect(fc.requestTemplate.use({ templateId: tplId })).rejects.toBeTruthy();
+    await expect(stranger.requestTemplate.use({ templateId: tplId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await oc.requestTemplate.list({ orgId }))[0]).toMatchObject({ useCount: 1, canManage: true });
+
+    // only the person who saved it or an owner/manager renames or archives; archived templates stay in the table
+    await expect(sc.requestTemplate.rename({ templateId: tplId, name: "Renamed" })).rejects.toThrow(/Only the person/);
+    await oc.requestTemplate.rename({ templateId: tplId, name: "AC maintenance — all branches" });
+    await expect(sc.requestTemplate.archive({ templateId: tplId })).rejects.toThrow(/Only the person/);
+    await oc.requestTemplate.archive({ templateId: tplId });
+    expect(await oc.requestTemplate.list({ orgId })).toEqual([]);
+    await expect(sc.requestTemplate.use({ templateId: tplId })).rejects.toThrow(/archived/);
+    expect((await db().select().from(s.requestTemplates).where(eq(s.requestTemplates.id, tplId)))[0]).toMatchObject({ name: "AC maintenance — all branches", archivedAt: expect.any(Date) });
+    // the draft made from it is untouched
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0].status).toBe("draft");
+  });
+});

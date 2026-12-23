@@ -119,6 +119,22 @@ export function assertSameProfile(a: Actor, q: { providerProfileId: string } | n
 }
 
 /** The quotation belongs to this person and to the account that is open. */
+const LIVE_QUOTE: string[] = ["submitted", "revised", "shortlisted"];
+const AWARDABLE_REQUEST: string[] = ["published", "closed", "partially_awarded"];
+const MAX_EXTENSION_DAYS = 180;
+/** the buyer may ask for more time within two weeks of an offer's date, or once it lapsed */
+const EXTENSION_WINDOW_DAYS = 14;
+
+/** Why the buyer cannot ask to extend this offer now (null = they can). */
+export function extensionCheck(q: { status: string; validUntil: Date | null; extensionRequestedAt?: Date | null }, r: { status: string }, now = Date.now()): string | null {
+  if (!AWARDABLE_REQUEST.includes(r.status)) return "The request is no longer open for awards";
+  if (q.extensionRequestedAt && now - q.extensionRequestedAt.getTime() < 86400_000) return "You already asked the provider to extend this offer today";
+  if (!LIVE_QUOTE.includes(q.status) && q.status !== "expired") return `Offer is ${q.status}`;
+  if (!q.validUntil) return "This offer has no validity date";
+  if (q.status !== "expired" && q.validUntil.getTime() > now + EXTENSION_WINDOW_DAYS * 86400_000) return "The offer is valid for more than two weeks: ask nearer its date";
+  return null;
+}
+
 export const ownsQuote = (a: Actor, q: { providerUserId: number; providerProfileId: string }) => q.providerUserId === a.user.id && q.providerProfileId === a.provider?.id;
 
 /** Returns the stored quotation row for a provider (draft or submitted) on a request. */
@@ -334,7 +350,7 @@ export const quoteRouter = router({
       id: q.id, quoteNo: q.quoteNo, alias: q.alias, status: q.status, version: q.version, pricingModel: q.pricingModel, timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, validUntil: q.validUntil,
       paymentTerms: hidePrice ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
       grandTotal: hidePrice ? null : latestBid?.amount ?? q.grandTotal, subtotal: hidePrice ? null : q.subtotal, taxTotal: hidePrice ? null : q.taxTotal, discountTotal: hidePrice ? null : q.discountTotal,
-      transportFee: hidePrice ? null : q.transportFee, installationFee: hidePrice ? null : q.installationFee, taxSnapshot: hidePrice ? null : q.taxSnapshot, currency: q.currency, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
+      transportFee: hidePrice ? null : q.transportFee, installationFee: hidePrice ? null : q.installationFee, taxSnapshot: hidePrice ? null : q.taxSnapshot, currency: q.currency, extensionRequestedAt: isProvider ? q.extensionRequestedAt : null, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
       items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, ...rest }) => (hidePrice ? { ...rest, unitPrice: null, discountPct: null, lineNet: null, taxAmount: null, lineTotal: null } : rest)), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
       provider: prof ? { verification: prof.verificationStatus, rating: prof.reviewCount ? Math.round((prof.ratingSum / prof.reviewCount) * 10) / 10 : null, reviewCount: prof.reviewCount, completedCount: prof.completedCount, experienceYears: prof.experienceYears, headline: prof.headline, bio: prof.bio?.slice(0, 600) ?? null } : null,
       revealedIdentity: revealed ? { displayName: prof?.displayName, legalName: prof?.legalName, licenseNo: prof?.licenseNo, userId: q.providerUserId } : null,
@@ -426,7 +442,7 @@ export const quoteRouter = router({
         pricingModel: q.pricingModel, isAuctionBid: Boolean(bidByQuote.get(q.id)),
         submittedAt: q.submittedAt, updatedAt: q.updatedAt, version: q.version, revised: q.status === "revised" || q.version > 1,
         attachmentsCount: Number(attCounts.find((x) => x.q === q.id)?.n ?? 0),
-        excluded: q.excludedAt ? { at: q.excludedAt, reason: q.excludedReason } : null, expired,
+        excluded: q.excludedAt ? { at: q.excludedAt, reason: q.excludedReason } : null, expired, extensionRequestedAt: q.extensionRequestedAt, canAskExtension: !extensionCheck(q, r),
         coverage: cov,
         lines: lines.filter((l) => l.quotationId === q.id).map((l) => ({ requestItemId: l.requestItemId, description: l.description, quantity: l.quantity, unit: l.unit, unitPrice: l.unitPrice, lineTotal: l.lineTotal, taxRatePct: l.taxRatePct, isAlternative: l.isAlternative })),
         valueScore: Math.round(score * 10) / 10,
@@ -454,7 +470,11 @@ export const quoteRouter = router({
       complete: live.filter((o) => o.coverage.complete).length, budget: r.budget, currency: r.currency, deadline: r.quotesDeadline, startDate: r.startDate,
     };
     const items = reqItems.map((i) => ({ id: i.id, itemNo: i.itemNo, description: i.description, quantity: i.quantity, unit: i.unit, isMandatory: i.isMandatory, alternativesAllowed: i.alternativesAllowed }));
-    return { sealed: false as const, request: providerView(r), offers, summary, items, bestValueId: offers.length > 1 ? best?.id ?? null : null, weights: criteria, cheapestNote: "The cheapest offer is shown as a fact, not as a recommendation." };
+    // offers that lapsed while the buyer was deciding: kept out of the comparison, but the buyer can ask for them back
+    const lapsed = await d.select({ id: s.quotations.id, alias: s.quotations.alias, grandTotal: s.quotations.grandTotal, currency: s.quotations.currency, validUntil: s.quotations.validUntil, extensionRequestedAt: s.quotations.extensionRequestedAt })
+      .from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "expired"))).orderBy(asc(s.quotations.alias));
+    const expiredOffers = lapsed.map((x) => ({ ...x, label: aliasLabel(x.alias, "en"), canAskExtension: !extensionCheck({ status: "expired", validUntil: x.validUntil, extensionRequestedAt: x.extensionRequestedAt }, r) }));
+    return { sealed: false as const, request: providerView(r), offers, expiredOffers, summary, items, bestValueId: offers.length > 1 ? best?.id ?? null : null, weights: criteria, cheapestNote: "The cheapest offer is shown as a fact, not as a recommendation." };
   }),
 
   shortlist: actorProcedure.input(z.object({ quotationId: z.string().max(26), shortlisted: z.boolean() })).mutation(async ({ ctx, input }) => {
@@ -504,6 +524,58 @@ export const quoteRouter = router({
     await notify(d, [q.providerUserId], { type: "quote.revision_requested", titleEn: "Buyer requested a revision", titleAr: "طلب المشتري تعديل العرض", bodyEn: input.message.slice(0, 200), bodyAr: input.message.slice(0, 200), link: `/provider/quotes?quote=${q.id}`, priority: "high", dedupeKey: `rev:${q.id}:${Date.now()}` });
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "quote.requestRevision", entityType: "quotation", entityId: q.id, reason: input.message.slice(0, 400) });
     return { ok: true };
+  }),
+
+  /**
+   * Buyer: ask the provider to keep an offer valid for longer — before it lapses (within two weeks of its date) or
+   * after it expired while the buyer was still deciding. Once a day at most; the provider decides the new date.
+   */
+  requestExtension: actorProcedure.input(z.object({ quotationId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)))[0];
+    if (!q) throw notFound("Quotation");
+    const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+    assertBuyerAccess(a, r, "quote.decide");
+    const now = Date.now();
+    const chk = extensionCheck(q, r!, now);
+    if (chk) throw badRequest(chk);
+    await d.update(s.quotations).set({ extensionRequestedAt: new Date(now), extensionRequestedBy: a.user.id }).where(eq(s.quotations.id, q.id));
+    await notify(d, [q.providerUserId], { type: "quote.extension_requested", titleAr: "طلب المشتري تمديد صلاحية عرضك", titleEn: "The buyer asked you to extend your offer", bodyAr: `على الطلب ${r!.requestNo}. اختر تاريخاً جديداً لصلاحية العرض إن كنت ما زلت ملتزماً بأسعاره.`, bodyEn: `On ${r!.requestNo}. Choose a new validity date if you still stand by its prices.`, link: `/provider/quotes?quote=${q.id}` });
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "quote.requestExtension", entityType: "quotation", entityId: q.id });
+    return { ok: true };
+  }),
+
+  /**
+   * Provider: keep my offer valid until a later date (same prices and terms). An offer that already expired comes back
+   * only when the buyer asked for it and the request can still be awarded.
+   */
+  extendValidity: actorProcedure.input(z.object({ quotationId: z.string().max(26), validUntil: z.coerce.date() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    return d.transaction(async (tx) => {
+      const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId)).for("update"))[0];
+      if (!q || !ownsQuote(a, q)) throw notFound("Quotation");
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
+      if (!r) throw notFound("Request");
+      if (!AWARDABLE_REQUEST.includes(r.status)) throw badRequest("The request is no longer open for awards");
+      const now = Date.now();
+      const until = input.validUntil.getTime();
+      if (until < now + 86400_000) throw badRequest("Choose a date at least one day from now");
+      if (until > now + MAX_EXTENSION_DAYS * 86400_000) throw badRequest(`Choose a date within ${MAX_EXTENSION_DAYS} days`);
+      if (q.validUntil && until <= q.validUntil.getTime()) throw badRequest("The new date must be later than the current one");
+      let status = q.status;
+      if (q.status === "expired") {
+        if (!q.extensionRequestedAt) throw badRequest("An expired offer can be extended only at the buyer's request");
+        status = q.shortlisted ? "shortlisted" : q.version > 1 ? "revised" : "submitted";
+        try { assertTransition(QUOTE_SM, "expired", status as never, "provider"); } catch (e) { if (e instanceof TransitionError) throw badRequest(e.message); throw e; }
+      } else if (!LIVE_QUOTE.includes(q.status)) throw badRequest(`Offer is ${q.status}`);
+      await tx.update(s.quotations).set({ validUntil: input.validUntil, status, extensionRequestedAt: null, extensionRequestedBy: null }).where(eq(s.quotations.id, q.id));
+      const day = input.validUntil.toISOString().slice(0, 10);
+      await notify(tx, [r.buyerUserId], { type: "quote.extended", titleAr: "مُدّدت صلاحية عرض", titleEn: "An offer was extended", bodyAr: `مدّد أحد المزودين صلاحية عرضه على ${r.requestNo} حتى ${day} بنفس الأسعار.`, bodyEn: `A provider extended their offer on ${r.requestNo} until ${day} at the same prices.`, link: `/app/requests/${r.id}` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "quote.extendValidity", entityType: "quotation", entityId: q.id, before: { validUntil: q.validUntil, status: q.status }, after: { validUntil: input.validUntil, status } });
+      return { ok: true, status };
+    });
   }),
 
   /** Buyer: close the request early (auction or sealed must be at/after the deadline; RFQ can close at any time). */

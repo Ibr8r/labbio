@@ -391,6 +391,29 @@ export const opportunityAlerts = mysqlTable(
  * An approver away (leave, travel): a stand-in in the same company decides their approval steps between two dates.
  * Ended early by setting cancelledAt; rows are kept as the record of who could decide when.
  */
+/**
+ * Saved request templates of a company: the details of a request (items, fields, location, branch, cost center…)
+ * kept under a name so the team can start the same kind of request again. Using one creates a draft; nothing is
+ * published from a template directly. Archived templates are kept (archivedAt), never deleted.
+ */
+export const requestTemplates = mysqlTable(
+  "request_templates",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    sourceRequestId: varchar("sourceRequestId", { length: 26 }),
+    payload: json("payload").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    useCount: int("useCount").default(0).notNull(),
+    lastUsedAt: timestamp("lastUsedAt"),
+    archivedAt: timestamp("archivedAt"),
+    createdAt: created(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ org: index("rt_org").on(t.orgId, t.archivedAt) }),
+);
+
 export const approvalDelegations = mysqlTable(
   "approval_delegations",
   {
@@ -899,6 +922,9 @@ export const quotations = mysqlTable(
     withdrawnReason: varchar("withdrawnReason", { length: 500 }),
     shortlisted: boolean("shortlisted").default(false).notNull(),
     needsReconfirmation: boolean("needsReconfirmation").default(false).notNull(),
+    /** the buyer asked the provider to extend how long the offer stays valid (cleared when the provider extends it) */
+    extensionRequestedAt: timestamp("extensionRequestedAt"),
+    extensionRequestedBy: int("extensionRequestedBy"),
     /** Buyer's internal evaluation: set aside (reversible, not a rejection; the provider is not told). */
     excludedAt: timestamp("excludedAt"),
     excludedReason: varchar("excludedReason", { length: 300 }),

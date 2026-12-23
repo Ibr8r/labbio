@@ -166,6 +166,17 @@ export function ExtraStatus({ status }: { status: string }) {
   return <Tag tone={tone}>{label}</Tag>;
 }
 
+/** Expiry date printed on a document, entered by staff when approving it: required for insurance, optional for others. */
+export function DocExpiryField({ type, value, onChange, id }: { type: string; value: string; onChange: (v: string) => void; id: string }) {
+  const { L } = useI18n();
+  const insurance = type === "insurance";
+  const today = new Date().toISOString().slice(0, 10);
+  return <Field label={L("تاريخ انتهاء المستند", "Document expiry date")} htmlFor={id} required={insurance}
+    hint={type === "trade_license" ? L("تاريخ الرخصة نفسه يُحفظ عند اعتماد الحساب. هذا التاريخ للمستند فقط.", "The licence date itself is saved when the account is approved. This one is for the document only.") : L("كما يظهر على المستند. يصل تذكير لصاحب الحساب قبل الانتهاء بشهر وبأسبوع، ثم إشعار يوم الانتهاء.", "As printed on the document. The account is reminded a month and a week before, then told on the day it lapses.")}>
+    <Input id={id} type="date" dir="ltr" className="text-start" min={today} value={value} onChange={(e) => onChange(e.target.value)} data-testid="doc-expiry" />
+  </Field>;
+}
+
 export function docTypeLabel(type: string, L: (ar: string, en: string) => string): string {
   return L({ trade_license: "الرخصة التجارية", identity: "إثبات الهوية", insurance: "التأمين", certification: "الشهادة", other: "مستند آخر" }[type] ?? type, { trade_license: "Trade licence", identity: "Identity", insurance: "Insurance", certification: "Certification", other: "Other document" }[type] ?? type);
 }

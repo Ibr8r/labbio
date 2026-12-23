@@ -35,6 +35,8 @@ export type OfferActions = {
   onMessage: (id: string) => void;
   onAward: (id: string) => void;
   onExclude: (o: Offer) => void;
+  /** ask the provider to keep the offer valid for longer (optional: hidden when not passed) */
+  onExtend?: (o: Offer) => void;
   pendingId: string | null;
 };
 
@@ -170,7 +172,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <Fact label={L("مدة التنفيذ", "Timeline")}>{o.timelineDays == null ? notGiven(L) : <><Num>{o.timelineDays}</Num> {L("يوم", "days")}</>}</Fact>
         <Fact label={L("الضمان", "Warranty")}>{o.warrantyMonths == null ? notGiven(L) : o.warrantyMonths === 0 ? L("بدون ضمان", "None") : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>}</Fact>
         <Fact label={L("مطابقة البنود", "Item match")}><CoverageMeter o={o} compact /></Fact>
-        <Fact label={L("صالح حتى", "Valid until")}>{o.validUntil ? <span className={cn("num", o.expired && "text-destructive")}>{fmtDate(o.validUntil, locale)}</span> : notGiven(L)}</Fact>
+        <Fact label={L("صالح حتى", "Valid until")}>{o.validUntil ? <span className={cn("num", o.expired && "text-destructive")}>{fmtDate(o.validUntil, locale)}</span> : notGiven(L)}{o.extensionRequestedAt ? <span className="block text-xs font-normal text-muted-foreground" data-testid="extension-asked">{L("طلبتَ التمديد", "Extension asked")} · {fmtDate(o.extensionRequestedAt, locale)}</span> : null}</Fact>
         <Fact label={L("شروط الدفع", "Payment terms")}>{o.paymentTerms || notGiven(L)}</Fact>
         <Fact label={L("المرفقات", "Attachments")}><span className="inline-flex items-center gap-1"><Paperclip className="size-3.5" aria-hidden /><Num>{o.attachmentsCount}</Num></span></Fact>
       </dl>
@@ -192,6 +194,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <Button size="sm" variant="ghost" disabled={!a.canDecide || !a.openForChanges || !editable(o) || Boolean(o.excluded)} onClick={() => a.onRevision(o.id)}><RotateCcw className="size-4" aria-hidden />{L("طلب تعديل", "Request revision")}</Button>
         <Button size="sm" variant="ghost" disabled={!a.canDecide || !a.openForChanges || !editable(o)} onClick={() => a.onExclude(o)}>{o.excluded ? <><RotateCcw className="size-4" aria-hidden />{L("إعادة النظر", "Reconsider")}</> : <><Ban className="size-4" aria-hidden />{L("استبعاد", "Exclude")}</>}</Button>
       </div>
+      {a.onExtend && a.canDecide && o.canAskExtension && <Button size="sm" variant="outline" className="w-full" onClick={() => a.onExtend!(o)} data-testid="ask-extension"><Clock className="size-4" aria-hidden />{o.expired ? L("اطلب من المزود تجديد صلاحية العرض", "Ask the provider to renew this offer") : L("اطلب تمديد صلاحية العرض", "Ask to extend the offer's validity")}</Button>}
       <Button className="w-full" disabled={!eligible} title={eligible ? undefined : a.blockReason(o)} onClick={() => a.onAward(o.id)}><Award className="size-4" aria-hidden />{L("اختيار هذا العرض والترسية", "Choose & award this offer")}</Button>
       {!eligible && a.canDecide && <p className="text-xs text-muted-foreground">{a.blockReason(o)}</p>}
     </footer>

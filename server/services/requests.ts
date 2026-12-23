@@ -419,6 +419,25 @@ function isDuplicateKey(e: unknown): boolean {
   return false;
 }
 
+/**
+ * The details of a request as a new draft's input: «request again» and company templates both start from this.
+ * Auction/sealed requests come back as an RFQ, a past start date is dropped and offers close in 7 days.
+ */
+export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$inferSelect): Promise<SaveRequestInput> {
+  const pastStart = r.startDate && new Date(r.startDate).getTime() < Date.now();
+  const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
+  const fv = await d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id));
+  return {
+    title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: (isChoosableRequestType(r.requestType) ? r.requestType : "service") as never, competitionMode: "rfq",
+    currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
+    privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
+    quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
+    visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined, costCenterId: r.costCenterId ?? undefined, internalRef: r.internalRef ?? undefined,
+    items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
+    fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: [], attachmentIds: [], sourceTemplateId: r.id,
+  };
+}
+
 export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
   // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
   input = { ...input, categoryId: await canonicalId(tx, input.categoryId) };
@@ -983,18 +1002,7 @@ export const requestRouter = router({
       const partners = await contractPartnerIds(d, a);
       invite = awarded.map((x) => x.u).filter((u) => partners.has(u));
     }
-    const pastStart = r.startDate && new Date(r.startDate).getTime() < Date.now();
-    const items = await d.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.sortOrder));
-    const fv = await d.select().from(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, r.id));
-    const input2: SaveRequestInput = {
-      title: r.title.slice(0, 300), description: r.description ?? "", categoryId: r.categoryId ?? "", requestType: (isChoosableRequestType(r.requestType) ? r.requestType : "service") as never, competitionMode: "rfq",
-      currency: r.currency, budget: r.budget ?? undefined, budgetVisible: r.budgetVisible, emirateCode: r.emirateCode ?? undefined, city: r.city ?? undefined, area: r.area ?? undefined,
-      privateAddress: (r.privateAddress as { line1: string; notes?: string } | null) ?? undefined, executionMode: r.executionMode as never, urgency: r.urgency as never, startDate: pastStart ? undefined : r.startDate ?? undefined,
-      quotesDeadline: new Date(Date.now() + 7 * 86400_000), warrantyMonths: r.warrantyMonths ?? undefined, paymentTerms: r.paymentTerms ?? undefined, siteVisitRequired: r.siteVisitRequired,
-      visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined, costCenterId: r.costCenterId ?? undefined, internalRef: r.internalRef ?? undefined,
-      items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
-      fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: invite, attachmentIds: [], sourceTemplateId: r.id,
-    };
+    const input2: SaveRequestInput = { ...(await requestCopyInput(d, r)), invitedUserIds: invite };
     const saved = await d.transaction((tx) => saveInto(tx, a, input2, "draft", "create"));
     return { ...saved, invited: invite.length };
   }),

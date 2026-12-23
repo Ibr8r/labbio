@@ -20,6 +20,7 @@ import { finalOfferRouter } from "./services/finalOffer";
 import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
+import { requestTemplateRouter } from "./services/requestTemplates";
 import { quickSearchRouter } from "./services/quickSearch";
 import { delegationRouter } from "./services/approvalDelegation";
 import { opportunityAlertsRouter } from "./services/opportunityAlerts";
@@ -82,6 +83,7 @@ export const appRouter = router({
   sourcing: sourcingRouter,
   maintenance: maintenanceRouter,
   pending: pendingRouter,
+  requestTemplate: requestTemplateRouter,
   search: quickSearchRouter,
   delegation: delegationRouter,
   opportunityAlerts: opportunityAlertsRouter,
