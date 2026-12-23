@@ -2,7 +2,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
-import { actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, notifySides, rateLimit, type DbOrTx } from "./core";
+import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, isDup, newId, notFound, notify, notifySides, rateLimit, staffProcedure, type DbOrTx } from "./core";
 import { checkBid, effectiveStatus, rankBids, type AuctionState } from "../domain/auction";
 import { nextDocNo } from "../domain/docnum";
 import { assertCanQuote, assertBuyerAccess, assertSameProfile } from "./quotes";
@@ -13,6 +13,18 @@ async function loadAuction(tx: DbOrTx, requestId: string) {
 }
 function stateOf(a: NonNullable<Awaited<ReturnType<typeof loadAuction>>>): AuctionState {
   return { status: a.status, startAt: a.startAt, endAt: a.endAt, decrementType: a.decrementType, decrementValue: a.decrementValue, minBid: a.minBid, maxBid: a.maxBid, antiSnipeEnabled: a.antiSnipeEnabled, antiSnipeWindowSec: a.antiSnipeWindowSec, antiSnipeExtendSec: a.antiSnipeExtendSec, maxExtensions: a.maxExtensions, extensionsUsed: a.extensionsUsed };
+}
+
+const AFTER_AWARD = "The request was awarded: a bid can no longer be withdrawn. The client may cancel the award before the contract is signed; after that, a dispute applies";
+
+/** Where an auction stands for a withdrawal: running, closed but not awarded, awarded, or cancelled. */
+async function withdrawalPhase(tx: DbOrTx, au: typeof s.auctions.$inferSelect, r: typeof s.serviceRequests.$inferSelect, now = new Date()): Promise<"running" | "after_close" | "awarded" | "cancelled" | "scheduled"> {
+  const awarded = (await tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.status, "active"))).limit(1)).length > 0;
+  if (awarded || ["awarded", "partially_awarded", "completed"].includes(r.status)) return "awarded";
+  const st = effectiveStatus(stateOf(au), now);
+  if (st === "cancelled" || r.status === "cancelled") return "cancelled";
+  if (st === "scheduled") return "scheduled";
+  return st === "running" ? "running" : "after_close";
 }
 
 /** Provider-facing auction state. Never reveals competitors' identities or exact offers; rank + best price only per rules. */
@@ -33,7 +45,11 @@ export const auctionRouter = router({
       const ranked = rankBids(bids.map((b) => ({ id: b.id, providerUserId: b.providerUserId, amount: b.amount, createdAt: b.createdAt, seq: b.seq })));
       const qs = await d.select({ id: s.quotations.id, providerUserId: s.quotations.providerUserId, alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.requestId, r.id));
       const aliasByUser = new Map(qs.map((q) => [q.providerUserId, q.alias]));
-      return { role: "buyer" as const, status, serverNow: now, endAt: au.endAt, startAt: au.startAt, extensionsUsed: au.extensionsUsed, maxExtensions: au.maxExtensions, decrementType: au.decrementType, decrementValue: au.decrementValue, minBid: au.minBid, maxBid: au.maxBid, antiSnipe: au.antiSnipeEnabled ? { windowSec: au.antiSnipeWindowSec, extendSec: au.antiSnipeExtendSec } : null, rulesText: au.rulesText, currency: au.currency, bids: ranked.map((b) => ({ alias: aliasByUser.get(b.providerUserId) ?? "?", label: `Provider ${aliasByUser.get(b.providerUserId) ?? "?"}`, amount: b.amount, rank: b.rank, at: b.createdAt })), participants: ranked.length };
+      // providers whose withdrawal was approved and who have no active bid now: out of the ranking
+      const approvedW = await d.select({ providerUserId: s.auctionWithdrawals.providerUserId, at: s.auctionWithdrawals.reviewedAt }).from(s.auctionWithdrawals).where(and(eq(s.auctionWithdrawals.auctionId, au.id), eq(s.auctionWithdrawals.status, "approved")));
+      const activeUsers = new Set(bids.map((b) => b.providerUserId));
+      const withdrawn = [...new Map(approvedW.filter((x) => !activeUsers.has(x.providerUserId)).map((x) => [x.providerUserId, { alias: aliasByUser.get(x.providerUserId) ?? "?", at: x.at }])).values()];
+      return { role: "buyer" as const, status, serverNow: now, endAt: au.endAt, startAt: au.startAt, extensionsUsed: au.extensionsUsed, maxExtensions: au.maxExtensions, decrementType: au.decrementType, decrementValue: au.decrementValue, minBid: au.minBid, maxBid: au.maxBid, antiSnipe: au.antiSnipeEnabled ? { windowSec: au.antiSnipeWindowSec, extendSec: au.antiSnipeExtendSec } : null, rulesText: au.rulesText, currency: au.currency, bids: ranked.map((b) => ({ alias: aliasByUser.get(b.providerUserId) ?? "?", label: `Provider ${aliasByUser.get(b.providerUserId) ?? "?"}`, amount: b.amount, rank: b.rank, at: b.createdAt })), participants: ranked.length, withdrawn };
     }
     if (!a.provider) throw forbidden("No provider profile");
     const mine = await d.select().from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.providerUserId, a.user.id))).orderBy(desc(s.bids.seq));
@@ -41,6 +57,8 @@ export const auctionRouter = router({
     const all = await d.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.requestId, r.id), eq(s.bids.status, "active")));
     const ranked = rankBids(all.map((b) => ({ ...b, createdAt: new Date(), id: "" })));
     const myRank = active ? ranked.find((x) => x.providerUserId === a.user.id)?.rank ?? null : null;
+    const lastW = (await d.select().from(s.auctionWithdrawals).where(and(eq(s.auctionWithdrawals.auctionId, au.id), eq(s.auctionWithdrawals.providerUserId, a.user.id))).orderBy(desc(s.auctionWithdrawals.createdAt), desc(s.auctionWithdrawals.id)).limit(1))[0] ?? null;
+    const phase = await withdrawalPhase(d, au, r, now);
     return {
       role: "provider" as const, status, serverNow: now, endAt: au.endAt, startAt: au.startAt, extensionsUsed: au.extensionsUsed, maxExtensions: au.maxExtensions,
       decrementType: au.decrementType, decrementValue: au.decrementValue, minBid: au.minBid, maxBid: au.maxBid,
@@ -48,6 +66,12 @@ export const auctionRouter = router({
       participants: new Set(all.map((b) => b.providerUserId)).size,
       myBest: active?.amount ?? null, myRank, bestPrice: au.showBestPrice && ranked.length ? ranked[0].amount : null,
       myHistory: mine.map((b) => ({ amount: b.amount, status: b.status, seq: b.seq, at: b.createdAt })),
+      activeBidId: active?.id ?? null,
+      withdrawal: lastW ? { status: lastW.status, reason: lastW.reason, at: lastW.createdAt, reviewedAt: lastW.reviewedAt, note: lastW.decisionNote } : null,
+      // a withdrawn bid comes only from an approved withdrawal; with no active bid since, the provider is out of the ranking
+      outOfRanking: !active && mine.some((b) => b.status === "withdrawn"),
+      // what a withdrawal request would be now: normal while running, an exception after the close, impossible after award
+      withdrawalPhase: phase,
       showBestPrice: au.showBestPrice,
     };
   }),
@@ -141,16 +165,111 @@ export const auctionRouter = router({
     return { ok: true as const, duplicate: false, bidId: out.bidId, rank: out.rank, endAt: out.endAt, extended: out.extended, serverNow: out.serverNow };
   }),
 
-  /** Provider requests withdrawal of the latest bid (documented, reviewed by staff). */
-  requestWithdrawal: actorProcedure.input(z.object({ bidId: z.string().max(26), reason: z.string().min(10).max(500) })).mutation(async ({ ctx, input }) => {
+  /**
+   * Provider asks to withdraw their active bid (platform rules, see the terms: "bid withdrawal in reverse auctions").
+   * While the auction runs: any documented reason. After the close and before any award: only as an exception, with a
+   * justified reason, for an authorised staff member to weigh. After an award: refused (award / contract cancellation applies).
+   * Nothing is deleted: the request, its reason and the staff decision stay on record.
+   */
+  requestWithdrawal: actorProcedure.input(z.object({ bidId: z.string().max(26), reason: z.string().trim().min(10).max(500) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    const b = (await d.select().from(s.bids).where(eq(s.bids.id, input.bidId)))[0];
-    if (!b || b.providerUserId !== a.user.id) throw notFound("Bid");
-    if (b.status !== "active") throw badRequest("Bid is not active");
-    const ex = await d.select().from(s.auctionWithdrawals).where(and(eq(s.auctionWithdrawals.bidId, b.id), eq(s.auctionWithdrawals.status, "requested")));
-    if (!ex.length) await d.insert(s.auctionWithdrawals).values({ id: newId(), bidId: b.id, auctionId: b.auctionId, providerUserId: a.user.id, reason: input.reason });
-    await audit(d, { actorUserId: a.user.id, actorRole: "provider", action: "auction.withdrawalRequest", entityType: "bid", entityId: b.id, reason: input.reason });
-    return { ok: true, note: "Your request is queued for human review. A confirmed bid cannot be silently changed." };
+    return d.transaction(async (tx) => {
+      const b = (await tx.select().from(s.bids).where(eq(s.bids.id, input.bidId)))[0];
+      if (!b || b.providerUserId !== a.user.id) throw notFound("Bid");
+      await tx.execute(sql`SELECT id FROM auctions WHERE id = ${b.auctionId} FOR UPDATE`);
+      const au = (await tx.select().from(s.auctions).where(eq(s.auctions.id, b.auctionId)))[0];
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, b.requestId)))[0];
+      if (b.status !== "active") throw badRequest("Bid is not active");
+      const phase = await withdrawalPhase(tx, au, r);
+      if (phase === "awarded") throw badRequest(AFTER_AWARD);
+      if (phase === "cancelled") throw badRequest("The auction was cancelled");
+      if (phase === "after_close" && input.reason.length < 30) throw badRequest("After the auction closes a withdrawal is an exception: explain the justified reason (at least 30 characters)");
+      const ex = await tx.select({ id: s.auctionWithdrawals.id }).from(s.auctionWithdrawals).where(and(eq(s.auctionWithdrawals.auctionId, au.id), eq(s.auctionWithdrawals.providerUserId, a.user.id), eq(s.auctionWithdrawals.status, "requested")));
+      if (ex.length) throw badRequest("A withdrawal request for this auction is already waiting for review");
+      const id = newId();
+      await tx.insert(s.auctionWithdrawals).values({ id, bidId: b.id, auctionId: b.auctionId, providerUserId: a.user.id, reason: input.reason });
+      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.withdrawalRequest", entityType: "bid", entityId: b.id, requestId: r.id, reason: input.reason, after: { phase } });
+      return { ok: true, id, phase, note: "Your request is queued for review by an authorised staff member. Until then your bid stays in the ranking." };
+    });
+  }),
+
+  /** Staff: bid withdrawal requests, newest first, with what the reviewer needs to weigh (phase, offer validity, award). */
+  withdrawals: staffProcedure("moderation.manage").input(z.object({ status: z.enum(["requested", "approved", "rejected", "all"]).default("requested") })).query(async ({ input }) => {
+    const d = db();
+    const rows = await d.select({ w: s.auctionWithdrawals, b: s.bids, au: s.auctions, r: s.serviceRequests, q: s.quotations })
+      .from(s.auctionWithdrawals)
+      .innerJoin(s.bids, eq(s.bids.id, s.auctionWithdrawals.bidId))
+      .innerJoin(s.auctions, eq(s.auctions.id, s.auctionWithdrawals.auctionId))
+      .innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.auctions.requestId))
+      .leftJoin(s.quotations, eq(s.quotations.id, s.bids.quotationId))
+      .where(input.status === "all" ? undefined : eq(s.auctionWithdrawals.status, input.status))
+      .orderBy(desc(s.auctionWithdrawals.createdAt)).limit(200);
+    const now = new Date();
+    const out = [];
+    for (const x of rows) {
+      const active = await d.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, x.au.id), eq(s.bids.status, "active")));
+      const rank = rankBids(active.map((v) => ({ ...v, createdAt: new Date(), id: "" }))).find((v) => v.providerUserId === x.w.providerUserId)?.rank ?? null;
+      out.push({
+        id: x.w.id, status: x.w.status, reason: x.w.reason, createdAt: x.w.createdAt, reviewedAt: x.w.reviewedAt, decisionNote: x.w.decisionNote, reviewedByUserId: x.w.reviewedByUserId,
+        providerUserId: x.w.providerUserId, alias: x.q?.alias ?? null, bidAmount: x.b.amount, bidStatus: x.b.status, currency: x.au.currency, rank,
+        auctionNo: x.au.auctionNo, requestId: x.r.id, requestNo: x.r.requestNo, title: x.r.title, auctionEndAt: x.au.endAt,
+        afterClose: x.w.createdAt.getTime() >= x.au.endAt.getTime(),
+        phaseNow: await withdrawalPhase(d, x.au, x.r, now), offerValidUntil: x.q?.validUntil ?? null,
+      });
+    }
+    return out;
+  }),
+
+  /**
+   * Staff decision on a withdrawal request. Approval takes the provider's bid out of the ranking (earlier bids are not
+   * restored); the ranking is recomputed from the remaining active bids; the provider may bid again while the auction is
+   * open. After the close (before award) approval is an exception and needs a written justification. Both sides are told.
+   */
+  decideWithdrawal: staffProcedure("moderation.manage").input(z.object({ id: z.string().max(26), approve: z.boolean(), note: z.string().trim().max(500).optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    return d.transaction(async (tx) => {
+      const w0 = (await tx.select().from(s.auctionWithdrawals).where(eq(s.auctionWithdrawals.id, input.id)))[0];
+      if (!w0) throw notFound("Withdrawal request");
+      // same lock as bidding: a decision and a bid on this auction never interleave
+      await tx.execute(sql`SELECT id FROM auctions WHERE id = ${w0.auctionId} FOR UPDATE`);
+      const w = ((await tx.execute(sql`SELECT * FROM auction_withdrawals WHERE id = ${input.id} FOR UPDATE`)) as unknown as [Array<typeof s.auctionWithdrawals.$inferSelect>])[0][0];
+      if (w.status !== "requested") throw badRequest("This withdrawal request was already decided");
+      const au = (await tx.select().from(s.auctions).where(eq(s.auctions.id, w.auctionId)))[0];
+      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, au.requestId)))[0];
+      const note = input.note?.trim() || null;
+      const staffId = ctx.actor.user.id;
+      if (!input.approve) {
+        if (!note || note.length < 5) throw badRequest("Write the reason for rejecting the withdrawal");
+        await tx.update(s.auctionWithdrawals).set({ status: "rejected", reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note }).where(eq(s.auctionWithdrawals.id, w.id));
+        await notify(tx, [w.providerUserId], { type: "auction.withdrawal_rejected", titleAr: "رُفض طلب سحب مزايدتك", titleEn: "Your bid withdrawal was rejected", bodyAr: `${r.requestNo}: تبقى مزايدتك سارية في الترتيب. السبب: ${note}`, bodyEn: `${r.requestNo}: your bid stays in the ranking. Reason: ${note}`, link: `/provider/opportunities/${r.id}` });
+        await notify(tx, [r.buyerUserId], { type: "auction.withdrawal_decided", titleAr: "قرار على طلب سحب مزايدة", titleEn: "Decision on a bid withdrawal request", bodyAr: `${r.requestNo}: رُفض طلب سحب مزايدة، ويبقى الترتيب كما هو.`, bodyEn: `${r.requestNo}: a bid withdrawal request was rejected; the ranking is unchanged.`, link: `/app/requests/${r.id}` });
+        await audit(tx, { actorUserId: staffId, actorRole: actorLabel(ctx.actor), action: "auction.withdrawal.reject", entityType: "auction_withdrawal", entityId: w.id, requestId: r.id, reason: note });
+        return { ok: true, status: "rejected" as const };
+      }
+      const phase = await withdrawalPhase(tx, au, r);
+      if (phase === "awarded") throw badRequest(AFTER_AWARD);
+      if (phase === "cancelled") throw badRequest("The auction was cancelled");
+      if (phase === "after_close" && (!note || note.length < 20)) throw badRequest("Approving after the close is an exception: record the justification, having weighed the offer validity and the other parties (at least 20 characters)");
+      const bid = (await tx.select().from(s.bids).where(eq(s.bids.id, w.bidId)))[0];
+      if (bid.status !== "active") throw badRequest("The provider has placed a newer bid since this request; it no longer applies. Reject it with a note.");
+      const before = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active")))).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
+      await tx.update(s.bids).set({ status: "withdrawn" }).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.providerUserId, w.providerUserId), eq(s.bids.status, "active")));
+      await tx.update(s.quotations).set({ status: "withdrawn", withdrawnReason: w.reason }).where(eq(s.quotations.id, bid.quotationId));
+      await tx.update(s.auctionWithdrawals).set({ status: "approved", reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note }).where(eq(s.auctionWithdrawals.id, w.id));
+      const after = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active")))).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
+      const alias = (await tx.select({ alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.id, bid.quotationId)))[0]?.alias ?? "?";
+      const open = phase === "running";
+      await notify(tx, [w.providerUserId], { type: "auction.withdrawal_approved", titleAr: "اعتُمد سحب مزايدتك", titleEn: "Your bid withdrawal was approved", bodyAr: `${r.requestNo}: أصبحت خارج الترتيب، ولم تُستعد مزايداتك السابقة.${open ? " يمكنك تقديم مزايدة جديدة ما دام المزاد مفتوحاً." : ""}${note ? ` ملاحظة: ${note}` : ""}`, bodyEn: `${r.requestNo}: you are out of the ranking and your earlier bids were not restored.${open ? " You may place a new bid while the auction is open." : ""}${note ? ` Note: ${note}` : ""}`, link: `/provider/opportunities/${r.id}` });
+      await notify(tx, [r.buyerUserId], { type: "auction.withdrawal_decided", titleAr: "سُحبت مزايدة وأُعيد الترتيب", titleEn: "A bid was withdrawn and the ranking recomputed", bodyAr: `${r.requestNo}: سُحبت مزايدة مقدم الخدمة ${alias} بموافقة المنصة، وأُعيد احتساب الترتيب.`, bodyEn: `${r.requestNo}: Provider ${alias}'s bid was withdrawn with the platform's approval and the ranking was recomputed.`, link: `/app/requests/${r.id}` });
+      // others whose position improved are told, without amounts or names
+      const prev = new Map(before.map((v) => [v.providerUserId, v.rank]));
+      for (const v of after) {
+        const was = prev.get(v.providerUserId);
+        if (was !== undefined && v.rank < was) await notify(tx, [v.providerUserId], { type: "auction.rank_changed", titleAr: "تغيّر ترتيبك", titleEn: "Your rank changed", bodyAr: `ترتيبك الآن #${v.rank} في ${r.requestNo} بعد سحب مزايدة.`, bodyEn: `You are now #${v.rank} in ${r.requestNo} after a bid was withdrawn.`, link: `/provider/opportunities/${r.id}` });
+      }
+      await audit(tx, { actorUserId: staffId, actorRole: actorLabel(ctx.actor), action: "auction.withdrawal.approve", entityType: "auction_withdrawal", entityId: w.id, requestId: r.id, reason: note, before: { bidId: bid.id, amount: bid.amount, rank: before.find((v) => v.providerUserId === w.providerUserId)?.rank ?? null }, after: { phase, ranking: after.map((v) => ({ rank: v.rank, providerUserId: v.providerUserId })) } });
+      return { ok: true, status: "approved" as const, phase };
+    });
   }),
 });

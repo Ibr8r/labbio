@@ -899,6 +899,9 @@ export const auctionWithdrawals = mysqlTable("auction_withdrawals", {
   reason: varchar("reason", { length: 500 }).notNull(),
   status: mysqlEnum("status", ["requested", "approved", "rejected"]).default("requested").notNull(),
   reviewedByUserId: int("reviewedByUserId"),
+  /** When staff decided, and the note sent to the provider with the decision. */
+  reviewedAt: timestamp("reviewedAt"),
+  decisionNote: varchar("decisionNote", { length: 500 }),
   createdAt: created(),
 });
 

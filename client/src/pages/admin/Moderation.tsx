@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, KV, Note, Num, PageHeader, SimpleSelect } from "@/components/app/ui";
+import { AuctionWithdrawals } from "./AuctionWithdrawals";
 import { CapGate, ExtraStatus, ReasonDialog, ServerPager, compactTime, moderationTargetLabel, type PagedRow } from "./_shared";
 
 type ReportRow = PagedRow<"moderation">;
@@ -51,6 +52,7 @@ function ModerationContent() {
     <Note tone="warn" title={L("حدود تنفيذ الإجراءات","Action implementation limits")}><p>{L("الخادم يطبّق الإخفاء والإزالة على التقييمات والرسائل فقط. الإنذار يرسل إخطاراً. البلاغات عن أهداف أخرى تُسجّل نتيجتها دون حذف ذلك المحتوى تلقائياً.","The server implements hide/remove for reviews and messages only. Warn sends a notification. Other target types record the report outcome without automatically removing their content.")}</p></Note>
     <DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} initialPageSize={pageSize} pageSizeOptions={[pageSize]} exportName="moderation-page" empty={L("لا توجد بلاغات بهذه الحالة.","No reports match this status.")} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
+    <AuctionWithdrawals />
     <Note tone="info"><p>{L("لا يتضمن سجل البلاغ معرّف المحادثة أو علاقة آمنة بصفحة الطلب أو المستخدم. لذلك لا تظهر روابط قد تسبب رفض وصول. التفاصيل المعروضة تأتي من البلاغ فقط.","The report record includes no conversation ID or safe relationship to a request/user page. No potentially unauthorized links are shown. The details come from the report alone.")}</p></Note>
     <Dialog open={Boolean(inspect)} onOpenChange={(open) => { if (!open && !mutation.isPending) setInspect(null); }}><DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{L("تفاصيل البلاغ","Report details")}</DialogTitle><DialogDescription>{inspect && moderationTargetLabel(inspect.targetType, L)} · <Num>{inspect?.targetId}</Num></DialogDescription></DialogHeader>{inspect && <KV items={[
       { k: L("حالة البلاغ","Report status"), v: <ExtraStatus status={inspect.status} /> }, { k: L("نوع الهدف","Target type"), v: moderationTargetLabel(inspect.targetType, L) }, { k: L("معرّف الهدف","Target ID"), v: <Num>{inspect.targetId}</Num> }, { k: L("أبلغ بواسطة","Reported by"), v: <>{L("المستخدم","User")} <Num>{inspect.reporterUserId}</Num></> }, { k: L("السبب","Reason"), v: inspect.reason }, { k: L("التفاصيل","Details"), v: <p className="whitespace-pre-wrap">{inspect.details ?? "—"}</p> }, { k: L("تاريخ البلاغ","Reported at"), v: compactTime(inspect.createdAt) }, { k: L("عالجه","Handled by"), v: inspect.handledByUserId ? <Num>{inspect.handledByUserId}</Num> : "—" }, { k: L("النتيجة","Resolution"), v: <p className="whitespace-pre-wrap">{inspect.resolution ?? "—"}</p> },

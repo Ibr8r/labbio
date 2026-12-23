@@ -15,7 +15,7 @@ import { getDb } from "./db";
 import * as s from "../drizzle/schema";
 import { FLAGS, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, UAE_CITIES, GCC_COUNTRIES, brandDefaults } from "./domain/constants";
 import { newId } from "./domain/ids";
-import { CMS_PAGES, CMS_TEXT_FIXES } from "./seedCmsContent";
+import { CMS_PAGES, CMS_TERMS_REVISIONS, CMS_TEXT_FIXES } from "./seedCmsContent";
 import { applyCatalogLinks } from "./services/catalogLinks";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -102,7 +102,7 @@ export async function seedBase(db: Db) {
   console.log("[seed] base data ready");
 }
 
-async function seedCms(db: Db) {
+export async function seedCms(db: Db) {
   const pages = CMS_PAGES;
   const ex = (await db.select({ id: s.cmsPages.id, slug: s.cmsPages.slug }).from(s.cmsPages)) as Array<{ id: string; slug: string }>;
   const exMap = new Map(ex.map((p) => [p.slug, p.id]));
@@ -112,8 +112,13 @@ async function seedCms(db: Db) {
   // pages seeded by an older version: replace only the outdated sentences, keep everything else as it is
   for (const [from, to] of CMS_TEXT_FIXES) {
     for (const col of ["bodyAr", "bodyEn"] as const) {
-      await db.execute(sql`UPDATE cms_pages SET ${sql.raw(`\`${col}\``)} = REPLACE(${sql.raw(`\`${col}\``)}, ${from}, ${to}) WHERE INSTR(${sql.raw(`\`${col}\``)}, ${from}) > 0`);
+      // only where the new text is not there yet, so a fix whose result still contains its old text applies once
+      await db.execute(sql`UPDATE cms_pages SET ${sql.raw(`\`${col}\``)} = REPLACE(${sql.raw(`\`${col}\``)}, ${from}, ${to}) WHERE INSTR(${sql.raw(`\`${col}\``)}, ${from}) > 0 AND INSTR(${sql.raw(`\`${col}\``)}, ${to}) = 0`);
     }
+  }
+  // substantive terms revisions: once, only on the untouched old text, and everyone accepts the new version
+  for (const rv of CMS_TERMS_REVISIONS) {
+    await db.execute(sql`UPDATE cms_pages SET bodyAr = REPLACE(bodyAr, ${rv.fromAr}, ${rv.toAr}), bodyEn = REPLACE(bodyEn, ${rv.fromEn}, ${rv.toEn}), acceptVersion = acceptVersion + 1 WHERE slug = ${rv.slug} AND INSTR(bodyAr, ${rv.fromAr}) > 0 AND INSTR(bodyEn, ${rv.fromEn}) > 0`);
   }
 
   const faqs = (await db.select({ id: s.faqEntries.id }).from(s.faqEntries)) as Array<{ id: string }>;

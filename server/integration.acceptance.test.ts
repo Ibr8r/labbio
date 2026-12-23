@@ -28,6 +28,9 @@ import { sweepWarrantyEnding } from "./services/warranty";
 import { processOutbox, sweepInvoiceDue, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
 import { issueReturnCredits } from "./services/credits";
+import { seedCms } from "./seed";
+import { CMS_TERMS_REVISIONS } from "./seedCmsContent";
+import { pendingTerms } from "./services/legal";
 import { recordError, trpcError } from "./services/monitoring";
 import { TRPCError } from "@trpc/server";
 import { matchProviders } from "./services/requests";
@@ -5954,5 +5957,164 @@ suite("scenario 67: QA batch 2 — admin search beyond recent requests, wrong-si
     } finally {
       for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     }
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 68: bid withdrawal in reverse auctions — staff review, out of the ranking, re-entry, exception after close, none after award, records kept", () => {
+  let reqId = "";
+  let auctionId = "";
+  // its own buyer: the shared one has used up its publishing allowance earlier in the suite
+  let wBuyer: User, wC: Caller;
+  type PState = { activeBidId: string | null; myRank: number | null; outOfRanking: boolean; withdrawalPhase: string; withdrawal: { status: string } | null };
+  const pState = async (i: number) => (await auctionP[i].c.auction.state({ requestId: reqId })) as unknown as PState;
+  const bid = (i: number, amount: string) => auctionP[i].c.auction.bid({ requestId: reqId, amount, idempotencyKey: `w68-${i}-${amount}-${Math.random()}`, confirm: true });
+  const ask = async (i: number, reason: string) => auctionP[i].c.auction.requestWithdrawal({ bidId: (await pState(i)).activeBidId!, reason });
+  const pendingOf = async (i: number) => (await adminC.auction.withdrawals({ status: "requested" })).find((w) => w.requestId === reqId && w.providerUserId === auctionP[i].u.id)!;
+  const notes = async (userId: number, type: string) => db().select().from(s.notifications).where(and(eq(s.notifications.userId, userId), eq(s.notifications.type, type)));
+
+  it("sets up a running auction with three providers ranked P2, P1, P0", async () => {
+    wBuyer = await mkUser("Withdrawal scenario buyer");
+    wC = caller(wBuyer);
+    reqId = (await publish(wC, reqInput(catIds["it-support-and-hardware-maintenance"], {
+      title: "Office network refresh under a reverse auction", description: "Replace switches and access points in a two-floor office, with configuration, cabling checks and a short handover.",
+      requestType: "service", competitionMode: "auction", budget: "6000", quotesDeadline: inSec(600), emirateCode: "DXB",
+      items: [{ description: "Network refresh (lot)", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+      auction: { startAt: agoSec(30), endAt: inSec(600), decrementType: "amount", decrementValue: "5", minBid: "500", maxBid: "5000", antiSnipeEnabled: false, antiSnipeWindowSec: 60, antiSnipeExtendSec: 60, maxExtensions: 0, showBestPrice: false, rulesText: "Withdrawal by documented request only." },
+    }))).id;
+    auctionId = (await db().select().from(s.auctions).where(eq(s.auctions.requestId, reqId)))[0].id;
+    await bid(0, "1200"); await bid(0, "1000"); await bid(1, "990"); await bid(2, "980");
+    expect([(await pState(2)).myRank, (await pState(1)).myRank, (await pState(0)).myRank]).toEqual([1, 2, 3]);
+    expect((await pState(0)).withdrawalPhase).toBe("running");
+  });
+
+  it("only the bid's owner can ask, with a reason; one pending request at a time; the bid stays ranked until the decision; only staff review", async () => {
+    await expect(auctionP[0].c.auction.requestWithdrawal({ bidId: (await pState(0)).activeBidId!, reason: "short" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(auctionP[1].c.auction.requestWithdrawal({ bidId: (await pState(0)).activeBidId!, reason: "Not my bid but trying anyway" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const r = await ask(0, "Quantity of access points was misread in our costing");
+    expect(r.phase).toBe("running");
+    await expect(ask(0, "Second request while the first is pending")).rejects.toMatchObject({ message: "A withdrawal request for this auction is already waiting for review" });
+    expect((await pState(0)).myRank).toBe(3);
+    await expect(auctionP[0].c.auction.withdrawals({ status: "requested" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(auctionP[0].c.auction.decideWithdrawal({ id: (await pendingOf(0)).id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("approval takes the leader out of the ranking without restoring earlier bids, recomputes the ranking and tells both sides", async () => {
+    await ask(2, "Our supplier withdrew the switch price we relied on");
+    const w = await pendingOf(2);
+    expect(w).toMatchObject({ rank: 1, phaseNow: "running", afterClose: false });
+    const res = await adminC.auction.decideWithdrawal({ id: w.id, approve: true });
+    expect(res).toMatchObject({ status: "approved", phase: "running" });
+    await expect(adminC.auction.decideWithdrawal({ id: w.id, approve: true })).rejects.toMatchObject({ message: "This withdrawal request was already decided" });
+    const p2 = await pState(2);
+    expect(p2).toMatchObject({ myRank: null, outOfRanking: true, activeBidId: null, withdrawal: { status: "approved" } });
+    expect((await pState(1)).myRank).toBe(1);
+    expect((await pState(0)).myRank).toBe(2);
+    const p2bids = await db().select().from(s.bids).where(and(eq(s.bids.auctionId, auctionId), eq(s.bids.providerUserId, auctionP[2].u.id)));
+    expect(p2bids.map((b) => b.status)).toEqual(["withdrawn"]);
+    const q2 = (await db().select().from(s.quotations).where(eq(s.quotations.id, p2bids[0].quotationId)))[0];
+    expect(q2.status).toBe("withdrawn");
+    const b = (await wC.auction.state({ requestId: reqId })) as unknown as { bids: Array<{ alias: string; rank: number }>; withdrawn: Array<{ alias: string }> };
+    expect(b.bids.map((x) => x.rank)).toEqual([1, 2]);
+    expect(b.withdrawn.map((x) => x.alias)).toEqual([q2.alias]);
+    expect(await notes(wBuyer.id, "auction.withdrawal_decided")).toHaveLength(1);
+    expect(await notes(auctionP[2].u.id, "auction.withdrawal_approved")).toHaveLength(1);
+    expect((await notes(auctionP[1].u.id, "auction.rank_changed")).some((n) => /#1/.test(n.bodyEn ?? ""))).toBe(true);
+    const aud = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, w.id), eq(s.auditLogs.action, "auction.withdrawal.approve")));
+    expect(aud).toHaveLength(1);
+    // a withdrawn offer cannot be awarded
+    await expect(wC.award.accept({ quotationId: q2.id, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("the withdrawn provider may bid again while the auction is open and re-enters the ranking on the new bid", async () => {
+    await bid(2, "1100");
+    const p2 = await pState(2);
+    expect(p2).toMatchObject({ myRank: 3, outOfRanking: false });
+    const statuses = (await db().select().from(s.bids).where(and(eq(s.bids.auctionId, auctionId), eq(s.bids.providerUserId, auctionP[2].u.id)))).map((x) => x.status).sort();
+    expect(statuses).toEqual(["active", "withdrawn"]);
+    const b = (await wC.auction.state({ requestId: reqId })) as unknown as { withdrawn: unknown[] };
+    expect(b.withdrawn).toHaveLength(0);
+  });
+
+  it("a request overtaken by a newer bid cannot be approved; a rejection needs a note and keeps the bid ranked", async () => {
+    await bid(0, "985");
+    const w = await pendingOf(0);
+    await expect(adminC.auction.decideWithdrawal({ id: w.id, approve: true })).rejects.toMatchObject({ message: expect.stringMatching(/newer bid/) });
+    await expect(adminC.auction.decideWithdrawal({ id: w.id, approve: false })).rejects.toMatchObject({ message: "Write the reason for rejecting the withdrawal" });
+    await adminC.auction.decideWithdrawal({ id: w.id, approve: false, note: "Superseded by your newer bid" });
+    expect(await pState(0)).toMatchObject({ myRank: 1, withdrawal: { status: "rejected" } });
+    expect(await notes(auctionP[0].u.id, "auction.withdrawal_rejected")).toHaveLength(1);
+  });
+
+  it("decision and bids are serialised: approving while the same provider bids leaves exactly one consistent outcome", async () => {
+    await ask(1, "Crew availability changed after our first bid");
+    const w = await pendingOf(1);
+    const [dec, nb] = await Promise.allSettled([adminC.auction.decideWithdrawal({ id: w.id, approve: true }), bid(1, "970")]);
+    const active = await db().select().from(s.bids).where(and(eq(s.bids.auctionId, auctionId), eq(s.bids.providerUserId, auctionP[1].u.id), eq(s.bids.status, "active")));
+    if (dec.status === "fulfilled") {
+      // the decision came first: out of the ranking, and the bid that followed re-entered (or the bid came first and the approval refused)
+      expect(nb.status).toBe("fulfilled");
+      expect(active).toHaveLength(1);
+      expect(active[0].amount).toMatch(/^970/);
+    } else {
+      expect(String((dec as PromiseRejectedResult).reason?.message)).toMatch(/newer bid/);
+      expect(active).toHaveLength(1);
+      await adminC.auction.decideWithdrawal({ id: w.id, approve: false, note: "Superseded by a newer bid" });
+    }
+  });
+
+  it("after the close and before award: only an exceptional request with a justified reason, approved with a written justification", async () => {
+    await db().update(s.auctions).set({ endAt: agoSec(5), status: "closed" }).where(eq(s.auctions.id, auctionId));
+    await expect(bid(0, "900")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await pState(0)).withdrawalPhase).toBe("after_close");
+    await expect(ask(0, "Price error found after close")).rejects.toMatchObject({ message: expect.stringMatching(/exception/) });
+    await ask(0, "After the close we found the quoted switches are discontinued and cannot be supplied at all");
+    const w = await pendingOf(0);
+    expect(w).toMatchObject({ afterClose: true, phaseNow: "after_close" });
+    await expect(adminC.auction.decideWithdrawal({ id: w.id, approve: true })).rejects.toMatchObject({ message: expect.stringMatching(/exception/) });
+    await adminC.auction.decideWithdrawal({ id: w.id, approve: true, note: "Supply impossible; offer validity and buyer impact reviewed, other offers remain" });
+    expect(await pState(0)).toMatchObject({ myRank: null, outOfRanking: true });
+  });
+
+  it("after award no withdrawal: neither a new request nor the approval of a pending one", async () => {
+    await ask(2, "Exceptional: our crew lead resigned after the auction closed, we cannot staff it");
+    const pendingW = await pendingOf(2);
+    const leader = (await db().select().from(s.bids).where(and(eq(s.bids.auctionId, auctionId), eq(s.bids.status, "active"))).orderBy(s.bids.amount))[0];
+    await wC.award.accept({ quotationId: leader.quotationId, confirm: true, reason: "Lowest remaining offer" });
+    const winner = auctionP.findIndex((p) => p.u.id === leader.providerUserId);
+    await expect(ask(winner, "We want out after the award, which is not allowed")).rejects.toMatchObject({ message: expect.stringMatching(/awarded/) });
+    await expect(adminC.auction.decideWithdrawal({ id: pendingW.id, approve: true, note: "Trying to approve after the award was made" })).rejects.toMatchObject({ message: expect.stringMatching(/awarded/) });
+    expect((await pState(winner)).withdrawalPhase).toBe("awarded");
+  });
+
+  it("nothing is deleted: every bid, request, reason and decision stays on record", async () => {
+    const ws = await db().select().from(s.auctionWithdrawals).where(eq(s.auctionWithdrawals.auctionId, auctionId));
+    expect(ws.length).toBeGreaterThanOrEqual(5);
+    expect(ws.every((w) => w.reason.length >= 10)).toBe(true);
+    expect(ws.filter((w) => w.status !== "requested").every((w) => w.reviewedByUserId && w.reviewedAt)).toBe(true);
+    const all = await db().select().from(s.bids).where(eq(s.bids.auctionId, auctionId));
+    expect(all.length).toBeGreaterThanOrEqual(7);
+    expect(all.filter((b) => b.status === "withdrawn").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("terms: the withdrawal rules reach databases seeded earlier once, and everyone is asked to accept the new version once", async () => {
+    const d = (await getDb())!;
+    const rv = CMS_TERMS_REVISIONS[0];
+    const page = (await db().select().from(s.cmsPages).where(eq(s.cmsPages.slug, "terms")))[0];
+    // simulate an older database: the v1 ending
+    await db().update(s.cmsPages).set({ bodyAr: page.bodyAr.replace(rv.toAr, rv.fromAr), bodyEn: page.bodyEn.replace(rv.toEn, rv.fromEn), acceptVersion: 3 }).where(eq(s.cmsPages.id, page.id));
+    const rules = (await db().select().from(s.cmsPages).where(eq(s.cmsPages.slug, "auction-rules")))[0];
+    await db().update(s.cmsPages).set({ bodyAr: rules.bodyAr.replace(/\n8\. \*\*سحب المزايدة\*\*[^\n]*/, ""), bodyEn: rules.bodyEn.replace(/\n8\. \*\*Bid withdrawal\*\*[^\n]*/, "") }).where(eq(s.cmsPages.id, rules.id));
+    await seedCms(d as never); await seedCms(d as never);
+    const after = (await db().select().from(s.cmsPages).where(eq(s.cmsPages.slug, "terms")))[0];
+    expect(after.acceptVersion).toBe(4);
+    expect(after.bodyAr).toContain("قانون المعاملات المدنية الإماراتي رقم 25 لسنة 2025");
+    expect(after.bodyAr).toContain("تخضع للمراجعة القانونية قبل الإطلاق");
+    expect(after.bodyEn).toContain("subject to legal review before launch");
+    expect(after.bodyAr.split("سحب المزايدات في المزادات العكسية").length - 1).toBe(1);
+    const rules2 = (await db().select().from(s.cmsPages).where(eq(s.cmsPages.slug, "auction-rules")))[0];
+    expect(rules2.bodyAr.split("8. **سحب المزايدة**").length - 1).toBe(1);
+    expect(rules2.bodyEn.split("8. **Bid withdrawal**").length - 1).toBe(1);
+    expect((await pendingTerms(db(), wBuyer.id)).map((x) => `${x.slug}:${x.version}`)).toContain("terms:4");
   });
 });
