@@ -151,7 +151,7 @@ export const emailAuthRouter = router({
     return startEmailChallenge(email, clientIp(ctx.req), input.locale);
   }),
 
-  verify: publicProcedure.input(z.object({ challengeId: z.string().length(26), code: z.string().trim().min(6).max(20) })).mutation(async ({ ctx, input }) => {
+  verify: publicProcedure.input(z.object({ challengeId: z.string().length(26), code: z.string().trim().min(6).max(20), client: z.enum(["web", "mobile"]).default("web") })).mutation(async ({ ctx, input }) => {
     if (!emailLoginAvailable()) throw unavailable();
     const email = await checkEmailChallenge(input.challengeId, input.code);
     let { user, created } = await findOrCreateEmailUser(email);
@@ -165,7 +165,7 @@ export const emailAuthRouter = router({
     }
     await d.update(s.users).set({ lastSignedIn: new Date() }).where(eq(s.users.id, user.id));
     await audit(d, { actorUserId: user.id, action: created ? "auth.email_signup" : "auth.email_login", entityType: "user", entityId: String(user.id), after: { email: maskEmail(email), method: user.loginMethod }, ip });
-    await (await import("./sessions")).startSession({ req: ctx.req as Request, res: ctx.res as Response | undefined, user, method: "email_otp" });
-    return { ok: true as const, isNew: created, needsProfile: !user.name };
+    const session = await (await import("./sessions")).openSession({ req: ctx.req as Request, res: ctx.res as Response | undefined, user, method: "email_otp", client: input.client });
+    return { ok: true as const, isNew: created, needsProfile: !user.name, sessionToken: session.token };
   }),
 });

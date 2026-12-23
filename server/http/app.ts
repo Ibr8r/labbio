@@ -84,6 +84,11 @@ async function reqActor(req: Request): Promise<Actor | null> {
 }
 
 const deny = (res: Response, code = 401) => res.status(code).json({ error: code === 401 ? "Authentication required" : code === 404 ? "Not found" : "You do not have permission to access this file" });
+/**
+ * Browsers follow the redirect. The native app asks with ?link=1 and downloads the short-lived link itself,
+ * so its session token is never sent on to the storage host.
+ */
+const sendSignedLink = (req: Request, res: Response, url: string) => (req.query.link === "1" ? res.json({ url }) : res.redirect(302, url));
 const notFoundRes = (res: Response) => res.status(404).json({ error: "Not found" });
 
 export function hasValidCronSecret(req: Request): boolean {
@@ -398,7 +403,7 @@ export function registerAppRoutes(app: Express) {
         if (att.scanStatus === "quarantined" || att.scanStatus === "rejected") return res.status(451).json({ error: "File quarantined" });
         if (ok === "ok" && att.context !== "request") await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "attachment.access", entityType: "attachment", entityId: att.id, requestId: att.requestId });
         res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
-        return res.redirect(302, await storageGetSignedUrl(att.storageKey, 300));
+        return sendSignedLink(req, res, await storageGetSignedUrl(att.storageKey, 300));
       }
       const vd = (await db().select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, id)).limit(1))[0];
       if (vd) {
@@ -407,7 +412,7 @@ export function registerAppRoutes(app: Express) {
         if (vd.status === "quarantined") return res.status(451).json({ error: "File quarantined" });
         if (staff) await audit(db(), { actorUserId: actor.user.id, actorRole: "staff", action: "verification.document_access", entityType: "verification_document", entityId: vd.id });
         res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
-        return res.redirect(302, await storageGetSignedUrl(vd.storageKey, 300));
+        return sendSignedLink(req, res, await storageGetSignedUrl(vd.storageKey, 300));
       }
       return notFoundRes(res);
     } catch (e) {

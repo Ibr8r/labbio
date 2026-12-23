@@ -181,7 +181,7 @@ export const phoneAuthRouter = router({
     return startChallenge({ phone, purpose: "login", userId: null, ip: clientIp(ctx.req), locale: input.locale });
   }),
 
-  verify: publicProcedure.input(challengeInput).mutation(async ({ ctx, input }) => {
+  verify: publicProcedure.input(challengeInput.extend({ client: z.enum(["web", "mobile"]).default("web") })).mutation(async ({ ctx, input }) => {
     if (!(await phoneLoginAvailable())) throw unavailable();
     const phone = await checkChallenge(input.challengeId, input.code, "login", null);
     const { user, created } = await findOrCreatePhoneUser(phone);
@@ -189,8 +189,8 @@ export const phoneAuthRouter = router({
     const d = db();
     await d.update(s.users).set({ lastSignedIn: new Date() }).where(eq(s.users.id, user.id));
     await audit(d, { actorUserId: user.id, action: created ? "auth.phone_signup" : "auth.phone_login", entityType: "user", entityId: String(user.id), after: { phone: maskPhone(phone) }, ip: clientIp(ctx.req) });
-    await (await import("./sessions")).startSession({ req: ctx.req as Request, res: ctx.res as Response | undefined, user, method: "phone_otp" });
-    return { ok: true as const, isNew: created, needsProfile: !user.name };
+    const session = await (await import("./sessions")).openSession({ req: ctx.req as Request, res: ctx.res as Response | undefined, user, method: "phone_otp", client: input.client });
+    return { ok: true as const, isNew: created, needsProfile: !user.name, sessionToken: session.token };
   }),
 
   /** Phone accounts have no name from an identity provider: the person types it once after sign-up. */

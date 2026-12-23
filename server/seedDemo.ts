@@ -260,7 +260,15 @@ export async function seedDemo() {
     let orgId: string | undefined;
     if (type === "company") {
       const ex = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, displayName)).limit(1);
-      orgId = ex[0]?.id ?? ((await c.org.create({ name: displayName, nameAr: `${displayName} (تجريبي)`.replace(/^/, "شركة "), nameEn: displayName, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", licenseExpiresAt: new Date(Date.now() + 365 * DAY), type: "provider_company", emirateCode: "AUH", email: user.email ?? undefined } as never).catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
+      if (ex[0]) orgId = ex[0].id;
+      else {
+        // company first: a provider company is opened from the person's own buyer company, on the same licence
+        const details = { name: displayName, nameAr: `شركة ${displayName} (تجريبي)`, nameEn: displayName, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", licenseExpiresAt: new Date(Date.now() + 365 * DAY), emirateCode: "AUH", email: user.email ?? undefined };
+        const open = (type: "buyer_company" | "provider_company", fromOrgId?: string) =>
+          caller(user).org.create({ ...details, type, fromOrgId } as never).catch((e) => { log("org skip", displayName, type, (e as Error).message); return null; });
+        const company = await open("buyer_company");
+        orgId = company ? ((await open("provider_company", company.id as string))?.id as string | undefined) : undefined;
+      }
     }
     await c.provider.saveProfile({ displayName, legalName, businessType: type, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", experienceYears: 7, bio: "Demo provider account (fictional).", headline: "Demo provider", categoryIds: cats, emirateCodes: emirates, orgId } as never).catch((e) => log("provider skip", displayName, (e as Error).message));
     await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 365 * DAY) }).where(eq(s.providerProfiles.userId, user.id));

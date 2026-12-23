@@ -1,0 +1,21 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node", "react-native"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@shared/*": ["../shared/*"],
+      "@labbio/api": ["../server/routers.ts"],
+      "@labbio/dict": ["../client/src/i18n/dict.ts"],
+      "@labbio/server-errors": ["../shared/serverErrors.ts"],
+      "@labbio/constants": ["../server/domain/constants.ts"],
+      "@labbio/permissions": ["../server/domain/permissions.ts"],
+      "@labbio/money": ["../server/domain/money.ts"],
+      "@labbio/auction": ["../server/domain/auction.ts"],
+      "@labbio/statemachine": ["../server/domain/statemachine.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "app.config.ts", ".expo/types/**/*.ts", "expo-env.d.ts"]
+}

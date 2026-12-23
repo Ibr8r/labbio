@@ -34,7 +34,7 @@ export function registerDevRoutes(app: Express) {
     if (!email) return res.status(400).json({ error: "email required" });
     const u = (await db().select().from(s.users).where(eq(s.users.openId, `demo:${email}`)).limit(1))[0];
     if (!u || u.loginMethod !== "demo") return res.status(404).json({ error: "Demo user not found" });
-    await (await import("../services/auth/sessions")).startSession({ req, res, user: u, method: "demo" });
-    res.json({ ok: true, user: { id: u.id, name: u.name, email: u.email } });
+    const session = await (await import("../services/auth/sessions")).openSession({ req, res, user: u, method: "demo", client: req.body?.client === "mobile" ? "mobile" : "web" });
+    res.json({ ok: true, user: { id: u.id, name: u.name, email: u.email }, sessionToken: session.token });
   });
 }
