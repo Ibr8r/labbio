@@ -23,7 +23,7 @@ export default function PrivacySettings() {
   const refresh = () => void utils.privacy.status.invalidate();
   const exp = trpc.privacy.exportData.useMutation({
     onSuccess: (r) => {
-      downloadText(`labbio-my-data-${r.exportedAt.slice(0, 10)}.json`, JSON.stringify(r, null, 2), "application/json;charset=utf-8");
+      downloadText(`labibid-my-data-${r.exportedAt.slice(0, 10)}.json`, JSON.stringify(r, null, 2), "application/json;charset=utf-8");
       toast.success(L("نُزّل ملف بياناتك", "Your data file was downloaded"));
       refresh();
     },

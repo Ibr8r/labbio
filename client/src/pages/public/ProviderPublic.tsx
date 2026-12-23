@@ -63,7 +63,7 @@ export default function ProviderPublic() {
 
     {p.portfolio.length > 0 && <section className="surface p-5 sm:p-6"><h2 className="text-lg font-semibold">{L("من أعماله", "Selected work")}</h2><ul className="mt-3 grid gap-3 sm:grid-cols-2">{p.portfolio.map((w) => <li key={w.id} className="rounded-xl border border-border p-3"><p className="font-medium">{w.title}</p>{w.summary && <p className="mt-1 text-sm text-muted-foreground">{w.summary}</p>}</li>)}</ul></section>}
 
-    <Note tone="privacy">{L("التواصل والطلبات تتم عبر labbio: انشر طلبك، تصل العروض من المزودين المطابقين بأسماء مستعارة، وتُكشف الهوية بعد الترسية. لا تعرض هذه الصفحة بيانات تواصل.", "Contact and requests go through labbio: post your request, offers arrive from matching providers under aliases, and identities are revealed after award. This page shows no contact details.")}</Note>
+    <Note tone="privacy">{L("التواصل والطلبات تتم عبر لبيبد: انشر طلبك، تصل العروض من المزودين المطابقين بأسماء مستعارة، وتُكشف الهوية بعد الترسية. لا تعرض هذه الصفحة بيانات تواصل.", "Contact and requests go through LabiBid: post your request, offers arrive from matching providers under aliases, and identities are revealed after award. This page shows no contact details.")}</Note>
   </div>;
 }
 

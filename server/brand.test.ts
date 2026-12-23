@@ -42,7 +42,7 @@ describe("brand: LabiBid / لبيبد", () => {
         if (line.includes("لابيو")) hits.push(`${f}:${i + 1}`);
         for (const m of line.matchAll(/labbio/gi)) {
           const s = m.index!, e = s + m[0].length;
-          if (/[-_./@:$A-Za-z0-9]/.test(line[s - 1] ?? "") || /[-_:/A-Za-z0-9@]/.test(line[e] ?? "") || (line[e] === "." && /\w/.test(line[e + 1] ?? "")) || m[0] === m[0].toUpperCase()) continue;
+          if (/[-_./@:$A-Za-z0-9]/.test(line[s - 1] ?? "") || /[-_/A-Za-z0-9@]/.test(line[e] ?? "") || (line[e] === ":" && /\S/.test(line[e + 1] ?? " ")) || (line[e] === "." && /\w/.test(line[e + 1] ?? "")) || m[0] === m[0].toUpperCase()) continue;
           hits.push(`${f}:${i + 1}`);
         }
       });
