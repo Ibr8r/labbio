@@ -4,6 +4,7 @@
  * Read-only, from the existing tables. Amounts are AED; other currencies are counted apart, never mixed in.
  */
 import { z } from "zod";
+import { creditedFor } from "./credits";
 import { and, eq, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -43,7 +44,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
       .where(and(eq(s.invoices.buyerOrgId, orgId), inArray(s.invoices.type, [...BILLABLE]), sql`${s.invoices.status} NOT IN ('draft','cancelled')`, isNotNull(s.invoices.issuedAt), gte(s.invoices.issuedAt, trendStart), lt(s.invoices.issuedAt, end))),
     d.select({ amount: s.payments.amount, currency: s.payments.currency, paidAt: s.payments.paidAt, createdAt: s.payments.createdAt }).from(s.payments).innerJoin(s.invoices, eq(s.invoices.id, s.payments.invoiceId))
       .where(and(eq(s.invoices.buyerOrgId, orgId), eq(s.payments.status, "confirmed"), or(and(isNotNull(s.payments.paidAt), gte(s.payments.paidAt, trendStart), lt(s.payments.paidAt, end)), and(sql`${s.payments.paidAt} IS NULL`, gte(s.payments.createdAt, trendStart), lt(s.payments.createdAt, end))))),
-    d.select({ total: s.invoices.total, paid: s.invoices.amountPaid, currency: s.invoices.currency, status: s.invoices.status }).from(s.invoices)
+    d.select({ id: s.invoices.id, total: s.invoices.total, paid: s.invoices.amountPaid, currency: s.invoices.currency, status: s.invoices.status }).from(s.invoices)
       .where(and(eq(s.invoices.buyerOrgId, orgId), inArray(s.invoices.type, [...BILLABLE]), inArray(s.invoices.status, [...OPEN_INVOICE]))),
     d.select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerOrgId, orgId), isNotNull(s.serviceRequests.publishedAt), gte(s.serviceRequests.publishedAt, start), lt(s.serviceRequests.publishedAt, end))),
   ]);
@@ -92,7 +93,9 @@ export async function spendReport(orgId: string, month: string, now = new Date()
     return { awardNo: a.awardNo, requestId: a.requestId, requestNo: a.requestNo, title: a.title, date: a.createdAt, amount: r2(amt), categoryAr: cat?.nameAr ?? null, categoryEn: cat?.nameEn ?? null, branch: br?.name ?? null, costCenter: cc ? `${cc.code} · ${cc.name}` : null, internalRef: a.internalRef ?? null, providerAr: pAr, providerEn: pEn };
   }).sort((a, b) => b.amount - a.amount);
 
-  const outstanding = openRows.filter((i) => i.currency === "AED").reduce((n, i) => n + Math.max(0, Number(i.total) - Number(i.paid)), 0);
+  // credit notes (B8) reduce what is still owed on an invoice
+  const openCredited = await creditedFor(d, openRows.map((i) => i.id));
+  const outstanding = openRows.filter((i) => i.currency === "AED").reduce((n, i) => n + Math.max(0, Number(i.total) - Number(i.paid) - Number(openCredited.get(i.id) ?? 0)), 0);
   return {
     month, currency: "AED", generatedAt: now,
     totals: {

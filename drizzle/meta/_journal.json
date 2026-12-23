@@ -295,6 +295,13 @@
       "when": 1798048050156,
       "tag": "0041_quote_line_catalog_price",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "5",
+      "when": 1798049174953,
+      "tag": "0042_invoice_credit_notes",
+      "breakpoints": true
     }
   ]
 }

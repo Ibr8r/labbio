@@ -6,6 +6,7 @@
  * Paths are relative: the client prefixes /app for buyer items and the provider workspace base for provider items.
  */
 import { approvalActions } from "./requests";
+import { creditedFor, invoiceBalance } from "./credits";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -52,7 +53,7 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, closedAt: s.serviceRequests.closedAt, offers: sql<number>`(SELECT COUNT(*) FROM quotations q WHERE q.requestId = service_requests.id AND q.status IN ${ACTIVE_Q})`, liveRound: sql<number>`(SELECT COUNT(*) FROM final_offer_rounds f WHERE f.requestId = service_requests.id AND f.status = 'open' AND f.deadline > ${now})` })
       .from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.serviceRequests.status, "closed"))).limit(LIMIT),
     d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, at: s.projects.updatedAt }).from(s.projects).where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "awaiting_acceptance"))).limit(LIMIT),
-    d.select().from(s.invoices).where(and(eq(s.invoices.buyerUserId, userId), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"]))).limit(LIMIT),
+    d.select().from(s.invoices).where(and(eq(s.invoices.buyerUserId, userId), inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"]))).limit(LIMIT),
     d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.providerUserId, userId), inArray(s.contracts.status, ["issued", "signed_buyer"]))).limit(LIMIT),
     d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, start: s.projects.startDate }).from(s.projects).where(and(eq(s.projects.providerUserId, userId), eq(s.projects.status, "scheduled"))).limit(LIMIT),
     d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, deadline: s.serviceRequests.quotesDeadline }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
@@ -68,9 +69,12 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
     .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
   for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, meta: { count: Number(p.n) } });
+  const bCredited = await creditedFor(d, bInvoices.map((i) => i.id));
   for (const i of bInvoices) {
+    const due = invoiceBalance(i, bCredited.get(i.id)).balanceDue;
+    if (Number(due) <= 0) continue;
     const overdue = i.status === "overdue" || (i.dueDate != null && i.dueDate.getTime() < now.getTime());
-    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, meta: { amount: String(Number(i.total) - Number(i.amountPaid)), currency: i.currency, overdue } });
+    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, meta: { amount: due, currency: i.currency, overdue } });
   }
   for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}` });
   for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}` });

@@ -28,6 +28,7 @@ import { supplierCan, SUPPLIER_CAPABILITIES, type SupplierCapability } from "../
 import type { OrgRole } from "../domain/constants";
 import { invalidateMatchCache } from "./requests";
 import { partyAccess } from "./deals";
+import { issueReturnCredits } from "./credits";
 
 const decimalInput = z.string().trim().regex(/^\d{1,14}(\.\d{1,4})?$/, "Must be a non-negative decimal with up to 4 places");
 const signedDecimal = z.string().trim().regex(/^-?\d{1,14}(\.\d{1,4})?$/, "Must be a decimal with up to 4 places");
@@ -183,7 +184,7 @@ async function assertCategory(tx: DbOrTx, categoryId?: string): Promise<string |
 const ORDER_OPEN = ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance"] as const;
 
 /** Ordered lines of a supplier order (the awarded quotation's items) with dispatched and returned quantities. */
-async function orderLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
+export async function orderLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
   const award = (await tx.select().from(s.awards).where(eq(s.awards.id, project.awardId)).limit(1))[0];
   if (!award) return [];
   const items = await tx.select().from(s.quotationItems).where(and(eq(s.quotationItems.quotationId, award.quotationId), eq(s.quotationItems.isAlternative, false))).orderBy(asc(s.quotationItems.sortOrder));
@@ -274,7 +275,7 @@ export const supplierRouter = router({
       WHERE i.orgId=${orgId} AND p.status<>'archived'`));
     const [quotes] = rows<{ active: number; won: number; lost: number }>(await d.execute(sql`SELECT SUM(CASE WHEN status IN ('submitted','revised','shortlisted') THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN status IN ('rejected','expired') THEN 1 ELSE 0 END) AS lost FROM quotations WHERE providerOrgId=${orgId}`));
     const [orders] = rows<{ open: number; completed: number }>(await d.execute(sql`SELECT SUM(CASE WHEN status IN ('awaiting_confirmation','scheduled','in_progress','awaiting_acceptance') THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed FROM projects WHERE providerOrgId=${orgId}`));
-    const [money] = rows<{ revenue: string; outstanding: string }>(await d.execute(sql`SELECT COALESCE(SUM(amountPaid),0) AS revenue, COALESCE(SUM(CASE WHEN status IN ('issued','pending','partially_paid','overdue') THEN total - amountPaid ELSE 0 END),0) AS outstanding FROM invoices WHERE providerOrgId=${orgId} AND type IN ('invoice','payment_claim') AND status NOT IN ('draft','cancelled')`));
+    const [money] = rows<{ revenue: string; outstanding: string }>(await d.execute(sql`SELECT COALESCE(SUM(amountPaid),0) AS revenue, COALESCE(SUM(CASE WHEN status IN ('issued','pending','partially_paid','overdue') THEN GREATEST(total - amountPaid - COALESCE((SELECT SUM(c.total) FROM invoices c WHERE c.creditForInvoiceId = invoices.id AND c.type = 'credit_note' AND c.status <> 'cancelled'),0), 0) ELSE 0 END),0) AS outstanding FROM invoices WHERE providerOrgId=${orgId} AND type IN ('invoice','payment_claim') AND status NOT IN ('draft','cancelled')`));
     const [rets] = rows<{ open: number }>(await d.execute(sql`SELECT COUNT(*) AS open FROM supplier_returns WHERE orgId=${orgId} AND status IN ('requested','approved')`));
     const lowList = rows<{ productId: string; name: string; warehouse: string; available: string; reorderPoint: string }>(await d.execute(sql`
       SELECT p.id AS productId, p.name, i.warehouseLabel AS warehouse, (i.quantity - i.reservedQuantity) AS available, i.reorderPoint
@@ -643,7 +644,9 @@ export const supplierRouter = router({
       await tx.update(s.supplierReturns).set({ status: input.approve ? "approved" : "rejected", amount: round2(amount), decisionNote: input.note ?? null, decidedByUserId: ctx.actor.user.id, decidedAt: new Date() }).where(eq(s.supplierReturns.id, r.id));
       await notify(tx, [r.buyerUserId], { type: input.approve ? "return.approved" : "return.rejected", titleAr: input.approve ? "تمت الموافقة على الإرجاع" : "رُفض طلب الإرجاع", titleEn: input.approve ? "Return approved" : "Return rejected", bodyAr: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, bodyEn: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, link: `/app/projects/${r.projectId}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: input.approve ? "return.approve" : "return.reject", entityType: "supplier_return", entityId: r.id, after: { amount: round2(amount) }, reason: input.note ?? null });
-      return { ok: true, amount: round2(amount) };
+      // B8: an approved return is credited against the order's invoice (or against the invoice once it is issued)
+      const creditNotes = input.approve ? await issueReturnCredits(tx, r.projectId, ctx.actor.user.id) : [];
+      return { ok: true, amount: round2(amount), creditNotes };
     });
   }),
 

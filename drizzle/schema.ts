@@ -1272,9 +1272,13 @@ export const invoices = mysqlTable("invoices", {
   externalRef: varchar("externalRef", { length: 120 }),
   /** Billing period of a maintenance plan this invoice covers (1-based), if any. */
   maintenancePeriod: int("maintenancePeriod"),
+  /** Credit notes only: the invoice this credit reduces. The original invoice itself is never edited. */
+  creditForInvoiceId: varchar("creditForInvoiceId", { length: 26 }),
+  /** Credit notes only: the approved goods return it comes from (one credit note per return, enforced by a unique index). */
+  sourceReturnId: varchar("sourceReturnId", { length: 26 }),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId) }));
 
 export const invoiceItems = mysqlTable("invoice_items", {
   id: id(),

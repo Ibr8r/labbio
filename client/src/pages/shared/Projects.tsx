@@ -131,15 +131,17 @@ function MilestoneActionDialog({ projectId, milestone, action, onClose }: { proj
   </ActionDialog>;
 }
 
-function DeliverySubmitDialog({ projectId, disabledReason, onClose }: { projectId: string; disabledReason?: string; onClose: () => void }) {
+function DeliverySubmitDialog({ projectId, disabledReason, finalBlocked, onClose }: { projectId: string; disabledReason?: string; finalBlocked?: string; onClose: () => void }) {
   const { t, L } = useI18n();
   const utils = trpc.useUtils();
-  const [type, setType] = useState<"service_receipt" | "delivery_note" | "partial_delivery">("service_receipt");
+  const [type, setType] = useState<"service_receipt" | "delivery_note" | "partial_delivery">(finalBlocked ? "partial_delivery" : "service_receipt");
+  const blocked = disabledReason ?? (type !== "partial_delivery" ? finalBlocked : undefined);
   const [notes, setNotes] = useState("");
   const labels = useProjectLabels();
   const m = trpc.project.submitDelivery.useMutation({ onSuccess: () => { toast.success(L("أُرسل مستند التسليم للعميل","Delivery document sent to the client")); void utils.project.invalidate(); onClose(); }, onError: e => toast.error(errMsg(e, t)) });
-  return <ActionDialog title={L("تقديم مستند التسليم", "Submit delivery document")} pending={m.isPending} onClose={onClose} onSubmit={() => { if (!disabledReason) m.mutate({ projectId, type, notes: notes.trim() || undefined }); }}>
-    {disabledReason && <Note tone="warn">{disabledReason}</Note>}
+  return <ActionDialog title={L("تقديم مستند التسليم", "Submit delivery document")} pending={m.isPending} onClose={onClose} onSubmit={() => { if (!blocked) m.mutate({ projectId, type, notes: notes.trim() || undefined }); }}>
+    {blocked && <Note tone="warn">{blocked}</Note>}
+    {type === "partial_delivery" && <Note tone="info" data-testid="partial-delivery-note">{L("التسليم الجزئي يسجّل دفعة سُلّمت ويطلب من العميل تأكيدها. يبقى الطلب مفتوحاً والمراحل كما هي.","A partial delivery records one batch handed over and asks the client to confirm it. The order stays open and milestones are unchanged.")}</Note>}
     <Field label={L("نوع المستند", "Document type")} htmlFor="delivery-type" required><SimpleSelect id="delivery-type" value={type} onChange={v => setType(v as typeof type)} options={["service_receipt", "delivery_note", "partial_delivery"].map(v => ({ value: v, label: labels.deliveryType(v) }))} disabled={m.isPending} /></Field>
     <Field label={L("ملاحظات التسليم", "Delivery notes")} htmlFor="delivery-notes"><Textarea id="delivery-notes" maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)} disabled={m.isPending} /></Field>
     <Note tone="warn">{L("المرفقات لا تُقبل في إنشاء مستند التسليم. لا ترتبط سجلات التسليم بمرفق، لذا رفع الدليل منفصل حالياً ولا يظهر مع المستند.","Delivery creation accepts no attachments. Delivery rows are not linked to uploaded files, so evidence uploads cannot be attached to the document in the current API.")}</Note>
@@ -154,10 +156,10 @@ function DeliveryDecisionDialog({ receipt, onClose }: { receipt: Delivery; onClo
   const [error, setError] = useState("");
   const m = trpc.project.decideDelivery.useMutation({ onSuccess: () => { toast.success(L("تم حفظ قرار التسليم","Delivery decision saved")); void utils.project.invalidate(); onClose(); }, onError: e => { setError(errMsg(e, t)); toast.error(errMsg(e, t)); } });
   return <ActionDialog title={L("قبول أو رفض التسليم", "Accept or reject delivery")} description={receipt.receiptNo} pending={m.isPending} onClose={onClose} onSubmit={() => { if (!accept && reason.trim().length < 3) return setError(L("اكتب سبباً من 3 أحرف على الأقل للرفض.","Enter a reason of at least 3 characters to reject.")); m.mutate({ receiptId: receipt.id, accept, reason: accept ? undefined : reason.trim() }); }}>
-    <Field label={L("القرار", "Decision")} htmlFor="delivery-decision"><SimpleSelect id="delivery-decision" value={accept ? "accept" : "reject"} onChange={v => setAccept(v === "accept")} options={[{ value: "accept", label: L("قبول التسليم وإكمال المشروع", "Accept delivery and complete project") }, { value: "reject", label: L("رفض التسليم مع بيان السبب", "Reject delivery with a reason") }]} /></Field>
+    <Field label={L("القرار", "Decision")} htmlFor="delivery-decision"><SimpleSelect id="delivery-decision" value={accept ? "accept" : "reject"} onChange={v => setAccept(v === "accept")} options={[{ value: "accept", label: receipt.type === "partial_delivery" ? L("تأكيد استلام هذه الدفعة", "Confirm this batch was received") : L("قبول التسليم وإكمال المشروع", "Accept delivery and complete project") }, { value: "reject", label: L("رفض التسليم مع بيان السبب", "Reject delivery with a reason") }]} /></Field>
     <Field label={L("سبب الرفض", "Rejection reason")} htmlFor="delivery-reason" required={!accept}><Textarea id="delivery-reason" value={reason} maxLength={400} onChange={e => setReason(e.target.value)} disabled={m.isPending} /></Field>
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-    {accept && <Note tone="warn">{L("قبول التسليم ينهي المشروع ويحدّث حالته لدى الخادم.","Acceptance completes the project and updates its status on the server.")}</Note>}
+    {accept && (receipt.type === "partial_delivery" ? <Note tone="info">{L("تأكيد التسليم الجزئي يثبت استلام هذه الدفعة فقط؛ يبقى الطلب مفتوحاً حتى التسليم النهائي.","Confirming a partial delivery records this batch only; the order stays open until the final delivery.")}</Note> : <Note tone="warn">{L("قبول التسليم ينهي المشروع ويحدّث حالته لدى الخادم.","Acceptance completes the project and updates its status on the server.")}</Note>)}
   </ActionDialog>;
 }
 
@@ -275,7 +277,9 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     ...(d.warranty.active && d.warranty.endsAt ? [{ uid: `we-${d.id}`, title: `${L("ينتهي الضمان", "Warranty ends")} · ${d.projectNo}`, start: new Date(d.warranty.endsAt), allDay: true, url: `${projectUrl}?tab=warranty` }] : []),
   ];
   const allMilestonesDone = d.milestones.length > 0 && d.milestones.every(m => m.status === "completed" || m.status === "accepted");
-  const deliveryDisabled = side !== "provider" ? L("يقدّم المزود مستند التسليم.","The provider submits the delivery document.") : !["scheduled", "in_progress"].includes(d.status) ? L("التسليم متاح في حالة مجدول أو قيد التنفيذ فقط.","Delivery is available only while scheduled or in progress.") : !allMilestonesDone ? L("أبلغ عن اكتمال جميع المراحل أولاً.","Report all milestones complete first.") : undefined;
+  const deliveryDisabled = side !== "provider" ? L("يقدّم المزود مستند التسليم.","The provider submits the delivery document.") : !["scheduled", "in_progress"].includes(d.status) ? L("التسليم متاح في حالة مجدول أو قيد التنفيذ فقط.","Delivery is available only while scheduled or in progress.") : undefined;
+  // a partial delivery can be recorded at any time; the final receipt needs every milestone reported first (B7)
+  const finalDeliveryBlocked = !allMilestonesDone ? L("أبلغ عن اكتمال جميع المراحل أولاً، أو سجّل تسليماً جزئياً.","Report all milestones complete first, or record a partial delivery.") : undefined;
   const changeDisabled = !["scheduled", "in_progress", "awaiting_acceptance"].includes(d.status) ? L("أوامر التغيير متاحة أثناء التنفيذ وقبل القبول فقط.","Change orders are available during work and before acceptance.") : undefined;
   const hasReview = d.reviews.some(r => r.mine);
   const milestonesDone = d.milestones.filter(m => m.status === "accepted").length;
@@ -307,7 +311,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     <TabsContent value="discussion"><Section title={t("nav.messages")}><div className="flex flex-wrap gap-3">{d.conversationIds.map((cid, i) => <Button key={cid} asChild variant="outline"><Link href={`${base}/messages/${cid}`}><MessageSquare className="size-4" />{L("المحادثة", "Conversation")} <Num>{i + 1}</Num></Link></Button>)}<Button variant="outline" disabled={openConv.isPending} onClick={() => openConv.mutate({ projectId: d.id })}>{openConv.isPending && <Spinner />}{L("فتح أو متابعة محادثة المشروع", "Open or continue project conversation")}</Button></div></Section></TabsContent>
     </Tabs>
     {milestoneAction && <MilestoneActionDialog projectId={id} milestone={milestoneAction.m} action={milestoneAction.action} onClose={() => setMilestoneAction(null)} />}
-    {deliverySubmit && <DeliverySubmitDialog projectId={id} disabledReason={deliveryDisabled} onClose={() => setDeliverySubmit(false)} />}
+    {deliverySubmit && <DeliverySubmitDialog projectId={id} disabledReason={deliveryDisabled} finalBlocked={finalDeliveryBlocked} onClose={() => setDeliverySubmit(false)} />}
     {deliveryDecision && <DeliveryDecisionDialog receipt={deliveryDecision} onClose={() => setDeliveryDecision(null)} />}
     {changeForm && <ChangeDialog projectId={id} change={changeForm.change} currency={d.contract.currency} onClose={() => setChangeForm(null)} />}
     {invoiceForm && <InvoiceCreateDialog projectId={id} disabledReason={canInvoice ? undefined : invoiceDisabled} onClose={() => setInvoiceForm(false)} />}

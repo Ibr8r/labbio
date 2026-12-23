@@ -1,5 +1,6 @@
 import { sweepWarrantyEnding } from "./warranty";
 import { withOwner } from "./projectOwner";
+import { creditedFor, invoiceBalance } from "./credits";
 import { INVOICE_OPEN, dueStage } from "../../shared/invoiceDue";
 import { writeAllowed } from "./readOnly";
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
@@ -538,12 +539,13 @@ export function stopWorkers() {
 export async function sweepInvoiceDue(now = new Date()): Promise<number> {
   const d = db();
   const rows = await d.select({ inv: s.invoices, p: s.projects }).from(s.invoices).leftJoin(s.projects, eq(s.projects.id, s.invoices.projectId))
-    .where(and(inArray(s.invoices.status, [...INVOICE_OPEN]), isNotNull(s.invoices.dueDate), lte(s.invoices.dueDate, new Date(now.getTime() + 4 * 86_400_000)))).limit(1000);
+    .where(and(inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, [...INVOICE_OPEN]), isNotNull(s.invoices.dueDate), lte(s.invoices.dueDate, new Date(now.getTime() + 4 * 86_400_000)))).limit(1000);
+  const credited = await creditedFor(d, rows.map((r) => r.inv.id));
   let n = 0;
   for (const { inv, p } of rows) {
     const stage = dueStage(inv.dueDate, now);
     if (!stage) continue;
-    const balance = (Number(inv.total) - Number(inv.amountPaid)).toFixed(2);
+    const balance = invoiceBalance(inv, credited.get(inv.id)).balanceDue;
     if (Number(balance) <= 0) continue;
     const buyers = p ? withOwner(p, "buyer") : [inv.buyerUserId];
     const providers = p ? withOwner(p, "provider") : [inv.providerUserId];

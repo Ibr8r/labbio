@@ -36,6 +36,7 @@ import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
 import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
+import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote } from "../domain/money";
 import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
@@ -693,7 +694,22 @@ export const projectRouter = router({
       const p = await loadProject(tx, input.projectId);
       partyAccess(a, await projectParties(p), "provider", PROJECT_SIDE_CAP.update);
       if (!["scheduled", "in_progress"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
+      const waiting = await tx.select({ id: s.deliveryReceipts.id }).from(s.deliveryReceipts).where(and(eq(s.deliveryReceipts.projectId, p.id), eq(s.deliveryReceipts.status, "submitted"))).limit(1);
+      if (waiting.length) throw badRequest("A delivery document is already waiting for the client's decision");
       const items = await tx.select().from(s.milestones).where(eq(s.milestones.projectId, p.id)).orderBy(asc(s.milestones.sortOrder));
+      // B7: a partial delivery records one batch handed over; the order stays open and milestones are untouched
+      if (input.type === "partial_delivery") {
+        const { orderLines } = await import("./supplier");
+        const lines = (await orderLines(tx, p)).filter((l) => D(l.dispatched).gt(0));
+        const receiptId = newId();
+        const receiptNo = await nextDocNo(tx, "LAB-RCP");
+        const recorded = lines.length ? lines.map((l) => ({ title: l.description, quantity: l.quantity, dispatched: l.dispatched, unit: l.unit })) : items.map((m) => ({ title: m.title, status: m.status, amount: m.amount }));
+        await tx.insert(s.deliveryReceipts).values({ id: receiptId, receiptNo, projectId: p.id, type: "partial_delivery", items: recorded as object, notes: input.notes ?? null, status: "submitted", submittedByUserId: a.user.id });
+        if (p.status === "scheduled") await setProjectStatus(tx, p, "in_progress", "provider");
+        await notify(tx, withOwner(p, "buyer"), { type: "delivery.partial_submitted", titleEn: "Partial delivery awaiting your confirmation", titleAr: "تسليم جزئي بانتظار تأكيدك", bodyEn: `The provider recorded a partial delivery ${receiptNo} for ${p.projectNo}. The order stays open.`, bodyAr: `سجّل المزود تسليماً جزئياً ${receiptNo} لـ ${p.projectNo}. يبقى الطلب مفتوحاً.`, link: `/app/projects/${p.id}`, priority: "high" });
+        await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit_partial", entityType: "project", entityId: p.id });
+        return { receiptId, receiptNo };
+      }
       if (items.some((m) => !["completed", "accepted"].includes(m.status))) throw badRequest("All milestones must be reported complete before submitting the delivery receipt");
       const receiptId = newId();
       const receiptNo = await nextDocNo(tx, "LAB-RCP");
@@ -717,6 +733,16 @@ export const projectRouter = router({
       const p = await loadProject(tx, rc.projectId);
       partyAccess(a, await projectParties(p), "buyer", PROJECT_SIDE_CAP.accept);
       if (rc.status !== "submitted") throw badRequest(`Receipt is ${rc.status}`);
+      // B7: confirming or refusing a partial delivery never closes the order
+      if (rc.type === "partial_delivery") {
+        if (!input.accept && (!input.reason || input.reason.length < 3)) throw badRequest("A reason is required");
+        await tx.update(s.deliveryReceipts).set(input.accept ? { status: "accepted", acceptedByUserId: a.user.id, acceptedAt: new Date() } : { status: "rejected", rejectionReason: input.reason!, acceptedByUserId: a.user.id }).where(eq(s.deliveryReceipts.id, rc.id));
+        await notify(tx, withOwner(p, "provider"), input.accept
+          ? { type: "delivery.partial_accepted", titleEn: "Partial delivery confirmed", titleAr: "تأكد التسليم الجزئي", bodyEn: `The client confirmed ${rc.receiptNo} on ${p.projectNo}.`, bodyAr: `أكد العميل ${rc.receiptNo} على ${p.projectNo}.`, link: `/provider/projects/${p.id}` }
+          : { type: "delivery.rejected", titleEn: "Partial delivery not confirmed", titleAr: "لم يُؤكَّد التسليم الجزئي", bodyEn: input.reason!.slice(0, 160), bodyAr: input.reason!.slice(0, 160), link: `/provider/projects/${p.id}` });
+        await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: input.accept ? "delivery.accept_partial" : "delivery.reject_partial", entityType: "delivery_receipt", entityId: rc.id, reason: input.reason });
+        return { ok: true, projectStatus: p.status };
+      }
       if (!input.accept) {
         if (!input.reason || input.reason.length < 3) throw badRequest("A reason is required");
         await tx.update(s.deliveryReceipts).set({ status: "rejected", rejectionReason: input.reason, acceptedByUserId: a.user.id }).where(eq(s.deliveryReceipts.id, rc.id));
@@ -823,6 +849,15 @@ async function decideChangeTx(tx: DbOrTx, a: Actor, input: { changeOrderId: stri
 
 /* ---------------------------------------------------------------- billing */
 
+/** Money the provider holds on an invoice: confirmed payments (fully refunded ones included) less processed refunds. */
+async function netPaid(tx: DbOrTx, invoiceId: string) {
+  const pays = await tx.select({ id: s.payments.id, a: s.payments.amount }).from(s.payments).where(and(eq(s.payments.invoiceId, invoiceId), inArray(s.payments.status, ["confirmed", "refunded"])));
+  if (!pays.length) return D(0);
+  const back = await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(inArray(s.refunds.paymentId, pays.map((p) => p.id)), eq(s.refunds.status, "processed")));
+  const v = pays.reduce((acc, x) => acc.plus(x.a), D(0)).minus(back.reduce((acc, x) => acc.plus(x.a), D(0)));
+  return v.lt(0) ? D(0) : v;
+}
+
 export const billingRouter = router({
   /** Provider (or finance role of a provider org) issues an invoice/claim for a project. Tax comes from tax_rules (data). */
   createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional() })).mutation(async ({ ctx, input }) => {
@@ -834,7 +869,8 @@ export const billingRouter = router({
       const c = await loadContract(tx, p.contractId);
       if (!["active", "signed_buyer", "signed_provider", "completed", "disputed"].includes(c.status)) throw badRequest("Contract must be signed before invoicing");
       if (!["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
-      const existing = await tx.select().from(s.invoices).where(and(eq(s.invoices.projectId, p.id), sql`${s.invoices.status} NOT IN ('cancelled')`));
+      // credit notes reduce an invoice; they are not invoices of the contract value
+      const existing = await tx.select().from(s.invoices).where(and(eq(s.invoices.projectId, p.id), inArray(s.invoices.type, [...BILLABLE_TYPES]), sql`${s.invoices.status} NOT IN ('cancelled')`));
       const changes = await tx.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), eq(s.changeOrders.status, "approved")));
       const contractTotal = D(c.total).plus(changes.reduce((acc, x) => acc.plus(x.priceDelta), D(0)));
       const invoiced = existing.reduce((acc, x) => acc.plus(x.total), D(0));
@@ -869,7 +905,9 @@ export const billingRouter = router({
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
       await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id } });
-      return { id, invoiceNo, total: round2(gross) };
+      // goods returns approved before this invoice existed are credited against it now (B8)
+      const credits = await issueReturnCredits(tx, p.id, a.user.id);
+      return { id, invoiceNo, total: round2(gross), creditNotes: credits };
     });
   }),
 
@@ -909,7 +947,11 @@ export const billingRouter = router({
     ]);
     const prov = await first(d.select({ id: s.providerProfiles.userId, displayName: s.providerProfiles.displayName, legalName: s.providerProfiles.legalName }).from(s.providerProfiles).where(partyProfileIs(inv.providerUserId, inv.providerOrgId)));
     const refunds = pays.length ? await d.select().from(s.refunds).where(inArray(s.refunds.paymentId, pays.map((p) => p.id))).orderBy(desc(s.refunds.createdAt)) : [];
-    return { ...inv, side, items, payments: pays, refunds, project: p ? { id: p.id, projectNo: p.projectNo } : null, providerName: prov?.displayName ?? null, taxInvoiceBy: "provider", disclaimer: "labbio does not issue tax invoices, does not process or hold payments and does not act as an escrow agent." };
+    // credit notes (B8): an invoice lists the credits against it; a credit note names the invoice it reduces
+    const creditNotes = inv.type === "credit_note" ? [] : await d.select({ id: s.invoices.id, invoiceNo: s.invoices.invoiceNo, status: s.invoices.status, subtotal: s.invoices.subtotal, taxTotal: s.invoices.taxTotal, total: s.invoices.total, issuedAt: s.invoices.issuedAt, notes: s.invoices.notes }).from(s.invoices).where(and(eq(s.invoices.type, "credit_note"), eq(s.invoices.creditForInvoiceId, inv.id))).orderBy(desc(s.invoices.issuedAt));
+    const creditFor = inv.creditForInvoiceId ? await first(d.select({ id: s.invoices.id, invoiceNo: s.invoices.invoiceNo, total: s.invoices.total }).from(s.invoices).where(eq(s.invoices.id, inv.creditForInvoiceId))) : null;
+    const balance = inv.type === "credit_note" ? null : invoiceBalance(inv, creditNotes.filter((c) => c.status !== "cancelled").reduce((acc, c) => acc.plus(c.total), D(0)));
+    return { ...inv, side, items, payments: pays, refunds, creditNotes, creditFor: creditFor ?? null, balance, project: p ? { id: p.id, projectNo: p.projectNo } : null, providerName: prov?.displayName ?? null, taxInvoiceBy: "provider", disclaimer: "labbio does not issue tax invoices, does not process or hold payments and does not act as an escrow agent." };
   }),
 
   /** Either party records a payment made/received directly between them; the counterparty confirms it. labbio holds no funds. */
@@ -922,8 +964,10 @@ export const billingRouter = router({
       const invoice = must((await selectForUpdate<typeof s.invoices.$inferSelect>(tx, sql`SELECT * FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`))[0], "Invoice");
       const side = partyAccess(a, { buyerUserId: invoice.buyerUserId, buyerOrgId: invoice.buyerOrgId, providerUserId: invoice.providerUserId }, "either", "payment.confirm");
       if (["cancelled", "paid", "refunded"].includes(invoice.status)) throw badRequest(`Invoice is ${invoice.status}`);
+      if (invoice.type === "credit_note") throw badRequest("A credit note is not paid; it reduces the invoice it belongs to");
       const amount = D(round2(input.amount));
-      const outstanding = D(invoice.total).minus(invoice.amountPaid);
+      // what is due takes the invoice's credit notes into account (B8)
+      const outstanding = D(invoiceBalance(invoice, (await creditedFor(tx, [invoice.id])).get(invoice.id)).balanceDue);
       if (amount.lte(0)) throw badRequest("Amount must be positive");
       if (amount.gt(outstanding)) throw badRequest("Amount exceeds the outstanding balance");
       const id = newId();
@@ -953,9 +997,8 @@ export const billingRouter = router({
         await tx.update(s.payments).set({ status: "failed", note: input.note ?? pay.note }).where(eq(s.payments.id, pay.id));
       } else {
         await tx.update(s.payments).set({ status: "confirmed", confirmedByUserId: a.user.id }).where(eq(s.payments.id, pay.id));
-        const confirmed = await tx.select({ a: s.payments.amount }).from(s.payments).where(and(eq(s.payments.invoiceId, inv.id), eq(s.payments.status, "confirmed")));
-        const paid = confirmed.reduce((acc, x) => acc.plus(x.a), D(0));
-        const st = paid.gte(inv.total) ? "paid" : paid.gt(0) ? "partially_paid" : inv.status;
+        const paid = await netPaid(tx, inv.id);
+        const st = settledStatus(inv, paid, (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0));
         await tx.update(s.invoices).set({ amountPaid: round2(paid), status: st }).where(eq(s.invoices.id, inv.id));
       }
       await notify(tx, [pay.reportedByUserId], { type: input.accept ? "payment.confirmed" : "payment.failed", titleEn: input.accept ? "Payment confirmed" : "Payment not confirmed", titleAr: input.accept ? "تم تأكيد الدفعة" : "لم تُؤكد الدفعة", bodyEn: `${pay.paymentNo} on ${inv.invoiceNo}.`, bodyAr: `الدفعة ${pay.paymentNo} على ${inv.invoiceNo}.`, link: side === "buyer" ? `/provider/invoices/${inv.id}` : `/app/invoices/${inv.id}` });
@@ -969,15 +1012,18 @@ export const billingRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, input.paymentId))), "Payment");
+      // the payment row is locked so two refund requests cannot both pass the checks below
+      const pay = must((await selectForUpdate<typeof s.payments.$inferSelect>(tx, sql`SELECT * FROM payments WHERE id = ${input.paymentId} FOR UPDATE`))[0], "Payment");
       const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, pay.invoiceId))), "Invoice");
       const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "payment.confirm");
       if (side !== "provider") throw forbidden("Only the provider can request a refund");
       if (pay.status !== "confirmed") throw badRequest("Only confirmed payments can be refunded");
       const amt = D(round2(input.amount));
-      if (amt.lte(0) || amt.gt(pay.amount)) throw badRequest("Invalid refund amount");
       const openReq = await first(tx.select({ id: s.refunds.id }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "pending"))));
       if (openReq) throw badRequest("A refund request for this payment is already pending");
+      // what was already returned on this payment cannot be refunded again
+      const done = (await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "processed")))).reduce((acc, x) => acc.plus(x.a), D(0));
+      if (amt.lte(0) || amt.gt(D(pay.amount).minus(done))) throw badRequest("Invalid refund amount");
       const refundId = newId();
       // The refund itself happens outside labbio between the parties. Payment/invoice stay confirmed until the
       // buyer confirms the money was received back (billing.confirmRefund); labbio never holds funds.
@@ -992,7 +1038,7 @@ export const billingRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const rf = must(await first(tx.select().from(s.refunds).where(eq(s.refunds.id, input.refundId))), "Refund");
+      const rf = must((await selectForUpdate<typeof s.refunds.$inferSelect>(tx, sql`SELECT * FROM refunds WHERE id = ${input.refundId} FOR UPDATE`))[0], "Refund");
       const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, rf.paymentId))), "Payment");
       const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, pay.invoiceId))), "Invoice");
       const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "payment.confirm");
@@ -1003,10 +1049,13 @@ export const billingRouter = router({
         await tx.update(s.refunds).set({ status: "rejected", approvedByUserId: a.user.id }).where(eq(s.refunds.id, rf.id));
       } else {
         await tx.update(s.refunds).set({ status: "processed", approvedByUserId: a.user.id }).where(eq(s.refunds.id, rf.id));
-        await tx.update(s.payments).set({ status: "refunded", note: input.note ?? pay.note }).where(eq(s.payments.id, pay.id));
-        const confirmed = await tx.select({ a: s.payments.amount }).from(s.payments).where(and(eq(s.payments.invoiceId, inv.id), eq(s.payments.status, "confirmed")));
-        const paid = confirmed.reduce((acc, x) => acc.plus(x.a), D(0));
-        const st = paid.gte(inv.total) ? "paid" : paid.gt(0) ? "partially_paid" : "refunded";
+        // a payment counts as refunded only once its refunds cover all of it; a partial refund leaves it confirmed
+        const back = (await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "processed")))).reduce((acc, x) => acc.plus(x.a), D(0));
+        if (back.gte(pay.amount)) await tx.update(s.payments).set({ status: "refunded", note: input.note ?? pay.note }).where(eq(s.payments.id, pay.id));
+        else if (input.note) await tx.update(s.payments).set({ note: input.note }).where(eq(s.payments.id, pay.id));
+        const paid = await netPaid(tx, inv.id);
+        const credited = (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0);
+        const st = paid.lte(0) && D(inv.total).minus(credited).gt(0) ? "refunded" : settledStatus(inv, paid, credited);
         await tx.update(s.invoices).set({ amountPaid: round2(paid), status: st }).where(eq(s.invoices.id, inv.id));
       }
       await notify(tx, [inv.providerUserId], { type: input.accept ? "refund.confirmed" : "refund.rejected", titleEn: input.accept ? "Refund confirmed" : "Refund not confirmed", titleAr: input.accept ? "تم تأكيد الاسترداد" : "لم يُؤكَّد الاسترداد", bodyEn: input.accept ? "The buyer confirmed receiving the refund." : "The buyer has not confirmed the refund.", bodyAr: input.accept ? "أكد المشتري استلام المبلغ المسترد." : "لم يؤكد المشتري استلام المبلغ المسترد.", link: `/provider/invoices/${inv.id}`, dedupeKey: `refund:${input.accept ? "ok" : "no"}:${rf.id}` });

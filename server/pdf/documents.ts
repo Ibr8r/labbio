@@ -4,7 +4,7 @@ import { drawKeyValue, drawParagraph, drawTable, hr } from "./textLayout";
 /** Bilingual labels (only what documents need; the UI has its own dictionary). */
 const L = {
   ar: {
-    quotation: "عرض سعر رسمي", contract: "عقد خدمات", po: "أمر شراء", rental: "عقد إيجار", invoice: "فاتورة", claim: "مطالبة دفع", receipt: "إيصال تسليم",
+    quotation: "عرض سعر رسمي", contract: "عقد خدمات", po: "أمر شراء", rental: "عقد إيجار", invoice: "فاتورة", creditNote: "إشعار دائن", claim: "مطالبة دفع", receipt: "إيصال تسليم",
     request: "الطلب", provider: "مقدم الخدمة", buyer: "العميل", items: "البنود", description: "الوصف", qty: "الكمية", unit: "الوحدة", unitPrice: "سعر الوحدة", disc: "الخصم %", tax: "الضريبة %", lineTotal: "الإجمالي",
     subtotal: "المجموع قبل الضريبة", discount: "إجمالي الخصم", transport: "النقل", installation: "التركيب", taxTotal: "الضريبة", grand: "الإجمالي النهائي", currency: "العملة",
     timeline: "مدة التنفيذ (أيام)", warranty: "الضمان (شهور)", validUntil: "العرض ساري حتى", paymentTerms: "شروط الدفع", inclusions: "يشمل", exclusions: "لا يشمل", alternatives: "بدائل مقترحة", notes: "ملاحظات",
@@ -19,7 +19,7 @@ const L = {
     footer: "مستند مولّد آلياً من لابيو",
   },
   en: {
-    quotation: "Official quotation", contract: "Service contract", po: "Purchase order", rental: "Rental agreement", invoice: "Invoice", claim: "Payment claim", receipt: "Delivery receipt",
+    quotation: "Official quotation", contract: "Service contract", po: "Purchase order", rental: "Rental agreement", invoice: "Invoice", creditNote: "Credit note", claim: "Payment claim", receipt: "Delivery receipt",
     request: "Request", provider: "Provider", buyer: "Client", items: "Items", description: "Description", qty: "Qty", unit: "Unit", unitPrice: "Unit price", disc: "Disc. %", tax: "Tax %", lineTotal: "Line total",
     subtotal: "Subtotal", discount: "Total discount", transport: "Transport", installation: "Installation", taxTotal: "Tax", grand: "Grand total", currency: "Currency",
     timeline: "Timeline (days)", warranty: "Warranty (months)", validUntil: "Valid until", paymentTerms: "Payment terms", inclusions: "Inclusions", exclusions: "Exclusions", alternatives: "Alternatives", notes: "Notes",
@@ -221,7 +221,7 @@ export type InvoiceDocInput = {
 export async function buildInvoicePdf(input: InvoiceDocInput, brand = "labbio") {
   const { locale } = input;
   const t = L[locale];
-  const kind = input.invoice.type === "payment_claim" ? t.claim : input.invoice.type === "receipt" ? t.receipt : t.invoice;
+  const kind = input.invoice.type === "payment_claim" ? t.claim : input.invoice.type === "receipt" ? t.receipt : input.invoice.type === "credit_note" ? t.creditNote : t.invoice;
   const ctx = createDoc({ locale, brandName: brand, meta: { title: `${kind} ${input.invoice.invoiceNo}`, subject: input.projectNo ?? "" } });
   const { doc, font, rtl, width, left } = ctx;
   let y = docHeader(ctx, { title: kind, number: input.invoice.invoiceNo, subtitle: [input.projectNo && `${t.project}: ${input.projectNo}`, input.requestNo && `${t.request}: ${input.requestNo}`].filter(Boolean).join(" · "), meta: [`${t.date}: ${dateFmt(input.invoice.issuedAt ?? new Date(), locale)}  ·  ${t.status}: ${input.invoice.status}`] });

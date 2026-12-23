@@ -27,6 +27,7 @@ import { setIntakeAiForTests } from "./services/intake";
 import { sweepWarrantyEnding } from "./services/warranty";
 import { processOutbox, sweepInvoiceDue, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
+import { issueReturnCredits } from "./services/credits";
 import { recordError, trpcError } from "./services/monitoring";
 import { TRPCError } from "@trpc/server";
 import { matchProviders } from "./services/requests";
@@ -653,6 +654,8 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await orgC.billing.confirmRefund({ refundId: rf.id, accept: false, note: "Not received" });
     expect((await db().select().from(s.payments).where(eq(s.payments.id, pay.id)))[0].status).toBe("confirmed");
     expect(((await orgC.billing.get({ id: invoiceId })) as { status: string }).status).toBe("paid");
+    // a refund larger than the payment is refused
+    await expect(scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "252.01", reason: "More than was paid" })).rejects.toMatchObject({ message: "Invalid refund amount" });
     const rf2 = (await scaffold.c.billing.requestRefund({ paymentId: pay.id, amount: "252.00", reason: "Full refund agreed" })) as { id: string };
     await orgC.billing.confirmRefund({ refundId: rf2.id, accept: true });
     const inv2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string; refunds: Array<{ status: string }> };
@@ -1907,6 +1910,7 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
   type C = ReturnType<typeof caller>;
   let owner: User, ownerC: C, sOrg = "", productId = "", mainWh = "", w2 = "", reqId = "", quoteId = "";
   let award: { contractId: string; projectId: string } | undefined;
+  let invoice13: { id: string; invoiceNo: string; total: string };
   let warehouseC: C, financeC2: C, stranger: User;
   const stockOf = async (wh: string) => Number((await db().select().from(s.supplierInventory).where(sql`${s.supplierInventory.productId} = ${productId} AND ${s.supplierInventory.warehouseId} = ${wh}`))[0]?.quantity ?? 0);
 
@@ -2026,7 +2030,21 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     await ownerC.project.start({ id: award.projectId });
     await expect(warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "3" }] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/more than ordered/) });
     const before = await stockOf(mainWh);
-    await warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "2" }], note: "Waybill 5521" });
+    await warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "1" }], note: "Waybill 5521" });
+    // B7: a partial delivery for the first batch, before any milestone is done; the order stays open
+    const part = (await ownerC.project.submitDelivery({ projectId: award.projectId, type: "partial_delivery", notes: "1 of 2 units delivered" } as never)) as { receiptId: string };
+    await expect(ownerC.project.submitDelivery({ projectId: award.projectId, type: "partial_delivery" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: "A delivery document is already waiting for the client's decision" });
+    await expect(buyerC.project.decideDelivery({ receiptId: part.receiptId, accept: false, reason: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(((await buyerC.project.decideDelivery({ receiptId: part.receiptId, accept: true })) as { projectStatus: string }).projectStatus).toBe("in_progress");
+    const afterPart = (await buyerC.project.get({ id: award.projectId })) as unknown as { status: string; milestones: Array<{ status: string }>; deliveryReceipts: Array<{ id: string; status: string; type: string; items: Array<{ dispatched?: string }> }> };
+    expect(afterPart.status).toBe("in_progress");
+    expect(afterPart.milestones.every((m) => !["completed", "accepted"].includes(m.status))).toBe(true);
+    const pr = afterPart.deliveryReceipts.find((x) => x.id === part.receiptId)!;
+    expect(pr).toMatchObject({ status: "accepted", type: "partial_delivery" });
+    expect(pr.items[0].dispatched).toBe("1.0000");
+    // the final receipt still needs every milestone
+    await expect(ownerC.project.submitDelivery({ projectId: award.projectId, type: "delivery_note" } as never)).rejects.toMatchObject({ message: expect.stringMatching(/All milestones/) });
+    await warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "1" }], note: "Waybill 5522" });
     expect(await stockOf(mainWh)).toBe(before - 2);
     await expect(warehouseC.supplier.dispatch({ orgId: sOrg, projectId: award.projectId, warehouseId: mainWh, lines: [{ productId, quantity: "1" }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect((await ownerC.supplier.orders({ orgId: sOrg, status: "open" })).find((x) => x.id === award!.projectId)!.fullyDispatched).toBe(true);
@@ -2036,6 +2054,8 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     const rc = (await ownerC.project.submitDelivery({ projectId: award.projectId, type: "delivery_note", notes: "2 units delivered" } as never)) as { receiptId: string };
     expect(((await buyerC.project.decideDelivery({ receiptId: rc.receiptId, accept: true })) as { projectStatus: string }).projectStatus).toBe("completed");
     proj = (await buyerC.project.get({ id: award.projectId })) as never;
+    // the merchant invoices the order before any return (B8 credits it later)
+    invoice13 = (await ownerC.billing.createInvoice({ projectId: award.projectId, type: "invoice", dueInDays: 14 })) as { id: string; invoiceNo: string; total: string };
   });
 
   it("returns: buyer requests within the dispatched quantity; supplier approves, receives with restock, closes", async () => {
@@ -2048,8 +2068,36 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     await expect(warehouseC.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // not approved yet
     await expect(financeC2.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "FORBIDDEN" }); // restocking needs stock rights
     await expect(ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: false })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // rejection needs a reason
+    const before13 = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoice13.id)))[0];
     const dec = await ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: true, note: "Replacement panel unavailable; refund" });
     expect(dec.amount).toBe("900.00");
+    // B8: one credit note, linked to the original invoice and to the return; the original invoice is not edited
+    expect(dec.creditNotes).toHaveLength(1);
+    expect(dec.creditNotes[0]).toMatchObject({ forInvoiceNo: invoice13.invoiceNo, invoiceNo: expect.stringMatching(/^LAB-CRN-/) });
+    const cn = (await db().select().from(s.invoices).where(eq(s.invoices.id, dec.creditNotes[0].id)))[0];
+    const soldRate = (await db().select({ r: s.quotationItems.taxRatePct }).from(s.quotationItems).where(and(eq(s.quotationItems.quotationId, quoteId), eq(s.quotationItems.supplierProductId, productId))))[0].r;
+    expect(cn).toMatchObject({ type: "credit_note", creditForInvoiceId: invoice13.id, sourceReturnId: r.id, dueDate: null });
+    expect(Number(cn.subtotal)).toBe(900);
+    expect(Number(cn.taxTotal)).toBeCloseTo(900 * Number(soldRate) / 100, 2);
+    expect(Number(cn.total)).toBeCloseTo(900 + Number(cn.taxTotal), 2);
+    const after13 = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoice13.id)))[0];
+    expect({ total: after13.total, subtotal: after13.subtotal, taxTotal: after13.taxTotal, amountPaid: after13.amountPaid }).toEqual({ total: before13.total, subtotal: before13.subtotal, taxTotal: before13.taxTotal, amountPaid: before13.amountPaid });
+    // the same return is never credited twice, even when two credit runs race
+    await Promise.all([db().transaction((tx) => issueReturnCredits(tx, award!.projectId, null)), db().transaction((tx) => issueReturnCredits(tx, award!.projectId, null))]);
+    expect(await db().select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.sourceReturnId, r.id))).toHaveLength(1);
+    // what is due now: invoice total − credit; the buyer cannot pay more than that
+    const asBuyer = (await buyerC.billing.get({ id: invoice13.id })) as unknown as { total: string; balance: { credited: string; netTotal: string; balanceDue: string; creditOwed: string }; creditNotes: Array<{ id: string }> };
+    const net = Number(invoice13.total) - Number(cn.total);
+    expect(Number(asBuyer.total)).toBe(Number(invoice13.total));
+    expect(asBuyer.creditNotes.map((c) => c.id)).toEqual([cn.id]);
+    expect(Number(asBuyer.balance.balanceDue)).toBeCloseTo(net, 2);
+    expect((await pendingFor(buyer.id)).find((i) => i.kind === "pay_invoice" && i.ref === invoice13.invoiceNo)?.meta?.amount).toBe(asBuyer.balance.balanceDue);
+    expect((await pendingFor(buyer.id)).some((i) => i.kind === "pay_invoice" && i.ref === cn.invoiceNo)).toBe(false);
+    await expect(buyerC.billing.reportPayment({ invoiceId: invoice13.id, amount: invoice13.total, method: "bank_transfer", idempotencyKey: `b8-over-${Date.now()}` })).rejects.toMatchObject({ message: "Amount exceeds the outstanding balance" });
+    await expect(buyerC.billing.reportPayment({ invoiceId: cn.id, amount: "1", method: "bank_transfer", idempotencyKey: `b8-cn-${Date.now()}` })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const pay = (await buyerC.billing.reportPayment({ invoiceId: invoice13.id, amount: asBuyer.balance.balanceDue, method: "bank_transfer", idempotencyKey: `b8-pay-${Date.now()}` })) as { id: string };
+    await ownerC.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    expect((await db().select().from(s.invoices).where(eq(s.invoices.id, invoice13.id)))[0].status).toBe("paid");
     const before = await stockOf(w2);
     await ownerC.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 });
     expect(await stockOf(w2)).toBe(before + 1);
@@ -2057,6 +2105,35 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     const mineAsBuyer = await buyerC.supplier.returns({ side: "buyer", projectId: award!.projectId });
     expect(mineAsBuyer.map((x) => x.status)).toEqual(["closed"]);
     await expect(otherC.supplier.buyerOrderInfo({ projectId: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("B8: a return after the invoice is paid leaves a credit owed to the client, refunded once and only once", async () => {
+    const r2 = await buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC 1.5 ton", quantity: "1" }], reason: "Second unit noisy compressor" });
+    const dec2 = await ownerC.supplier.decideReturn({ orgId: sOrg, id: r2.id, approve: true, amount: "450", note: "Partial credit agreed" });
+    expect(dec2.creditNotes).toHaveLength(1);
+    const g = (await buyerC.billing.get({ id: invoice13.id })) as unknown as { status: string; amountPaid: string; balance: { balanceDue: string; creditOwed: string; netTotal: string }; payments: Array<{ id: string; amount: string; status: string }> };
+    expect(g.balance.balanceDue).toBe("0.00");
+    const owed = Number(g.balance.creditOwed);
+    expect(owed).toBeCloseTo(Number(dec2.creditNotes[0].total), 2);
+    const pay = g.payments.find((p) => p.status === "confirmed")!;
+    // two refund requests at the same moment: only one is recorded
+    const both = await Promise.allSettled([
+      ownerC.billing.requestRefund({ paymentId: pay.id, amount: g.balance.creditOwed, reason: "Credit note refund" }),
+      ownerC.billing.requestRefund({ paymentId: pay.id, amount: g.balance.creditOwed, reason: "Credit note refund (again)" }),
+    ]);
+    expect(both.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const rf = (both.find((x) => x.status === "fulfilled") as PromiseFulfilledResult<{ id: string }>).value;
+    await buyerC.billing.confirmRefund({ refundId: rf.id, accept: true });
+    const after = (await buyerC.billing.get({ id: invoice13.id })) as unknown as { status: string; amountPaid: string; balance: { balanceDue: string; creditOwed: string } };
+    // a partial refund keeps the payment confirmed and lowers what was paid by exactly the refund
+    expect((await db().select().from(s.payments).where(eq(s.payments.id, pay.id)))[0].status).toBe("confirmed");
+    expect(Number(after.amountPaid)).toBeCloseTo(Number(g.amountPaid) - owed, 2);
+    expect(after.balance).toMatchObject({ balanceDue: "0.00", creditOwed: "0.00" });
+    expect(after.status).toBe("paid");
+    // nothing more can be refunded than what is left of the payment
+    await expect(ownerC.billing.requestRefund({ paymentId: pay.id, amount: String(Number(pay.amount) - owed + 1), reason: "Too much" })).rejects.toMatchObject({ message: "Invalid refund amount" });
+    await ownerC.supplier.receiveReturn({ orgId: sOrg, id: r2.id });
+    await ownerC.supplier.closeReturn({ orgId: sOrg, id: r2.id });
   });
 
   it("the stock ledger reconciles: each balance equals the sum of its movements", async () => {
