@@ -5473,3 +5473,64 @@ suite("scenario 62: a company keeps a provider away from its requests", () => {
     expect(trail.map((x) => x.action).sort()).toEqual(["provider_exclusion.add", "provider_exclusion.remove"]);
   });
 });
+
+suite("scenario 63: a project's stage follows what happened; the client never sees the provider's materials", () => {
+  it("moves contract → (materials) → work → handover → warranty → done, flags late milestones, groups the board", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const buyer = await mkUser("Stage buyer", "user", `stg-b-${Date.now()}@labbio.test`);
+    const bc = caller(buyer);
+    const prov = await newProvider("Stage", cat);
+    const xc = caller(await mkUser("Stage outsider", "user", `stg-x-${Date.now()}@labbio.test`));
+    type G = { stage: { stage: string; steps: string[]; overdue: number; waitingStart: boolean; materials: string | null } };
+    const get = async (c: Caller, id: string) => ((await c.project.get({ id })) as unknown as G).stage;
+    const req = await publish(bc, reqInput(cat));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "6000" }]);
+    await bc.quote.close({ requestId: req.id });
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true } as never)) as unknown as { contractId: string; projectId: string };
+    const id = aw.projectId;
+
+    expect(await get(bc, id)).toMatchObject({ stage: "contract", materials: null });
+    expect((await get(bc, id)).steps).toEqual(["award", "contract", "execution", "delivery", "warranty", "done"]);
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Stage Buyer" });
+    expect((await get(prov.c, id)).stage).toBe("contract");
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Stage Provider" });
+    expect(await get(prov.c, id)).toMatchObject({ stage: "execution", waitingStart: true });
+
+    // the provider asks suppliers for materials: its own view shows the materials stage, the client's does not
+    const src = await prov.c.request.publish(reqInput(cat, { title: "Materials: split AC unit and copper piping", description: "Supply one inverter split AC unit and a copper piping kit, delivered to the site in Dubai.", requestType: "supply", sourcingProjectId: id, contact: undefined }));
+    expect(await get(prov.c, id)).toMatchObject({ stage: "sourcing", materials: "requesting" });
+    expect((await get(prov.c, id)).steps).toContain("sourcing");
+    const asBuyer = await get(bc, id);
+    expect(asBuyer).toMatchObject({ stage: "execution", waitingStart: true, materials: null });
+    expect(asBuyer.steps).not.toContain("sourcing");
+    const buyerViews = JSON.stringify([await bc.project.get({ id }), await bc.project.list({ page: 1, pageSize: 50 }), await bc.project.board(), await bc.award.forRequest({ id: req.id })]);
+    expect(buyerViews).not.toContain(src.id);
+    expect(buyerViews).not.toContain("sourcing");
+
+    // work starts with materials still requested: the work stage wins, the provider keeps a materials flag
+    await prov.c.project.start({ id });
+    expect(await get(prov.c, id)).toMatchObject({ stage: "execution", waitingStart: false, materials: "requesting" });
+    // a milestone past its due date is flagged on both sides and on the board
+    await db().update(s.milestones).set({ dueDate: new Date(Date.now() - 2 * 86400_000) }).where(eq(s.milestones.projectId, id));
+    expect((await get(bc, id)).overdue).toBeGreaterThan(0);
+    const board = (await prov.c.project.board({ side: "provider" })).items.find((x) => x.id === id)!;
+    expect(board).toMatchObject({ stage: { stage: "execution", materials: "requesting" }, side: "provider" });
+    expect(board.stage.overdue).toBeGreaterThan(0);
+    expect(board.branch).toBeNull();
+    expect((await bc.project.board({ side: "buyer" })).items.find((x) => x.id === id)).toMatchObject({ side: "buyer", counterparty: prov.displayName, stage: { stage: "execution", materials: null } });
+    expect((await xc.project.board()).items.some((x) => x.id === id)).toBe(false);
+    expect((await bc.project.list({ page: 1, pageSize: 50, side: "buyer" })).items.find((x) => x.id === id)?.stage).toMatchObject({ stage: "execution" });
+    expect((await bc.award.forRequest({ id: req.id }))[0].project).toMatchObject({ id, stage: { stage: "execution" } });
+
+    // handover, then warranty, then done once the warranty ends
+    const ms = await db().select().from(s.milestones).where(eq(s.milestones.projectId, id));
+    for (const m of ms) { await prov.c.project.completeMilestone({ projectId: id, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    expect((await get(bc, id)).overdue).toBe(0);
+    const rc = (await prov.c.project.submitDelivery({ projectId: id, type: "service_receipt" } as never)) as { receiptId: string };
+    expect((await get(bc, id)).stage).toBe("delivery");
+    await bc.project.decideDelivery({ receiptId: rc.receiptId, accept: true });
+    expect((await get(bc, id)).stage).toBe("warranty");
+    await db().update(s.projects).set({ warrantyEndsAt: new Date(Date.now() - 60_000) }).where(eq(s.projects.id, id));
+    expect((await get(bc, id)).stage).toBe("done");
+  });
+});

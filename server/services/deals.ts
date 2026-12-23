@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { partyProfileIs } from "./partyProfile";
-import { accountInput, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
+import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
 import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
@@ -38,6 +38,7 @@ import { D, round2, round4, computeQuote } from "../domain/money";
 import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
+import { stagesFor } from "./projectStage";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
 import type { OrgCapability } from "../domain/permissions";
@@ -307,7 +308,9 @@ export const awardRouter = router({
     assertBuyerAccess(a, r, "quote.view");
     const rows = await d.select().from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.status, "active"))).orderBy(asc(s.awards.createdAt));
     const contractRows = rows.length ? await d.select().from(s.contracts).where(inArray(s.contracts.awardId, rows.map((x) => x.id))) : [];
-    const projRows = rows.length ? await d.select({ id: s.projects.id, projectNo: s.projects.projectNo, status: s.projects.status, awardId: s.projects.awardId }).from(s.projects).where(inArray(s.projects.awardId, rows.map((x) => x.id))) : [];
+    const projFull = rows.length ? await d.select().from(s.projects).where(inArray(s.projects.awardId, rows.map((x) => x.id))) : [];
+    const stages = await stagesFor(d, projFull, new Set());
+    const projRows = projFull.map((p) => ({ id: p.id, projectNo: p.projectNo, status: p.status, awardId: p.awardId, stage: stages.get(p.id) ?? null }));
     return rows.map((x) => ({ ...x, contract: contractRows.find((c) => c.awardId === x.id) ?? null, project: projRows.find((p) => p.awardId === x.id) ?? null }));
   }),
 
@@ -492,7 +495,57 @@ export const projectRouter = router({
     const rows = await d.select().from(s.projects).where(where).orderBy(desc(s.projects.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const reqIds = [...new Set(rows.map((r) => r.requestId))];
     const reqs = reqIds.length ? await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
-    return paged(rows.map((p) => ({ ...p, requestNo: reqs.find((r) => r.id === p.requestId)?.requestNo ?? null, side: buyerConds.length && (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "")) ? "buyer" : "provider" })), total, input);
+    const sideOf = (p: (typeof rows)[number]) => (scope ? accountSide(scope) : input.side ?? (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "") ? "buyer" : "provider"));
+    const stages = await stagesFor(d, rows, new Set(rows.filter((p) => sideOf(p) === "provider").map((p) => p.id)));
+    return paged(rows.map((p) => ({ ...p, requestNo: reqs.find((r) => r.id === p.requestId)?.requestNo ?? null, side: buyerConds.length && (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "")) ? "buyer" : "provider", stage: stages.get(p.id) ?? null })), total, input);
+  }),
+
+  /**
+   * Projects grouped by stage for the follow-up board: everything still running, plus finished work that is under
+   * warranty or ended in the last 90 days. Same visibility as list.
+   */
+  board: actorProcedure.input(z.object({ side: z.enum(["buyer", "provider"]).optional(), account: accountInput }).optional()).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const scope = parseAccount(a, input?.account);
+    const orgIds = a.memberships.map((m) => m.orgId);
+    const buyerConds = orgIds.length ? [eq(s.projects.buyerUserId, a.user.id), inArray(s.projects.buyerOrgId, orgIds)] : [eq(s.projects.buyerUserId, a.user.id)];
+    const provConds = orgIds.length ? [eq(s.projects.providerUserId, a.user.id), inArray(s.projects.providerOrgId, orgIds)] : [eq(s.projects.providerUserId, a.user.id)];
+    const conds = [sql`${s.projects.status} <> 'cancelled'`, sql`(${s.projects.status} <> 'completed' OR ${s.projects.updatedAt} > ${new Date(Date.now() - 90 * 86400_000)} OR ${s.projects.warrantyEndsAt} > ${new Date()})`];
+    if (scope) conds.push(partyFilter(a, scope, s.projects));
+    else if (input?.side === "buyer") conds.push(sql`(${sql.join(buyerConds, sql` OR `)})`);
+    else if (input?.side === "provider") conds.push(sql`(${sql.join(provConds, sql` OR `)})`);
+    else conds.push(sql`((${sql.join(buyerConds, sql` OR `)}) OR (${sql.join(provConds, sql` OR `)}))`);
+    const rows = await d.select().from(s.projects).where(and(...conds)).orderBy(desc(s.projects.updatedAt)).limit(300);
+    const isBuyer = (p: (typeof rows)[number]) => (scope ? accountSide(scope) === "buyer" : input?.side ? input.side === "buyer" : p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? ""));
+    const stages = await stagesFor(d, rows, new Set(rows.filter((p) => !isBuyer(p)).map((p) => p.id)));
+    const reqIds = [...new Set(rows.map((r) => r.requestId))];
+    const reqs = reqIds.length ? await d.select({ id: s.serviceRequests.id, title: s.serviceRequests.title, branchId: s.serviceRequests.branchId, costCenterId: s.serviceRequests.costCenterId }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
+    const branchIds = [...new Set(reqs.map((r) => r.branchId).filter(Boolean))] as string[];
+    const branchRows = branchIds.length ? await d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(inArray(s.branches.id, branchIds)) : [];
+    // the other party, named as on the project page (identities are shown to both sides once awarded)
+    const provProfiles = rows.length ? await d.select({ userId: s.providerProfiles.userId, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName }).from(s.providerProfiles)
+      .where(sql`${s.providerProfiles.userId} IN (${sql.join([...new Set(rows.map((p) => p.providerUserId))].map((x) => sql`${x}`), sql`, `)})`) : [];
+    const buyerOrgIds = [...new Set(rows.map((p) => p.buyerOrgId).filter(Boolean))] as string[];
+    const orgRows = buyerOrgIds.length ? await d.select({ id: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(inArray(s.organizations.id, buyerOrgIds)) : [];
+    const buyerUsers = rows.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...new Set(rows.map((p) => p.buyerUserId))])) : [];
+    return {
+      items: rows.map((p) => {
+        const r = reqs.find((x) => x.id === p.requestId);
+        const buyer = isBuyer(p);
+        const prov = provProfiles.find((x) => (p.providerOrgId ? x.orgId === p.providerOrgId : x.userId === p.providerUserId && !x.orgId)) ?? provProfiles.find((x) => x.userId === p.providerUserId);
+        const org = orgRows.find((o) => o.id === p.buyerOrgId);
+        const snap = (p.priceSnapshot ?? {}) as { total?: string | null; currency?: string | null };
+        return {
+          id: p.id, projectNo: p.projectNo, title: r?.title ?? p.title, status: p.status, side: buyer ? ("buyer" as const) : ("provider" as const),
+          counterparty: buyer ? (prov?.displayName ?? null) : org ? { ar: org.nameAr ?? org.name, en: org.nameEn ?? org.name } : (buyerUsers.find((u) => u.id === p.buyerUserId)?.name ?? null),
+          total: snap.total ?? null, currency: snap.currency ?? null, startDate: p.startDate, updatedAt: p.updatedAt,
+          // a company's branches are its own business: only its own side sees them
+          branch: buyer && r?.branchId ? (branchRows.find((b) => b.id === r.branchId)?.name ?? null) : null,
+          stage: stages.get(p.id)!,
+        };
+      }),
+    };
   }),
 
   get: actorProcedure.input(idIn).query(async ({ ctx, input }) => {
@@ -530,6 +583,7 @@ export const projectRouter = router({
       provider: prov ? { profileId: prov.id, userId: prov.userId, displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, rating: prov.reviewCount ? Math.round((prov.ratingSum / prov.reviewCount) * 10) / 10 : null, reviewCount: prov.reviewCount } : null,
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
       canStart: side === "provider" && contract.status === "active",
+      stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
     };
   }),
 
