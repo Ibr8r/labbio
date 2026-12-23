@@ -1,5 +1,6 @@
 import { manusLoginConfigured, startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
+import { announceSignOut } from "@/lib/authSync";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useEffect, useMemo } from "react";
 
@@ -47,6 +48,7 @@ export function useAuth(options?: UseAuthOptions) {
         localStorage.removeItem("manus-runtime-user-info");
       } catch {}
       utils.auth.me.setData(undefined, null);
+      announceSignOut();
     }
   }, [logoutMutation, utils]);
 

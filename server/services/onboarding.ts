@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { decidesAs } from "./approvalDelegation";
+import { demoMailboxOn, emailSendingConfigured, sendTransactionalEmail } from "./email/send";
+import { ENV } from "../_core/env";
 import { assertRecentlyConfirmed } from "./auth/reauth";
 import { nextAccountNo } from "../domain/docnum";
 import { canonicalIds } from "./catalogLinks";
@@ -564,8 +566,21 @@ export const orgRouter = router({
     if (ex[0]) await d.update(s.organizationMembers).set({ orgRole: input.orgRole, status: "invited", inviteTokenHash: tokenHash(token), inviteExpiresAt: expires, email: input.email.toLowerCase(), userId: null }).where(eq(s.organizationMembers.id, id));
     else await d.insert(s.organizationMembers).values({ id, orgId: input.orgId, email: input.email.toLowerCase(), orgRole: input.orgRole, status: "invited", invitedByUserId: ctx.actor.user.id, inviteTokenHash: tokenHash(token), inviteExpiresAt: expires });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.invite", entityType: "organization_member", entityId: id, reason: `role=${input.orgRole}` });
-    // Email delivery is disabled (no provider configured). The link is returned once to the inviter to share.
-    return { id, inviteUrl: `/invite/${token}`, expiresAt: expires, emailDelivery: "disabled_no_email_provider" as const };
+    // The invitation goes by email where sending is set up (the demo keeps it in its test mailbox; a real mail service
+    // is connected at launch). Either way the link is returned once to the inviter, who can share it too.
+    const inviteUrl = `/invite/${token}`;
+    let emailDelivery: "sent" | "demo_mailbox" | "failed" | "disabled_no_email_provider" = "disabled_no_email_provider";
+    if (emailSendingConfigured()) {
+      const org = (await d.select({ name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
+      try {
+        await sendTransactionalEmail({ to: input.email.toLowerCase(), ...inviteEmail(org?.nameAr || org?.name || "", org?.nameEn || org?.name || "", new URL(inviteUrl, ENV.appBaseUrl).href, input.orgRole, expires) });
+        emailDelivery = demoMailboxOn() ? "demo_mailbox" : "sent";
+      } catch (e) {
+        console.warn("[org.invite] email not sent", e instanceof Error ? e.message : e);
+        emailDelivery = "failed";
+      }
+    }
+    return { id, inviteUrl, expiresAt: expires, emailDelivery };
   }),
 
   revokeInvite: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
@@ -761,3 +776,14 @@ async function approvalBudget(d: ReturnType<typeof db>, a: typeof s.approvalRequ
 }
 
 export { ensureRole };
+
+/** The invitation email, in both languages (the invitee's language is not known yet). Nothing in it but the company name and the link. */
+function inviteEmail(orgAr: string, orgEn: string, url: string, role: string, expires: Date) {
+  const day = expires.toISOString().slice(0, 10);
+  const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const subject = `دعوة للانضمام إلى ${orgAr} على labbio · Invitation to join ${orgEn} on labbio`;
+  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على labbio (الدور: ${role}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
+  const en = [`${orgEn} invited you to join its team on labbio (role: ${role}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
+  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${ar.map((l) => `<p>${esc(l)}</p>`).join("")}</div><hr><div dir="ltr" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${en.map((l) => `<p>${esc(l)}</p>`).join("")}</div><p><a href="${esc(url)}">${esc(url)}</a></p>`;
+  return { subject, text: [...ar, "", ...en].join("\n\n"), html };
+}

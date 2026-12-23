@@ -262,7 +262,7 @@ function BroadcastContent() {
                   value={annTone}
                   onChange={(v) => setAnnTone(v as "teal" | "info" | "warn")}
                   options={[
-                    { value: "teal", label: L("بارز (لون LABBIO)", "Featured (LABBIO teal)") },
+                    { value: "teal", label: L("بارز (لون labbio)", "Featured (labbio teal)") },
                     { value: "info", label: L("رسمي (كحلي)", "Formal (navy)") },
                     { value: "warn", label: L("تنبيه (كهرماني)", "Warning (amber)") },
                   ]}

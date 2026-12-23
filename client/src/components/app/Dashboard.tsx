@@ -156,7 +156,7 @@ export function SmartBox({ hrefFor, title, placeholder }: { hrefFor: (text: stri
   const submit = (e: FormEvent) => { e.preventDefault(); nav(hrefFor(text)); };
   return (
     <form onSubmit={submit} className="surface p-4" data-testid="dash-smartbox">
-      <label htmlFor="dash-smart" className="flex items-center gap-2 font-semibold"><Sparkles className="size-4 text-teal" aria-hidden />{title ?? L("شو بتحتاج؟", "What do you need?")}</label>
+      <label htmlFor="dash-smart" className="flex items-center gap-2 font-semibold"><Sparkles className="size-4 text-teal" aria-hidden />{title ?? L("ماذا تحتاج؟", "What do you need?")}</label>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <input id="dash-smart" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
           placeholder={placeholder ?? L("مثال: صيانة مكيفين في شقة بدبي هذا الأسبوع", "e.g. service two AC units in a Dubai flat this week")}

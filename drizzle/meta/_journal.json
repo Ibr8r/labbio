@@ -288,6 +288,13 @@
       "when": 1798030301770,
       "tag": "0040_project_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "5",
+      "when": 1798048050156,
+      "tag": "0041_quote_line_catalog_price",
+      "breakpoints": true
     }
   ]
 }

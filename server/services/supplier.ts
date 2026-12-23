@@ -106,6 +106,8 @@ export async function applyStock(tx: DbOrTx, c: StockChange) {
   if (reserved.lt(0)) throw badRequest("Cannot release more than is reserved");
   if (reserved.gt(qty)) throw badRequest(`Not enough free stock in ${w.name}: ${round4(D(inv.quantity).minus(inv.reservedQuantity))} available`);
   await tx.update(s.supplierInventory).set({ quantity: round4(qty), reservedQuantity: round4(reserved) }).where(eq(s.supplierInventory.id, inv.id));
+  // a change of nothing is not a movement: the stock ledger lists only real changes (B16)
+  if (D(c.quantityDelta ?? 0).isZero() && D(c.reservedDelta ?? 0).isZero()) return { inventoryId: inv.id, quantity: round4(qty), reserved: round4(reserved) };
   await tx.insert(s.supplierStockMovements).values({ id: newId(), orgId: c.orgId, productId: c.productId, inventoryId: inv.id, warehouseId: w.id, type: c.type, quantityDelta: round4(c.quantityDelta ?? 0), reservedDelta: round4(c.reservedDelta ?? 0), balanceAfter: round4(qty), reason: c.reason ?? null, refType: c.refType ?? null, refId: c.refId ?? null, userId: c.userId });
   return { inventoryId: inv.id, quantity: round4(qty), reserved: round4(reserved) };
 }

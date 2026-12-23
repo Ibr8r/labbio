@@ -43,6 +43,7 @@ function InviteDialog({ orgId, open, onOpenChange, onInvited }: { orgId: string;
   const [role, setRole] = useState("employee");
   const [error, setError] = useState("");
   const [link, setLink] = useState("");
+  const [delivery, setDelivery] = useState<string>("");
   const invite = trpc.org.invite.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,16 +54,18 @@ function InviteDialog({ orgId, open, onOpenChange, onInvited }: { orgId: string;
       const result = await invite.mutateAsync({ orgId, email: email.trim(), orgRole: role as "manager" | "procurement" | "project_manager" | "finance" | "approver" | "employee" | "reader" });
       const url = new URL(result.inviteUrl, window.location.origin).href;
       setLink(url); onInvited(result.id, url);
-      toast.success(L("أُنشئت الدعوة. شارك الرابط بنفسك.", "Invitation created. Share the link yourself."));
+      setDelivery(result.emailDelivery);
+      toast.success(result.emailDelivery === "sent" ? L("أُرسلت الدعوة بالبريد.", "The invitation was emailed.") : result.emailDelivery === "demo_mailbox" ? L("أُرسلت الدعوة إلى صندوق البريد التجريبي.", "The invitation was sent to the demo mailbox.") : L("أُنشئت الدعوة. شارك الرابط بنفسك.", "Invitation created. Share the link yourself."));
     } catch { /* mutation onError reports the server error */ }
   }
-  function changeOpen(v: boolean) { onOpenChange(v); if (!v) { setError(""); setLink(""); } }
+  function changeOpen(v: boolean) { onOpenChange(v); if (!v) { setError(""); setLink(""); setDelivery(""); } }
   return <Dialog open={open} onOpenChange={changeOpen}>
     <DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>{t("a.invite")} · {t("nav.members")}</DialogTitle><DialogDescription>{L("أضف عضو فريق بدور يناسب صلاحياته.", "Add a team member with a role that matches their responsibilities.")}</DialogDescription></DialogHeader>
       <form onSubmit={submit} className="space-y-4">
         <Field label={L("البريد الإلكتروني", "Email address")} htmlFor="invite-email" required error={error}><Input id="invite-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setError(""); }} required maxLength={320} disabled={invite.isPending} dir="ltr" className="text-start" autoComplete="off" /></Field>
         <Field label={L("دور العضو", "Member role")} htmlFor="invite-role"><SimpleSelect id="invite-role" value={role} onChange={setRole} options={roleOptions(L, INVITE_ROLES)} disabled={invite.isPending} /></Field>
-        <Note tone="warn">{L("إرسال البريد غير مهيأ. شارك هذا الرابط يدوياً؛ تبقى الدعوة صالحة لمدة سبعة أيام.", "Email sending is not configured. Share this link manually; the invitation expires after seven days.")}</Note>
+        {!delivery ? null : delivery === "sent" || delivery === "demo_mailbox" ? <Note tone="success">{delivery === "demo_mailbox" ? L("في النسخة التجريبية تصل الدعوة إلى صندوق البريد التجريبي (/dev/mailbox) ولا تُرسل لأحد. يمكنك أيضاً مشاركة الرابط؛ الدعوة صالحة سبعة أيام.", "On the demo the invitation lands in the demo mailbox (/dev/mailbox) and is sent to no one. You can also share the link; it is valid for seven days.") : L("أُرسلت الدعوة بالبريد. يمكنك أيضاً مشاركة الرابط؛ الدعوة صالحة سبعة أيام.", "The invitation was emailed. You can also share the link; it is valid for seven days.")}</Note>
+          : <Note tone="warn">{L("إرسال البريد غير مهيأ. شارك هذا الرابط يدوياً؛ تبقى الدعوة صالحة لمدة سبعة أيام.", "Email sending is not configured. Share this link manually; the invitation expires after seven days.")}</Note>}
         {link ? <div className="space-y-2 rounded-lg border border-teal/30 bg-teal/5 p-3"><label htmlFor="invite-link" className="text-sm font-medium">{L("رابط الدعوة", "Invite link")}</label><Input id="invite-link" value={link} readOnly dir="ltr" className="text-start" onFocus={(e) => e.target.select()} /><div className="flex gap-2"><CopyInviteButton url={link} /><Button type="button" variant="outline" asChild><a href={link} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" aria-hidden />{t("a.open")}</a></Button></div></div> : null}
         <DialogFooter className="gap-2"><Button type="button" variant="outline" onClick={() => changeOpen(false)}>{link ? t("a.done") : t("a.cancel")}</Button><Button type="submit" disabled={invite.isPending || !email.trim()}>{invite.isPending ? <Spinner /> : <MailPlus className="size-4" aria-hidden />}{L("إنشاء الدعوة", "Create invitation")}</Button></DialogFooter>
       </form>

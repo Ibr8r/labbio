@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -123,18 +123,37 @@ export function DataTable<T>({
     setSort((s) => (s?.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
   }
 
+  // Export: a column's own csv value when it has one; otherwise the text the cell shows on screen (searchValue if empty).
+  // Those cells are rendered once, hidden, inside this table (so every provider and translation applies), and read back.
+  const [exporting, setExporting] = useState(false);
+  const exportRef = useRef<HTMLTableSectionElement>(null);
+  const textCols = columns.filter((c) => c.key !== "actions");
   function exportCsv() {
-    const headers = columns.map((c) => (typeof c.header === "string" ? c.header : c.key));
-    const body = rows.map((r) =>
-      columns.map((c) => {
+    if (textCols.every((c) => c.csv)) return finishExport(null);
+    setExporting(true);
+  }
+  function finishExport(rendered: HTMLTableSectionElement | null) {
+    const shown = (ri: number, ci: number) => (rendered?.rows[ri]?.cells[ci]?.innerText ?? rendered?.rows[ri]?.cells[ci]?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const values = rows.map((r, ri) =>
+      textCols.map((c, ci) => {
         if (c.csv) return c.csv(r);
-        if (c.searchValue) return c.searchValue(r);
-        return "";
+        const text = rendered ? shown(ri, ci) : "";
+        return text || (c.searchValue ? c.searchValue(r) : "");
       }),
     );
+    // a column with nothing in any row (icons only) is left out of the file
+    const keep = textCols.map((_, ci) => values.some((row) => String(row[ci] ?? "").trim() !== ""));
+    const headers = textCols.filter((_, ci) => keep[ci]).map((c) => (typeof c.header === "string" ? c.header : c.key));
+    const body = values.map((row) => row.filter((_, ci) => keep[ci]));
     downloadText(`${exportName ?? "export"}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(headers, body));
     toast.success(t("dt.exported"));
   }
+  useEffect(() => {
+    if (!exporting) return;
+    finishExport(exportRef.current);
+    setExporting(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exporting]);
 
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
 
@@ -265,6 +284,15 @@ export function DataTable<T>({
         </div>
       )}
       {footer}
+      {exporting && (
+        <table aria-hidden="true" data-testid="dt-export" style={{ position: "absolute", left: -99999, top: 0, width: 1200 }}>
+          <tbody ref={exportRef}>
+            {rows.map((r) => (
+              <tr key={rowKey(r)}>{textCols.map((c) => <td key={c.key}>{c.csv ? null : c.cell(r)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

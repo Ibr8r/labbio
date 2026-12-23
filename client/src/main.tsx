@@ -1,5 +1,6 @@
 import { trpc } from "@/lib/trpc";
 import { COOKIE_NAME, UNAUTHED_ERR_MSG } from "@shared/const";
+import { onSignOutElsewhere } from "@/lib/authSync";
 import { reauthLink } from "./lib/reauth";
 import { ReauthDialog } from "./components/app/ReauthDialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -94,6 +95,12 @@ function Toasts() {
 
 // older builds copied the signed-in person's details into browser storage for the Manus runtime: remove that copy
 try { localStorage.removeItem("manus-runtime-user-info"); } catch { /* storage unavailable */ }
+
+// another tab signed out: drop this tab's cached data and reload, so it shows the signed-out page (or the public page) at once
+onSignOutElsewhere(() => {
+  queryClient.clear();
+  window.location.reload();
+});
 
 createRoot(document.getElementById("root")!).render(
   <I18nProvider>

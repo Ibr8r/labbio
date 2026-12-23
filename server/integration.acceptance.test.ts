@@ -588,7 +588,7 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await expect(orgC.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Sara Owner" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const a2 = await scaffold.c.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Scaffold Owner" });
     expect(a2.status).toBe("active");
-    await expect(orgC.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(orgC.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
     await scaffold.c.project.start({ id: award!.projectId });
     let proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
     expect(proj.status).toBe("in_progress");
@@ -621,7 +621,7 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(String(g.disclaimer)).toMatch(/does not issue tax invoices|does not process/i);
     expect((g.items as Array<{ lineNet?: string; net: string }>).length).toBe(1);
     await expect(scaffold.c.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/invoiced/i) });
-    await expect(orgC.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(orgC.billing.createInvoice({ projectId: award!.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
     await expect(orgC.billing.reportPayment({ invoiceId, amount: "300", method: "bank_transfer", idempotencyKey: "pay-over-0001" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/outstanding/i) });
     const p1 = (await orgC.billing.reportPayment({ invoiceId, amount: "252.00", method: "bank_transfer", reference: "TRX-1", idempotencyKey: "pay-key-0001" })) as { id: string; duplicate: boolean };
     const p2 = (await orgC.billing.reportPayment({ invoiceId, amount: "252.00", method: "bank_transfer", idempotencyKey: "pay-key-0001" })) as { id: string; duplicate: boolean };
@@ -1961,6 +1961,10 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     // legacy endpoint still works and is ledgered
     await ownerC.supplier.setInventory({ orgId: sOrg, productId, warehouseLabel: "MAIN", quantity: "8", reorderPoint: "2" });
     expect(await stockOf(mainWh)).toBe(8);
+    // B16: setting the balance writes only real changes: no zero-quantity reservation line
+    const mv2 = await ownerC.supplier.movements({ orgId: sOrg, productId, page: 1, pageSize: 50 });
+    expect(mv2.items.filter((m) => Number(m.quantityDelta) === 0 && Number(m.reservedDelta) === 0)).toHaveLength(0);
+    expect(mv2.items.map((m) => m.type).sort()).toEqual(["adjustment", "receipt", "transfer_in", "transfer_out"]);
     await ownerC.supplier.moveStock({ orgId: sOrg, productId, warehouseId: mainWh, type: "adjustment", quantity: "-1", reason: "Count correction" });
   });
 
@@ -2000,11 +2004,15 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     quoteId = await quoteFor(ownerC, reqId, lines as never, { pricingModel: "unit_price" });
     const stored = await db().select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, quoteId));
     expect(stored.find((x) => x.sortOrder === 0)!.supplierProductId).toBe(productId);
+    // item 18: the catalog price for 2 units (quantity break 900) is kept next to the price offered; any price may be offered
+    expect(Number(stored.find((x) => x.sortOrder === 0)!.catalogUnitPrice)).toBe(900);
+    expect(stored.find((x) => x.sortOrder === 1)!.catalogUnitPrice).toBeNull();
     const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, quoteId)))[0];
     expect(q.providerOrgId).toBe(sOrg);
     const asBuyer = (await buyerC.quote.detail({ quotationId: quoteId })) as unknown as { items: Array<Record<string, unknown>>; provider?: unknown };
     expect(asBuyer.items.length).toBeGreaterThan(0);
     for (const it of asBuyer.items) expect(it).not.toHaveProperty("supplierProductId");
+    for (const it of asBuyer.items) expect(it).not.toHaveProperty("catalogUnitPrice");
     expect(JSON.stringify(asBuyer)).not.toContain("Gulf Cooling Trading");
   });
 
@@ -3659,6 +3667,10 @@ suite("scenario 38: company tenders — prequalification, addenda, bid bond, com
     await expect(oC.tender.closeTechnical({ requestId: reqId, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await caller(reader).tender.score({ quotationId: q3Id, scores: lo });
     const closed = await oC.tender.closeTechnical({ requestId: reqId, confirm: true });
+    // B11: the offer that failed the technical envelope is refused for that reason (not for a pending reconfirmation)
+    await db().update(s.quotations).set({ needsReconfirmation: true }).where(eq(s.quotations.id, q3Id));
+    await expect(oC.award.accept({ quotationId: q3Id, confirm: true })).rejects.toMatchObject({ message: "This offer did not pass the technical evaluation" });
+    await db().update(s.quotations).set({ needsReconfirmation: false }).where(eq(s.quotations.id, q3Id));
     expect(closed).toEqual({ passed: 1, failed: 1 });
     const after = await oC.quote.forBuyer({ requestId: reqId });
     expect(after.find((o) => o.id === q1Id)?.grandTotal).not.toBeNull();
@@ -5791,5 +5803,76 @@ suite("scenario 66: QA batch 1 — award equals the offer (fees and their tax), 
     expect(await read()).toBe("2028-12-31T12:00:00.000Z");
     for (let i = 0; i < 3; i++) await oc.org.update({ orgId: org.id, licenseExpiresAt: new Date(await read()) } as never);
     expect(await read()).toBe("2028-12-31T12:00:00.000Z");
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 67: QA batch 2 — admin search beyond recent requests, wrong-side actions, stock ledger, invitations, catalog price", () => {
+  it("B17: staff search finds an old request behind more than 500 newer ones; the summary counts every request", async () => {
+    const d = db();
+    const bx = caller(await mkUser("B17 buyer", "user", `b17-${Date.now()}@labbio.test`));
+    const old = await publish(bx, reqInput(catIds["air-conditioning-installation"], { title: "Zanzibar heritage villa chiller service" }));
+    await d.update(s.serviceRequests).set({ createdAt: new Date(Date.now() - 400 * 86400_000) }).where(eq(s.serviceRequests.id, old.id));
+    // 510 newer requests (copies of a row, new ids and numbers)
+    const cols = (await d.execute(sql`SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'service_requests' ORDER BY ORDINAL_POSITION`)) as unknown as Array<Array<{ c: string }>>;
+    const names = cols[0].map((x) => x.c);
+    const pick = names.map((n) => (n === "id" ? "?" : n === "requestNo" ? "?" : n === "title" ? "'B17 filler request for search paging'" : n === "createdAt" ? "NOW()" : `\`${n}\``)).join(", ");
+    for (let i = 0; i < 510; i++) {
+      const fid = newId();
+      await d.execute(sql.raw(`INSERT INTO service_requests (${names.map((n) => `\`${n}\``).join(", ")}) SELECT ${pick.replace("?", `'${fid}'`).replace("?", `'B17-FILL-${String(i).padStart(4, "0")}'`)} FROM service_requests WHERE id = '${old.id}'`));
+    }
+    const found = (await adminC.admin.requests({ page: 1, pageSize: 20, q: "Zanzibar heritage" } as never)) as { items: Array<{ id: string }>; total: number; summary: { totalAll: number } };
+    expect(found.items.map((x) => x.id)).toContain(old.id);
+    const [{ n }] = (await d.select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests));
+    expect(found.summary.totalAll).toBe(Number(n));
+    expect(Number(n)).toBeGreaterThan(510);
+    // the buyer's email finds every one of their requests (the original plus the 510 copies), not only the newest 500
+    const byEmail = (await adminC.admin.requests({ page: 1, pageSize: 50, q: "b17-" } as never)) as { items: Array<{ id: string }>; total: number };
+    expect(byEmail.total).toBe(511);
+  });
+
+  it("B12: the other side of a project is told whose action it is; outsiders still see nothing", async () => {
+    const bx = caller(await mkUser("B12 buyer", "user", `b12-${Date.now()}@labbio.test`));
+    const r = await publish(bx, reqInput(catIds["air-conditioning-installation"], { title: "B12 wrong side check for AC units" }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(ac[2].c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "2000", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "200", requestItemId: items[1].id },
+    ]);
+    const aw = (await bx.award.accept({ quotationId: qid, confirm: true })) as unknown as { contractId: string; projectId: string };
+    await bx.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B12 Buyer" });
+    await ac[2].c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B12 Provider" });
+    await expect(bx.project.start({ id: aw.projectId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
+    await ac[2].c.project.start({ id: aw.projectId });
+    const proj = (await bx.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> };
+    await expect(bx.project.completeMilestone({ projectId: aw.projectId, milestoneId: proj.milestones[0].id })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
+    await ac[2].c.project.completeMilestone({ projectId: aw.projectId, milestoneId: proj.milestones[0].id });
+    await expect(ac[2].c.project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the client can do this" });
+    await expect(caller(await mkUser("B12 outsider")).project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("B9: on the demo mailbox an invitation is emailed (stored in the test mailbox, sent to nobody)", async () => {
+    const prev = { a: process.env.LABBIO_ENABLE_DEMO_LOGIN, b: process.env.EMAIL_TRANSPORT };
+    process.env.LABBIO_ENABLE_DEMO_LOGIN = "true";
+    process.env.EMAIL_TRANSPORT = "demo-mailbox";
+    try {
+      const { demoMailbox, emailSendingConfigured } = await import("./services/email/send");
+      const owner = await mkUser("B9 owner", "user", `b9-owner-${Date.now()}@labbio.test`);
+      const org = (await caller(owner).org.create({ ...biz("B9 Invite Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never)) as { id: string };
+      const to = `b9-invitee-${Date.now()}@labbio.test`;
+      const res = (await caller(owner).org.invite({ orgId: org.id, email: to, orgRole: "employee" })) as { inviteUrl: string; emailDelivery: string };
+      if (emailSendingConfigured()) {
+        expect(res.emailDelivery).toBe("demo_mailbox");
+        const mail = demoMailbox().find((m) => m.to === to);
+        expect(mail?.text).toContain(res.inviteUrl);
+      } else {
+        expect(res.emailDelivery).toBe("disabled_no_email_provider");
+      }
+    } finally {
+      process.env.LABBIO_ENABLE_DEMO_LOGIN = prev.a;
+      process.env.EMAIL_TRANSPORT = prev.b;
+      if (prev.a === undefined) delete process.env.LABBIO_ENABLE_DEMO_LOGIN;
+      if (prev.b === undefined) delete process.env.EMAIL_TRANSPORT;
+    }
   });
 });

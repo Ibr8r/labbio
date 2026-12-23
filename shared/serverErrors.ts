@@ -248,6 +248,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "The guarantee is below the required bid bond amount": "الضمان أقل من مبلغ ضمان العطاء المطلوب",
   "The guarantee must stay valid for the required period after the offers deadline": "يجب أن يبقى الضمان سارياً للمدة المطلوبة بعد موعد إغلاق العروض",
   "The offers deadline has passed": "انتهى موعد إغلاق العروض",
+  "Only the client can do this": "هذا الإجراء للعميل فقط",
+  "Only the provider can do this": "هذا الإجراء للمزوّد فقط",
   "Something went wrong on our side. Please try again": "حدث خطأ من جهتنا. حاول مرة أخرى",
   "An offer line points to an item that is not in this request": "أحد بنود العرض يشير إلى بند غير موجود في هذا الطلب",
   "The quantity of a request item cannot be changed in the offer: quote the requested quantity": "لا يمكن تغيير كمية بند الطلب في العرض: سعّر الكمية المطلوبة",

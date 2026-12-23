@@ -753,7 +753,30 @@ export const adminRouter = router({
     }))
     .query(async ({ input }) => {
       const d = db();
-      const allRows = await d.select().from(s.serviceRequests).orderBy(desc(s.serviceRequests.createdAt)).limit(500);
+      // filters run in the database over every request; the search finds matches in any request, not only recent ones (B17)
+      const conds = [];
+      if (input.status !== "all") conds.push(eq(s.serviceRequests.status, input.status));
+      if (input.mode !== "all") conds.push(eq(s.serviceRequests.competitionMode, input.mode));
+      if (input.emirateCode) conds.push(eq(s.serviceRequests.emirateCode, input.emirateCode));
+      const term = (input.q ?? "").trim();
+      if (term) {
+        const [userIds, orgIds, aucReq, tenReq, catIds] = await Promise.all([
+          d.select({ id: s.users.id }).from(s.users).where(textMatch(term, s.users.name, s.users.email, s.users.accountNo)).limit(500),
+          d.select({ id: s.organizations.id }).from(s.organizations).where(textMatch(term, s.organizations.name, s.organizations.nameAr, s.organizations.nameEn, s.organizations.orgNo)).limit(500),
+          d.select({ id: s.auctions.requestId }).from(s.auctions).where(textMatch(term, s.auctions.auctionNo)).limit(500),
+          d.select({ id: s.tenders.requestId }).from(s.tenders).where(textMatch(term, s.tenders.tenderNo)).limit(500),
+          d.select({ id: s.categories.id }).from(s.categories).where(textMatch(term, s.categories.nameAr, s.categories.nameEn)).limit(200),
+        ]);
+        const ors = [textMatch(term, s.serviceRequests.requestNo, s.serviceRequests.title, s.serviceRequests.city)];
+        if (userIds.length) ors.push(inArray(s.serviceRequests.buyerUserId, userIds.map((x) => x.id)));
+        if (orgIds.length) ors.push(inArray(s.serviceRequests.buyerOrgId, orgIds.map((x) => x.id)));
+        const reqIdHits = [...aucReq, ...tenReq].map((x) => x.id);
+        if (reqIdHits.length) ors.push(inArray(s.serviceRequests.id, reqIdHits));
+        if (catIds.length) ors.push(inArray(s.serviceRequests.categoryId, catIds.map((x) => x.id)));
+        conds.push(sql`(${sql.join(ors, sql` OR `)})`);
+      }
+      const where = conds.length ? and(...conds) : undefined;
+      const allRows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.createdAt)).limit(2000);
       const reqIds = allRows.map((r) => r.id);
       const buyerIds = [...new Set(allRows.map((r) => r.buyerUserId))];
       const [quoteRows, auctionRows, buyers, matchData] = await Promise.all([
@@ -821,12 +844,20 @@ export const adminRouter = router({
         };
       });
 
-      const publishedRows = enriched.filter((r) => r.status === "published");
+      // the summary counts every request on the platform, whatever the filters
+      const [[{ n: totalAll }], publishedAll] = await Promise.all([
+        d.select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests),
+        d.select().from(s.serviceRequests).where(eq(s.serviceRequests.status, "published")),
+      ]);
+      const pubIds = publishedAll.map((r) => r.id);
+      const withOffers = pubIds.length
+        ? new Set((await d.select({ requestId: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.requestId, pubIds), sql`${s.quotations.status} NOT IN ('draft','withdrawn')`))).map((x) => x.requestId))
+        : new Set<string>();
       const summary = {
-        totalAll: enriched.length,
-        published: publishedRows.length,
-        zeroQuotesPublished: publishedRows.filter((r) => r.quotesCount === 0).length,
-        zeroMatchesPublished: publishedRows.filter((r) => r.matchingCount === 0).length,
+        totalAll: Number(totalAll),
+        published: publishedAll.length,
+        zeroQuotesPublished: publishedAll.filter((r) => !withOffers.has(r.id)).length,
+        zeroMatchesPublished: publishedAll.filter((r) => evaluateMatches(matchData, r).length === 0).length,
       };
 
       const needle = normalizeSearch(input.q ?? "");

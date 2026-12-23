@@ -94,6 +94,10 @@ export function partyAccess(a: Actor, x: DealParties, side: "buyer" | "provider"
     if (buyerOk()) return "buyer";
     if (providerOk()) return "provider";
   }
+  // a party of this deal asking for the other side's action: say whose action it is (outsiders still get "not found")
+  const onSide = (userId: number, orgId: string | null | undefined) => userId === a.user.id || Boolean(orgId && orgMembership(a, orgId));
+  if (side === "buyer" && onSide(x.providerUserId, x.providerOrgId)) throw forbidden("Only the client can do this");
+  if (side === "provider" && onSide(x.buyerUserId, x.buyerOrgId)) throw forbidden("Only the provider can do this");
   throw notFound("Resource");
 }
 
@@ -148,13 +152,14 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
   const q = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, q0.id))), "Quotation");
   if (q.providerUserId === a.user.id) throw badRequest("You cannot award your own offer");
   if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Offer is ${q.status} and cannot be accepted`);
+  // a tender's own rules (technical result, stage) come first: they say why an offer can never win, a reconfirmation only says "not yet"
+  await assertTenderAwardable(tx, a, r, q.id, q.providerUserId);
   if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
   if (q.excludedAt) throw badRequest("This offer is excluded from your evaluation. Reconsider it before awarding");
   if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
   if (r.competitionMode === "sealed") {
     if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
   }
-  await assertTenderAwardable(tx, a, r, q.id, q.providerUserId);
   if (r.competitionMode === "auction") {
     const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
     if (!au) throw badRequest("Auction not found");

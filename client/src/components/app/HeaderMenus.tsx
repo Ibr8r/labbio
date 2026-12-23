@@ -1,5 +1,6 @@
 /** Signed-in header menus shared by the app shell and the public header: workspaces, notifications, account. */
 import { useMemo, useState } from "react";
+import { announceSignOut } from "@/lib/authSync";
 import { Link, useLocation, useSearchParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, Building2, Check, CheckCheck, ChevronsUpDown, Inbox, LogOut, Settings, ShieldCheck, Truck, UserPlus, Wrench, type LucideIcon } from "lucide-react";
@@ -384,6 +385,7 @@ function useAuthLogout() {
           /* ignore */
         }
         queryClient.clear();
+        announceSignOut();
         window.location.replace("/");
       }
     },

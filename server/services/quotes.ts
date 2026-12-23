@@ -12,7 +12,7 @@ import { computeQuote, D, type QuoteLineInput } from "../domain/money";
 import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
 import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
-import { assertQuotableProducts } from "./supplier";
+import { assertQuotableProducts, priceForQty } from "./supplier";
 import { aliasLabel, containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderMayQuote, assertTenderViewer, technicalResultsOf, tenderFor, tenderHidesPrice } from "./tenderCore";
 
@@ -192,8 +192,17 @@ async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision
     await tx.update(s.quotations).set(vals).where(eq(s.quotations.id, id));
     await tx.delete(s.quotationItems).where(eq(s.quotationItems.quotationId, id));
   }
+  // a line priced from the merchant's catalog keeps the catalog price next to the price offered (any price may be offered)
+  const productIds = [...new Set(input.items.map((x) => x.supplierProductId).filter((x): x is string => !!x))];
+  const products = productIds.length ? await tx.select({ id: s.supplierProducts.id, price: s.supplierProducts.price }).from(s.supplierProducts).where(inArray(s.supplierProducts.id, productIds)) : [];
+  const tiers = productIds.length ? await tx.select({ productId: s.supplierPriceTiers.productId, minQty: s.supplierPriceTiers.minQty, unitPrice: s.supplierPriceTiers.unitPrice }).from(s.supplierPriceTiers).where(inArray(s.supplierPriceTiers.productId, productIds)) : [];
+  const catalogPrice = (productId: string | undefined, qty: string) => {
+    if (!productId) return null;
+    const p = products.find((x) => x.id === productId);
+    return p ? priceForQty(p.price, tiers.filter((x) => x.productId === productId), qty) : null;
+  };
   for (const [i, line] of totals.items.entries()) {
-    await tx.insert(s.quotationItems).values({ id: newId(), quotationId: id!, requestItemId: line.requestItemId ?? null, description: line.description, quantity: String(line.quantity), unit: line.unit ?? null, unitPrice: String(line.unitPrice), discountPct: String(line.discountPct ?? "0"), taxRatePct: String(line.taxRatePct ?? "0"), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, isAlternative: Boolean(line.isAlternative), supplierProductId: input.items[i]?.supplierProductId ?? null, sortOrder: i });
+    await tx.insert(s.quotationItems).values({ id: newId(), quotationId: id!, catalogUnitPrice: catalogPrice(input.items[i]?.supplierProductId, String(line.quantity)), requestItemId: line.requestItemId ?? null, description: line.description, quantity: String(line.quantity), unit: line.unit ?? null, unitPrice: String(line.unitPrice), discountPct: String(line.discountPct ?? "0"), taxRatePct: String(line.taxRatePct ?? "0"), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, isAlternative: Boolean(line.isAlternative), supplierProductId: input.items[i]?.supplierProductId ?? null, sortOrder: i });
   }
   return { id: id!, grandTotal: totals.grandTotal, taxTotal: totals.taxTotal, subtotal: totals.subtotal };
 }
@@ -369,7 +378,7 @@ export const quoteRouter = router({
       paymentTerms: hidePrice ? null : q.paymentTerms, inclusions: hide ? null : q.inclusions, exclusions: hide ? null : q.exclusions, alternatives: hide ? null : q.alternatives, notes: hide ? null : q.notes,
       grandTotal: hidePrice ? null : latestBid?.amount ?? q.grandTotal, subtotal: hidePrice ? null : q.subtotal, taxTotal: hidePrice ? null : q.taxTotal, discountTotal: hidePrice ? null : q.discountTotal,
       transportFee: hidePrice ? null : q.transportFee, installationFee: hidePrice ? null : q.installationFee, taxSnapshot: hidePrice ? null : q.taxSnapshot, currency: q.currency, extensionRequestedAt: isProvider ? q.extensionRequestedAt : null, needsReconfirmation: q.needsReconfirmation, submittedAt: q.submittedAt,
-      items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, ...rest }) => (hidePrice ? { ...rest, unitPrice: null, discountPct: null, lineNet: null, taxAmount: null, lineTotal: null } : rest)), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
+      items: hide ? [] : isProvider ? items : items.map(({ supplierProductId: _catalogRef, catalogUnitPrice: _catalogPrice, ...rest }) => (hidePrice ? { ...rest, unitPrice: null, discountPct: null, lineNet: null, taxAmount: null, lineTotal: null } : rest)), attachments: visibleAtts, versions, bidCount: bids.length, bids: isProvider || a.staff ? bids : undefined,
       provider: prof ? { verification: prof.verificationStatus, rating: prof.reviewCount ? Math.round((prof.ratingSum / prof.reviewCount) * 10) / 10 : null, reviewCount: prof.reviewCount, completedCount: prof.completedCount, experienceYears: prof.experienceYears, headline: prof.headline, bio: prof.bio?.slice(0, 600) ?? null } : null,
       revealedIdentity: revealed ? { displayName: prof?.displayName, legalName: prof?.legalName, licenseNo: prof?.licenseNo, userId: q.providerUserId } : null,
     };

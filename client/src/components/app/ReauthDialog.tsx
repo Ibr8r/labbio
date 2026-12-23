@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Mail, ShieldCheck, Smartphone } from "lucide-react";
+import { announceSignOut } from "@/lib/authSync";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { onReauthRequest } from "@/lib/reauth";
@@ -37,7 +38,7 @@ export function ReauthDialog() {
   });
   const verify = trpc.auth.reauth.verify.useMutation({ onSuccess: () => finish(true), onError: (e) => setError(e.message) });
   const demo = trpc.auth.reauth.confirmDemo.useMutation({ onSuccess: () => finish(true), onError: (e) => setError(e.message) });
-  const logout = trpc.auth.logout.useMutation({ onSettled: () => { window.location.href = "/login"; } });
+  const logout = trpc.auth.logout.useMutation({ onSettled: () => { announceSignOut(); window.location.href = "/login"; } });
 
   const st = status.data;
   const send = (c: Channel) => { setChannel(c); start.mutate({ channel: c, locale }); };

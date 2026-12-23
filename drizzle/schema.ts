@@ -1015,6 +1015,9 @@ export const quotationItems = mysqlTable("quotation_items", {
   requestItemId: varchar("requestItemId", { length: 26 }),
   /** Catalog product this line was priced from (supplier quotes). Never shown to buyers as an identity. */
   supplierProductId: varchar("supplierProductId", { length: 26 }),
+  /** The catalog's own unit price for this quantity when the line was priced (quantity breaks applied). The line's
+   *  unitPrice is the price offered and agreed; it may be lower or higher. Kept for the merchant's records only. */
+  catalogUnitPrice: decimal("catalogUnitPrice", { precision: 18, scale: 4 }),
   description: varchar("description", { length: 1000 }).notNull(),
   quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
   unit: varchar("unit", { length: 40 }),
