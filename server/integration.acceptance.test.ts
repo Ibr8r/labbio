@@ -173,6 +173,16 @@ let server: Server;
 let base = "";
 let seedRan = false;
 
+/** A caller signed in on a real device just now: its session counts as recently confirmed (sensitive actions). */
+async function freshSession(u: User, method = "email_otp") {
+  const set: string[] = [];
+  const { startSession } = await import("./services/auth/sessions");
+  const sid = await startSession({ req: { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0" } } as never, res: { cookie: (_n: string, v: string) => set.push(v) } as never, user: u, method: method as never });
+  const { createContext } = await import("./_core/context");
+  const ctx = await createContext({ req: { headers: { cookie: `${COOKIE_NAME}=${set[0]}` }, path: "/api/trpc" } as never, res: { cookie: () => undefined, clearCookie: () => undefined } as never, info: {} as never });
+  return { c: appRouter.createCaller(ctx), sid };
+}
+const freshCaller = async (u: User) => (await freshSession(u)).c;
 const cookieOf = async (u: User) => `${COOKIE_NAME}=${encodeURIComponent(await sdk.createSessionToken(u.openId, { name: u.name ?? "" }))}`;
 async function http(u: User | null, path: string, init: RequestInit = {}) {
   const headers: Record<string, string> = { ...((init.headers as Record<string, string>) ?? {}) };
@@ -407,6 +417,20 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     // "my requests only" keeps the ones this person raised
     const own = (await buyerC.request.mine({ page: 1, pageSize: 100, createdByMe: true })) as { items: Array<{ id: string }> };
     expect(own.items.map((x) => x.id)).toContain(reqId);
+    // quick search: by request number, within the account's own records only
+    const reqNo = (await buyerC.request.get({ id: reqId }))!.requestNo as string;
+    const kinds = (r: { items: Array<{ kind: string; id: string }> }) => r.items.map((x) => `${x.kind}:${x.id}`);
+    const asBuyer = kinds(await buyerC.search.quick({ q: reqNo, account: "buyer" }));
+    expect(asBuyer).toContain(`request:${reqId}`);
+    expect(asBuyer).toContain(`project:${award!.projectId}`);
+    expect(asBuyer).toContain(`contract:${award!.contractId}`);
+    const asWinner = kinds(await ac[1].c.search.quick({ q: reqNo, account: "provider" }));
+    expect(asWinner).toContain(`quote:${qIds[1]}`);
+    expect(asWinner).toContain(`project:${award!.projectId}`);
+    expect(asWinner.some((k) => k.startsWith("request:"))).toBe(false);
+    expect(kinds(await ac[0].c.search.quick({ q: reqNo, account: "provider" }))).toEqual([`quote:${qIds[0]}`]);
+    expect((await otherC.search.quick({ q: reqNo, account: "buyer" })).items).toEqual([]);
+    await expect(otherC.search.quick({ q: reqNo, account: "company:01NOTMINE00000000000000000" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("blocks IDOR, unauthenticated access and non-participants", async () => {
@@ -1767,7 +1791,9 @@ suite("scenario 12: phone sign-in with SMS codes", () => {
     const q = newPhone(), r = newPhone();
     await signIn(q.e164);
     const mover = await userByPhone(q.e164);
-    const st3 = await caller(mover).auth.phone.startLink({ phone: r.local, locale: "ar" });
+    // changing a verified number asks to confirm it is them first
+    await expect(caller(mover).auth.phone.startLink({ phone: r.local, locale: "ar" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "REAUTH_REQUIRED" });
+    const st3 = await (await freshCaller(mover)).auth.phone.startLink({ phone: r.local, locale: "ar" });
     await caller(mover).auth.phone.verifyLink({ challengeId: st3.challengeId, code: lastCode(r.e164) });
     expect((await userByPhone(r.e164)).id).toBe(mover.id);
     const fresh = await signIn(q.e164);
@@ -4065,6 +4091,21 @@ suite("scenario 44: a service provider and each of their merchants compete with 
     expect(forReq.some((n) => (n.link ?? "").startsWith("/provider/"))).toBe(true);
     expect(forReq.some((n) => (n.link ?? "").startsWith("/supplier/") && (n.link ?? "").includes(`org=${m.orgId}`))).toBe(true);
 
+    // «busy»: the merchant pauses new opportunities; the next matched request reaches the provider account only,
+    // the merchant can still see it in its list, and the pause ends on request
+    await expect(asMerchant.provider.setBusy({ until: new Date(Date.now() - 60_000).toISOString() })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(asMerchant.provider.setBusy({ until: new Date(Date.now() + 120 * 86_400_000).toISOString() })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await asMerchant.provider.setBusy({ until: new Date(Date.now() + 3 * 86_400_000).toISOString() });
+    expect((await asMerchant.provider.profile() as { busyUntil: Date | null }).busyUntil).not.toBeNull();
+    expect((await asProvider.provider.profile() as { busyUntil: Date | null }).busyUntil).toBeNull();
+    const busyReq = await publish(twinBuyer, reqInput(catId, { title: `Twin busy request ${Date.now()}` }));
+    const busyNotes = (await d.select().from(s.notifications).where(and(eq(s.notifications.userId, u.id), eq(s.notifications.type, "request.matched")))).filter((n) => (n.link ?? "").includes(busyReq.id));
+    expect(busyNotes.some((n) => (n.link ?? "").startsWith("/provider/"))).toBe(true);
+    expect(busyNotes.some((n) => (n.link ?? "").startsWith("/supplier/"))).toBe(false);
+    expect(((await asMerchant.request.opportunities({ page: 1, pageSize: 100 })) as typeof oppsM).items.some((r) => r.id === busyReq.id)).toBe(true);
+    await asMerchant.provider.setBusy({ until: null });
+    expect((await asMerchant.provider.profile() as { busyUntil: Date | null }).busyUntil).toBeNull();
+
     // conflict of interest: a member of the buying company cannot quote on its request from any account
     const coOwner = await mkUser("Twin Co Buyer");
     const coC = caller(coOwner);
@@ -4482,6 +4523,51 @@ suite("scenario 48: signed-in devices", () => {
   });
 });
 
+suite("scenario 49b: confirm it's you before sensitive actions", () => {
+  it("lets a fresh sign-in through, stops an old one until confirmed, and confirms demo sign-ins only on a demo deployment", async () => {
+    const u = await mkUser("Reauth Person", "user", `reauth-${Date.now()}@labbio.test`);
+    const { c, sid } = await freshSession(u);
+    expect((await c.auth.reauth.status()).confirmedUntil).not.toBeNull();
+    // ten minutes later the device no longer counts as confirmed
+    await db().update(s.userSessions).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(s.userSessions.id, sid));
+    expect((await c.auth.reauth.status()).confirmedUntil).toBeNull();
+    await expect(c.privacy.exportData()).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "REAUTH_REQUIRED" });
+    await expect(c.auth.sessions.revokeOthers()).rejects.toMatchObject({ message: "REAUTH_REQUIRED" });
+    // a normal sign-in cannot skip the code
+    await expect(c.auth.reauth.confirmDemo()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // codes go only to the person's own verified addresses: a code check for an unknown challenge fails
+    await expect(c.auth.reauth.verify({ channel: "email", challengeId: "01NOTACHALLENGE00000000000", code: "123456" })).rejects.toBeTruthy();
+    expect((await c.auth.reauth.status()).confirmedUntil).toBeNull();
+    // a demo sign-in on a demo deployment confirms without a code, and is recorded
+    const { c: demo, sid: demoSid } = await freshSession(u, "demo");
+    await db().update(s.userSessions).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(s.userSessions.id, demoSid));
+    const was = process.env.LABBIO_ENABLE_DEMO_LOGIN;
+    process.env.LABBIO_ENABLE_DEMO_LOGIN = "true";
+    try {
+      expect((await demo.auth.reauth.status()).demo).toBe(true);
+      expect((await demo.auth.reauth.confirmDemo()).confirmedUntil).not.toBeNull();
+    } finally { if (was === undefined) delete process.env.LABBIO_ENABLE_DEMO_LOGIN; else process.env.LABBIO_ENABLE_DEMO_LOGIN = was; }
+    expect((await demo.privacy.exportData()).data.account[0]).toMatchObject({ id: u.id });
+    const logged = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "auth.reauth"), eq(s.auditLogs.entityId, String(u.id))));
+    expect(logged).toHaveLength(1);
+    // staff see it all in the person's activity timeline, newest first; support staff without audit.view cannot
+    const tl = await adminC.admin.userTimeline({ userId: u.id });
+    const acts = tl.items.map((e) => e.action);
+    expect(acts).toEqual(expect.arrayContaining(["auth.reauth", "account.data_export", "session.start", "user.joined"]));
+    expect(acts.filter((x) => x === "session.start").length).toBe(2);
+    const times = tl.items.map((e) => new Date(e.at).getTime());
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    const support = await mkUser("Timeline Support");
+    await adminC.admin.grantStaffRole({ userId: support.id, role: "support", grant: true, reason: "Timeline check" });
+    await expect(caller((await db().select().from(s.users).where(eq(s.users.id, support.id)))[0]).admin.userTimeline({ userId: u.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(u).admin.userTimeline({ userId: u.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // without the demo switch, even a demo sign-in needs a code
+    process.env.LABBIO_ENABLE_DEMO_LOGIN = "false";
+    try { await expect(demo.auth.reauth.confirmDemo()).rejects.toMatchObject({ code: "FORBIDDEN" }); }
+    finally { if (was === undefined) delete process.env.LABBIO_ENABLE_DEMO_LOGIN; else process.env.LABBIO_ENABLE_DEMO_LOGIN = was; }
+  });
+});
+
 suite("scenario 49: download my data and account deletion", () => {
   it("exports the person's data without secrets, takes a deletion request, and staff carry it out once open work is done", async () => {
     const u = await mkUser("Privacy Person", "user", `privacy-${Date.now()}@labbio.test`);
@@ -4491,7 +4577,8 @@ suite("scenario 49: download my data and account deletion", () => {
     await startSession({ req: { headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Safari/604.1" } } as never, res: { cookie: () => undefined } as never, user: u, method: "email_otp" });
 
     // download my data
-    const out = await (await me()).privacy.exportData();
+    await expect((await me()).privacy.exportData()).rejects.toMatchObject({ message: "REAUTH_REQUIRED" });
+    const out = await (await freshCaller(u)).privacy.exportData();
     expect(out.data.account[0]).toMatchObject({ id: u.id, email: u.email });
     expect(out.data.account[0]).not.toHaveProperty("openId");
     expect(out.data.requests.some((x) => (x as { id: string }).id === r.id)).toBe(true);
@@ -4502,15 +4589,16 @@ suite("scenario 49: download my data and account deletion", () => {
     // the request is open work: the deletion request goes in, staff cannot carry it out yet
     const st = await (await me()).privacy.status();
     expect(st.blockers).toEqual([{ kind: "requests", count: 1 }]);
-    const ask = await (await me()).privacy.requestDeletion({ confirm: true, reason: "Moving away" });
+    await expect((await me()).privacy.requestDeletion({ confirm: true })).rejects.toMatchObject({ message: "REAUTH_REQUIRED" });
+    const ask = await (await freshCaller(u)).privacy.requestDeletion({ confirm: true, reason: "Moving away" });
     expect(ask.ticketNo).toBeTruthy();
-    await expect((await me()).privacy.requestDeletion({ confirm: true })).rejects.toThrow("You already asked to delete this account");
+    await expect((await freshCaller(u)).privacy.requestDeletion({ confirm: true })).rejects.toThrow("You already asked to delete this account");
     const ticket = (await db().select().from(s.supportTickets).where(eq(s.supportTickets.id, ask.id)))[0];
     expect(ticket).toMatchObject({ category: "account_deletion", priority: "high", userId: u.id, status: "open" });
     // withdraw, then ask again
     await (await me()).privacy.cancelDeletion();
     expect((await (await me()).privacy.status()).deletionRequest).toBeNull();
-    const again = await (await me()).privacy.requestDeletion({ confirm: true });
+    const again = await (await freshCaller(u)).privacy.requestDeletion({ confirm: true });
 
     // staff
     await expect((await me()).admin.executeDeletion({ ticketId: again.id, reason: "Not staff" })).rejects.toThrow();
@@ -4757,6 +4845,6 @@ suite("scenario 50: accepting the terms and the privacy policy by version", () =
     const other = (await db().select().from(s.cmsPages).where(sql`${s.cmsPages.slug} NOT IN ('terms','privacy')`).limit(1))[0];
     if (other) await expect(adminC.admin.saveCmsPage({ id: other.id, titleAr: other.titleAr, titleEn: other.titleEn, bodyAr: other.bodyAr, bodyEn: other.bodyEn, isPublished: other.isPublished, needsLegalReview: other.needsLegalReview, requireNewAcceptance: true })).rejects.toThrow("Only the terms and the privacy policy");
     // part of "download my data"
-    expect((await c.privacy.exportData()).data.termsAccepted.length).toBe(3);
+    expect((await (await freshCaller(u)).privacy.exportData()).data.termsAccepted.length).toBe(3);
   });
 });

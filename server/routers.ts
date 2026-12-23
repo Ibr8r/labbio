@@ -20,8 +20,10 @@ import { finalOfferRouter } from "./services/finalOffer";
 import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
+import { quickSearchRouter } from "./services/quickSearch";
 import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
+import { reauthRouter } from "./services/auth/reauth";
 import { emailAuthRouter } from "./services/auth/emailOtp";
 import { endCurrentSession, sessionsRouter } from "./services/auth/sessions";
 import { privacyRouter } from "./services/privacy";
@@ -43,6 +45,7 @@ export const appRouter = router({
     phone: phoneAuthRouter,
     email: emailAuthRouter,
     sessions: sessionsRouter,
+    reauth: reauthRouter,
   }),
   privacy: privacyRouter,
   legal: legalRouter,
@@ -77,6 +80,7 @@ export const appRouter = router({
   sourcing: sourcingRouter,
   maintenance: maintenanceRouter,
   pending: pendingRouter,
+  search: quickSearchRouter,
 });
 
 export type AppRouter = typeof appRouter;

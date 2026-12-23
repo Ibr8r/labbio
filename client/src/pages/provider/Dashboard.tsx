@@ -13,6 +13,7 @@ import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge } from "@/components/app/ui";
 import { DashHeader, Kpis, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 import { SetupChecklist } from "@/components/app/SetupChecklist";
+import { BusyMode } from "@/components/app/BusyMode";
 import { DeadlineCountdown, ModeBadge, MyQuoteStatus, useProviderCatalog, type QuoteRow, type RequestRow } from "./_shared";
 
 export default function Dashboard() {
@@ -60,6 +61,8 @@ export default function Dashboard() {
         actions={<Button asChild data-tour="find-work"><Link href={`${providerBase()}/opportunities`}><Search className="size-4" aria-hidden />{L("تصفّح الفرص", "Browse opportunities")}</Link></Button>} />
 
       <SetupChecklist workspace="provider" slim />
+
+      <BusyMode />
 
       {s && isNew && (
         <StartSteps

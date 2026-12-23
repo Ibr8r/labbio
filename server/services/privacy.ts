@@ -10,6 +10,7 @@
  *   phone and request contact details. Contracts, invoices, offers, messages and the audit trail are kept,
  *   as the law and the other party need them; they then show a deleted account.
  */
+import { assertRecentlyConfirmed } from "./auth/reauth";
 import { and, eq, getTableColumns, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type { MySqlColumn, MySqlTable } from "drizzle-orm/mysql-core";
 import { z } from "zod";
@@ -121,6 +122,7 @@ export const privacyRouter = router({
 
   /** All the person's data as one JSON document. */
   exportData: actorProcedure.mutation(async ({ ctx }) => {
+    await assertRecentlyConfirmed(ctx);
     const userId = ctx.actor.user.id;
     rateLimit(`export:${userId}`, 3, 3600_000);
     const d = db();
@@ -131,6 +133,7 @@ export const privacyRouter = router({
 
   /** Asks labbio to delete the account. Staff review it; it can be cancelled until then. */
   requestDeletion: actorProcedure.input(z.object({ reason: z.string().trim().max(1000).optional(), confirm: z.literal(true) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
     const d = db();
     const userId = ctx.actor.user.id;
     if (await openDeletionRequest(d, userId)) throw badRequest("You already asked to delete this account");

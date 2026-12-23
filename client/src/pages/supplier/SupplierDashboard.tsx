@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, Money, Num, PageHeader, PageSkeleton, Section, 
 import { DashHeader, Kpis, ListCard, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 import { useMe } from "@/lib/me";
 import { SetupChecklist } from "@/components/app/SetupChecklist";
+import { BusyMode } from "@/components/app/BusyMode";
 import { roleLabel } from "../company/_shared";
 import { n4, useSupplierOrg } from "./_shared";
 
@@ -31,6 +32,7 @@ export default function SupplierDashboard() {
         actions={<Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("فرص التوريد", "Supply opportunities")}</Link></Button>} />
 
       <SetupChecklist workspace="supplier" orgId={org.orgId} slim />
+      <BusyMode />
 
       {isNew && (
         <StartSteps

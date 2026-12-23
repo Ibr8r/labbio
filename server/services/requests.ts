@@ -172,14 +172,14 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
+type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null}>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote, busyUntil: s.providerProfiles.busyUntil }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
   ]);
   const rules = await loadMatchRules(tx);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
@@ -194,6 +194,9 @@ export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
 }
 export function invalidateMatchCache() { matchCache = null; }
 
+/** «Busy» is on while its date is still ahead. */
+export const isBusy = (until: Date | string | null | undefined, now = Date.now()) => Boolean(until && new Date(until).getTime() > now);
+
 /** Where a competition profile works: a merchant's profile in its merchant account, otherwise the provider pages. */
 export const profileBase = (slot: string | null | undefined) => (slot?.startsWith("merchant:") ? { base: "/supplier", org: slot.slice(9) } : { base: "/provider", org: null });
 
@@ -204,7 +207,12 @@ export const profileBase = (slot: string | null | undefined) => (slot?.startsWit
 export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number; profileId?: string }>, requestId: string, n: Omit<Parameters<typeof notify>[2], "link">) {
   const data = await loadMatchData(tx);
   const groups = new Map<string, number[]>();
+  // a profile marked «busy» hears of no new matched opportunity until its date; a request it was invited to still reaches it
+  const now = Date.now();
+  const invited = (await tx.select({ v: s.serviceRequests.visibility }).from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0]?.v === "invited";
   for (const m of matches) {
+    const busy = data.providers.find((p) => p.id === m.profileId)?.busyUntil;
+    if (!invited && isBusy(busy, now)) continue;
     const { base, org } = profileBase(data.providers.find((p) => p.id === m.profileId)?.slot);
     const link = `${base}/opportunities/${requestId}${org ? `?org=${org}` : ""}`;
     groups.set(link, [...(groups.get(link) ?? []), m.userId]);
