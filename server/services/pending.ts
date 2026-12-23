@@ -16,7 +16,7 @@ import { providerLinkFor, scopeFor } from "./notifyScope";
 import { noOfferAlertDue } from "../../shared/noOffers";
 
 export type PendingKind =
-  | "sign_contract" | "decide_offers" | "accept_delivery" | "approve_plan" | "confirm_visit" | "pay_invoice"
+  | "sign_contract" | "decide_offers" | "accept_delivery" | "accept_milestone" | "approve_plan" | "confirm_visit" | "pay_invoice"
   | "final_offer" | "reconfirm_quote" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
   | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due";
@@ -61,6 +61,12 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   for (const c of bContracts) items.push({ key: `bc:${c.id}`, kind: "sign_contract", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}` });
   for (const r of bRequests) if (Number(r.offers) > 0 && Number(r.liveRound) === 0) items.push({ key: `br:${r.id}`, kind: "decide_offers", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}`, meta: { offers: Number(r.offers) } });
   for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}` });
+  // milestones the provider reported done, waiting for the buyer to accept or send back (one item per project)
+  const bMilestones = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, n: sql<number>`COUNT(${s.milestones.id})`, at: sql<Date>`MAX(${s.milestones.completedAt})` })
+    .from(s.milestones).innerJoin(s.projects, eq(s.projects.id, s.milestones.projectId))
+    .where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
+    .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
+  for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, meta: { count: Number(p.n) } });
   for (const i of bInvoices) {
     const overdue = i.status === "overdue" || (i.dueDate != null && i.dueDate.getTime() < now.getTime());
     items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, meta: { amount: String(Number(i.total) - Number(i.amountPaid)), currency: i.currency, overdue } });

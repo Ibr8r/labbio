@@ -552,7 +552,12 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(proj.status).toBe("in_progress");
     expect(proj.milestones).toHaveLength(2);
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[0].id });
+    // «waiting for you»: the buyer sees the finished milestone to accept; the provider does not
+    const bm = (await pendingFor(orgOwner.id)).find((i) => i.key === `bm:${award!.projectId}`);
+    expect(bm).toMatchObject({ kind: "accept_milestone", side: "buyer", path: `projects/${award!.projectId}`, meta: { count: 1 } });
+    expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `bm:${award!.projectId}`)).toBe(false);
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true });
+    expect((await pendingFor(orgOwner.id)).some((i) => i.key === `bm:${award!.projectId}`)).toBe(false);
     proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
     expect(proj.progress).toBe(50);
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
