@@ -42,7 +42,7 @@ export function I18nProvider({ children, defaultLocale }: { children: ReactNode;
     const html = document.documentElement;
     html.lang = locale;
     html.dir = locale === "ar" ? "rtl" : "ltr";
-    document.title = locale === "ar" ? "labbio — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "labbio — Tell us what you need. Let professionals compete for your business.";
+    document.title = locale === "ar" ? "لبيبد — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "LabiBid — Tell us what you need. Let professionals compete for your business.";
   }, [locale]);
 
   const setLocale = useCallback((l: Locale) => {

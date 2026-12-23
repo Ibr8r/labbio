@@ -128,10 +128,10 @@ export const privacyRouter = router({
     const d = db();
     const data = await exportUserData(d, userId);
     await audit(d, { actorUserId: userId, actorRole: actorLabel(ctx.actor), action: "account.data_export", entityType: "user", entityId: String(userId), after: { sections: Object.keys(data).length, rows: Object.values(data).reduce((n, v) => n + v.length, 0) } });
-    return { exportedAt: new Date().toISOString(), platform: "labbio", accountNo: ctx.actor.user.accountNo ?? null, data };
+    return { exportedAt: new Date().toISOString(), platform: "LabiBid", accountNo: ctx.actor.user.accountNo ?? null, data };
   }),
 
-  /** Asks labbio to delete the account. Staff review it; it can be cancelled until then. */
+  /** Asks LabiBid to delete the account. Staff review it; it can be cancelled until then. */
   requestDeletion: actorProcedure.input(z.object({ reason: z.string().trim().max(1000).optional(), confirm: z.literal(true) })).mutation(async ({ ctx, input }) => {
     await assertRecentlyConfirmed(ctx);
     const d = db();

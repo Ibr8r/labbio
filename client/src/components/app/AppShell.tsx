@@ -364,7 +364,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
     : cur && (cur as { pausedAt?: unknown }).pausedAt ? "paused"
     : null;
   if (stopped) return <>
-    <Note tone="warn" className="mb-6" title={stopped === "paused" ? L("هذا الحساب موقوف مؤقتاً من المالك", "This account is paused by its owner") : L("هذا الحساب موقوف من إدارة labbio", "labbio staff suspended this account")}>
+    <Note tone="warn" className="mb-6" title={stopped === "paused" ? L("هذا الحساب موقوف مؤقتاً من المالك", "This account is paused by its owner") : L("هذا الحساب موقوف من إدارة لبيبد", "LabiBid staff suspended this account")}>
       {stopped === "paused"
         ? L("لا طلبات أو عروض أو ترسيات جديدة باسمه حتى يستأنفه المالك من الإعدادات. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد.", "No new requests, offers or awards in its name until the owner resumes it from settings. You can still view its records, and your other accounts keep working as usual.")
         : L("لا طلبات أو عروض أو ترسيات جديدة فيه. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد. لطلب مراجعة افتح تذكرة دعم.", "No new requests, offers or awards in it. You can still view its records, and your other accounts keep working as usual. Open a support ticket to ask for a review.")}
@@ -447,7 +447,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
         <div className="flex h-16 items-center px-5">
-          <Link href="/" aria-label="labbio">
+          <Link href="/" aria-label="LabiBid">
             <Wordmark />
           </Link>
         </div>

@@ -18,7 +18,7 @@ export type VerificationDoc = { id: string; type: string; status: string; review
 /**
  * One verification page for every account: provider, company (buyer or provider) and merchant.
  * Status and what it means, what to upload, the upload itself and the documents sent, in that order.
- * Uploading here puts the account on the labbio reviewers' queue.
+ * Uploading here puts the account on the LabiBid reviewers' queue.
  */
 export function VerificationPanel({
   status,
@@ -52,8 +52,8 @@ export function VerificationPanel({
   })[type] ?? L("مستند", "Document");
 
   const meaning: Record<string, string> = {
-    not_submitted: L("لم ترفع مستندات بعد. ارفع الرخصة التجارية وهوية المالك ليبدأ فريق labbio المراجعة.", "No documents yet. Upload the trade licence and the owner's ID so labbio staff can start the review."),
-    pending: L("وصلت مستنداتك إلى فريق labbio وهي قيد المراجعة. سنرسل لك إشعاراً بالنتيجة.", "Your documents reached labbio staff and are being reviewed. You will be notified of the result."),
+    not_submitted: L("لم ترفع مستندات بعد. ارفع الرخصة التجارية وهوية المالك ليبدأ فريق لبيبد المراجعة.", "No documents yet. Upload the trade licence and the owner's ID so LabiBid staff can start the review."),
+    pending: L("وصلت مستنداتك إلى فريق لبيبد وهي قيد المراجعة. سنرسل لك إشعاراً بالنتيجة.", "Your documents reached LabiBid staff and are being reviewed. You will be notified of the result."),
     needs_information: L("يحتاج الفريق معلومات أو مستندات إضافية. اقرأ الملاحظة وارفع المطلوب، فيعود الحساب إلى المراجعة تلقائياً.", "Staff need more information or documents. Read the note and upload what is asked; the account goes back to review automatically."),
     verified: L("حسابك موثّق، وتظهر شارة التوثيق للطرف الآخر.", "Your account is verified, and the verified badge shows to the other side."),
     rejected: L("لم يُقبل التوثيق في آخر مراجعة. اقرأ السبب وارفع مستندات صحيحة لتعود المراجعة.", "Verification was not accepted in the last review. Read the reason and upload correct documents to be reviewed again."),
@@ -105,12 +105,12 @@ export function VerificationPanel({
           </Note>
         ) : (
           <Note tone="warn" className="mt-3" title={L("حان تجديد الرخصة", "Time to renew the licence")} data-testid="renewal-open">
-            {L(`تنتهي الرخصة في ${fmtDate(expiresAt!, locale)}. رفع الوثائق مفتوح الآن: ارفع الرخصة المجدّدة أدناه حتى لا يتوقف التوثيق. يحدّث فريق labbio تاريخها الجديد عند اعتمادها.`, `The licence ends on ${fmtDate(expiresAt!, "en")}. Uploads are open now: upload the renewed licence below so verification does not stop. labbio staff set its new date when they approve it.`)}
+            {L(`تنتهي الرخصة في ${fmtDate(expiresAt!, locale)}. رفع الوثائق مفتوح الآن: ارفع الرخصة المجدّدة أدناه حتى لا يتوقف التوثيق. يحدّث فريق لبيبد تاريخها الجديد عند اعتمادها.`, `The licence ends on ${fmtDate(expiresAt!, "en")}. Uploads are open now: upload the renewed licence below so verification does not stop. LabiBid staff set its new date when they approve it.`)}
           </Note>
         ))}
       </Section>
 
-      <Section title={L("المستندات المطلوبة", "Documents needed")} description={L("يراجعها موظف من labbio يدوياً، ولا تُقرأ آلياً.", "A labbio staff member reviews them by hand; they are not read automatically.")}>
+      <Section title={L("المستندات المطلوبة", "Documents needed")} description={L("يراجعها موظف من لبيبد يدوياً، ولا تُقرأ آلياً.", "A LabiBid staff member reviews them by hand; they are not read automatically.")}>
         <ul className="grid gap-3 sm:grid-cols-3" data-testid="verification-required">
           {required.map((r) => (
             <li key={r.type} className={`rounded-xl border p-4 ${has(r.type) ? "border-teal/40 bg-teal/5" : "border-border bg-muted/20"}`}>
@@ -129,7 +129,7 @@ export function VerificationPanel({
       <Section title={L("رفع مستند", "Upload a document")} description={L("اختر نوع المستند ثم ارفعه. يصل مباشرة إلى فريق المراجعة؛ لا توجد خطوة إرسال منفصلة.", "Choose the document type and upload it. It goes straight to the review team; there is no separate submit step.")}>
         {locked ? (
           <Note tone="success" title={L("تم التوثيق", "Verified")} data-testid="verification-locked">
-            {L(`حسابك موثّق، فلا حاجة لرفع وثائق أخرى. يُفتح الرفع مجدداً قبل ${RENEWAL_WINDOW_DAYS} يوماً من انتهاء الرخصة لتجديدها، أو إذا طلب فريق labbio معلومات إضافية.`, `Your account is verified, so no more documents are needed. Uploading opens again ${RENEWAL_WINDOW_DAYS} days before the licence expires, for the renewal, or if labbio staff ask for more information.`)}
+            {L(`حسابك موثّق، فلا حاجة لرفع وثائق أخرى. يُفتح الرفع مجدداً قبل ${RENEWAL_WINDOW_DAYS} يوماً من انتهاء الرخصة لتجديدها، أو إذا طلب فريق لبيبد معلومات إضافية.`, `Your account is verified, so no more documents are needed. Uploading opens again ${RENEWAL_WINDOW_DAYS} days before the licence expires, for the renewal, or if LabiBid staff ask for more information.`)}
           </Note>
         ) : canUpload ? (
           <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)] sm:items-end">

@@ -15,8 +15,8 @@ export default function CmsPage() {
   const data = page.data;
   const title = data ? locale === "ar" ? data.titleAr : data.titleEn : "";
   useEffect(() => {
-    document.title = data ? `${title} | labbio` : `${locale === "ar" ? "الصفحة غير موجودة" : "Page not found"} | labbio`;
-    return () => { document.title = locale === "ar" ? "labbio — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "labbio — Tell us what you need. Let professionals compete for your business."; };
+    document.title = data ? `${title} | LabiBid` : `${locale === "ar" ? "الصفحة غير موجودة" : "Page not found"} | LabiBid`;
+    return () => { document.title = locale === "ar" ? "لبيبد — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "LabiBid — Tell us what you need. Let professionals compete for your business."; };
   }, [data, title, locale]);
   if (!slug || (!page.isLoading && !page.isError && data === null)) return <div className="container"><NotFoundView /></div>;
   if (page.isLoading) return <div className="container py-10"><PageSkeleton /></div>;

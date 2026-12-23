@@ -6,7 +6,7 @@
  *   credit owed = confirmed payments − net total (money the client already paid beyond the net; returned once,
  *                 through the existing refund request that the client confirms)
  * One credit note per return (unique index on sourceReturnId), so a return can never be credited twice.
- * labbio issues no tax documents itself: like invoices, the credit note records what the seller issues.
+ * LabiBid issues no tax documents itself: like invoices, the credit note records what the seller issues.
  */
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";

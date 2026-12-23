@@ -456,7 +456,7 @@ export const contractRouter = router({
       typeLabel: contractTypeLabel(c.type),
       parties: { buyer: buyer ?? null, buyerOrgName: buyerOrg?.name ?? null, buyerOrg, providerOrg, provider: prov ? { displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, licenseAuthority: prov.licenseAuthority, userId: prov.userId } : provUser, providerUser: provUser ?? null },
       award: awarded ? { awardNo: awarded.awardNo, amount: awarded.amount } : null,
-      disclaimer: "Contract template is a draft for the parties' review; have a qualified legal professional review it. labbio is not a party to the contract and issues no tax invoice.",
+      disclaimer: "Contract template is a draft for the parties' review; have a qualified legal professional review it. LabiBid is not a party to the contract and issues no tax invoice.",
     };
   }),
 
@@ -932,7 +932,7 @@ export const billingRouter = router({
       const due = new Date(now.getTime() + input.dueInDays * 86400_000);
       await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, paymentStageId: stageRef?.id ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
-      await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. labbio does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. labbio لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
+      await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. LabiBid does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. لبيبد لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id, paymentStage: stageRef?.seq ?? null } });
       // goods returns approved before this invoice existed are credited against it now (B8)
       const credits = await issueReturnCredits(tx, p.id, a.user.id);
@@ -980,10 +980,10 @@ export const billingRouter = router({
     const creditNotes = inv.type === "credit_note" ? [] : await d.select({ id: s.invoices.id, invoiceNo: s.invoices.invoiceNo, status: s.invoices.status, subtotal: s.invoices.subtotal, taxTotal: s.invoices.taxTotal, total: s.invoices.total, issuedAt: s.invoices.issuedAt, notes: s.invoices.notes }).from(s.invoices).where(and(eq(s.invoices.type, "credit_note"), eq(s.invoices.creditForInvoiceId, inv.id))).orderBy(desc(s.invoices.issuedAt));
     const creditFor = inv.creditForInvoiceId ? await first(d.select({ id: s.invoices.id, invoiceNo: s.invoices.invoiceNo, total: s.invoices.total }).from(s.invoices).where(eq(s.invoices.id, inv.creditForInvoiceId))) : null;
     const balance = inv.type === "credit_note" ? null : invoiceBalance(inv, creditNotes.filter((c) => c.status !== "cancelled").reduce((acc, c) => acc.plus(c.total), D(0)));
-    return { ...inv, side, items, payments: pays, refunds, creditNotes, creditFor: creditFor ?? null, balance, project: p ? { id: p.id, projectNo: p.projectNo } : null, providerName: prov?.displayName ?? null, taxInvoiceBy: "provider", disclaimer: "labbio does not issue tax invoices, does not process or hold payments and does not act as an escrow agent." };
+    return { ...inv, side, items, payments: pays, refunds, creditNotes, creditFor: creditFor ?? null, balance, project: p ? { id: p.id, projectNo: p.projectNo } : null, providerName: prov?.displayName ?? null, taxInvoiceBy: "provider", disclaimer: "LabiBid does not issue tax invoices, does not process or hold payments and does not act as an escrow agent." };
   }),
 
-  /** Either party records a payment made/received directly between them; the counterparty confirms it. labbio holds no funds. */
+  /** Either party records a payment made/received directly between them; the counterparty confirms it. LabiBid holds no funds. */
   reportPayment: actorProcedure.input(z.object({ invoiceId: z.string().max(26), amount: dec, method: z.enum(["bank_transfer", "cash", "cheque", "online_provider"]).default("bank_transfer"), reference: z.string().max(120).optional(), note: z.string().max(400).optional(), idempotencyKey: z.string().min(8).max(80) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
@@ -1036,7 +1036,7 @@ export const billingRouter = router({
     });
   }),
 
-  /** Provider requests a refund of a confirmed payment (the actual refund happens outside labbio, between the parties). */
+  /** Provider requests a refund of a confirmed payment (the actual refund happens outside LabiBid, between the parties). */
   requestRefund: actorProcedure.input(z.object({ paymentId: z.string().max(26), amount: dec, reason: z.string().min(5).max(400) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
@@ -1054,8 +1054,8 @@ export const billingRouter = router({
       const done = (await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "processed")))).reduce((acc, x) => acc.plus(x.a), D(0));
       if (amt.lte(0) || amt.gt(D(pay.amount).minus(done))) throw badRequest("Invalid refund amount");
       const refundId = newId();
-      // The refund itself happens outside labbio between the parties. Payment/invoice stay confirmed until the
-      // buyer confirms the money was received back (billing.confirmRefund); labbio never holds funds.
+      // The refund itself happens outside LabiBid between the parties. Payment/invoice stay confirmed until the
+      // buyer confirms the money was received back (billing.confirmRefund); LabiBid never holds funds.
       await tx.insert(s.refunds).values({ id: refundId, paymentId: pay.id, amount: round2(amt), reason: input.reason, status: "pending" });
       await notify(tx, [inv.buyerUserId], { type: "refund.requested", titleEn: "Refund requested", titleAr: "طُلب استرداد مبلغ", bodyEn: `${pay.paymentNo}: ${round2(amt)} ${inv.currency}. Process it directly with the provider; record the reference here.`, bodyAr: `طُلب استرداد ${round2(amt)} ${inv.currency}. نفّذه مع المزود مباشرة.`, link: `/app/invoices/${inv.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "refund.request", entityType: "invoice", entityId: inv.id, after: { paymentId: pay.id, amount: round2(amt) } });

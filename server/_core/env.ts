@@ -28,7 +28,7 @@ export const ENV = {
   get smtpUrl() { return process.env.SMTP_URL ?? ""; },
   get smtpFrom() { return process.env.SMTP_FROM ?? ""; },
   get emailReplyTo() { return process.env.EMAIL_REPLY_TO ?? ""; },
-  /** Public origin used to build links in emails, e.g. https://labbio.app (no trailing path). */
+  /** Public origin used to build links in emails, e.g. https://labibid.com (no trailing path). */
   get appBaseUrl() { return (process.env.APP_BASE_URL ?? "").replace(/\/+$/, ""); },
   /** Signs unsubscribe links. Falls back to the session secret so links work without extra setup. */
   get emailLinkSecret() { return process.env.EMAIL_LINK_SECRET || process.env.SESSION_SECRET || process.env.MANUS_JWT_SECRET || ""; },

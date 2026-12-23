@@ -103,7 +103,7 @@ export async function deliverNotificationEmail(payload: Record<string, unknown>)
   if (!category || !emailAllowed(n.type, n.priority, settings?.notifPrefs)) return { ok: true, note: "skipped: recipient opted out" };
 
   const locale = settings?.locale === "en" ? "en" : "ar";
-  const brand = String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
+  const brand = String(((await getSettings()).brand?.name as string | undefined) ?? "LabiBid");
   const unsub = category === "account" || n.priority === "security" ? null : unsubscribeUrl(ENV.appBaseUrl, ENV.emailLinkSecret, user.id, category);
   const mail = renderNotificationEmail({ locale, brand, baseUrl: ENV.appBaseUrl, notification: n, category, unsubscribeUrl: unsub, settingsPath: EMAIL_SETTINGS_PATH });
 

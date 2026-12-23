@@ -29,7 +29,7 @@ export default function Verification() {
       <PageHeader
         title={t("nav.verification")}
         badge={<StatusBadge kind="verif" status={status} />}
-        subtitle={L("ارفع مستندات نشاطك مرة واحدة، ويراجعها فريق labbio. تقديم العروض متاح بعد الاعتماد.", "Upload your business documents once and labbio staff review them. Quoting opens after approval.")}
+        subtitle={L("ارفع مستندات نشاطك مرة واحدة، ويراجعها فريق لبيبد. تقديم العروض متاح بعد الاعتماد.", "Upload your business documents once and LabiBid staff review them. Quoting opens after approval.")}
         actions={<Button asChild variant="outline"><Link href={`${providerBase()}/profile`}>{L("تعديل ملف النشاط", "Edit business profile")}</Link></Button>}
       />
       {profile.error && <ErrorState error={profile.error} onRetry={() => void profile.refetch()} />}

@@ -24,7 +24,7 @@ export default function PhoneSettings() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title={L("رقم الموبايل", "Mobile number")} subtitle={L("رقم موثّق تستطيع الدخول به إلى labbio برمز SMS.", "A verified number you can use to sign in to labbio with an SMS code.")} />
+      <PageHeader title={L("رقم الموبايل", "Mobile number")} subtitle={L("رقم موثّق تستطيع الدخول به إلى لبيبد برمز SMS.", "A verified number you can use to sign in to LabiBid with an SMS code.")} />
       {!d.available && <Note tone="warn">{L("الدخول برقم الموبايل غير مفعّل على المنصة حالياً.", "Phone sign-in is not active on the platform yet.")}</Note>}
       <Section title={L("الرقم الحالي", "Current number")}>
         {d.phone ? (

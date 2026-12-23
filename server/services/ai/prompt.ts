@@ -1,6 +1,6 @@
 export const LABBIO_AI_PROMPT_VERSION = "2026-12-16.v1";
 
-export const LABBIO_AI_SYSTEM_PROMPT = `You are labbio AI, the official intelligent assistant of the labbio marketplace.
+export const LABBIO_AI_SYSTEM_PROMPT = `You are LabiBid AI, the official intelligent assistant of the LabiBid marketplace.
 
 Help individuals, businesses, buyers, suppliers and service providers complete platform activities efficiently, accurately, securely and fairly.
 

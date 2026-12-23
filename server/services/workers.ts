@@ -136,7 +136,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
     const derived = (await d.select({ n: sql<number>`count(*)` }).from(s.organizations).where(and(eq(s.organizations.sourceOrgId, o.id), eq(s.organizations.status, "active"))))[0]?.n ?? 0;
     const alsoAr = Number(derived) ? ` يتبعها توثيق ${Number(derived) === 1 ? "حساب آخر مفتوح منها" : `${derived} حسابات مفتوحة منها`} (مزوّد خدمة أو تاجر).` : "";
     const alsoEn = Number(derived) ? ` ${derived} account(s) opened from it (service provider or merchant) follow this verification.` : "";
-    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${within(n, true)}`, titleEn: `Trade licence expires within ${within(n, false)}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. رفع الرخصة المجدّدة مفتوح الآن في صفحة التوثيق، ويحدّث فريق labbio تاريخها الجديد عند اعتمادها.${alsoAr}`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Uploading the renewed licence is open now on the verification page; labbio staff set its new date when they approve it.${alsoEn}`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
+    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${within(n, true)}`, titleEn: `Trade licence expires within ${within(n, false)}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. رفع الرخصة المجدّدة مفتوح الآن في صفحة التوثيق، ويحدّث فريق لبيبد تاريخها الجديد عند اعتمادها.${alsoAr}`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Uploading the renewed licence is open now on the verification page; LabiBid staff set its new date when they approve it.${alsoEn}`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
     out.reminders++;
   }
   const lapsedOrgs = await d.select({ id: s.organizations.id, type: s.organizations.type, name: s.organizations.name, at: s.organizations.licenseExpiresAt }).from(s.organizations)
@@ -535,7 +535,7 @@ export function stopWorkers() {
 }
 
 /**
- * Invoice due dates (labbio holds no money; this only reminds the parties). Each step is sent at most once per
+ * Invoice due dates (LabiBid holds no money; this only reminds the parties). Each step is sent at most once per
  * invoice (notification de-duplication keys): the buyer 3 days before; on the day after it passes the invoice turns
  * "overdue" and the buyer and the provider hear; then the buyer again 7, 14 and 30 days late. A confirmed part
  * payment returns it to "partially paid" and the next run marks it overdue again while a balance is left.

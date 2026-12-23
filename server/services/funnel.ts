@@ -1,6 +1,6 @@
 /**
  * The platform's conversion funnel for a period, for staff: people who signed up and how many went on to use
- * labbio, then the requests posted in the period and how far they got. Each stage is counted within its own
+ * LabiBid, then the requests posted in the period and how far they got. Each stage is counted within its own
  * cohort (the same people / the same requests), so the percentages are true conversion rates.
  */
 import { sql } from "drizzle-orm";

@@ -69,7 +69,7 @@ export const FLAGS = {
 export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string }> = {
   "ai.assistant": { ar: "يتطلب مزود نموذج لغوي مهيأ (يعمل تلقائياً مع نموذج المنصة المدمج عند التفعيل)", en: "Uses the built-in LLM adapter once enabled" },
   "payments.online_provider": { ar: "يتطلب عقد مزود دفع مرخص ومفاتيح بيئة اختبار ثم إنتاج ومراجعة قانونية", en: "Requires a licensed payment provider agreement, sandbox then production keys and legal review" },
-  "payments.escrow": { ar: "لا تحتفظ labbio بأموال العملاء دون مزود مرخص ومتطلبات قانونية مكتملة", en: "labbio does not hold customer funds without a licensed provider and completed legal requirements" },
+  "payments.escrow": { ar: "لا تحتفظ لبيبد بأموال العملاء دون مزود مرخص ومتطلبات قانونية مكتملة", en: "LabiBid does not hold customer funds without a licensed provider and completed legal requirements" },
   "notifications.email_provider": { ar: "يتطلب مزود بريد (مثل SES/SendGrid) ونطاق مرسل موثق", en: "Requires an email provider (e.g. SES/SendGrid) and a verified sending domain" },
   "notifications.push_provider": { ar: "يتطلب مفاتيح Web Push/PWA وتطبيقاً أو إذن المستخدم", en: "Requires Web Push keys and PWA opt-in" },
   "notifications.sms_whatsapp": { ar: "يتطلب مزود SMS/WhatsApp Business مصرح به في الإمارات", en: "Requires a UAE-approved SMS/WhatsApp Business provider" },
@@ -165,8 +165,8 @@ export const MAX_PAGE_SIZE = 100;
 
 export function brandDefaults() {
   return {
-    brandName: "labbio",
-    arabicMarketingName: "لابيو",
+    brandName: "LabiBid",
+    arabicMarketingName: "لبيبد",
     taglineAr: "اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك",
     taglineEn: "Tell us what you need. Let professionals compete for your business.",
     supportEmail: "",

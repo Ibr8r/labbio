@@ -63,8 +63,8 @@ function smsBody(code: string, locale: "ar" | "en"): string {
   const minutes = CODE_TTL_MS / 60_000;
   const text =
     locale === "en"
-      ? `Your labbio code is ${code}. It expires in ${minutes} minutes. Never share it with anyone.`
-      : `رمز التحقق في labbio هو ${code}. صالح لمدة ${minutes} دقائق. لا تشاركه مع أي شخص.`;
+      ? `Your LabiBid code is ${code}. It expires in ${minutes} minutes. Never share it with anyone.`
+      : `رمز التحقق في لبيبد هو ${code}. صالح لمدة ${minutes} دقائق. لا تشاركه مع أي شخص.`;
   // WebOTP line: lets Android browsers offer the code automatically on this site's sign-in page.
   let host = "";
   try { host = ENV.appBaseUrl ? new URL(ENV.appBaseUrl).host : ""; } catch { host = ""; }
@@ -225,7 +225,7 @@ export const phoneAuthRouter = router({
     const a = ctx.actor;
     const phone = await checkChallenge(input.challengeId, input.code, "link", a.user.id);
     const owner = await userByPhone(phone);
-    const taken = () => new TRPCError({ code: "CONFLICT", message: "This number is already used by another labbio account" });
+    const taken = () => new TRPCError({ code: "CONFLICT", message: "This number is already used by another LabiBid account" });
     if (owner && owner.id !== a.user.id) throw taken();
     const d = db();
     const before = a.user.phone ? maskPhone(a.user.phone) : null;

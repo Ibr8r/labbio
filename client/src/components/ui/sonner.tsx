@@ -1,6 +1,6 @@
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
-/** labbio toast host. Theme follows the document's `.dark` class (see lib/theme.ts). */
+/** LabiBid toast host. Theme follows the document's `.dark` class (see lib/theme.ts). */
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner

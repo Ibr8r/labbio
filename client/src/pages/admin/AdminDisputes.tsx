@@ -39,7 +39,7 @@ function DisputesList() {
   ];
   return <div className="space-y-6">
     <PageHeader title={t("nav.disputes")} subtitle={L("سجل النزاعات بين الأطراف ومراجعة الأدلة والرسائل. لا تحتفظ المنصة بالأموال ولا تنفّذ استرداداً.","Review party disputes, evidence, and messages. The platform holds no funds and processes no refunds.")} badge={<Gavel className="size-5 text-teal" />} />
-    <Note tone="warn"><p>{L("labbio لا تفصل النزاعات قضائياً. نتيجة الإدارة تسجل اتفاقاً أو قراراً إدارياً؛ تسوية المدفوعات والاستردادات تتم خارج المنصة.","labbio does not arbitrate disputes. An administrative outcome records a resolution; payments and refunds happen off-platform.")}</p></Note>
+    <Note tone="warn"><p>{L("لبيبد لا تفصل النزاعات قضائياً. نتيجة الإدارة تسجل اتفاقاً أو قراراً إدارياً؛ تسوية المدفوعات والاستردادات تتم خارج المنصة.","LabiBid does not arbitrate disputes. An administrative outcome records a resolution; payments and refunds happen off-platform.")}</p></Note>
     <SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((value) => ({ value, label: t(`st.dispute.${value}`) }))]} ariaLabel={t("a.status")} className="sm:w-64" />
     <DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/disputes/${r.id}`)} exportName="disputes-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد نزاعات مسجلة بهذه الحالة.","No disputes match this status.")} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
@@ -70,7 +70,7 @@ function DisputeDetail({ id }: { id: string }) {
   if (!detail) return <ErrorState title={L("لم يُعثر على النزاع","Dispute not found")} onRetry={() => void query.refetch()} />;
   return <div className="space-y-6">
     <PageHeader title={<Num>{detail.disputeNo}</Num>} subtitle={reasonLabel(detail.reason, L)} back={<Link href="/admin/disputes" className="inline-flex items-center gap-2 text-sm text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{t("nav.disputes")}</Link>} badge={<StatusBadge kind="dispute" status={detail.status} />} actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("a.retry")}</Button>} />
-    <Note tone="warn"><p>{L("labbio لا تعمل محكّماً. تسجيل نتيجة النزاع لا يصدر فاتورة ضريبية ولا ينفّذ دفعاً أو استرداداً؛ يتفق الطرفان على التسوية المالية خارج المنصة.","labbio does not act as an arbitrator. Recording an outcome issues no tax invoice and executes no payment or refund; parties settle financial matters off-platform.")}</p></Note>
+    <Note tone="warn"><p>{L("لبيبد لا تعمل محكّماً. تسجيل نتيجة النزاع لا يصدر فاتورة ضريبية ولا ينفّذ دفعاً أو استرداداً؛ يتفق الطرفان على التسوية المالية خارج المنصة.","LabiBid does not act as an arbitrator. Recording an outcome issues no tax invoice and executes no payment or refund; parties settle financial matters off-platform.")}</p></Note>
     <Section title={L("تفاصيل النزاع","Dispute details")}><KV items={[
       { k: L("الأطراف","Parties"), v: <div className="space-y-1"><p>{L("فتح بواسطة","Opened by")}: <Num>{detail.openedByUserId}</Num></p><p>{L("ضد","Against")}: <Num>{detail.againstUserId}</Num></p></div> },
       { k: L("حالة النزاع","Dispute status"), v: <StatusBadge kind="dispute" status={detail.status} /> },

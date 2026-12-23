@@ -198,7 +198,7 @@ export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
   // staff console demo account (super_admin in this dev database only; never created by the prod seed)
-  const staffUser2 = await upsertUser("Layla (labbio staff)", "admin.staff@demo.labbio.test");
+  const staffUser2 = await upsertUser("Layla (LabiBid staff)", "admin.staff@demo.labbio.test");
   const hasStaff = await d.select().from(s.userRoles).where(eq(s.userRoles.userId, staffUser2.id));
   if (!hasStaff.some((r) => r.role === "super_admin")) await d.insert(s.userRoles).values({ id: newId(), userId: staffUser2.id, role: "super_admin", orgId: null, status: "active" });
   await d.execute(sql`UPDATE users SET role='admin' WHERE id=${staffUser2.id}`);

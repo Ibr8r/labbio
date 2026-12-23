@@ -24,7 +24,7 @@ function fold(line: string) {
   return out.join("\r\n ");
 }
 
-export function buildIcs(events: CalEvent[], calName = "labbio"): string {
+export function buildIcs(events: CalEvent[], calName = "LabiBid"): string {
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//labbio//projects//AR-EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${esc(calName)}`];
   const stamp = utc(new Date());
   for (const e of events) {

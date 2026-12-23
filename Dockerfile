@@ -19,6 +19,7 @@ RUN CI=1 pnpm install --frozen-lockfile --prod && corepack disable
 # Copy explicitly: fonts are NOT included in dist/public or automatically in dist/index.js.
 # The loader requires Cairo-Regular.ttf plus all six Cairo/Inter static TTF files.
 COPY --from=build /app/server/assets/fonts ./assets/fonts
+COPY --from=build /app/server/assets/brand ./assets/brand
 COPY --from=build /app/dist ./dist
 # Migrations, base catalog and the release checks used by the pre-deploy step (node scripts/migrate.mjs).
 COPY --from=build /app/drizzle ./drizzle

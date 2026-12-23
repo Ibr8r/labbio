@@ -514,7 +514,7 @@ export const orgRouter = router({
         nameAr: input.nameAr ?? before.nameAr ?? undefined, nameEn: input.nameEn ?? before.nameEn ?? undefined,
         aboutAr: input.aboutAr ?? before.aboutAr ?? undefined, aboutEn: input.aboutEn ?? before.aboutEn ?? undefined,
         licenseNo: input.licenseNo ?? before.licenseNo ?? undefined, licenseAuthority: input.licenseAuthority ?? before.licenseAuthority ?? undefined,
-        // once verified, the licence date is set by labbio staff when they approve the renewed licence
+        // once verified, the licence date is set by LabiBid staff when they approve the renewed licence
         licenseExpiresAt: before.verificationStatus === "verified" || before.sourceOrgId ? before.licenseExpiresAt ?? undefined : input.licenseExpiresAt ?? before.licenseExpiresAt ?? undefined,
         contactPersonName: input.contactPersonName ?? before.contactPersonName ?? undefined, contactPersonTitle: input.contactPersonTitle ?? before.contactPersonTitle ?? undefined,
         city: input.city ?? before.city ?? undefined, addressLine: input.addressLine ?? before.addressLine ?? undefined,
@@ -783,9 +783,9 @@ function inviteEmail(orgAr: string, orgEn: string, url: string, role: string, ex
   const roles: Record<string, [string, string]> = { manager: ["مدير", "Manager"], procurement: ["مسؤول مشتريات", "Procurement officer"], project_manager: ["مدير مشاريع", "Project manager"], finance: ["المالية", "Finance"], approver: ["معتمد", "Approver"], employee: ["موظف", "Employee"], reader: ["مطّلع", "Viewer"] };
   const [roleAr, roleEn] = roles[role] ?? [role, role];
   const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const subject = `دعوة للانضمام إلى ${orgAr} على labbio · Invitation to join ${orgEn} on labbio`;
-  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على labbio (الدور: ${roleAr}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
-  const en = [`${orgEn} invited you to join its team on labbio (role: ${roleEn}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
+  const subject = `دعوة للانضمام إلى ${orgAr} على لبيبد · Invitation to join ${orgEn} on لبيبد`;
+  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على لبيبد (الدور: ${roleAr}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
+  const en = [`${orgEn} invited you to join its team on LabiBid (role: ${roleEn}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
   const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${ar.map((l) => `<p>${esc(l)}</p>`).join("")}</div><hr><div dir="ltr" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${en.map((l) => `<p>${esc(l)}</p>`).join("")}</div><p><a href="${esc(url)}">${esc(url)}</a></p>`;
   return { subject, text: [...ar, "", ...en].join("\n\n"), html };
 }

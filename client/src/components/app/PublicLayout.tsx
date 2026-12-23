@@ -196,7 +196,7 @@ function Footer() {
       <div className="border-t border-white/10">
         <div className="container flex flex-col items-start justify-between gap-3 py-5 text-xs text-slate-400 sm:flex-row sm:items-center">
           <p>
-            © <span className="num">{new Date().getFullYear()}</span> labbio. {t("f.rights")}. {t("flags.free")}
+            © <span className="num">{new Date().getFullYear()}</span> LabiBid. {t("f.rights")}. {t("flags.free")}
           </p>
           <div className="flex items-center gap-2" role="group" aria-label={t("f.langs")}>
             <button type="button" onClick={() => setLocale("ar")} className={cn("rounded px-2 py-1 hover:text-white", locale === "ar" && "bg-white/10 text-white")} lang="ar">
@@ -251,7 +251,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           <Button variant="ghost" size="icon" className="xl:hidden" onClick={() => setSheet(true)} aria-label={locale === "ar" ? "القائمة" : "Menu"}>
             <Menu className="size-5" />
           </Button>
-          <Link href="/" aria-label="labbio">
+          <Link href="/" aria-label="LabiBid">
             <Wordmark />
           </Link>
           <nav className="ms-4 hidden items-center gap-1 xl:flex" aria-label={locale === "ar" ? "الرئيسية" : "Main"}>

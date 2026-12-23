@@ -216,7 +216,7 @@ export default function Profile() {
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
         </aside>
       </div>
-      <Note tone="legal">{t("flags.free")} {L("لا تحتفظ labbio بالأموال ولا تصدر فاتورة ضريبية. التوثيق ومراجعة المستندات يدويان.", "labbio holds no funds and issues no tax invoice. Verification and document review are manual.")}</Note>
+      <Note tone="legal">{t("flags.free")} {L("لا تحتفظ لبيبد بالأموال ولا تصدر فاتورة ضريبية. التوثيق ومراجعة المستندات يدويان.", "LabiBid holds no funds and issues no tax invoice. Verification and document review are manual.")}</Note>
     </div>
   );
 }

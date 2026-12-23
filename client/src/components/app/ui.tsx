@@ -40,33 +40,15 @@ import {
 
 /* ---------------------------------------------------------------- brand */
 
+/** LabiBid app icon (navy tile, white ب, mint dot). */
 export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 40 40"
-      className={cn("size-8 shrink-0", className)}
-      aria-hidden="true"
-    >
-      <rect width="40" height="40" rx="11" fill="#10243D" />
-      <circle
-        cx="20"
-        cy="20"
-        r="10.5"
-        fill="none"
-        stroke="#0D9488"
-        strokeWidth="2.6"
-      />
-      <circle cx="20" cy="20" r="4.6" fill="#0D9488" />
-      <path
-        d="M20 9.5v3M20 27.5v3M9.5 20h3M27.5 20h3"
-        stroke="#ffffff"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <img src="/labibid-icon.png" alt="" aria-hidden="true" width={32} height={32} className={cn("size-8 shrink-0 rounded-[9px]", className)} />;
 }
 
+/**
+ * LabiBid lockup (symbol + لبيبد + LabiBid). The navy/teal file sits on light backgrounds and the
+ * white/mint file on dark ones (`inverted`, or the site's dark mode).
+ */
 export function Wordmark({
   className,
   inverted = false,
@@ -74,19 +56,17 @@ export function Wordmark({
   className?: string;
   inverted?: boolean;
 }) {
+  const img = "h-10 w-auto shrink-0";
   return (
-    <span
-      className={cn("inline-flex items-center gap-2 select-none", className)}
-    >
-      <LogoMark />
-      <span
-        className={cn(
-          "text-[1.35rem] font-extrabold lowercase tracking-tight leading-none",
-          inverted ? "text-white" : "text-navy dark:text-white"
-        )}
-      >
-        lab<span className={inverted ? "text-[#2dd4bf]" : "text-teal dark:text-[#2dd4bf]"}>bio</span>
-      </span>
+    <span className={cn("inline-flex items-center select-none", className)} data-testid="brand-logo">
+      {inverted ? (
+        <img src="/labibid-logo-dark.png" alt="LabiBid لبيبد" width={97} height={40} className={img} />
+      ) : (
+        <>
+          <img src="/labibid-logo.png" alt="LabiBid لبيبد" width={97} height={40} className={cn(img, "dark:hidden")} />
+          <img src="/labibid-logo-dark.png" alt="LabiBid لبيبد" width={97} height={40} className={cn(img, "hidden dark:block")} />
+        </>
+      )}
     </span>
   );
 }

@@ -1,6 +1,6 @@
 /* eslint-disable no-console */
 /**
- * labbio seed. Idempotent: safe to re-run; updates by natural key, never deletes user data.
+ * LabiBid seed. Idempotent: safe to re-run; updates by natural key, never deletes user data.
  *
  *   pnpm seed              # platform base data (countries, regions, tax, flags, settings, plans, CMS, FAQ, catalog, fields)
  *   pnpm seed --demo       # base + labelled demo dataset for local development (NOT for production)
@@ -98,8 +98,31 @@ export async function seedBase(db: Db) {
   ].map(([k, ar, en]) => [newId(), k, ar, en, "0", "AED", "monthly", k === "free"]));
 
   await seedCms(db);
+  await applyBrandRename(db);
   await seedCatalog(db);
   console.log("[seed] base data ready");
+}
+
+/**
+ * The platform's name changed from labbio to LabiBid (لبيبد). Updates only site content that shows the name:
+ * the brand setting, CMS pages, FAQ and flag descriptions. Idempotent (only rows that still hold the old name).
+ * User data, emails, sign-in ids and past notifications/messages are left exactly as they were.
+ */
+export async function applyBrandRename(db: Db) {
+  await db.execute(sql`UPDATE system_settings SET \`value\` = JSON_SET(\`value\`, '$.brandName', 'LabiBid', '$.arabicMarketingName', 'لبيبد') WHERE \`key\` = 'brand' AND JSON_UNQUOTE(JSON_EXTRACT(\`value\`, '$.brandName')) = 'labbio'`);
+  const targets: Array<[string, string[], string[]]> = [
+    ["cms_pages", ["titleAr", "bodyAr"], ["titleEn", "bodyEn"]],
+    ["faq_entries", ["questionAr", "answerAr"], ["questionEn", "answerEn"]],
+    ["feature_flags", ["descriptionAr"], ["descriptionEn"]],
+  ];
+  for (const [table, arCols, enCols] of targets) {
+    for (const [cols, to] of [[arCols, "لبيبد"], [enCols, "LabiBid"]] as const) {
+      for (const col of cols) {
+        const c = sql.raw(`\`${col}\``);
+        await db.execute(sql`UPDATE ${sql.raw(`\`${table}\``)} SET ${c} = REPLACE(REPLACE(REPLACE(${c}, 'لابيو', 'لبيبد'), 'labbio', ${to}), 'Labbio', ${to}) WHERE ${c} LIKE '%labbio%' OR ${c} LIKE '%لابيو%'`);
+      }
+    }
+  }
 }
 
 export async function seedCms(db: Db) {
@@ -124,7 +147,7 @@ export async function seedCms(db: Db) {
   const faqs = (await db.select({ id: s.faqEntries.id }).from(s.faqEntries)) as Array<{ id: string }>;
   if (!faqs.length) {
     const items = [
-      { qa: "هل استخدام labbio مجاني؟", qe: "Is labbio free to use?", aa: "نعم، نشر الطلبات وتقديم العروض مجاني عند الإطلاق للأفراد والشركات والمزودين. لا توجد عمولة إجبارية أو اشتراك مدفوع أو رسوم مخفية.", ae: "Yes — posting requests and submitting offers is free at launch for individuals, companies and providers. No mandatory commission, paid subscription or hidden fees." },
+      { qa: "هل استخدام لبيبد مجاني؟", qe: "Is LabiBid free to use?", aa: "نعم، نشر الطلبات وتقديم العروض مجاني عند الإطلاق للأفراد والشركات والمزودين. لا توجد عمولة إجبارية أو اشتراك مدفوع أو رسوم مخفية.", ae: "Yes — posting requests and submitting offers is free at launch for individuals, companies and providers. No mandatory commission, paid subscription or hidden fees." },
       { qa: "هل يجب عليّ اختيار الأرخص؟", qe: "Must I pick the cheapest offer?", aa: "لا. تقارن السعر والجودة والمدة والضمان والتقييم، وتختار الأنسب لك.", ae: "No. Compare price, quality, timeline, warranty and rating, and choose what fits you." },
       { qa: "كيف تحمون خصوصيتي؟", qe: "How do you protect my privacy?", aa: "قبل الترسية تظهر عروض المزودين بأسماء مستعارة (مقدم خدمة A، B...) دون أسماء أو وسائل اتصال. بياناتك وعنوانك الدقيق لا تُكشف للمزودين.", ae: "Before award, provider offers appear under per-request aliases (Provider A, B...) with no names or contacts. Your contact data and exact address are not shared with providers." },
       { qa: "ماذا يحدث إذا لم يتفق الطرفان؟", qe: "What if the parties do not agree?", aa: "يمكنك فتح نزاع من المشروع مع الأدلة، ويراجع الدعم الحالة وفق العقد. لا يعدّل الدعم مستندات مالية دون سجل.", ae: "Open a dispute from the project with evidence; support reviews the case against the contract and never edits financial documents without a log." },

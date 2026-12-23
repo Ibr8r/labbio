@@ -10,7 +10,7 @@ import { useI18n } from "@/i18n";
 import { downloadText, errMsg, fmtDateTime } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 
-/** "Download my data" and "delete my account" (a request labbio staff review; records the law needs are kept). */
+/** "Download my data" and "delete my account" (a request LabiBid staff review; records the law needs are kept). */
 export default function PrivacySettings() {
   const { L, locale } = useI18n();
   const utils = trpc.useUtils();
@@ -75,7 +75,7 @@ export default function PrivacySettings() {
         {d.deletionRequest ? (
           <div className="space-y-3" data-testid="deletion-pending">
             <Note tone="warn" title={L("طلب الحذف قيد المراجعة", "Deletion request under review")}>
-              {L("أرسلت طلب حذف في", "You asked on")} {fmtDateTime(d.deletionRequest.createdAt, locale)} — {L("رقم الطلب", "request")} <span dir="ltr">{d.deletionRequest.ticketNo}</span>. {L("يراجعه فريق labbio ويتواصل معك عبر تذكرة الدعم. حسابك يعمل كالمعتاد حتى ذلك الحين.", "labbio staff review it and reply on the support ticket. Your account works as usual until then.")}
+              {L("أرسلت طلب حذف في", "You asked on")} {fmtDateTime(d.deletionRequest.createdAt, locale)} — {L("رقم الطلب", "request")} <span dir="ltr">{d.deletionRequest.ticketNo}</span>. {L("يراجعه فريق لبيبد ويتواصل معك عبر تذكرة الدعم. حسابك يعمل كالمعتاد حتى ذلك الحين.", "LabiBid staff review it and reply on the support ticket. Your account works as usual until then.")}
             </Note>
             <div className="flex flex-wrap gap-2">
               <Button asChild variant="outline"><Link href={`/app/support/${d.deletionRequest.id}`}>{L("فتح التذكرة", "Open the ticket")}</Link></Button>
@@ -87,7 +87,7 @@ export default function PrivacySettings() {
             <ul className="list-disc space-y-1 ps-5 text-sm text-muted-foreground">
               <li>{L("يُغلق حسابك ويُسجَّل خروجك من كل الأجهزة، ويُحذف اسمك وبريدك ورقم موبايلك وبيانات التواصل في طلباتك.", "Your account is closed and signed out everywhere; your name, email, mobile number and the contact details on your requests are removed.")}</li>
               <li>{L("تبقى العقود والفواتير والعروض والرسائل وسجل التدقيق محفوظة كما يطلب القانون والطرف الآخر، وتظهر باسم «حساب محذوف».", "Contracts, invoices, offers, messages and the audit trail are kept as the law and the other party require; they show a deleted account.")}</li>
-              <li>{L("الشركات التي أنت وحدك فيها تتوقف. يراجع فريق labbio الطلب قبل التنفيذ، ويمكنك سحبه حتى ذلك الحين.", "Companies where you are the only member stop. labbio staff review the request before carrying it out; you can withdraw it until then.")}</li>
+              <li>{L("الشركات التي أنت وحدك فيها تتوقف. يراجع فريق لبيبد الطلب قبل التنفيذ، ويمكنك سحبه حتى ذلك الحين.", "Companies where you are the only member stop. LabiBid staff review the request before carrying it out; you can withdraw it until then.")}</li>
             </ul>
             {d.blockers.length > 0 && (
               <Note tone="warn" title={L("قبل أن يُنفَّذ الحذف", "Before the deletion can be carried out")} data-testid="deletion-blockers">

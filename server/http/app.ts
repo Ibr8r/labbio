@@ -215,7 +215,7 @@ export function registerAppRoutes(app: Express) {
   /**
    * Smart request voice note → text. Signed-in people only, only when a transcription service is configured, and only
    * with the person's consent (sent by the client when they press "convert to text"). The audio is sent to the
-   * transcription service in memory and is not stored by Labbio.
+   * transcription service in memory and is not stored by LabiBid.
    */
   app.post("/api/intake/transcribe", (req, res) => {
     multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 4 } }).single("audio")(req, res, async (err) => {
@@ -459,7 +459,7 @@ function pdfRes(res: Response, buffer: Buffer, filename: string) {
 
 function registerPdfRoutes(app: Express) {
   const localeOf = (q: unknown): "ar" | "en" => (String(q ?? "ar").startsWith("en") ? "en" : "ar");
-  const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
+  const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "LabiBid");
 
   // tender evaluation report: PDF or Excel, committee only (see tenderReportData)
   app.get("/api/tender/:requestId/report.:ext", async (req, res) => {
@@ -707,7 +707,8 @@ function registerScheduledRoutes(app: Express) {
 /* ----------------------------------------------------------------- SEO files */
 
 async function registerSeoRoutes(app: Express) {
-  const base = () => "https://labbio.app";
+  // the configured public origin (APP_BASE_URL), else the planned domain
+  const base = () => ENV.appBaseUrl || "https://labibid.com";
   app.get("/robots.txt", (_req, res) => {
     res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /account\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
   });

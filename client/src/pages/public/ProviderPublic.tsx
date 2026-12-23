@@ -17,7 +17,7 @@ export default function ProviderPublic() {
   const p = q.data;
   const name = p ? (locale === "ar" ? p.nameAr : p.nameEn) : "";
   useEffect(() => {
-    if (p) document.title = `${name} | labbio`;
+    if (p) document.title = `${name} | LabiBid`;
   }, [p, name]);
   if (!valid || (!q.isLoading && !q.isError && !p)) return <div className="container py-12"><EmptyState title={t("e.notFoundTitle")} hint={L("هذه الصفحة غير منشورة أو لم تعد متاحة.", "This page is not published or no longer available.")} action={<Link href="/categories" className="text-sm font-medium text-teal hover:underline">{L("تصفّح الخدمات", "Browse services")}</Link>} /></div>;
   if (q.isLoading) return <div className="container py-10"><PageSkeleton /></div>;
@@ -42,10 +42,10 @@ export default function ProviderPublic() {
     </header>
 
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="provider-facts">
-      <Fact icon={<CheckCircle2 className="size-4" aria-hidden />} label={L("مشاريع مكتملة على labbio", "Projects completed on labbio")}><Num>{p.completedCount}</Num></Fact>
+      <Fact icon={<CheckCircle2 className="size-4" aria-hidden />} label={L("مشاريع مكتملة على لبيبد", "Projects completed on LabiBid")}><Num>{p.completedCount}</Num></Fact>
       <Fact icon={<Star className="size-4" aria-hidden />} label={t("r.rating")}>{p.rating != null ? <><Num>{p.rating}</Num> / 5 <span className="text-xs font-normal text-muted-foreground">(<Num>{p.reviewCount}</Num>)</span></> : <span className="text-sm font-normal text-muted-foreground">{t("r.noReviews")}</span>}</Fact>
       <Fact icon={<Briefcase className="size-4" aria-hidden />} label={L("سنوات الخبرة", "Years of experience")}>{p.experienceYears > 0 ? <Num>{p.experienceYears}</Num> : "—"}</Fact>
-      <Fact icon={<CalendarDays className="size-4" aria-hidden />} label={L("على labbio منذ", "On labbio since")}><Num>{p.memberSince}</Num></Fact>
+      <Fact icon={<CalendarDays className="size-4" aria-hidden />} label={L("على لبيبد منذ", "On LabiBid since")}><Num>{p.memberSince}</Num></Fact>
     </dl>
 
     {about && <section className="surface p-5 sm:p-6"><h2 className="text-lg font-semibold">{L("نبذة", "About")}</h2><p className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground">{about}</p></section>}

@@ -100,7 +100,7 @@ export function renderNotificationEmail(input: RenderInput): RenderedEmail {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F7FA;padding:24px 12px;">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" dir="${dir}" style="max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;font-family:${font};color:#0F172A;text-align:${align};">
-<tr><td style="padding:20px 24px;border-bottom:1px solid #E2E8F0;font-size:20px;font-weight:800;color:#13294B;">${escapeHtml(brand)}</td></tr>
+<tr><td style="padding:20px 24px;border-bottom:1px solid #E2E8F0;font-size:20px;font-weight:800;color:#13294B;">${baseUrl ? `<img src="${escapeHtml(baseUrl)}/labibid-logo.png" alt="${escapeHtml(brand)}" width="117" height="48" style="display:block;border:0;height:48px;width:auto;">` : escapeHtml(brand)}</td></tr>
 <tr><td style="padding:24px;">
 <h1 style="margin:0 0 12px;font-size:18px;line-height:1.5;color:#13294B;">${escapeHtml(title)}</h1>
 ${body ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.8;white-space:pre-line;">${escapeHtml(body)}</p>` : ""}

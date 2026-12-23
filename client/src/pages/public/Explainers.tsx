@@ -17,7 +17,7 @@ export function Trust() {
     { icon: EyeOff, title: L("خصوصيتك", "Your privacy"), body: L("لا يرى المزودون اسمك ولا رقمك ولا عنوانك الدقيق قبل الترسية، وتصلك العروض بأسماء مستعارة.", "Providers don't see your name, number or exact address before award; offers arrive under aliases.") },
     { icon: BadgeCheck, title: L("أنت من يختار", "You choose"), body: L("لا ترسية تلقائية ولا إلزام بالأرخص. يمكنك الترسية على أي عرض، أو عدم الترسية.", "No automatic award and no obligation to take the cheapest. Award any offer, or none.") },
     { icon: Gavel, title: L("كيف تتم المنافسة", "How competition works"), body: L("عروض أسعار مفصّلة، أو عروض مغلقة تُفتح معاً، أو مزاد عكسي بقواعد معلنة، مع جولة عرض نهائي اختيارية.", "Detailed quotes, sealed offers opened together, or a reverse auction with published rules, plus an optional final-offer round.") },
-    { icon: ShieldCheck, title: L("توثيق المزودين", "Provider verification"), body: L("يراجع فريق labbio رخصة المزود ومستنداته قبل أن يتمكن من تقديم العروض، ويتابع انتهاء صلاحيتها.", "The labbio team reviews each provider's licence and documents before they can submit offers, and tracks expiry.") },
+    { icon: ShieldCheck, title: L("توثيق المزودين", "Provider verification"), body: L("يراجع فريق لبيبد رخصة المزود ومستنداته قبل أن يتمكن من تقديم العروض، ويتابع انتهاء صلاحيتها.", "The LabiBid team reviews each provider's licence and documents before they can submit offers, and tracks expiry.") },
     { icon: Wallet, title: L("الرسوم الفعلية", "Actual fees"), body: `${t("flags.free")} ${L("ولا تحتفظ المنصة بأموالك؛ الدفع بينك وبين المزود.", "The platform holds no funds; payment is between you and the provider.")}` },
     { icon: LifeBuoy, title: L("الدعم والنزاعات", "Support and disputes"), body: L("تذاكر دعم بمواعيد استجابة، ومسار نزاعات موثّق بالأدلة يراجعه فريق المنصة.", "Support tickets with response times, and a documented dispute process reviewed by the platform team.") },
   ];
@@ -60,7 +60,7 @@ export function RecentReviews() {
   );
 }
 
-/** Who labbio is for, each with the right way in (existing accounts and workspaces). */
+/** Who LabiBid is for, each with the right way in (existing accounts and workspaces). */
 export function Paths() {
   const { L } = useI18n();
   const paths: Array<{ icon: LucideIcon; title: string; body: string; href: string; cta: string }> = [
@@ -73,7 +73,7 @@ export function Paths() {
   return (
     <section id="who" className="mb-14 scroll-mt-24 sm:mb-20" aria-labelledby="paths-h">
       <div>
-        <Heading eyebrow={L("لمن labbio", "Who it's for")} title={<span id="paths-h">{L("ابدأ من المكان المناسب لك", "Start where it fits you")}</span>} />
+        <Heading eyebrow={L("لمن لبيبد", "Who it's for")} title={<span id="paths-h">{L("ابدأ من المكان المناسب لك", "Start where it fits you")}</span>} />
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {paths.map((p) => (
             <li key={p.title}>

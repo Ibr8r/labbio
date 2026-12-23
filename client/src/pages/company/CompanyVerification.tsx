@@ -29,7 +29,7 @@ export default function CompanyVerification() {
         title={L("التوثيق", "Verification")}
         subtitle={org.verificationSource
           ? L("هذا الحساب مفتوح من شركتك وبنفس رخصتها، فيُوثَّق معها مرة واحدة.", "This account was opened from your company, on its licence, so it is verified with it, once.")
-          : L("مكان واحد لمستندات المنشأة: ارفع الرخصة وهوية المسؤول مرة واحدة، ويراجعها فريق labbio.", "One place for your company documents: upload the licence and the responsible person's ID once, and labbio staff review them.")}
+          : L("مكان واحد لمستندات المنشأة: ارفع الرخصة وهوية المسؤول مرة واحدة، ويراجعها فريق لبيبد.", "One place for your company documents: upload the licence and the responsible person's ID once, and LabiBid staff review them.")}
       />
       {!org.verificationSource && linked && provider && provider.verificationStatus !== org.verificationStatus && (
         <Note tone="info" className="mb-5">

@@ -45,7 +45,7 @@ function BoardContent() {
 
   const stageInfo: Record<Stage, { label: string; hint: string; icon: React.ReactNode; tone: "default" | "teal" | "gold" | "danger" }> = {
     documents: { label: L("توقفت عند الوثائق", "Stopped at documents"), hint: L("فتحت الحساب ولم ترسل الوثائق", "Opened, no documents sent"), icon: <FileWarning className="size-5" />, tone: "gold" },
-    review: { label: L("بانتظار المراجعة", "Waiting for review"), hint: L("الوثائق عند فريق labbio", "Documents are with labbio staff"), icon: <Hourglass className="size-5" />, tone: "teal" },
+    review: { label: L("بانتظار المراجعة", "Waiting for review"), hint: L("الوثائق عند فريق لبيبد", "Documents are with LabiBid staff"), icon: <Hourglass className="size-5" />, tone: "teal" },
     info: { label: L("بانتظار معلومات منها", "Waiting for their information"), hint: L("طُلبت معلومات أو رُفض التوثيق", "Information requested, or rejected"), icon: <MessageSquareWarning className="size-5" />, tone: "danger" },
     renewal: { label: L("تجديد الرخصة", "Licence renewal"), hint: L(`تنتهي خلال 60 يوماً أو انتهت`, "Ends within 60 days, or expired"), icon: <CalendarClock className="size-5" />, tone: "default" },
   };

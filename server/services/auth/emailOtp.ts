@@ -47,10 +47,10 @@ export function maskEmail(email: string): string {
 
 function codeEmail(code: string, locale: "ar" | "en") {
   const minutes = CODE_TTL_MS / 60_000;
-  const subject = locale === "en" ? `Your labbio sign-in code: ${code}` : `رمز الدخول إلى labbio: ${code}`;
+  const subject = locale === "en" ? `Your LabiBid sign-in code: ${code}` : `رمز الدخول إلى labbio: ${code}`;
   const lines = locale === "en"
-    ? [`Your sign-in code is ${code}.`, `It expires in ${minutes} minutes. If you did not ask for it, ignore this email.`, "Never share this code with anyone, including labbio staff."]
-    : [`رمز الدخول الخاص بك هو ${code}.`, `صالح لمدة ${minutes} دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.`, "لا تشارك هذا الرمز مع أي شخص، ولا حتى فريق labbio."];
+    ? [`Your sign-in code is ${code}.`, `It expires in ${minutes} minutes. If you did not ask for it, ignore this email.`, "Never share this code with anyone, including LabiBid staff."]
+    : [`رمز الدخول الخاص بك هو ${code}.`, `صالح لمدة ${minutes} دقائق. إذا لم تطلبه فتجاهل هذه الرسالة.`, "لا تشارك هذا الرمز مع أي شخص، ولا حتى فريق لبيبد."];
   const dir = locale === "en" ? "ltr" : "rtl";
   const html = `<div dir="${dir}" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a"><p>${lines[0].replace(code, `<strong style="font-size:22px;letter-spacing:4px">${code}</strong>`)}</p><p>${lines[1]}</p><p style="color:#566375;font-size:13px">${lines[2]}</p></div>`;
   return { subject, text: lines.join("\n\n"), html };

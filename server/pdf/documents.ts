@@ -10,13 +10,13 @@ const L = {
     timeline: "مدة التنفيذ (أيام)", warranty: "الضمان (شهور)", validUntil: "العرض ساري حتى", paymentTerms: "شروط الدفع", inclusions: "يشمل", exclusions: "لا يشمل", alternatives: "بدائل مقترحة", notes: "ملاحظات",
     confidentiality: "عرض سري. هوية مقدم الخدمة مخفية حتى الترسية. المعلومات مخصصة للمستلم فقط.",
     anonymous: "مقدم الخدمة", stats: "التقييم", reviews: "عدد التقييمات", completed: "المشاريع المكتملة", experience: "سنوات الخبرة", verified: "موثّق", partial: "ترسية جزئية",
-    contractTitle: "الشروط والأحكام", terms: "اتفق الطرفان على نطاق العمل والبنود والقيمة الموضحة في هذا المستند. يلتزم كل طرف بصحة بياناته وبالحصول على التراخيص والموافقات اللازمة. لا تُعد لابيو طرفاً في العقد ولا تصدر فواتير ضريبية ولا تحتفظ بالأموال ولا تعمل كضامن أو وكيل عن أي طرف. تُدار التغييرات والإلغاءات والنزاعات وفق ما يتفق عليه الطرفان وبما لا يخالف القوانين السارية في دولة الإمارات العربية المتحدة. هذا النموذج لا يغني عن مراجعة قانونية متخصصة للحالات المنظمة أو عالية القيمة.",
+    contractTitle: "الشروط والأحكام", terms: "اتفق الطرفان على نطاق العمل والبنود والقيمة الموضحة في هذا المستند. يلتزم كل طرف بصحة بياناته وبالحصول على التراخيص والموافقات اللازمة. لا تُعد لبيبد طرفاً في العقد ولا تصدر فواتير ضريبية ولا تحتفظ بالأموال ولا تعمل كضامن أو وكيل عن أي طرف. تُدار التغييرات والإلغاءات والنزاعات وفق ما يتفق عليه الطرفان وبما لا يخالف القوانين السارية في دولة الإمارات العربية المتحدة. هذا النموذج لا يغني عن مراجعة قانونية متخصصة للحالات المنظمة أو عالية القيمة.",
     signatures: "التوقيعات الإلكترونية", buyerSign: "العميل", providerSign: "مقدم الخدمة", signedAt: "وقّع إلكترونياً في", pending: "بانتظار التوقيع", signatureMethod: "طريقة التوقيع", signatureHash: "بصمة المستند", typedAcceptance: "إقرار إلكتروني بالاسم المكتوب وتأكيد قراءة العقد",
     issuedBy: "صادر من", dueDate: "تاريخ الاستحقاق", amountPaid: "المدفوع", balance: "المتبقي", paidTo: "يُدفع مباشرة إلى",
-    invoiceNote: "لابيو لا تُصدر فواتير ضريبية ولا تعالج المدفوعات. الفاتورة الضريبية الرسمية يصدرها الطرف المسؤول قانونياً. ادُفع للمزود مباشرة.",
+    invoiceNote: "لبيبد لا تُصدر فواتير ضريبية ولا تعالج المدفوعات. الفاتورة الضريبية الرسمية يصدرها الطرف المسؤول قانونياً. ادُفع للمزود مباشرة.",
     receiptNo: "رقم الإيصال", project: "المشروع", accepted: "مقبول", submitted: "مُقدَّم",
     page: "صفحة", status: "الحالة", date: "التاريخ", buyerInfo: "بيانات العميل", contact: "التواصل", address: "العنوان", license: "الرخصة", emirate: "الإمارة",
-    footer: "مستند مولّد آلياً من لابيو",
+    footer: "مستند مولّد آلياً من لبيبد",
   },
   en: {
     quotation: "Official quotation", contract: "Service contract", po: "Purchase order", rental: "Rental agreement", invoice: "Invoice", creditNote: "Credit note", claim: "Payment claim", receipt: "Delivery receipt",
@@ -25,13 +25,13 @@ const L = {
     timeline: "Timeline (days)", warranty: "Warranty (months)", validUntil: "Valid until", paymentTerms: "Payment terms", inclusions: "Inclusions", exclusions: "Exclusions", alternatives: "Alternatives", notes: "Notes",
     confidentiality: "Confidential. The provider's identity is hidden until award. For the recipient only.",
     anonymous: "Provider", stats: "Rating", reviews: "Reviews", completed: "Completed projects", experience: "Years of experience", verified: "Verified", partial: "Partial award",
-    contractTitle: "Terms and conditions", terms: "The parties agree to the scope, items and consideration shown in this document. Each party is responsible for the accuracy of its information and for obtaining all required licences and approvals. labbio is not a party to the contract, issues no tax invoices, holds no funds and acts neither as guarantor nor agent for either party. Changes, cancellations and disputes are handled as agreed by the parties and subject to the laws applicable in the United Arab Emirates. This template does not replace qualified legal review for regulated or high-value matters.",
+    contractTitle: "Terms and conditions", terms: "The parties agree to the scope, items and consideration shown in this document. Each party is responsible for the accuracy of its information and for obtaining all required licences and approvals. LabiBid is not a party to the contract, issues no tax invoices, holds no funds and acts neither as guarantor nor agent for either party. Changes, cancellations and disputes are handled as agreed by the parties and subject to the laws applicable in the United Arab Emirates. This template does not replace qualified legal review for regulated or high-value matters.",
     signatures: "Electronic signatures", buyerSign: "Client", providerSign: "Provider", signedAt: "Electronically signed at", pending: "Awaiting signature", signatureMethod: "Signature method", signatureHash: "Document hash", typedAcceptance: "Electronic acknowledgement by typed name and confirmation of reading",
     issuedBy: "Issued by", dueDate: "Due date", amountPaid: "Paid", balance: "Balance", paidTo: "Pay directly to",
-    invoiceNote: "labbio does not issue tax invoices or process payments. The legally responsible party issues the official tax invoice. Pay the provider directly.",
+    invoiceNote: "LabiBid does not issue tax invoices or process payments. The legally responsible party issues the official tax invoice. Pay the provider directly.",
     receiptNo: "Receipt no.", project: "Project", accepted: "Accepted", submitted: "Submitted",
     page: "Page", status: "Status", date: "Date", buyerInfo: "Client details", contact: "Contact", address: "Address", license: "Licence", emirate: "Emirate",
-    footer: "Document generated by labbio",
+    footer: "Document generated by LabiBid",
   },
 } as const;
 
@@ -53,10 +53,10 @@ export type QuotationDocInput = {
   buyerLabel?: string | null;
 };
 
-export async function buildQuotationPdf(input: QuotationDocInput, brand = "labbio") {
+export async function buildQuotationPdf(input: QuotationDocInput, brand = "LabiBid") {
   const { locale } = input;
   const t = L[locale];
-  const ctx = createDoc({ locale, brandName: brand, meta: { title: `${t.quotation} ${input.quotation.quoteNo}`, subject: input.request.title, keywords: "quotation,lab bio".replace("lab bio", "labbio") } });
+  const ctx = createDoc({ locale, brandName: brand, meta: { title: `${t.quotation} ${input.quotation.quoteNo}`, subject: input.request.title, keywords: "quotation,LabiBid" } });
   const { doc, font, rtl, width, left } = ctx;
   const title = input.revealedProvider ? t.quotation : `${t.quotation} — ${t.anonymous} ${input.quotation.alias}`;
   let y = docHeader(ctx, {
@@ -71,7 +71,7 @@ export async function buildQuotationPdf(input: QuotationDocInput, brand = "labbi
     y += 4;
   };
   kv([
-    { label: t.buyer, value: input.buyerLabel ?? (rtl ? "عميل على لابيو" : "labbio client") },
+    { label: t.buyer, value: input.buyerLabel ?? (rtl ? "عميل على لبيبد" : "LabiBid client") },
     { label: t.emirate, value: input.request.emirateCode ?? "—" },
     { label: t.currency, value: input.quotation.currency },
     { label: t.timeline, value: input.quotation.timelineDays == null ? "—" : String(input.quotation.timelineDays) },
@@ -156,7 +156,7 @@ export type ContractDocInput = {
   paymentStages?: Array<{ seq: number; label: string; pct: string; amount: string; when: string }>;
 };
 
-export async function buildContractPdf(input: ContractDocInput, brand = "labbio") {
+export async function buildContractPdf(input: ContractDocInput, brand = "LabiBid") {
   const { locale } = input;
   const t = L[locale];
   const kind = input.contract.type === "purchase_order" ? t.po : input.contract.type === "rental_agreement" ? t.rental : t.contract;
@@ -231,7 +231,7 @@ export type InvoiceDocInput = {
   taxRule?: { nameEn?: string; nameAr?: string; rate?: string } | null;
 };
 
-export async function buildInvoicePdf(input: InvoiceDocInput, brand = "labbio") {
+export async function buildInvoicePdf(input: InvoiceDocInput, brand = "LabiBid") {
   const { locale } = input;
   const t = L[locale];
   const kind = input.invoice.type === "payment_claim" ? t.claim : input.invoice.type === "receipt" ? t.receipt : input.invoice.type === "credit_note" ? t.creditNote : t.invoice;
@@ -268,7 +268,7 @@ export type ReceiptDocInput = {
   provider: { displayName: string; legalName?: string | null };
 };
 
-export async function buildReceiptPdf(input: ReceiptDocInput, brand = "labbio") {
+export async function buildReceiptPdf(input: ReceiptDocInput, brand = "LabiBid") {
   const { locale } = input;
   const t = L[locale];
   const ctx = createDoc({ locale, brandName: brand, meta: { title: `${t.receipt} ${input.receipt.receiptNo}` } });

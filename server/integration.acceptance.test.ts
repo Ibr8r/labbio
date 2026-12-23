@@ -28,7 +28,7 @@ import { sweepWarrantyEnding } from "./services/warranty";
 import { processOutbox, sweepInvoiceDue, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
 import { issueReturnCredits } from "./services/credits";
-import { seedCms } from "./seed";
+import { applyBrandRename, seedCms } from "./seed";
 import { CMS_TERMS_REVISIONS } from "./seedCmsContent";
 import { pendingTerms } from "./services/legal";
 import { sweepPaymentStages } from "./services/paymentStages";
@@ -1752,7 +1752,7 @@ suite("scenario 12: phone sign-in with SMS codes", () => {
     expect(st).toMatchObject({ phoneMasked: `+971 ${p.e164.slice(4, 6)} *** **${p.e164.slice(-2)}`, expiresInSec: 300, resendInSec: 60 });
     const sms = texts.at(-1)!;
     expect(sms.to).toBe(p.e164);
-    expect(sms.body).toMatch(/رمز التحقق في labbio هو \d{6}/);
+    expect(sms.body).toMatch(/رمز التحقق في لبيبد هو \d{6}/);
     expect(sms.body).toMatch(/@labbio\.example #\d{6}$/);
     const code = lastCode(p.e164);
     const row = (await db().select().from(s.phoneOtpChallenges).where(eq(s.phoneOtpChallenges.id, st.challengeId)))[0];
@@ -1793,7 +1793,7 @@ suite("scenario 12: phone sign-in with SMS codes", () => {
   it("five wrong tries burn a code, expired codes fail, and a code for one purpose cannot be used for another", async () => {
     const p = newPhone();
     const st = await anon.auth.phone.start({ phone: p.local, locale: "en" });
-    expect(texts.at(-1)!.body).toMatch(/^Your labbio code is \d{6}\./);
+    expect(texts.at(-1)!.body).toMatch(/^Your LabiBid code is \d{6}\./);
     const code = lastCode(p.e164);
     const wrong = code === "999999" ? "888888" : "999999";
     for (let i = 0; i < 5; i++) await expect(anon.auth.phone.verify({ challengeId: st.challengeId, code: wrong })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -6292,5 +6292,29 @@ suite("scenario 69: agreed payment schedule — buyer proposes, provider counter
     await pbC.award.cancel({ id: res.awardId, reason: "Budget moved to next quarter" });
     const rows = await db().select().from(s.paymentStages).where(eq(s.paymentStages.projectId, res.projectId));
     expect(rows.map((x) => x.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+  });
+});
+
+suite("scenario 70: platform renamed to LabiBid (لبيبد) — site content only, user data untouched", () => {
+  it("updates the brand setting, pages, FAQ and flag texts once; emails, sign-in ids and past notifications stay as they were", async () => {
+    const d = db();
+    const u = await mkUser("Rename Keeper", "user", `keep-${process.pid}@labbio.test`);
+    await d.execute(sql`UPDATE system_settings SET \`value\` = JSON_SET(\`value\`, '$.brandName', 'labbio', '$.arabicMarketingName', 'لابيو') WHERE \`key\` = 'brand'`);
+    const page = (await d.select().from(s.cmsPages).where(eq(s.cmsPages.slug, "about")))[0];
+    await d.update(s.cmsPages).set({ titleAr: "عن labbio", titleEn: "About labbio", bodyEn: `${page.bodyEn}\n\nOn labbio you compare.` }).where(eq(s.cmsPages.id, page.id));
+    await d.insert(s.notifications).values({ id: newId(), userId: u.id, type: "system", titleAr: "مرحباً في labbio", titleEn: "Welcome to labbio", bodyAr: "labbio", bodyEn: "labbio" } as never);
+    await applyBrandRename(d as never); await applyBrandRename(d as never);
+    const brand = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "brand")))[0].value as Record<string, string>;
+    expect(brand.brandName).toBe("LabiBid");
+    expect(brand.arabicMarketingName).toBe("لبيبد");
+    const after = (await d.select().from(s.cmsPages).where(eq(s.cmsPages.id, page.id)))[0];
+    expect([after.titleAr, after.titleEn]).toEqual(["عن لبيبد", "About LabiBid"]);
+    expect(after.bodyEn).toContain("On LabiBid you compare.");
+    expect(after.bodyEn).not.toMatch(/labbio/i);
+    const me = (await d.select().from(s.users).where(eq(s.users.id, u.id)))[0];
+    expect(me.email).toBe(`keep-${process.pid}@labbio.test`);
+    expect(me.openId).toBe(u.openId);
+    const n = (await d.select().from(s.notifications).where(eq(s.notifications.userId, u.id)))[0];
+    expect(n.titleEn).toBe("Welcome to labbio");
   });
 });

@@ -107,18 +107,18 @@ export async function providerHead(pathname: string, base: string): Promise<Page
   if (!p) return null;
   const servicesAr = p.services.slice(0, 3).map((x) => x.nameAr).join("، ");
   const servicesEn = p.services.slice(0, 3).map((x) => x.nameEn).join(", ");
-  const title = `${p.nameAr} — مزود موثّق | ${p.nameEn} — verified provider | labbio`;
-  const description = `${p.nameAr}: مزود موثّق على labbio${servicesAr ? ` في ${servicesAr}` : ""}. اطلب عروض أسعار وقارن بينها. ${p.nameEn}: verified provider on labbio${servicesEn ? ` for ${servicesEn}` : ""}.`;
+  const title = `${p.nameAr} — مزود موثّق | ${p.nameEn} — verified provider | LabiBid`;
+  const description = `${p.nameAr}: مزود موثّق على لبيبد${servicesAr ? ` في ${servicesAr}` : ""}. اطلب عروض أسعار وقارن بينها. ${p.nameEn}: verified provider on لبيبد${servicesEn ? ` for ${servicesEn}` : ""}.`;
   const canonical = `${base}${providerPagePath(p.id)}`;
   const org: Record<string, unknown> = {
     "@context": "https://schema.org", "@type": "Organization", name: p.nameAr, alternateName: p.nameEn, url: canonical,
     description: p.aboutAr || p.aboutEn || p.headline || undefined,
     areaServed: p.emirates.map((code) => { const pl = EMIRATE_PLACES.find((e) => e.code === code)!; return { "@type": "AdministrativeArea", name: pl.en, alternateName: pl.ar }; }),
     knowsAbout: p.services.map((x) => x.nameEn),
-    // only ratings people really left on labbio, and only when there is at least one
+    // only ratings people really left on LabiBid, and only when there is at least one
     ...(p.rating != null && p.reviewCount > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: p.rating, reviewCount: p.reviewCount, bestRating: 5, worstRating: 1 } } : {}),
   };
-  const crumbs = breadcrumbJsonLd([{ name: "labbio", url: `${base}/` }, { name: p.nameAr, url: canonical }]);
+  const crumbs = breadcrumbJsonLd([{ name: "LabiBid", url: `${base}/` }, { name: p.nameAr, url: canonical }]);
   return { title, description, canonical, index: indexingOn(), jsonLd: [org, crumbs] };
 }
 

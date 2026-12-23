@@ -72,8 +72,8 @@ export type PageHead = { title: string; description: string; canonical: string; 
  */
 export function siteJsonLd(base: string): Array<Record<string, unknown>> {
   return [
-    { "@context": "https://schema.org", "@type": "Organization", "@id": `${base}/#org`, name: "labbio", url: `${base}/`, logo: `${base}/labbio-logo.png`, areaServed: { "@type": "Country", name: "United Arab Emirates" } },
-    { "@context": "https://schema.org", "@type": "WebSite", "@id": `${base}/#site`, name: "labbio", url: `${base}/`, inLanguage: ["ar", "en"], publisher: { "@id": `${base}/#org` } },
+    { "@context": "https://schema.org", "@type": "Organization", "@id": `${base}/#org`, name: "LabiBid", url: `${base}/`, logo: `${base}/labibid-logo-full.png`, areaServed: { "@type": "Country", name: "United Arab Emirates" } },
+    { "@context": "https://schema.org", "@type": "WebSite", "@id": `${base}/#site`, name: "LabiBid", url: `${base}/`, inLanguage: ["ar", "en"], publisher: { "@id": `${base}/#org` } },
   ];
 }
 
@@ -81,7 +81,7 @@ export function breadcrumbJsonLd(items: Array<{ name: string; url: string }>): R
   return { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items.map((it, i) => ({ "@type": "ListItem", position: i + 1, name: it.name, item: it.url })) };
 }
 
-const SITE_AR = "labbio";
+const SITE_AR = "لبيبد";
 
 /** Title, description and indexing for a public service page, or null when the address is not one. */
 export async function serviceHead(pathname: string, base: string): Promise<PageHead | null> {
@@ -96,7 +96,7 @@ export async function serviceHead(pathname: string, base: string): Promise<PageH
   if (!cat) return null;
   const sec = await placeSection(all, cat, place);
   const canonical = `${base}${servicePagePath(cat.slug, place?.slug)}`;
-  const crumbs = [{ name: "labbio", url: `${base}/` }, { name: "الخدمات", url: `${base}/categories` },
+  const crumbs = [{ name: "LabiBid", url: `${base}/` }, { name: "الخدمات", url: `${base}/categories` },
     ...breadcrumb(all, cat.id).map((c) => ({ name: c.nameAr, url: `${base}${servicePagePath(c.slug)}` }))];
   if (place && sec.place) crumbs.push({ name: place.ar, url: canonical });
   const service = (description: string) => ({
@@ -136,7 +136,7 @@ export function applyHead(html: string, head: PageHead | null): string {
   return out;
 }
 
-export const SHARE_IMAGE = "/og-labbio.jpg";
+export const SHARE_IMAGE = "/og-labibid.jpg";
 
 /**
  * Link previews (WhatsApp, X, LinkedIn…) need absolute addresses: the shared image and the page's own address.
@@ -152,7 +152,7 @@ export function applySocial(html: string, base: string, path: string): string {
     `<meta property="og:image:type" content="image/jpeg" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
-    `<meta property="og:image:alt" content="labbio — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك | Tell us what you need. Let professionals compete for your business." />`,
+    `<meta property="og:image:alt" content="لبيبد — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك | Tell us what you need. Let professionals compete for your business." />`,
     `<meta name="twitter:image" content="${esc(img)}" />`,
   ].join("\n");
   return html.replace("</head>", `${tags}\n</head>`);

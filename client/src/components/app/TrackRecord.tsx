@@ -3,17 +3,17 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { TRACK_MIN_SAMPLES, type ProviderTrack } from "@shared/providerTrack";
 
-/** The provider's record on finished labbio projects. No identity: only rates and counts. */
+/** The provider's record on finished LabiBid projects. No identity: only rates and counts. */
 export function TrackRecord({ track, className }: { track: ProviderTrack | null | undefined; className?: string }) {
   const { L } = useI18n();
   if (!track) return null;
   if (track.completionPct == null && track.onTimePct == null && !track.disputesLost) {
-    return <span data-testid="track-record" data-state="new" className={cn("text-xs text-muted-foreground", className)} title={L(`تظهر النسب بعد ${TRACK_MIN_SAMPLES} مشاريع منتهية على labbio`, `Rates show after ${TRACK_MIN_SAMPLES} finished labbio projects`)}>
-      {track.completed ? L(`أنهى ${track.completed} مشروع على labbio`, `${track.completed} project${track.completed === 1 ? "" : "s"} completed on labbio`) : L("لا مشاريع منتهية على labbio بعد", "No finished labbio projects yet")}
+    return <span data-testid="track-record" data-state="new" className={cn("text-xs text-muted-foreground", className)} title={L(`تظهر النسب بعد ${TRACK_MIN_SAMPLES} مشاريع منتهية على لبيبد`, `Rates show after ${TRACK_MIN_SAMPLES} finished LabiBid projects`)}>
+      {track.completed ? L(`أنهى ${track.completed} مشروع على لبيبد`, `${track.completed} project${track.completed === 1 ? "" : "s"} completed on LabiBid`) : L("لا مشاريع منتهية على لبيبد بعد", "No finished LabiBid projects yet")}
     </span>;
   }
   return <span data-testid="track-record" data-state="rated" className={cn("inline-flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground", className)}>
-    {track.completionPct != null && <span className="inline-flex items-center gap-1" title={L(`أنهى ${track.completed} من ${track.closed} مشروعاً انتهت على labbio (المتبقي أُلغي أو دخل نزاعاً)`, `Completed ${track.completed} of ${track.closed} closed labbio projects (the rest were cancelled or disputed)`)}>
+    {track.completionPct != null && <span className="inline-flex items-center gap-1" title={L(`أنهى ${track.completed} من ${track.closed} مشروعاً انتهت على لبيبد (المتبقي أُلغي أو دخل نزاعاً)`, `Completed ${track.completed} of ${track.closed} closed LabiBid projects (the rest were cancelled or disputed)`)}>
       <CheckCircle2 className="size-3.5 text-teal" aria-hidden />{L(`أنجز ${track.completionPct}٪ من مشاريعه`, `${track.completionPct}% of projects completed`)}
     </span>}
     {track.onTimePct != null && <span className="inline-flex items-center gap-1" title={L(`سُلّم في موعده أو قبله: ${track.onTimeSamples} مشروعاً محسوباً`, `Delivered by the planned end date, over ${track.onTimeSamples} projects`)}>

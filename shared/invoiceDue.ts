@@ -1,5 +1,5 @@
 /**
- * Invoice due-date reminders. labbio holds no funds: these only remind the parties of what they agreed.
+ * Invoice due-date reminders. LabiBid holds no funds: these only remind the parties of what they agreed.
  * Before the due date the buyer hears once; when it passes the invoice turns overdue and both sides hear;
  * then the buyer is reminded again at a few fixed points (each at most once).
  */

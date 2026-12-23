@@ -11,8 +11,8 @@ type L = (ar: string, en: string) => string;
 
 /** One sentence on how to sign in here, from the methods that are on. */
 export function signInMethodsText(L: L, m: { email: boolean; sms: boolean }): string {
-  if (m.email && m.sms) return L("ادخل إلى labbio برمز لمرة واحدة يصلك على بريدك الإلكتروني أو موبايلك، دون كلمة مرور.", "Sign in to labbio with a one-time code sent to your email or mobile — no password.");
-  if (m.email) return L("ادخل إلى labbio برمز لمرة واحدة يصلك على بريدك الإلكتروني، دون كلمة مرور.", "Sign in to labbio with a one-time code sent to your email — no password.");
-  if (m.sms) return L("ادخل إلى labbio برمز لمرة واحدة يصلك على موبايلك، دون كلمة مرور.", "Sign in to labbio with a one-time code sent to your mobile — no password.");
-  return L("ادخل إلى labbio من صفحة تسجيل الدخول.", "Sign in to labbio from the sign-in page.");
+  if (m.email && m.sms) return L("ادخل إلى لبيبد برمز لمرة واحدة يصلك على بريدك الإلكتروني أو موبايلك، دون كلمة مرور.", "Sign in to LabiBid with a one-time code sent to your email or mobile — no password.");
+  if (m.email) return L("ادخل إلى لبيبد برمز لمرة واحدة يصلك على بريدك الإلكتروني، دون كلمة مرور.", "Sign in to LabiBid with a one-time code sent to your email — no password.");
+  if (m.sms) return L("ادخل إلى لبيبد برمز لمرة واحدة يصلك على موبايلك، دون كلمة مرور.", "Sign in to LabiBid with a one-time code sent to your mobile — no password.");
+  return L("ادخل إلى لبيبد من صفحة تسجيل الدخول.", "Sign in to LabiBid from the sign-in page.");
 }

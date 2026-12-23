@@ -27,8 +27,8 @@ export default function CategoryDetail() {
   const name = data ? bi(data) : "";
   const heading = place ? L(`${name} في ${placeName}`, `${name} in ${placeName}`) : name;
   useEffect(() => {
-    document.title = data ? `${heading} | labbio` : `${locale === "ar" ? "الصفحة غير موجودة" : "Page not found"} | labbio`;
-    return () => { document.title = locale === "ar" ? "labbio — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "labbio — Tell us what you need. Let professionals compete for your business."; };
+    document.title = data ? `${heading} | LabiBid` : `${locale === "ar" ? "الصفحة غير موجودة" : "Page not found"} | LabiBid`;
+    return () => { document.title = locale === "ar" ? "لبيبد — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك" : "LabiBid — Tell us what you need. Let professionals compete for your business."; };
   }, [data, heading, locale]);
   if (!slug || badPlace || (!category.isLoading && !category.isError && data === null)) {
     return <div className="container py-12"><EmptyState title={t("e.notFoundTitle")} hint={L("لم نجد هذا التصنيف أو لم يعد منشوراً. تصفّح الكتالوج لاختيار خدمة أخرى.", "This category was not found or is no longer published. Browse the catalog to choose another service.")} action={<Link href="/categories" className="font-semibold text-teal">{t("nav.categories")}</Link>} /></div>;

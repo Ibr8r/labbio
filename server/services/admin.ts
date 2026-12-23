@@ -550,7 +550,7 @@ export const adminRouter = router({
     const d = db();
     const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
     if (!f) throw notFound("Flag");
-    if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
+    if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: LabiBid does not hold funds");
     if (input.enabled && f.key === FLAGS.phoneLogin && !smsSendingConfigured()) throw badRequest(`Phone sign-in cannot be enabled until the server is configured: missing ${missingSmsSettings().join(", ")}`);
     if (input.enabled && f.key === FLAGS.emailProvider && !emailSendingConfigured()) throw badRequest(`Email cannot be enabled until the server is configured: missing ${missingEmailSettings().join(", ")}`);
     await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));

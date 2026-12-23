@@ -48,7 +48,7 @@ Copy `.env.example` to `.env.local` or inject production values through the plat
 | `SMTP_URL` | For email | SMTP connection URL, e.g. `smtps://USER:CHANGE_ME@email-smtp.me-central-1.amazonaws.com:465` | Secret. Any SMTP provider works (SES, SendGrid, Mailgun, Microsoft 365). |
 | `SMTP_FROM` | For email | `labbio <no-reply@your-domain.ae>` | Must be a verified sender/domain at the provider (SPF, DKIM, DMARC). |
 | `EMAIL_REPLY_TO` | Optional | Empty or `support@your-domain.ae` | Reply-To header. |
-| `APP_BASE_URL` | For email | `https://labbio.app` | Public origin for links in emails. |
+| `APP_BASE_URL` | For email | `https://labibid.com` | Public origin for links in emails. |
 | `EMAIL_LINK_SECRET` | Optional | Empty; falls back to `MANUS_JWT_SECRET` | Secret. Signs one-click unsubscribe links; rotating it invalidates links in old emails. |
 | `SMS_PROVIDER` | For phone sign-in | `twilio` (production) or `log` (development: codes go to the server log; refused in production) | |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | For phone sign-in | From the Twilio console | Secret (auth token). |

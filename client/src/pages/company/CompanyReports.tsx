@@ -84,7 +84,7 @@ export default function CompanyReports() {
       <p className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground"><span className="flex items-center gap-1.5"><span className="size-2 rounded bg-teal" />{L("مُرسّى", "Awarded")}</span><span className="flex items-center gap-1.5"><span className="size-2 rounded bg-navy/60 dark:bg-white/50" />{L("مُفوتر", "Invoiced")}</span><span className="flex items-center gap-1.5"><span className="size-2 rounded bg-gold" />{L("مدفوع", "Paid")}</span></p>
     </Section>
     {r.otherCurrencyAwards > 0 && <Note tone="info">{L(`${r.otherCurrencyAwards} ترسية بعملة غير الدرهم لم تُجمع مع الأرقام أعلاه.`, `${r.otherCurrencyAwards} award(s) in another currency are not added to the figures above.`)}</Note>}
-    <Note tone="legal">{L("التقرير من سجلات المنصة: الترسيات والفواتير والدفعات المؤكدة. labbio لا تحتفظ بالأموال ولا تصدر فواتير ضريبية.", "Built from platform records: awards, invoices and confirmed payments. labbio holds no funds and issues no tax invoices.")}</Note>
+    <Note tone="legal">{L("التقرير من سجلات المنصة: الترسيات والفواتير والدفعات المؤكدة. لبيبد لا تحتفظ بالأموال ولا تصدر فواتير ضريبية.", "Built from platform records: awards, invoices and confirmed payments. LabiBid holds no funds and issues no tax invoices.")}</Note>
   </div>;
 }
 

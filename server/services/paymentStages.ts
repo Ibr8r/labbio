@@ -6,7 +6,7 @@ import { audit, newId, notify, type DbOrTx } from "./core";
 import { withOwner } from "./projectOwner";
 
 /**
- * The agreed payment schedule of a contract, stage by stage (see shared/paymentPlan.ts). labbio holds no money: a stage
+ * The agreed payment schedule of a contract, stage by stage (see shared/paymentPlan.ts). LabiBid holds no money: a stage
  * only says when the provider may claim which part of the contract value; each claim is its own invoice, paid directly.
  */
 
