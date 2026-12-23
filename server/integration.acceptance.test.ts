@@ -25,7 +25,7 @@ import { registerDevRoutes } from "./http/dev";
 import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
 import { sweepWarrantyEnding } from "./services/warranty";
-import { processOutbox, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
+import { processOutbox, sweepInvoiceDue, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
 import { pendingFor } from "./services/pending";
 import { recordError, trpcError } from "./services/monitoring";
 import { TRPCError } from "@trpc/server";
@@ -5586,5 +5586,107 @@ suite("scenario 64: each company puts a team member in charge of a project; that
     await oc.projectOwner.set({ projectId: id, userId: null });
     expect((await oi(oc)).owner).toBeNull();
     expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, id), eq(s.auditLogs.action, "project.set_owner")))).length).toBe(2);
+  });
+});
+
+suite("scenario 65: company approval policies hold awards and change orders until approved", () => {
+  it("award waits for approval (reject, then approve runs it), change-order increase waits too, and a proposal counts as the proposer's agreement", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("Policy owner", "user", `pol-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    const appr = await mkUser("Policy approver", "user", `pol-a-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: appr.id, orgRole: "approver", status: "active" } as never);
+    const ac = caller(appr);
+    await oc.org.saveApprovalPolicy({ orgId, name: "Awards over 1,000", entityType: "award", minAmount: "1000", steps: [{ step: 1, orgRole: "approver" }], preventSelfApproval: true, isActive: true });
+    await oc.org.saveApprovalPolicy({ orgId, name: "Any price increase", entityType: "change_order", steps: [{ step: 1, orgRole: "approver" }], preventSelfApproval: true, isActive: true });
+    const prov = await newProvider("Policy", cat);
+    const req = await publish(oc, reqInput(cat, { buyerOrgId: orgId }));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "5000" }]);
+    await oc.quote.close({ requestId: req.id });
+    const awards = async () => db().select().from(s.awards).where(eq(s.awards.requestId, req.id));
+    const notes = async (u: number, type: string) => db().select().from(s.notifications).where(and(eq(s.notifications.userId, u), eq(s.notifications.type, type)));
+
+    // 1) the award waits: nothing is awarded, the approver sees it with its title, a second try is refused
+    const first1 = (await oc.award.accept({ quotationId: qid, confirm: true } as never)) as { pendingApproval: boolean; approvalRequestId: string; projectId: string | null };
+    expect(first1).toMatchObject({ pendingApproval: true, projectId: null });
+    expect(await awards()).toHaveLength(0);
+    await expect(oc.award.accept({ quotationId: qid, confirm: true } as never)).rejects.toThrow(/already waiting/);
+    const inbox = (await ac.org.myApprovals({ orgId })) as Array<{ id: string; entityType: string; note: string | null; subject: { title: string; link: string } | null }>;
+    const row = inbox.find((x) => x.id === first1.approvalRequestId)!;
+    expect(row).toMatchObject({ entityType: "award", note: null, subject: { title: req.title ?? expect.any(String), link: `/company/requests/${req.id}` } });
+    expect((await ac.pending.list()).items.some((i) => i.key === `ap:${first1.approvalRequestId}` && i.title !== first1.approvalRequestId)).toBe(true);
+    expect((await notes(appr.id, "approval.needed")).length).toBeGreaterThan(0);
+    // the person who asked cannot approve it
+    await expect(oc.request.decideApproval({ approvalRequestId: first1.approvalRequestId, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 2) rejected: still nothing awarded, the person who asked is told
+    expect(await ac.request.decideApproval({ approvalRequestId: first1.approvalRequestId, decision: "rejected", comment: "Get a second quote" })).toMatchObject({ status: "rejected" });
+    expect(await awards()).toHaveLength(0);
+    expect(await notes(owner.id, "approval.rejected")).toHaveLength(1);
+
+    // 3) asked again and approved: the award runs in the asker's name and the project exists
+    const again = (await oc.award.accept({ quotationId: qid, confirm: true } as never)) as { pendingApproval: boolean; approvalRequestId: string };
+    expect(again.pendingApproval).toBe(true);
+    expect(await ac.request.decideApproval({ approvalRequestId: again.approvalRequestId, decision: "approved" })).toMatchObject({ status: "approved" });
+    const aw = await awards();
+    expect(aw).toHaveLength(1);
+    expect(aw[0]).toMatchObject({ quotationId: qid, buyerOrgId: orgId, buyerUserId: owner.id, amount: expect.stringMatching(/^5\d{3}\.\d+$/) });
+    const proj = (await db().select().from(s.projects).where(eq(s.projects.awardId, aw[0].id)))[0];
+    expect(proj).toBeTruthy();
+    expect(await notes(owner.id, "approval.approved")).toHaveLength(1);
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, aw[0].id), eq(s.auditLogs.action, "award.create")))).map((x) => x.actorUserId)).toEqual([owner.id]);
+
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.awardId, aw[0].id)))[0];
+    await oc.contract.sign({ id: contract.id, confirmRead: true, typedName: "Policy Owner" });
+    await prov.c.contract.sign({ id: contract.id, confirmRead: true, typedName: "Policy Provider" });
+    await prov.c.project.start({ id: proj.id });
+
+    // 4) a price increase proposed by the provider: the company's yes waits for its approver
+    const co = await prov.c.project.proposeChange({ projectId: proj.id, description: "Extra copper piping run of 6 metres", priceDelta: "800", timeDeltaDays: 1 });
+    await expect(prov.c.project.decideChange({ changeOrderId: co.id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const held = await oc.project.decideChange({ changeOrderId: co.id, approve: true });
+    expect(held).toMatchObject({ pendingApproval: true, status: "pending" });
+    const coAr = (await db().select().from(s.approvalRequests).where(and(eq(s.approvalRequests.entityType, "change_order"), eq(s.approvalRequests.entityId, co.id))))[0];
+    expect(coAr).toMatchObject({ status: "pending", amount: expect.stringMatching(/^800\.0+$/) });
+    expect(await ac.request.decideApproval({ approvalRequestId: coAr.id, decision: "approved" })).toMatchObject({ status: "approved" });
+    const coAfter = (await db().select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id)))[0];
+    expect(coAfter.status).toBe("approved");
+    const projAfter = (await db().select().from(s.projects).where(eq(s.projects.id, proj.id)))[0];
+    expect((projAfter.priceSnapshot as { changeTotal?: string }).changeTotal).toBe("800.00");
+
+    // 5) a reduction proposed by the client: the provider's yes approves it at once (no company policy on reductions)
+    const red = await oc.project.proposeChange({ projectId: proj.id, description: "Skip the second indoor unit bracket", priceDelta: "150", timeDeltaDays: 0 });
+    await expect(oc.project.decideChange({ changeOrderId: red.id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await prov.c.project.decideChange({ changeOrderId: red.id, approve: true })).toMatchObject({ status: "approved", pendingApproval: false });
+
+    // 6) invoice due dates: a reminder 3 days before, overdue once passed (both sides hear once), later reminders, part payment
+    const inv = (await prov.c.billing.createInvoice({ projectId: proj.id, type: "invoice", dueInDays: 10 })) as { id: string };
+    const due = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].dueDate!;
+    const dayMs = 86_400_000;
+    const invNotes = async (u: number, type: string) => (await notes(u, type)).filter((x) => x.link === `/app/invoices/${inv.id}`);
+    await sweepInvoiceDue(new Date(due.getTime() - 5 * dayMs));
+    expect(await invNotes(owner.id, "invoice.due_soon")).toHaveLength(0);
+    await sweepInvoiceDue(new Date(due.getTime() - 2 * dayMs));
+    await sweepInvoiceDue(new Date(due.getTime() - 1 * dayMs));
+    expect(await invNotes(owner.id, "invoice.due_soon")).toHaveLength(1);
+    const status = async () => (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].status;
+    expect(await status()).toBe("issued");
+    await sweepInvoiceDue(new Date(due.getTime() + 3_600_000));
+    await sweepInvoiceDue(new Date(due.getTime() + 2 * dayMs));
+    expect(await status()).toBe("overdue");
+    expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(1);
+    expect(await invNotes(prov.u.id, "invoice.overdue")).toHaveLength(1);
+    await sweepInvoiceDue(new Date(due.getTime() + 8 * dayMs));
+    await sweepInvoiceDue(new Date(due.getTime() + 9 * dayMs));
+    expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(2);
+    expect(await invNotes(prov.u.id, "invoice.overdue")).toHaveLength(1);
+    // the overdue invoice can still be paid; a part payment shows as partly paid, then overdue again while a balance is left
+    const pay = await oc.billing.reportPayment({ invoiceId: inv.id, amount: "100", method: "bank_transfer", idempotencyKey: `pol-pay-${Date.now()}` } as never) as { id: string };
+    await prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    expect(await status()).toBe("partially_paid");
+    await sweepInvoiceDue(new Date(due.getTime() + 10 * dayMs));
+    expect(await status()).toBe("overdue");
+    expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(2);
   });
 });

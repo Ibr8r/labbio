@@ -11,7 +11,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, merchantSlot, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
-import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
+import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, approvalActions, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
 import { accountAllowance, assertMayOwn, businessFrom } from "./accountLimits";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
@@ -707,7 +707,10 @@ export const orgRouter = router({
       if (r.policyId && !policies.has(r.policyId)) policies.set(r.policyId, (await d.select({ steps: s.approvalPolicies.steps }).from(s.approvalPolicies).where(eq(s.approvalPolicies.id, r.policyId)).limit(1))[0]?.steps);
       const as = m ? await decidesAs(d, { orgId: r.orgId, steps: r.policyId ? policies.get(r.policyId) : undefined, currentStep: r.currentStep, userId: ctx.actor.user.id, role: m.role }) : false;
       const onBehalfOfName = typeof as === "number" ? (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, as)).limit(1))[0]?.name ?? "—" : null;
-      out.push({ ...r, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName, budget: await approvalBudget(d, r) });
+      // an award or a change order: what it is and where it opens (its stored note is internal data, not shown)
+      const action = r.entityType === "service_request" ? null : approvalActions.get(r.entityType);
+      const subject = action ? await action.describe(d, r) : null;
+      out.push({ ...r, note: action ? null : r.note, subject, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName, budget: r.entityType === "service_request" ? await approvalBudget(d, r) : null });
     }
     return out;
   }),

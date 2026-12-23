@@ -316,8 +316,11 @@ export async function matchProviders(tx: DbOrTx, req: Omit<MatchableRequest, "in
   return excluded.size ? out.filter((m) => !m.profileId || !excluded.has(m.profileId)) : out;
 }
 
-async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | null) {
-  const policies = await tx.select().from(s.approvalPolicies).where(and(eq(s.approvalPolicies.orgId, orgId), eq(s.approvalPolicies.entityType, "service_request"), eq(s.approvalPolicies.isActive, true)));
+export type ApprovalEntity = "service_request" | "award" | "change_order";
+
+/** The company's active approval policy for this kind of record and amount (the first that matches), or null. */
+export async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | null, entityType: ApprovalEntity = "service_request") {
+  const policies = await tx.select().from(s.approvalPolicies).where(and(eq(s.approvalPolicies.orgId, orgId), eq(s.approvalPolicies.entityType, entityType), eq(s.approvalPolicies.isActive, true)));
   const n = amount ? Number(amount) : 0;
   return policies.find((p) => (!p.minAmount || n >= Number(p.minAmount)) && (!p.maxAmount || n <= Number(p.maxAmount))) ?? null;
 }
@@ -325,6 +328,29 @@ async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | nu
 async function approverUserIds(tx: DbOrTx, orgId: string, orgRole: string) {
   const rows = await tx.select({ u: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.orgRole, orgRole as never), eq(s.organizationMembers.status, "active")));
   return rows.map((r) => r.u).filter((x): x is number => x !== null);
+}
+
+/**
+ * Records other than purchase requests that wait for a company approval (an award, a change order). Each kind
+ * registers what it is called and what happens once approved or rejected; decideApproval runs the same steps,
+ * stand-ins and self-approval rule for all of them. Registered by the module that owns the record (deals.ts).
+ */
+export type ApprovalAction = {
+  describe: (tx: DbOrTx, ar: typeof s.approvalRequests.$inferSelect) => Promise<{ title: string; ref: string | null; link: string }>;
+  approved: (tx: DbOrTx, ar: typeof s.approvalRequests.$inferSelect) => Promise<void>;
+  rejected: (tx: DbOrTx, ar: typeof s.approvalRequests.$inferSelect, comment?: string) => Promise<void>;
+};
+export const approvalActions = new Map<string, ApprovalAction>();
+
+/** Open an approval on a record: step one's approvers (and their stand-ins) are told. */
+export async function openApproval(tx: DbOrTx, a: Actor, o: { orgId: string; entityType: ApprovalEntity; entityId: string; policy: typeof s.approvalPolicies.$inferSelect; amount: string | null; note: string; titleAr: string; titleEn: string; body: string }) {
+  const steps = (o.policy.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }>).sort((x, y) => x.step - y.step);
+  const arId = newId();
+  await tx.insert(s.approvalRequests).values({ id: arId, orgId: o.orgId, entityType: o.entityType, entityId: o.entityId, policyId: o.policy.id, status: "pending", requestedByUserId: a.user.id, currentStep: 1, amount: o.amount, note: o.note });
+  const approvers = (await stepNotifyIds(tx, o.orgId, steps[0])).filter((u) => !(o.policy.preventSelfApproval && u === a.user.id));
+  await notify(tx, approvers, { type: "approval.needed", titleAr: o.titleAr, titleEn: o.titleEn, bodyAr: o.body, bodyEn: o.body, link: `/company/approvals?org=${encodeURIComponent(o.orgId)}`, scope: `company:${o.orgId}`, priority: "high", dedupeKey: `approval:${arId}` });
+  await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: `${o.entityType}.submitApproval`, entityType: o.entityType, entityId: o.entityId, after: { policy: o.policy.id, approvalRequestId: arId, amount: o.amount } });
+  return arId;
 }
 
 /** Who hears of an approval step: its assigned user or role members, plus the stand-ins of those away. */
@@ -1032,6 +1058,29 @@ export const requestRouter = router({
       const onBehalfOf = await decidesAs(tx, { orgId: ar.orgId, steps: policy?.steps, currentStep: ar.currentStep, userId: a.user.id, role: mem.role });
       if (onBehalfOf === false) throw forbidden("This step is assigned to another approver role");
       await tx.insert(s.approvalDecisions).values({ id: newId(), approvalRequestId: ar.id, step: ar.currentStep, approverUserId: a.user.id, decision: input.decision, comment: input.comment ?? null, onBehalfOfUserId: onBehalfOf });
+      const action = ar.entityType === "service_request" ? null : approvalActions.get(ar.entityType);
+      if (ar.entityType !== "service_request" && !action) throw badRequest("This kind of approval is not supported");
+      if (action) {
+        if (input.decision === "rejected") {
+          await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+          await action.rejected(tx, ar, input.comment);
+          await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: ar.entityType, entityId: ar.entityId, reason: input.comment, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
+          return { status: "rejected" as const };
+        }
+        const nextStep = ar.currentStep + 1;
+        if (nextStep > Math.max(steps.length, 1)) {
+          await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+          // the record goes ahead now, in the name of the person who asked; if it can no longer go ahead (the offer
+          // expired, the request was awarded meanwhile) the whole decision is undone and the reason is shown
+          await action.approved(tx, ar);
+          await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: ar.entityType, entityId: ar.entityId, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
+          return { status: "approved" as const };
+        }
+        await tx.update(s.approvalRequests).set({ currentStep: nextStep }).where(eq(s.approvalRequests.id, ar.id));
+        const what = await action.describe(tx, ar);
+        await notify(tx, await stepNotifyIds(tx, ar.orgId, steps[nextStep - 1]), { type: "approval.needed", titleAr: "بانتظار موافقتك", titleEn: "Awaiting your approval", bodyEn: what.title, bodyAr: what.title, link: `/company/approvals?org=${encodeURIComponent(ar.orgId)}`, scope: `company:${ar.orgId}`, priority: "high", dedupeKey: `approval:${ar.id}:${nextStep}` });
+        return { status: "pending" as const, nextStep };
+      }
       const req = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ar.entityId)))[0];
       if (input.decision === "rejected") {
         await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));

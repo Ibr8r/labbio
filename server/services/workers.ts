@@ -1,4 +1,6 @@
 import { sweepWarrantyEnding } from "./warranty";
+import { withOwner } from "./projectOwner";
+import { INVOICE_OPEN, dueStage } from "../../shared/invoiceDue";
 import { writeAllowed } from "./readOnly";
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
@@ -69,9 +71,9 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number };
 
-const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0 };
+const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0 };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -198,7 +200,7 @@ export async function sweepDocumentExpiry(now = new Date()): Promise<number> {
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -283,6 +285,9 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 5b. warranties ending within a month: the buyer hears once, while defects can still be reported
   out.warrantyEnding = await sweepWarrantyEnding(d, now);
+
+  // 5c. invoices: a reminder before the due date, overdue once it passes (both sides hear), later reminders to the buyer
+  out.invoicesDue = await sweepInvoiceDue(now);
 
   // 6. disputes past due → escalated
   const dsp = await d.execute(sql`UPDATE disputes SET status='escalated' WHERE status IN ('open','awaiting_response') AND dueAt IS NOT NULL AND dueAt < ${now}`);
@@ -522,4 +527,43 @@ export function startWorkers() {
 export function stopWorkers() {
   if (timer) clearInterval(timer);
   timer = null;
+}
+
+/**
+ * Invoice due dates (labbio holds no money; this only reminds the parties). Each step is sent at most once per
+ * invoice (notification de-duplication keys): the buyer 3 days before; on the day after it passes the invoice turns
+ * "overdue" and the buyer and the provider hear; then the buyer again 7, 14 and 30 days late. A confirmed part
+ * payment returns it to "partially paid" and the next run marks it overdue again while a balance is left.
+ */
+export async function sweepInvoiceDue(now = new Date()): Promise<number> {
+  const d = db();
+  const rows = await d.select({ inv: s.invoices, p: s.projects }).from(s.invoices).leftJoin(s.projects, eq(s.projects.id, s.invoices.projectId))
+    .where(and(inArray(s.invoices.status, [...INVOICE_OPEN]), isNotNull(s.invoices.dueDate), lte(s.invoices.dueDate, new Date(now.getTime() + 4 * 86_400_000)))).limit(1000);
+  let n = 0;
+  for (const { inv, p } of rows) {
+    const stage = dueStage(inv.dueDate, now);
+    if (!stage) continue;
+    const balance = (Number(inv.total) - Number(inv.amountPaid)).toFixed(2);
+    if (Number(balance) <= 0) continue;
+    const buyers = p ? withOwner(p, "buyer") : [inv.buyerUserId];
+    const providers = p ? withOwner(p, "provider") : [inv.providerUserId];
+    const what = `${inv.invoiceNo}${p ? ` · ${p.projectNo}` : ""} · ${inv.currency} ${balance}`;
+    const link = `/app/invoices/${inv.id}`;
+    if (stage.kind === "soon") {
+      await notify(d, buyers, { type: "invoice.due_soon", titleAr: `فاتورة مستحقة خلال ${stage.daysLeft} يوم`, titleEn: `Invoice due in ${stage.daysLeft} day${stage.daysLeft === 1 ? "" : "s"}`, bodyAr: `${what}. الدفع يتم مباشرة بينك وبين المزود، ثم سجّل الدفعة في الفاتورة.`, bodyEn: `${what}. Payment is made directly to the provider; then record it on the invoice.`, link, dedupeKey: `inv-due-soon:${inv.id}` });
+      n++;
+      continue;
+    }
+    if (inv.status !== "overdue") {
+      await d.update(s.invoices).set({ status: "overdue" }).where(and(eq(s.invoices.id, inv.id), inArray(s.invoices.status, ["issued", "pending", "partially_paid"])));
+      await audit(d, { actorUserId: null, actorRole: "system", action: "invoice.overdue", entityType: "invoice", entityId: inv.id, before: { status: inv.status }, after: { status: "overdue", balance } });
+    }
+    await notify(d, buyers, { type: "invoice.overdue", titleAr: "فاتورة متأخرة السداد", titleEn: "Invoice overdue", bodyAr: `${what}. تجاوزت تاريخ الاستحقاق. إن دفعتها فسجّل الدفعة ليؤكدها المزود.`, bodyEn: `${what}. It is past its due date. If you have paid, record the payment for the provider to confirm.`, link, priority: "high", dedupeKey: `inv-overdue:${inv.id}` });
+    await notify(d, providers, { type: "invoice.overdue", titleAr: "فاتورتك تجاوزت تاريخ الاستحقاق", titleEn: "Your invoice is past due", bodyAr: `${what}. أرسلنا تذكيراً للعميل. إن استلمت المبلغ فأكّد الدفعة أو سجّلها.`, bodyEn: `${what}. We reminded the client. If you have received it, confirm or record the payment.`, link, dedupeKey: `inv-overdue:${inv.id}` });
+    if (stage.kind === "late") {
+      await notify(d, buyers, { type: "invoice.overdue", titleAr: `فاتورة متأخرة ${stage.days} يوماً`, titleEn: `Invoice ${stage.days} days overdue`, bodyAr: `${what}. ما زال الرصيد غير مسجّل كمدفوع.`, bodyEn: `${what}. The balance is still not recorded as paid.`, link, priority: "high", dedupeKey: `inv-late:${inv.id}:${stage.days}` });
+    }
+    n++;
+  }
+  return n;
 }

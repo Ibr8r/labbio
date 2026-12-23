@@ -31,6 +31,7 @@ import {
   type Actor,
   type DbOrTx,
 } from "./core";
+import { loadActor } from "./core";
 import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
 import type { OrgRole } from "../domain/constants";
@@ -40,6 +41,7 @@ import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../do
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
+import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
 import type { OrgCapability } from "../domain/permissions";
@@ -118,186 +120,209 @@ async function orgUserIds(tx: DbOrTx, orgId: string | null | undefined) {
 
 /* --------------------------------------------------------------- awarding */
 
+export const AWARD_INPUT = z.object({
+  quotationId: z.string().max(26),
+  reason: z.string().max(500).optional(),
+  itemIds: z.array(z.string().max(26)).max(200).optional(),
+  /** Optional, from a fixed list: why the other offers were not chosen. Sent to those providers without any identity. */
+  lossReasons: z.array(z.enum(LOSS_REASONS)).max(LOSS_REASONS_MAX).optional(),
+  confirm: z.literal(true),
+});
+
+/**
+ * Award an offer (full or partial). Atomic: award + contract + project + milestones + identity reveal + audit.
+ * When the buying company has an award policy for this amount, nothing is awarded yet: an approval is opened and
+ * runs this again, as approved, once the last step agrees (see the registration at the end of this file).
+ */
+async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_INPUT>, approved = false) {
+  const q0 = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId))), "Quotation");
+  const r0 = await loadRequest(tx, q0.requestId);
+  // lock the request: serializes concurrent accept requests for the same request
+  const rl = (await selectForUpdate<{ id: string; status: string }>(tx, sql`SELECT id, status FROM service_requests WHERE id = ${r0.id} FOR UPDATE`))[0];
+  if (!rl) throw notFound("Request");
+  assertBuyerAccess(a, r0, "quote.decide");
+  if (!["published", "closed", "partially_awarded"].includes(rl.status)) throw badRequest(`Request is already ${rl.status}`);
+  await assertNoLiveRound(tx, r0.id);
+  const r = await loadRequest(tx, r0.id);
+  if (rl.status === "partially_awarded" && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
+  const q = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, q0.id))), "Quotation");
+  if (q.providerUserId === a.user.id) throw badRequest("You cannot award your own offer");
+  if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Offer is ${q.status} and cannot be accepted`);
+  if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
+  if (q.excludedAt) throw badRequest("This offer is excluded from your evaluation. Reconsider it before awarding");
+  if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
+  if (r.competitionMode === "sealed") {
+    if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
+  }
+  await assertTenderAwardable(tx, a, r, q.id, q.providerUserId);
+  if (r.competitionMode === "auction") {
+    const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
+    if (!au) throw badRequest("Auction not found");
+    if (au.endAt.getTime() > Date.now() && au.status !== "closed") throw badRequest("The auction has not ended yet");
+    const prior = await first(tx.select().from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.providerUserId, q.providerUserId), eq(s.awards.status, "active"))));
+    if (prior) throw badRequest("This provider already won an award on this auction");
+  }
+  if (await first(tx.select().from(s.awards).where(and(eq(s.awards.quotationId, q.id), eq(s.awards.status, "active"))))) throw badRequest("This offer was already awarded");
+
+  const reqItems = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.itemNo));
+  const qItems = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder));
+  const remainingReqItems = reqItems.filter((i) => D(i.quantity).gt(D(i.awardedQuantity)));
+  const isPartial = rl.status === "partially_awarded" || Boolean(input.itemIds && input.itemIds.length && input.itemIds.length < reqItems.length);
+  if (isPartial && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
+  const chosen = new Set(input.itemIds ?? (rl.status === "partially_awarded" ? remainingReqItems.map((i) => i.id) : reqItems.map((i) => i.id)));
+
+  // amount calculation
+  let amount = "0.00";
+  let lineItems: Array<{ requestItemId: string; quotationId: string; quantity: string; unitPrice: string; lineTotal: string }> = [];
+  let itemsSnapshot: Array<{ description: string; quantity: string; unit: string | null; unitPrice: string; taxRatePct: string; lineNet: string; taxAmount: string; lineTotal: string }> = [];
+  if (r.competitionMode === "auction") {
+    const bid = await first(tx.select().from(s.bids).where(and(eq(s.bids.quotationId, q.id), eq(s.bids.status, "active"))).orderBy(desc(s.bids.seq)));
+    if (!bid) throw badRequest("This provider has no active bid");
+    amount = round2(bid.amount);
+    // every request item is covered by the single auction offer: mark the full quantities as awarded
+    for (const ri of reqItems) lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: ri.quantity, unitPrice: "0.00", lineTotal: "0.00" });
+    // build item snapshots from the quotation, scaled to the winning total (display only)
+    const ratio = D(bid.amount).div(D(q.grandTotal || 1));
+    let net = D(0), tax = D(0);
+    for (const it of qItems) {
+      const ln = D(it.lineNet).mul(ratio), tx2 = D(it.taxAmount).mul(ratio);
+      net = net.plus(ln); tax = tax.plus(tx2);
+      itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(ln), taxAmount: round2(tx2), lineTotal: round2(ln.plus(tx2)) });
+    }
+  } else {
+    let net = D(0), tax = D(0);
+    for (const it of qItems) {
+      if (!it.requestItemId) {
+        if (isPartial) continue; // free-form lines belong to a full award
+        itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(it.lineNet), taxAmount: round2(it.taxAmount), lineTotal: round2(it.lineTotal) });
+        net = net.plus(it.lineNet); tax = tax.plus(it.taxAmount);
+        continue;
+      }
+      const ri = reqItems.find((x) => x.id === it.requestItemId);
+      if (!ri) continue;
+      if (!chosen.has(ri.id)) continue;
+      const remaining = D(ri.quantity).minus(D(ri.awardedQuantity));
+      const qty = D(it.quantity).lt(remaining) ? D(it.quantity) : remaining;
+      if (qty.lte(0)) continue;
+      const rate = D(it.taxRatePct).div(100);
+      const netLine = qty.mul(it.unitPrice).mul(D(1).minus(D(it.discountPct).div(100)));
+      const netR = D(round2(netLine));
+      const taxR = D(round2(netR.mul(rate)));
+      net = net.plus(netR); tax = tax.plus(taxR);
+      itemsSnapshot.push({ description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
+      lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: netR.plus(taxR).toFixed(2) });
+    }
+    if (isPartial || reqItems.length === 0 || qItems.some((x) => !x.requestItemId)) {
+      const ratio = qItems.some((x) => !x.requestItemId) && !isPartial ? D(1) : null;
+      if (!ratio) {
+        // partial award: fees are prorated by share of chosen items
+        const base = qItems.reduce((acc, x) => acc.plus(D(x.lineNet)), D(0));
+        const share = base.gt(0) ? net.div(base) : D(0);
+        net = net.plus(D(q.transportFee).mul(share)).plus(D(q.installationFee).mul(share));
+        { const target = D(q.taxTotal).mul(share); if (target.gt(tax)) tax = target; }
+      }
+    } else {
+      net = net.plus(q.transportFee).plus(q.installationFee);
+    }
+    amount = round2(net.plus(tax));
+  }
+  if (D(amount).lte(0)) throw badRequest("Award amount must be greater than zero");
+
+  // a company's award policy: the award waits for the company's approvers, then goes ahead in this person's name
+  if (r.buyerOrgId && !approved) {
+    const policy = await findApprovalPolicy(tx, r.buyerOrgId, amount, "award");
+    if (policy) {
+      const waiting = await first(tx.select({ id: s.approvalRequests.id }).from(s.approvalRequests).where(and(eq(s.approvalRequests.entityType, "award"), eq(s.approvalRequests.entityId, q.id), eq(s.approvalRequests.status, "pending"))));
+      if (waiting) throw badRequest("This award is already waiting for approval");
+      const note = JSON.stringify({ requestId: r.id, itemIds: input.itemIds ?? null, reason: input.reason ?? null, lossReasons: input.lossReasons ?? null });
+      const approvalRequestId = await openApproval(tx, a, { orgId: r.buyerOrgId, entityType: "award", entityId: q.id, policy, amount, note, titleAr: "ترسية بانتظار موافقتك", titleEn: "Award awaiting your approval", body: `${r.requestNo} · ${r.title}` });
+      return { pendingApproval: true as const, approvalRequestId, awardId: null, awardNo: null, contractId: null, contractNo: null, projectId: null, projectNo: null, amount, requestStatus: rl.status, allDone: false };
+    }
+  }
+
+  const now = new Date();
+  const lossReasons = packLossReasons(input.lossReasons);
+  const lossList = unpackLossReasons(lossReasons);
+  const awardId = newId();
+  const awardNo = await nextDocNo(tx, "LAB-AWD", now);
+  await tx.insert(s.awards).values({ id: awardId, awardNo, requestId: r.id, quotationId: q.id, providerUserId: q.providerUserId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, amount, currency: r.currency, status: "active", reason: input.reason ?? null, decidedByUserId: a.user.id });
+  for (const li of lineItems) await tx.insert(s.awardItems).values({ id: newId(), awardId, ...li });
+  for (const li of lineItems) {
+    await tx.update(s.requestItems).set({ awardedQuantity: sql`LEAST(${s.requestItems.quantity}, ${s.requestItems.awardedQuantity} + ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
+  }
+  // request status
+  const after = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id));
+  const allDone = after.filter((i) => i.isMandatory).every((i) => D(i.awardedQuantity).gte(D(i.quantity)));
+  const nextReqStatus = allDone ? "awarded" : "partially_awarded";
+  assertTransition(REQUEST_SM, r.status as never, nextReqStatus, "buyer");
+  await tx.update(s.serviceRequests).set({ status: nextReqStatus, closedAt: r.closedAt ?? now }).where(eq(s.serviceRequests.id, r.id));
+  if (allDone) {
+    await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
+    await tx
+      .update(s.quotations)
+      .set({ status: "rejected", decidedAt: now, decisionReason: "Another offer was selected", lossReasons })
+      .where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
+  } else {
+    await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
+  }
+  // contract
+  const contractId = newId();
+  const cType = r.requestType === "rental" ? "rental_agreement" : r.requestType === "supply" ? "purchase_order" : "service_contract";
+  const contractNo = await nextDocNo(tx, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR", now);
+  const provider = must(await first(tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId))), "Provider");
+  const snapshot = {
+    request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
+    paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: r.privateAddress },
+    quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
+    items: itemsSnapshot,
+    provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
+    partial: isPartial,
+    termsDraft: true,
+  };
+  await tx.insert(s.contracts).values({ id: contractId, contractNo, requestId: r.id, awardId, type: cType, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, status: "issued", snapshot: snapshot as object, total: amount, currency: r.currency, issuedAt: now });
+  // project + milestones
+  const projectId = newId();
+  const projectNo = await nextDocNo(tx, "LAB-PRJ", now);
+  await tx.insert(s.projects).values({ id: projectId, projectNo, requestId: r.id, awardId, contractId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: itemsSnapshot, description: r.description } as object, priceSnapshot: { total: amount, currency: r.currency, lines: itemsSnapshot } as object, startDate: r.startDate ?? null });
+  const msSource = itemsSnapshot.length ? itemsSnapshot : [{ description: r.title, quantity: "1", unit: null, unitPrice: amount, taxRatePct: "0", lineNet: amount, taxAmount: "0.00", lineTotal: amount }];
+  for (const [i, it] of msSource.entries()) {
+    await tx.insert(s.milestones).values({ id: newId(), projectId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
+  }
+  // identity reveal (both directions) — only parties of this deal
+  const buyerMembers = await orgUserIds(tx, r.buyerOrgId);
+  const providerMembers = await orgUserIds(tx, provider.orgId);
+  const revealRows: Array<typeof s.identityReveals.$inferInsert> = [];
+  for (const to of [...new Set([q.providerUserId, ...providerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: r.buyerUserId, revealedToUserId: to, scope: "award_buyer_identity", revealedByUserId: a.user.id });
+  for (const to of [...new Set([r.buyerUserId, ...buyerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: q.providerUserId, revealedToUserId: to, scope: "award_provider_identity", revealedByUserId: a.user.id });
+  for (const rr of revealRows) await tx.insert(s.identityReveals).values(rr);
+  await tx.update(s.contracts).set({ identityRevealedAt: now }).where(eq(s.contracts.id, contractId));
+  await tx.update(s.providerProfiles).set({ quotesWon: sql`${s.providerProfiles.quotesWon} + 1` }).where(eq(s.providerProfiles.id, provider.id));
+  const sellerNotifs = [...new Set([q.providerUserId, ...providerMembers])];
+  const buyerNotifs = [...new Set([r.buyerUserId, ...buyerMembers])];
+  await notify(tx, sellerNotifs, { type: "award.won", titleAr: "مبروك! ربحت الطلب", titleEn: "You won the request", bodyEn: `You won ${r.requestNo}. Review the contract and confirm the schedule.`, bodyAr: `فزت بالطلب ${r.requestNo}. راجع العقد وأكّد الجدول الزمني.`, link: `/provider/projects/${projectId}`, priority: "high", dedupeKey: `award:${awardId}` });
+  await notify(tx, buyerNotifs, { type: "award.created", titleAr: "تمت الترسية", titleEn: "Award confirmed", bodyEn: `You awarded ${r.requestNo}. Provider identity is now revealed to you.`, bodyAr: `تمت ترسية ${r.requestNo}. أصبحت هوية المزود ظاهرة لك.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `award-b:${awardId}` });
+  // notify losing providers (alias only)
+  const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
+  const whyEn = lossList.length ? ` Main reason: ${lossReasonText(lossList, "en")}.` : "";
+  const whyAr = lossList.length ? ` السبب الرئيسي: ${lossReasonText(lossList, "ar")}.` : "";
+  for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
+  await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo, lossReasons } });
+  await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
+  return { pendingApproval: false as const, approvalRequestId: null, awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
+}
+
 export const awardRouter = router({
   /** Buyer accepts a quotation (full or partial). Atomic: award + contract + project + milestones + identity reveal + audit. */
   accept: actorProcedure
     .input(
-      z.object({
-        quotationId: z.string().max(26),
-        reason: z.string().max(500).optional(),
-        itemIds: z.array(z.string().max(26)).max(200).optional(),
-        /** Optional, from a fixed list: why the other offers were not chosen. Sent to those providers without any identity. */
-        lossReasons: z.array(z.enum(LOSS_REASONS)).max(LOSS_REASONS_MAX).optional(),
-        confirm: z.literal(true),
-      }),
+      AWARD_INPUT,
     )
     .mutation(async ({ ctx, input }) => {
       const a = ctx.actor;
       rateLimit(`award:${a.user.id}`, 30, 60_000);
       const d = db();
       return d.transaction(async (tx) => {
-        const q0 = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId))), "Quotation");
-        const r0 = await loadRequest(tx, q0.requestId);
-        // lock the request: serializes concurrent accept requests for the same request
-        const rl = (await selectForUpdate<{ id: string; status: string }>(tx, sql`SELECT id, status FROM service_requests WHERE id = ${r0.id} FOR UPDATE`))[0];
-        if (!rl) throw notFound("Request");
-        assertBuyerAccess(a, r0, "quote.decide");
-        if (!["published", "closed", "partially_awarded"].includes(rl.status)) throw badRequest(`Request is already ${rl.status}`);
-        await assertNoLiveRound(tx, r0.id);
-        const r = await loadRequest(tx, r0.id);
-        if (rl.status === "partially_awarded" && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
-        const q = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, q0.id))), "Quotation");
-        if (q.providerUserId === a.user.id) throw badRequest("You cannot award your own offer");
-        if (!["submitted", "revised", "shortlisted"].includes(q.status)) throw badRequest(`Offer is ${q.status} and cannot be accepted`);
-        if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
-        if (q.excludedAt) throw badRequest("This offer is excluded from your evaluation. Reconsider it before awarding");
-        if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
-        if (r.competitionMode === "sealed") {
-          if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
-        }
-        await assertTenderAwardable(tx, a, r, q.id, q.providerUserId);
-        if (r.competitionMode === "auction") {
-          const au = await first(tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)));
-          if (!au) throw badRequest("Auction not found");
-          if (au.endAt.getTime() > Date.now() && au.status !== "closed") throw badRequest("The auction has not ended yet");
-          const prior = await first(tx.select().from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.providerUserId, q.providerUserId), eq(s.awards.status, "active"))));
-          if (prior) throw badRequest("This provider already won an award on this auction");
-        }
-        if (await first(tx.select().from(s.awards).where(and(eq(s.awards.quotationId, q.id), eq(s.awards.status, "active"))))) throw badRequest("This offer was already awarded");
-
-        const reqItems = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).orderBy(asc(s.requestItems.itemNo));
-        const qItems = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder));
-        const remainingReqItems = reqItems.filter((i) => D(i.quantity).gt(D(i.awardedQuantity)));
-        const isPartial = rl.status === "partially_awarded" || Boolean(input.itemIds && input.itemIds.length && input.itemIds.length < reqItems.length);
-        if (isPartial && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
-        const chosen = new Set(input.itemIds ?? (rl.status === "partially_awarded" ? remainingReqItems.map((i) => i.id) : reqItems.map((i) => i.id)));
-
-        // amount calculation
-        let amount = "0.00";
-        let lineItems: Array<{ requestItemId: string; quotationId: string; quantity: string; unitPrice: string; lineTotal: string }> = [];
-        let itemsSnapshot: Array<{ description: string; quantity: string; unit: string | null; unitPrice: string; taxRatePct: string; lineNet: string; taxAmount: string; lineTotal: string }> = [];
-        if (r.competitionMode === "auction") {
-          const bid = await first(tx.select().from(s.bids).where(and(eq(s.bids.quotationId, q.id), eq(s.bids.status, "active"))).orderBy(desc(s.bids.seq)));
-          if (!bid) throw badRequest("This provider has no active bid");
-          amount = round2(bid.amount);
-          // every request item is covered by the single auction offer: mark the full quantities as awarded
-          for (const ri of reqItems) lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: ri.quantity, unitPrice: "0.00", lineTotal: "0.00" });
-          // build item snapshots from the quotation, scaled to the winning total (display only)
-          const ratio = D(bid.amount).div(D(q.grandTotal || 1));
-          let net = D(0), tax = D(0);
-          for (const it of qItems) {
-            const ln = D(it.lineNet).mul(ratio), tx2 = D(it.taxAmount).mul(ratio);
-            net = net.plus(ln); tax = tax.plus(tx2);
-            itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(ln), taxAmount: round2(tx2), lineTotal: round2(ln.plus(tx2)) });
-          }
-        } else {
-          let net = D(0), tax = D(0);
-          for (const it of qItems) {
-            if (!it.requestItemId) {
-              if (isPartial) continue; // free-form lines belong to a full award
-              itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(it.lineNet), taxAmount: round2(it.taxAmount), lineTotal: round2(it.lineTotal) });
-              net = net.plus(it.lineNet); tax = tax.plus(it.taxAmount);
-              continue;
-            }
-            const ri = reqItems.find((x) => x.id === it.requestItemId);
-            if (!ri) continue;
-            if (!chosen.has(ri.id)) continue;
-            const remaining = D(ri.quantity).minus(D(ri.awardedQuantity));
-            const qty = D(it.quantity).lt(remaining) ? D(it.quantity) : remaining;
-            if (qty.lte(0)) continue;
-            const rate = D(it.taxRatePct).div(100);
-            const netLine = qty.mul(it.unitPrice).mul(D(1).minus(D(it.discountPct).div(100)));
-            const netR = D(round2(netLine));
-            const taxR = D(round2(netR.mul(rate)));
-            net = net.plus(netR); tax = tax.plus(taxR);
-            itemsSnapshot.push({ description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
-            lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: netR.plus(taxR).toFixed(2) });
-          }
-          if (isPartial || reqItems.length === 0 || qItems.some((x) => !x.requestItemId)) {
-            const ratio = qItems.some((x) => !x.requestItemId) && !isPartial ? D(1) : null;
-            if (!ratio) {
-              // partial award: fees are prorated by share of chosen items
-              const base = qItems.reduce((acc, x) => acc.plus(D(x.lineNet)), D(0));
-              const share = base.gt(0) ? net.div(base) : D(0);
-              net = net.plus(D(q.transportFee).mul(share)).plus(D(q.installationFee).mul(share));
-              { const target = D(q.taxTotal).mul(share); if (target.gt(tax)) tax = target; }
-            }
-          } else {
-            net = net.plus(q.transportFee).plus(q.installationFee);
-          }
-          amount = round2(net.plus(tax));
-        }
-        if (D(amount).lte(0)) throw badRequest("Award amount must be greater than zero");
-
-        const now = new Date();
-        const lossReasons = packLossReasons(input.lossReasons);
-        const lossList = unpackLossReasons(lossReasons);
-        const awardId = newId();
-        const awardNo = await nextDocNo(tx, "LAB-AWD", now);
-        await tx.insert(s.awards).values({ id: awardId, awardNo, requestId: r.id, quotationId: q.id, providerUserId: q.providerUserId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, amount, currency: r.currency, status: "active", reason: input.reason ?? null, decidedByUserId: a.user.id });
-        for (const li of lineItems) await tx.insert(s.awardItems).values({ id: newId(), awardId, ...li });
-        for (const li of lineItems) {
-          await tx.update(s.requestItems).set({ awardedQuantity: sql`LEAST(${s.requestItems.quantity}, ${s.requestItems.awardedQuantity} + ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
-        }
-        // request status
-        const after = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id));
-        const allDone = after.filter((i) => i.isMandatory).every((i) => D(i.awardedQuantity).gte(D(i.quantity)));
-        const nextReqStatus = allDone ? "awarded" : "partially_awarded";
-        assertTransition(REQUEST_SM, r.status as never, nextReqStatus, "buyer");
-        await tx.update(s.serviceRequests).set({ status: nextReqStatus, closedAt: r.closedAt ?? now }).where(eq(s.serviceRequests.id, r.id));
-        if (allDone) {
-          await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
-          await tx
-            .update(s.quotations)
-            .set({ status: "rejected", decidedAt: now, decisionReason: "Another offer was selected", lossReasons })
-            .where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
-        } else {
-          await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
-        }
-        // contract
-        const contractId = newId();
-        const cType = r.requestType === "rental" ? "rental_agreement" : r.requestType === "supply" ? "purchase_order" : "service_contract";
-        const contractNo = await nextDocNo(tx, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR", now);
-        const provider = must(await first(tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId))), "Provider");
-        const snapshot = {
-          request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
-          paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: r.privateAddress },
-          quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
-          items: itemsSnapshot,
-          provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
-          partial: isPartial,
-          termsDraft: true,
-        };
-        await tx.insert(s.contracts).values({ id: contractId, contractNo, requestId: r.id, awardId, type: cType, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, status: "issued", snapshot: snapshot as object, total: amount, currency: r.currency, issuedAt: now });
-        // project + milestones
-        const projectId = newId();
-        const projectNo = await nextDocNo(tx, "LAB-PRJ", now);
-        await tx.insert(s.projects).values({ id: projectId, projectNo, requestId: r.id, awardId, contractId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: itemsSnapshot, description: r.description } as object, priceSnapshot: { total: amount, currency: r.currency, lines: itemsSnapshot } as object, startDate: r.startDate ?? null });
-        const msSource = itemsSnapshot.length ? itemsSnapshot : [{ description: r.title, quantity: "1", unit: null, unitPrice: amount, taxRatePct: "0", lineNet: amount, taxAmount: "0.00", lineTotal: amount }];
-        for (const [i, it] of msSource.entries()) {
-          await tx.insert(s.milestones).values({ id: newId(), projectId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
-        }
-        // identity reveal (both directions) — only parties of this deal
-        const buyerMembers = await orgUserIds(tx, r.buyerOrgId);
-        const providerMembers = await orgUserIds(tx, provider.orgId);
-        const revealRows: Array<typeof s.identityReveals.$inferInsert> = [];
-        for (const to of [...new Set([q.providerUserId, ...providerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: r.buyerUserId, revealedToUserId: to, scope: "award_buyer_identity", revealedByUserId: a.user.id });
-        for (const to of [...new Set([r.buyerUserId, ...buyerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: q.providerUserId, revealedToUserId: to, scope: "award_provider_identity", revealedByUserId: a.user.id });
-        for (const rr of revealRows) await tx.insert(s.identityReveals).values(rr);
-        await tx.update(s.contracts).set({ identityRevealedAt: now }).where(eq(s.contracts.id, contractId));
-        await tx.update(s.providerProfiles).set({ quotesWon: sql`${s.providerProfiles.quotesWon} + 1` }).where(eq(s.providerProfiles.id, provider.id));
-        const sellerNotifs = [...new Set([q.providerUserId, ...providerMembers])];
-        const buyerNotifs = [...new Set([r.buyerUserId, ...buyerMembers])];
-        await notify(tx, sellerNotifs, { type: "award.won", titleAr: "مبروك! ربحت الطلب", titleEn: "You won the request", bodyEn: `You won ${r.requestNo}. Review the contract and confirm the schedule.`, bodyAr: `فزت بالطلب ${r.requestNo}. راجع العقد وأكّد الجدول الزمني.`, link: `/provider/projects/${projectId}`, priority: "high", dedupeKey: `award:${awardId}` });
-        await notify(tx, buyerNotifs, { type: "award.created", titleAr: "تمت الترسية", titleEn: "Award confirmed", bodyEn: `You awarded ${r.requestNo}. Provider identity is now revealed to you.`, bodyAr: `تمت ترسية ${r.requestNo}. أصبحت هوية المزود ظاهرة لك.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `award-b:${awardId}` });
-        // notify losing providers (alias only)
-        const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
-        const whyEn = lossList.length ? ` Main reason: ${lossReasonText(lossList, "en")}.` : "";
-        const whyAr = lossList.length ? ` السبب الرئيسي: ${lossReasonText(lossList, "ar")}.` : "";
-        for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo, lossReasons } });
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
-        return { awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
+        return acceptAwardTx(tx, a, input);
       });
     }),
 
@@ -735,31 +760,59 @@ export const projectRouter = router({
   decideChange: actorProcedure.input(z.object({ changeOrderId: z.string().max(26), approve: z.boolean(), comment: z.string().max(1000).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    return d.transaction(async (tx) => {
-      const co = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, input.changeOrderId))), "Change order");
-      const p = await loadProject(tx, co.projectId);
-      const side = partyAccess(a, await projectParties(p), "either", PROJECT_SIDE_CAP.update);
-      if (!["pending", "buyer_approved", "provider_approved"].includes(co.status)) throw badRequest(`Change order is ${co.status}`);
-      if (co.requestedByUserId === a.user.id) throw forbidden("The proposer cannot approve their own change order");
-      if (!input.approve) {
-        await tx.update(s.changeOrders).set({ status: "rejected" }).where(eq(s.changeOrders.id, co.id));
-      } else if (side === "buyer") {
-        await tx.update(s.changeOrders).set({ status: co.status === "provider_approved" ? "approved" : "buyer_approved", buyerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
-      } else {
-        await tx.update(s.changeOrders).set({ status: co.status === "buyer_approved" ? "approved" : "provider_approved", providerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
-      }
-      const after = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id))), "Change order");
-      if (after.status === "approved") {
-        const c = await loadContract(tx, p.contractId);
-        const ps = (p.priceSnapshot ?? {}) as Record<string, unknown>;
-        await tx.update(s.projects).set({ priceSnapshot: { ...ps, changeTotal: round2(D((ps.changeTotal as string) ?? "0").plus(co.priceDelta)) } as object }).where(eq(s.projects.id, p.id));
-        await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "change.approved", entityType: "change_order", entityId: co.id, after: { projectId: p.id, contractId: c.id, priceDelta: co.priceDelta } });
-      }
-      await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/provider/projects/${p.id}` : `/app/projects/${p.id}` });
-      return { status: after.status };
-    });
+    return d.transaction((tx) => decideChangeTx(tx, a, input));
   }),
 });
+
+/** Which side of the project a person is on: the party account or a member of that side's company. */
+async function partySideOf(tx: DbOrTx, p: typeof s.projects.$inferSelect, userId: number): Promise<"buyer" | "provider" | null> {
+  if (userId === p.buyerUserId) return "buyer";
+  if (userId === p.providerUserId) return "provider";
+  const orgs = await tx.select({ orgId: s.organizationMembers.orgId }).from(s.organizationMembers).where(eq(s.organizationMembers.userId, userId));
+  if (p.buyerOrgId && orgs.some((o) => o.orgId === p.buyerOrgId)) return "buyer";
+  if (p.providerOrgId && orgs.some((o) => o.orgId === p.providerOrgId)) return "provider";
+  return null;
+}
+
+/** One party's decision on a change order; a company's approval policy may hold the company's agreement first. */
+async function decideChangeTx(tx: DbOrTx, a: Actor, input: { changeOrderId: string; approve: boolean; comment?: string }, approved = false) {
+  const co = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, input.changeOrderId))), "Change order");
+  const p = await loadProject(tx, co.projectId);
+  const side = partyAccess(a, await projectParties(p), "either", PROJECT_SIDE_CAP.update);
+  if (!["pending", "buyer_approved", "provider_approved"].includes(co.status)) throw badRequest(`Change order is ${co.status}`);
+  if (co.requestedByUserId === a.user.id) throw forbidden("The proposer cannot approve their own change order");
+  // a company's change-order policy: the company's agreement to a price increase waits for its approvers
+  if (input.approve && side === "buyer" && p.buyerOrgId && !approved && D(co.priceDelta).gt(0)) {
+    const policy = await findApprovalPolicy(tx, p.buyerOrgId, round2(co.priceDelta), "change_order");
+    if (policy) {
+      const waiting = await first(tx.select({ id: s.approvalRequests.id }).from(s.approvalRequests).where(and(eq(s.approvalRequests.entityType, "change_order"), eq(s.approvalRequests.entityId, co.id), eq(s.approvalRequests.status, "pending"))));
+      if (waiting) throw badRequest("This change order is already waiting for approval");
+      await openApproval(tx, a, { orgId: p.buyerOrgId, entityType: "change_order", entityId: co.id, policy, amount: round2(co.priceDelta), note: JSON.stringify({ projectId: p.id, comment: input.comment ?? null }), titleAr: "أمر تغيير بانتظار موافقتك", titleEn: "Change order awaiting your approval", body: `${p.projectNo} · #${co.changeNo}` });
+      return { status: co.status, pendingApproval: true };
+    }
+  }
+  // proposing a change is that side's agreement: the other side's yes approves it (a colleague of the proposer cannot)
+  const proposerSide = await partySideOf(tx, p, co.requestedByUserId);
+  if (side === proposerSide && co.status === "pending") throw forbidden("The other party must decide on this change order");
+  if (!input.approve) {
+    await tx.update(s.changeOrders).set({ status: "rejected" }).where(eq(s.changeOrders.id, co.id));
+  } else if (co.status === "pending") {
+    await tx.update(s.changeOrders).set({ status: "approved", ...(side === "buyer" ? { buyerApprovedAt: new Date() } : { providerApprovedAt: new Date() }) }).where(eq(s.changeOrders.id, co.id));
+  } else if (side === "buyer") {
+    await tx.update(s.changeOrders).set({ status: co.status === "provider_approved" ? "approved" : "buyer_approved", buyerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
+  } else {
+    await tx.update(s.changeOrders).set({ status: co.status === "buyer_approved" ? "approved" : "provider_approved", providerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
+  }
+  const after = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id))), "Change order");
+  if (after.status === "approved") {
+    const c = await loadContract(tx, p.contractId);
+    const ps = (p.priceSnapshot ?? {}) as Record<string, unknown>;
+    await tx.update(s.projects).set({ priceSnapshot: { ...ps, changeTotal: round2(D((ps.changeTotal as string) ?? "0").plus(co.priceDelta)) } as object }).where(eq(s.projects.id, p.id));
+    await audit(tx, { actorUserId: a.user.id, actorRole: side, action: "change.approved", entityType: "change_order", entityId: co.id, after: { projectId: p.id, contractId: c.id, priceDelta: co.priceDelta } });
+  }
+  await notify(tx, [co.requestedByUserId], { type: "change.decided", titleEn: input.approve ? "Change order approved" : "Change order rejected", titleAr: input.approve ? "قُبل أمر التغيير" : "رُفض أمر التغيير", bodyEn: `Change #${co.changeNo} on ${p.projectNo}.`, bodyAr: `أمر التغيير #${co.changeNo} على ${p.projectNo}.`, link: side === "buyer" ? `/provider/projects/${p.id}` : `/app/projects/${p.id}` });
+  return { status: after.status, pendingApproval: false };
+}
 
 /* ---------------------------------------------------------------- billing */
 
@@ -1165,3 +1218,48 @@ export const supportRouter = router({
 });
 
 export { projectParties, must, first, loadRequest, loadProject };
+
+/* ------------------------------------------------- company approvals of awards and change orders */
+
+/** The person who asked, acting in the company the approval belongs to (the approved step runs in their name). */
+async function requesterActor(ar: typeof s.approvalRequests.$inferSelect): Promise<Actor> {
+  const u = (await db().select().from(s.users).where(eq(s.users.id, ar.requestedByUserId)).limit(1))[0];
+  if (!u) throw badRequest("The person who asked is no longer available");
+  return loadActor(u, `company:${ar.orgId}`);
+}
+const noteOf = (ar: typeof s.approvalRequests.$inferSelect) => { try { return JSON.parse(ar.note ?? "{}") as Record<string, unknown>; } catch { return {}; } };
+
+approvalActions.set("award", {
+  describe: async (tx, ar) => {
+    const q = await first(tx.select({ requestId: s.quotations.requestId }).from(s.quotations).where(eq(s.quotations.id, ar.entityId)));
+    const r = q ? await first(tx.select({ id: s.serviceRequests.id, title: s.serviceRequests.title, no: s.serviceRequests.requestNo }).from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId))) : undefined;
+    return { title: r?.title ?? ar.entityId, ref: r?.no ?? null, link: r ? `/company/requests/${r.id}` : "/company/requests" };
+  },
+  approved: async (tx, ar) => {
+    const n = noteOf(ar);
+    const res = await acceptAwardTx(tx, await requesterActor(ar), { quotationId: ar.entityId, confirm: true, itemIds: (n.itemIds as string[] | null) ?? undefined, reason: (n.reason as string | null) ?? undefined, lossReasons: (n.lossReasons as never) ?? undefined }, true);
+    await notify(tx, [ar.requestedByUserId], { type: "approval.approved", titleAr: "تمت الموافقة على الترسية", titleEn: "Award approved", bodyAr: `اكتملت الموافقات ونُفّذت الترسية ${res.awardNo}.`, bodyEn: `All approvals are in; award ${res.awardNo} is done.`, link: `/company/projects/${res.projectId}`, scope: `company:${ar.orgId}` });
+  },
+  rejected: async (tx, ar, comment) => {
+    const d = await approvalActions.get("award")!.describe(tx, ar);
+    await notify(tx, [ar.requestedByUserId], { type: "approval.rejected", titleAr: "رُفضت الترسية داخلياً", titleEn: "Award rejected internally", bodyAr: `${d.title}${comment ? ` — السبب: ${comment}` : ""}`, bodyEn: `${d.title}${comment ? ` — Reason: ${comment}` : ""}`, link: d.link, scope: `company:${ar.orgId}` });
+  },
+});
+
+approvalActions.set("change_order", {
+  describe: async (tx, ar) => {
+    const co = await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, ar.entityId)));
+    const p = co ? await first(tx.select({ id: s.projects.id, no: s.projects.projectNo }).from(s.projects).where(eq(s.projects.id, co.projectId))) : undefined;
+    return { title: co ? `${p?.no ?? ""} · #${co.changeNo} ${co.description.slice(0, 120)}` : ar.entityId, ref: p?.no ?? null, link: p ? `/company/projects/${p.id}?tab=changes` : "/company/projects" };
+  },
+  approved: async (tx, ar) => {
+    const n = noteOf(ar);
+    await decideChangeTx(tx, await requesterActor(ar), { changeOrderId: ar.entityId, approve: true, comment: (n.comment as string | null) ?? undefined }, true);
+    const d = await approvalActions.get("change_order")!.describe(tx, ar);
+    await notify(tx, [ar.requestedByUserId], { type: "approval.approved", titleAr: "تمت الموافقة على أمر التغيير", titleEn: "Change order approved", bodyAr: d.title, bodyEn: d.title, link: d.link, scope: `company:${ar.orgId}` });
+  },
+  rejected: async (tx, ar, comment) => {
+    const d = await approvalActions.get("change_order")!.describe(tx, ar);
+    await notify(tx, [ar.requestedByUserId], { type: "approval.rejected", titleAr: "رُفض أمر التغيير داخلياً", titleEn: "Change order rejected internally", bodyAr: `${d.title}${comment ? ` — السبب: ${comment}` : ""}`, bodyEn: `${d.title}${comment ? ` — Reason: ${comment}` : ""}`, link: d.link, scope: `company:${ar.orgId}` });
+  },
+});

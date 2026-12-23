@@ -136,6 +136,28 @@ export function applyHead(html: string, head: PageHead | null): string {
   return out;
 }
 
+export const SHARE_IMAGE = "/og-labbio.jpg";
+
+/**
+ * Link previews (WhatsApp, X, LinkedIn…) need absolute addresses: the shared image and the page's own address.
+ * The page's title and description are already in og:title / og:description (applyHead).
+ */
+export function applySocial(html: string, base: string, path: string): string {
+  const img = `${base}${SHARE_IMAGE}`;
+  const url = `${base}${path === "/" ? "/" : path}`;
+  const tags = [
+    `<meta property="og:url" content="${esc(url)}" />`,
+    `<meta property="og:image" content="${esc(img)}" />`,
+    `<meta property="og:image:secure_url" content="${esc(img)}" />`,
+    `<meta property="og:image:type" content="image/jpeg" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:image:alt" content="labbio — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك | Tell us what you need. Let professionals compete for your business." />`,
+    `<meta name="twitter:image" content="${esc(img)}" />`,
+  ].join("\n");
+  return html.replace("</head>", `${tags}\n</head>`);
+}
+
 /** Adds JSON-LD blocks to the page; "<" is escaped so a name can never close the script tag. */
 export function applyJsonLd(html: string, items: Array<Record<string, unknown>>): string {
   const tags = items.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");

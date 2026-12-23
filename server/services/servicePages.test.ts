@@ -42,3 +42,14 @@ describe("head tags", () => {
     expect(applyHead(SHELL, null)).toBe(SHELL);
   });
 });
+
+describe("link previews", () => {
+  it("adds an absolute share image and the page address", async () => {
+    const { applySocial } = await import("./servicePages");
+    const out = applySocial("<html><head><title>x</title></head></html>", "https://labbio.example", "/services/cleaning");
+    expect(out).toContain('<meta property="og:image" content="https://labbio.example/og-labbio.jpg" />');
+    expect(out).toContain('<meta property="og:url" content="https://labbio.example/services/cleaning" />');
+    expect(out).toContain('<meta name="twitter:image"');
+    expect(out.indexOf("og:image")).toBeLessThan(out.indexOf("</head>"));
+  });
+});

@@ -5,6 +5,7 @@
  * Items are the user's own (buyerUserId / providerUserId); organization-wide approvals stay in the company workspace.
  * Paths are relative: the client prefixes /app for buyer items and the provider workspace base for provider items.
  */
+import { approvalActions } from "./requests";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -242,7 +243,8 @@ export async function approvalsFor(a: Actor): Promise<PendingItem[]> {
     const m = mine.find((x) => x.orgId === r.ar.orgId)!;
     if (r.noSelf && r.ar.requestedByUserId === a.user.id) continue;
     if (await decidesAs(d, { orgId: r.ar.orgId, steps: r.steps, currentStep: r.ar.currentStep, userId: a.user.id, role: m.role }) === false) continue;
-    out.push({ key: `ap:${r.ar.id}`, kind: "approve_request", side: "buyer", priority: "high", title: r.title ?? r.ar.entityId, ref: r.no ?? null, dueAt: null, path: "", href: `/company/approvals?org=${encodeURIComponent(r.ar.orgId)}`, account: `company:${r.ar.orgId}`, meta: r.ar.amount != null ? { amount: String(r.ar.amount), currency: "AED" } : undefined });
+    const subject = r.ar.entityType === "service_request" ? null : await approvalActions.get(r.ar.entityType)?.describe(d, r.ar);
+    out.push({ key: `ap:${r.ar.id}`, kind: "approve_request", side: "buyer", priority: "high", title: subject?.title ?? r.title ?? r.ar.entityId, ref: subject?.ref ?? r.no ?? null, dueAt: null, path: "", href: `/company/approvals?org=${encodeURIComponent(r.ar.orgId)}`, account: `company:${r.ar.orgId}`, meta: r.ar.amount != null ? { amount: String(r.ar.amount), currency: "AED" } : undefined });
   }
   return out;
 }

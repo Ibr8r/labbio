@@ -327,7 +327,7 @@ export async function seedDemo() {
     const q = await quoteFor(provUsers.water, wpReq.id, "55", 10).catch(() => null);
     if (q) {
       const acc = await caller(ahmed).award.accept({ quotationId: q, confirm: true }).catch((e) => { log("award skip", (e as Error).message); return null; });
-      if (acc) {
+      if (acc && !acc.pendingApproval) {
         await caller(ahmed).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "Ahmed Al Mansoori" });
         await caller(provUsers.water).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "AquaShield Waterproofing" });
         await caller(provUsers.water).project.start({ id: acc.projectId });

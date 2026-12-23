@@ -66,21 +66,28 @@ function PendingApproval({ approval, members, policies, canDecide, reason }: { a
   const { L, t, locale } = useI18n();
   const { orgId, me } = useOrg();
   const utils = trpc.useUtils();
-  const supported = approval.entityType === "service_request";
-  const request = trpc.request.get.useQuery({ id: approval.entityId }, { enabled: supported, retry: false });
+  const isRequest = approval.entityType === "service_request";
+  // an award or a change order comes with its own title and link from the server
+  const subject = approval.subject;
+  const supported = isRequest || Boolean(subject);
+  const request = trpc.request.get.useQuery({ id: approval.entityId }, { enabled: isRequest, retry: false });
   const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
   const [comment, setComment] = useState("");
   const decide = trpc.request.decideApproval.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   const policy = policies.find((p) => p.id === approval.policyId);
   const requester = members.find((m) => m.userId === approval.requestedByUserId);
   const requesterName = requester?.name || (approval.requestedByUserId === me.data?.user.id ? me.data.user.name : null) || L("عضو الشركة", "Organization member");
-  const title = request.data?.title || (request.isLoading ? L("جارٍ تحميل الطلب…", "Loading request…") : L("تعذر تحميل عنوان الطلب", "Request title unavailable"));
+  const title = subject?.title || request.data?.title || (request.isLoading ? L("جارٍ تحميل الطلب…", "Loading request…") : L("تعذر تحميل عنوان الطلب", "Request title unavailable"));
   const currency = request.data?.currency || "AED";
   async function submit() {
     if (!decision || !canDecide || decide.isPending) return;
     try {
       await decide.mutateAsync({ approvalRequestId: approval.id, decision, comment: comment.trim() || undefined });
-      toast.success(decision === "approved" ? L("تم اعتماد الطلب أو الانتقال إلى الخطوة التالية", "Request approved or advanced to the next step") : L("تم رفض الطلب وإعادته إلى المسودة", "Request rejected and returned to draft"));
+      toast.success(decision === "approved"
+        ? (approval.entityType === "award" ? L("تمت الموافقة. إن كانت هذه آخر خطوة فقد نُفّذت الترسية.", "Approved. If this was the last step, the award is done.") : approval.entityType === "change_order" ? L("تمت الموافقة. إن كانت هذه آخر خطوة فقد اعتُمد أمر التغيير من جهة الشركة.", "Approved. If this was the last step, the company has agreed to the change order.") : L("تم اعتماد الطلب أو الانتقال إلى الخطوة التالية", "Request approved or advanced to the next step"))
+        : (isRequest ? L("تم رفض الطلب وإعادته إلى المسودة", "Request rejected and returned to draft") : L("تم الرفض وأُبلغ صاحب الطلب", "Rejected; the person who asked was told")));
+      void utils.project.invalidate();
+      void utils.award.invalidate();
       setDecision(null); setComment("");
       void utils.org.myApprovals.invalidate({ orgId });
       void utils.org.get.invalidate({ orgId });
@@ -92,10 +99,10 @@ function PendingApproval({ approval, members, policies, canDecide, reason }: { a
   return <article className="rounded-xl border border-border bg-card p-4 sm:p-5">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="amber"><Workflow className="size-3.5" aria-hidden />{L("بانتظار القرار", "Awaiting decision")}</Tag>{approval.onBehalfOfName ? <Tag tone="blue" data-testid="on-behalf"><UserRoundCheck className="size-3.5" aria-hidden />{L("نيابة عن", "On behalf of")} {approval.onBehalfOfName}</Tag> : null}{policy ? <span className="text-xs text-muted-foreground">{policy.name}</span> : null}</div>
-        {supported ? <Link href={`/company/requests/${approval.entityId}`} className="mt-3 block font-semibold text-foreground hover:text-teal">{title}</Link> : <p className="mt-3 font-semibold">{entityTypeLabel(approval.entityType, L)}</p>}
-        {request.data ? <p className="mt-1 text-xs text-muted-foreground"><span className="num">{request.data.requestNo}</span></p> : null}
+        {!isRequest && supported ? <Tag className="mt-3">{entityTypeLabel(approval.entityType, L)}</Tag> : null}{supported ? <Link href={subject?.link ?? `/company/requests/${approval.entityId}`} className="mt-3 block font-semibold text-foreground hover:text-teal" data-testid="approval-subject">{title}</Link> : <p className="mt-3 font-semibold">{entityTypeLabel(approval.entityType, L)}</p>}
+        {request.data || subject?.ref ? <p className="mt-1 text-xs text-muted-foreground"><span className="num">{subject?.ref ?? request.data?.requestNo}</span></p> : null}
       </div>
-      <div className="shrink-0 text-start sm:text-end"><p className="text-xs text-muted-foreground">{L("الميزانية المرفقة بالموافقة", "Budget attached to approval")}</p><p className="mt-1 text-lg font-bold">{approval.amount == null ? L("غير محددة", "Not specified") : <Money value={approval.amount} currency={currency} />}</p></div>
+      <div className="shrink-0 text-start sm:text-end"><p className="text-xs text-muted-foreground">{approval.entityType === "award" ? L("قيمة الترسية", "Award amount") : approval.entityType === "change_order" ? L("زيادة السعر", "Price increase") : L("الميزانية المرفقة بالموافقة", "Budget attached to approval")}</p><p className="mt-1 text-lg font-bold">{approval.amount == null ? L("غير محددة", "Not specified") : <Money value={approval.amount} currency={currency} />}</p></div>
     </div>
     <KV className="mt-4 border-t border-border pt-4" items={[
       { k: L("صاحب الطلب", "Requested by"), v: requesterName },
@@ -105,7 +112,7 @@ function PendingApproval({ approval, members, policies, canDecide, reason }: { a
     ]} />
     {approval.budget ? <BudgetImpact b={approval.budget} /> : null}
     {reason || request.error || !supported ? <Note tone="warn" className="mt-4">{reason}{request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} className="mt-3" /> : null}{!supported ? L("تنفيذ قرارات أوامر الشراء وأوامر التغيير والترسية غير متاح حالياً؛ الصفحة تعرض بيانات الموافقة الخام.", "Decision execution for purchase orders, change orders and awards is not currently available. The raw approval record is shown.") : null}</Note> : null}
-    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("approved"); }}><CheckCheck className="size-4" aria-hidden />{t("a.approve")}</Button><Button size="sm" variant="destructive" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("rejected"); }}><XCircle className="size-4" aria-hidden />{t("a.reject")}</Button>{supported ? <Button size="sm" variant="outline" asChild><Link href={`/company/requests/${approval.entityId}`}><ClipboardList className="size-4" aria-hidden />{L("فتح الطلب في مساحة المشتري", "Open in buyer workspace")}</Link></Button> : null}</div>
+    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("approved"); }}><CheckCheck className="size-4" aria-hidden />{t("a.approve")}</Button><Button size="sm" variant="destructive" disabled={!canDecide || decide.isPending} title={!canDecide ? reason ?? undefined : undefined} onClick={() => { setComment(""); setDecision("rejected"); }}><XCircle className="size-4" aria-hidden />{t("a.reject")}</Button>{supported ? <Button size="sm" variant="outline" asChild><Link href={subject?.link ?? `/company/requests/${approval.entityId}`}><ClipboardList className="size-4" aria-hidden />{approval.entityType === "award" ? L("فتح الطلب والعروض", "Open the request and offers") : approval.entityType === "change_order" ? L("فتح المشروع", "Open the project") : L("فتح الطلب في مساحة المشتري", "Open in buyer workspace")}</Link></Button> : null}</div>
     <Dialog open={Boolean(decision)} onOpenChange={(v) => { if (!v && !decide.isPending) { setDecision(null); setComment(""); } }}><DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>{decision === "rejected" ? t("a.reject") : t("a.approve")}</DialogTitle><DialogDescription>{decision === "rejected" ? L("سيعود الطلب إلى المسودة ولن يُنشر. ينتقل إلى منشئه أو الشركة للمراجعة.", "The request returns to draft and is not published. The requester or organization can revise it.") : L("عند الموافقة على الخطوة الأخيرة، سيُنشر الطلب. وإلا ينتقل إلى خطوة الموافقة التالية.", "Approving the last step publishes the request. Otherwise it advances to the next approval step.")}</DialogDescription></DialogHeader><div className="space-y-3"><KV items={[{ k: L("الطلب", "Request"), v: title }, { k: L("صاحب الطلب", "Requested by"), v: requesterName }]} /><div className="space-y-2"><label htmlFor="approval-comment" className="text-sm font-medium">{L("ملاحظة القرار (اختيارية)", "Decision comment (optional)")}</label><Textarea id="approval-comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={500} rows={3} disabled={decide.isPending} /></div></div><DialogFooter className="gap-2"><Button variant="outline" disabled={decide.isPending} onClick={() => { setDecision(null); setComment(""); }}>{t("a.cancel")}</Button><Button variant={decision === "rejected" ? "destructive" : "default"} disabled={!canDecide || decide.isPending || !decision} onClick={() => void submit()}>{decide.isPending ? <Spinner /> : decision === "rejected" ? <XCircle className="size-4" /> : <CheckCheck className="size-4" />}{decision === "rejected" ? t("a.reject") : t("a.approve")}</Button></DialogFooter></DialogContent></Dialog>
   </article>;
 }
@@ -140,7 +147,7 @@ export default function Approvals() {
   }
   const columns: Column<PolicyRow>[] = [
     { key: "name", header: L("السياسة", "Policy"), cell: (p) => <span className="font-medium">{p.name}</span>, searchValue: (p) => p.name, sortValue: (p) => p.name },
-    { key: "entity", header: L("نوع السجل", "Record type"), cell: (p) => <Tag>{entityTypeLabel(p.entityType, L)}</Tag>, searchValue: (p) => entityTypeLabel(p.entityType, L) },
+    { key: "entity", header: L("نوع السجل", "Record type"), cell: (p) => <span className="inline-flex flex-wrap items-center gap-1"><Tag>{entityTypeLabel(p.entityType, L)}</Tag>{p.entityType === "purchase_order" ? <Tag tone="amber" title={L("لا يوجد مسار مستقل لأوامر الشراء في المنصة، لذلك لا تُطبَّق هذه السياسة. استخدم «ترسية».", "Purchase orders have no separate flow on the platform, so this policy does not apply. Use «Award».")}>{L("لا تُطبَّق", "Not applied")}</Tag> : null}</span>, searchValue: (p) => entityTypeLabel(p.entityType, L) },
     { key: "range", header: L("نطاق المبلغ — AED", "Amount range — AED"), cell: (p) => <span className="inline-flex flex-wrap items-center gap-1 text-xs">{p.minAmount ? <><span>{L("من", "From")}</span><Money value={p.minAmount} currency="AED" /></> : null}{p.maxAmount ? <><span>{L("إلى", "To")}</span><Money value={p.maxAmount} currency="AED" /></> : null}{!p.minAmount && !p.maxAmount ? L("جميع المبالغ", "All amounts") : null}</span>, searchValue: (p) => `${p.minAmount ?? ""} ${p.maxAmount ?? ""}` },
     { key: "steps", header: L("خطوات الموافقة", "Approval steps"), cell: (p) => <PolicyStepsSummary steps={p.steps} L={L} />, searchValue: (p) => p.steps.map((s) => s.orgRole).join(" ") },
     { key: "active", header: t("a.status"), cell: (p) => <SimpleSelect ariaLabel={`${L("تفعيل السياسة", "Policy status")} ${p.name}`} value={p.isActive ? "active" : "inactive"} onChange={(v) => void setPolicyActive(p, v === "active")} options={[{ value: "active", label: L("مفعّلة", "Active") }, { value: "inactive", label: L("معطّلة", "Inactive") }]} disabled={!canEdit || activeSwitch.isPending} className="w-36" />, searchValue: (p) => p.isActive ? L("مفعّلة", "Active") : L("معطّلة", "Inactive") },

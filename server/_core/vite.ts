@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
-import { applyHead, applyJsonLd, serviceHead, siteJsonLd } from "../services/servicePages";
+import { applyHead, applyJsonLd, applySocial, serviceHead, siteJsonLd } from "../services/servicePages";
 import { providerHead } from "../services/providerPages";
 
 /** The public address the page is served at (for canonical links). */
@@ -21,6 +21,8 @@ export async function shellFor(req: express.Request, html: string): Promise<stri
   let out = applyHead(html, head);
   // the home page says who runs the site
   try { if (new URL(req.originalUrl, "http://local").pathname === "/") out = applyJsonLd(out, siteJsonLd(siteBase(req))); } catch { /* never fail the page */ }
+  // link previews: the shared image and this page's address, both absolute (query strings are left out)
+  try { out = applySocial(out, siteBase(req), new URL(req.originalUrl, "http://local").pathname); } catch { /* never fail the page */ }
   return out;
 }
 
