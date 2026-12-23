@@ -16,8 +16,8 @@ export default function Business() {
   ];
   return (
     <div className="container py-8 sm:py-12">
-      <section className="ink-gradient grain relative mb-14 overflow-hidden rounded-2xl px-6 py-9 text-white sm:px-10 sm:py-12">
-        <div className="pointer-events-none absolute -end-24 -bottom-40 size-96 rounded-full border border-teal/20" aria-hidden />
+      <section className="hero-gradient relative mb-14 overflow-hidden rounded-2xl px-6 py-9 text-white sm:px-10 sm:py-12">
+        
         <div className="relative max-w-4xl"><Tag className="mb-5 border-white/10 bg-white/10 text-slate-200">{t("nav.forBusiness")}</Tag><h1 className="max-w-3xl text-3xl font-bold leading-tight sm:text-5xl">{L("مشتريات أوضح لفريقك. قرارات يمكن تتبعها.", "Clearer procurement for your team. Decisions you can trace.")}</h1><p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-300">{L("من طلب الشراء الداخلي إلى أمر العمل LPO: مساحة أعمال للشركة تجمع الطلبات والموافقات والعقود والفواتير، دون تعقيد غير ضروري.", "From internal purchase requests to an LPO: a company workspace bringing requests, approvals, contracts and invoices together without unnecessary complexity.")}</p><div className="mt-7 flex flex-wrap gap-3"><SessionLink next="/company/new" size="lg" className="bg-teal text-white hover:bg-teal-600 dark:bg-teal dark:text-white dark:hover:bg-teal-600">{L("أنشئ مساحة شركتك", "Create your company workspace")}</SessionLink><CtaLink href="/how-it-works" className="border-white/20 text-white hover:bg-white/10 hover:text-white">{t("nav.howItWorks")}</CtaLink></div></div>
       </section>
       <PageHeader title={L("مشتريات منظمة، لا سلسلة رسائل متفرقة", "Organized procurement, not scattered messages")} subtitle={L("اجمع الفريق والمطالبات والموافقات في سجل واحد. ما يحتاج إعداداً مشار إليه بوضوح.", "Bring your team, requests and approvals into one record. Features needing setup are clearly marked.")} />

@@ -36,8 +36,8 @@ export default function SupplierJoin() {
           <div className="mt-7 flex flex-wrap gap-3"><SessionLink next="/supplier/register" size="lg">{L("سجّل كمورد", "Register as a supplier")}</SessionLink><CtaLink href="/how-it-works">{t("nav.howItWorks")}</CtaLink></div>
           <p className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 text-teal" aria-hidden />{t("flags.free")}</p>
         </div>
-        <div className="relative overflow-hidden rounded-2xl bg-navy p-6 text-white sm:p-8" aria-label={L("مثال توضيحي لأمر توريد", "Illustrative supply order")}>
-          <div className="pointer-events-none absolute -end-12 -top-12 size-48 rounded-full border border-teal/25" aria-hidden />
+        <div className="hero-gradient relative overflow-hidden rounded-2xl p-6 text-white sm:p-8" aria-label={L("مثال توضيحي لأمر توريد", "Illustrative supply order")}>
+          
           <div className="relative">
             <div className="mb-5 flex items-center justify-between gap-3"><span className="grid size-12 place-items-center rounded-xl bg-white/5"><Boxes className="size-6 text-teal-300" aria-hidden /></span><span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] text-slate-300">{L("مثال توضيحي", "Illustration")}</span></div>
             <h2 className="text-lg font-bold">{L("أمر توريد — مواد تكييف", "Supply order — HVAC materials")}</h2>
