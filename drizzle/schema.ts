@@ -361,7 +361,52 @@ export const approvalDecisions = mysqlTable("approval_decisions", {
   decision: mysqlEnum("decision", ["approved", "rejected"]).notNull(),
   comment: text("comment"),
   decidedAt: timestamp("decidedAt").defaultNow().notNull(),
+  /** Set when a stand-in decided while the assigned approver was away (approval_delegations). */
+  onBehalfOfUserId: int("onBehalfOfUserId"),
 });
+
+/**
+ * Saved opportunity alert of one provider or merchant profile (its own account): a new matched opportunity that also fits
+ * these filters arrives as a highlighted notice. Empty lists mean "any".
+ */
+export const opportunityAlerts = mysqlTable(
+  "opportunity_alerts",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    categoryIds: json("categoryIds"),
+    emirateCodes: json("emirateCodes"),
+    minBudget: money("minBudget"),
+    isActive: boolean("isActive").default(true).notNull(),
+    hits: int("hits").default(0).notNull(),
+    lastHitAt: timestamp("lastHitAt"),
+    createdAt: created(),
+  },
+  (t) => ({ profile: index("oa_profile").on(t.providerProfileId, t.isActive) }),
+);
+
+/**
+ * An approver away (leave, travel): a stand-in in the same company decides their approval steps between two dates.
+ * Ended early by setting cancelledAt; rows are kept as the record of who could decide when.
+ */
+export const approvalDelegations = mysqlTable(
+  "approval_delegations",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    fromUserId: int("fromUserId").notNull(),
+    toUserId: int("toUserId").notNull(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    reason: varchar("reason", { length: 300 }),
+    createdByUserId: int("createdByUserId").notNull(),
+    createdAt: created(),
+    cancelledAt: timestamp("cancelledAt"),
+  },
+  (t) => ({ org: index("ad_org").on(t.orgId, t.toUserId), from: index("ad_from").on(t.orgId, t.fromUserId) }),
+);
 
 /* --------------------------------------------------------------- profiles */
 export const buyerProfiles = mysqlTable("buyer_profiles", {
@@ -400,6 +445,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   capacityNote: varchar("capacityNote", { length: 300 }),
   /** «Busy» until this time: no new matched opportunities are announced to this profile (direct invitations still are). Work and offers already running are not affected. */
   busyUntil: timestamp("busyUntil"),
+  /** With saved opportunity alerts: hear only of new opportunities that match an alert (the list still shows all). */
+  alertsOnly: boolean("alertsOnly").default(false).notNull(),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
   verificationExpiresAt: timestamp("verificationExpiresAt"),
   verificationNote: text("verificationNote"),

@@ -4494,6 +4494,120 @@ suite("scenario 48: signed-in devices", () => {
   });
 });
 
+suite("scenario 51: saved opportunity alerts", () => {
+  it("highlights matched opportunities that fit an alert, never reveals hidden budgets, and can mute the rest", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const p = await newProvider("alerts", cat, ["DXB", "AUH"]);
+    const buyerC = caller(await mkUser("Alerts Buyer"));
+    const notes = async (reqId: string) => (await db().select().from(s.notifications).where(eq(s.notifications.userId, p.u.id))).filter((n) => (n.link ?? "").includes(reqId));
+    // validation: a known category, at most 10, «only alerts» needs an alert
+    await expect(p.c.opportunityAlerts.save({ name: "Bad", categoryIds: ["01NOTACATEGORY000000000000"] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(p.c.opportunityAlerts.setAlertsOnly({ on: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { id } = await p.c.opportunityAlerts.save({ name: "Big Dubai AC", categoryIds: [cat], emirateCodes: ["DXB"], minBudget: "50000" });
+    expect((await p.c.opportunityAlerts.list()).items).toMatchObject([{ id, name: "Big Dubai AC", emirateCodes: ["DXB"] }]);
+    // someone else cannot see or remove it
+    const other = await newProvider("alerts-other", cat);
+    expect((await other.c.opportunityAlerts.list()).items).toEqual([]);
+    await expect(other.c.opportunityAlerts.remove({ id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // fits: Dubai, shown budget 80,000 → highlighted notice naming the alert
+    const big = await publish(buyerC, reqInput(cat, { title: `Alerts big ${Date.now()}`, budget: "80000", budgetVisible: true }));
+    const n1 = await notes(big.id);
+    expect(n1.map((n) => n.type)).toEqual(["request.alert"]);
+    expect(n1[0]).toMatchObject({ priority: "high" });
+    expect(n1[0].titleEn).toContain("Big Dubai AC");
+    // a hidden budget never fits a budget condition (the alert must not reveal it): ordinary notice
+    const hidden = await publish(buyerC, reqInput(cat, { title: `Alerts hidden ${Date.now()}`, budget: "80000", budgetVisible: false }));
+    expect((await notes(hidden.id)).map((n) => n.type)).toEqual(["request.matched"]);
+    // another emirate: ordinary notice
+    const auh = await publish(buyerC, reqInput(cat, { title: `Alerts AUH ${Date.now()}`, emirateCode: "AUH", budget: "80000", budgetVisible: true }));
+    expect((await notes(auh.id)).map((n) => n.type)).toEqual(["request.matched"]);
+    expect((await p.c.opportunityAlerts.list()).items[0].hits).toBe(1);
+
+    // «only my alerts»: the non-fitting one sends nothing but is still in the list; the fitting one still arrives
+    await p.c.opportunityAlerts.setAlertsOnly({ on: true });
+    const quiet = await publish(buyerC, reqInput(cat, { title: `Alerts quiet ${Date.now()}`, emirateCode: "AUH" }));
+    expect(await notes(quiet.id)).toEqual([]);
+    const opps = (await p.c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string }> };
+    expect(opps.items.some((r) => r.id === quiet.id)).toBe(true);
+    const big2 = await publish(buyerC, reqInput(cat, { title: `Alerts big2 ${Date.now()}`, budget: "60000", budgetVisible: true }));
+    expect((await notes(big2.id)).map((n) => n.type)).toEqual(["request.alert"]);
+    // removing the last alert switches «only my alerts» off again
+    await p.c.opportunityAlerts.remove({ id });
+    expect(await p.c.opportunityAlerts.list()).toMatchObject({ alertsOnly: false, items: [] });
+    const after = await publish(buyerC, reqInput(cat, { title: `Alerts after ${Date.now()}`, emirateCode: "AUH" }));
+    expect((await notes(after.id)).map((n) => n.type)).toEqual(["request.matched"]);
+ 
+    // the supply and demand map counts these requests and the providers who could receive them; staff only
+    const map = await adminC.admin.supplyDemand({ days: 30 });
+    const dxb = map.cells.find((c) => c.categoryId === cat && c.emirateCode === "DXB");
+    expect(dxb?.requests).toBeGreaterThanOrEqual(3);
+    expect(dxb?.verifiedProviders).toBeGreaterThanOrEqual(2);
+    expect(map.emirates.find((e) => e.emirateCode === "AUH")?.requests).toBeGreaterThanOrEqual(3);
+    await expect(buyerC.admin.supplyDemand({ days: 30 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+suite("scenario 50: approval stand-in while away", () => {
+  it("lets a stand-in decide the away approver's step, records it, and stops when it ends", async () => {
+    const owner = await mkUser("Standin Owner", "user", `so-${Date.now()}@labbio.test`);
+    const away = await mkUser("Standin Away", "user", `sa-${Date.now()}@labbio.test`);
+    const stand = await mkUser("Standin Colleague", "user", `sc-${Date.now()}@labbio.test`);
+    const staff = await mkUser("Standin Employee", "user", `se-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const co = (await oc.org.create({ ...biz("Standin Co"), type: "buyer_company", countryCode: "AE", emirateCode: "DXB" } as never) as { id: string }).id;
+    for (const [u, role] of [[away, "approver"], [stand, "approver"], [staff, "employee"]] as const) {
+      const inv = await oc.org.invite({ orgId: co, email: u.email!, orgRole: role });
+      await caller(u).org.acceptInvite({ token: (inv.inviteUrl as string).split("/invite/")[1] });
+    }
+    const fresh = async (u: User) => caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+    const awayC = await fresh(away), standC = await fresh(stand);
+    // the step belongs to one named approver
+    await oc.org.saveApprovalPolicy({ orgId: co, name: "Named approver", entityType: "service_request", steps: [{ step: 1, orgRole: "approver", userId: away.id }], preventSelfApproval: true, isActive: true });
+    const cat = catIds["air-conditioning-installation"];
+    const first = await publish(oc, reqInput(cat, { buyerOrgId: co, title: `Standin first ${Date.now()}` }));
+    expect(first.status).toBe("pending_approval");
+    const ar1 = (await awayC.org.myApprovals({ orgId: co })).find((x) => x.entityId === first.id)!;
+    // without a stand-in, the colleague cannot decide it
+    expect((await standC.org.myApprovals({ orgId: co })).find((x) => x.id === ar1.id)?.onBehalfOfUserId).toBeNull();
+    await expect(standC.request.decideApproval({ approvalRequestId: ar1.id, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // rules: the stand-in must be able to approve; only managers set one for someone else; no overlaps; within 90 days
+    const now = Date.now();
+    const span = { startsAt: new Date(now), endsAt: new Date(now + 3 * 86_400_000) };
+    await expect(awayC.delegation.set({ orgId: co, toUserId: staff.id, ...span })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(standC.delegation.set({ orgId: co, fromUserId: away.id, toUserId: stand.id, ...span })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(awayC.delegation.set({ orgId: co, toUserId: away.id, ...span })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(awayC.delegation.set({ orgId: co, toUserId: stand.id, startsAt: new Date(now), endsAt: new Date(now + 120 * 86_400_000) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const dl = await awayC.delegation.set({ orgId: co, toUserId: stand.id, ...span, reason: "Annual leave" });
+    await expect(oc.delegation.set({ orgId: co, fromUserId: away.id, toUserId: owner.id, ...span })).rejects.toMatchObject({ message: expect.stringMatching(/already set/) });
+    const told = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, stand.id), eq(s.notifications.type, "approval.delegated")));
+    expect(told).toHaveLength(1);
+    expect((await standC.delegation.list({ orgId: co }))[0]).toMatchObject({ id: dl.id, state: "active", fromName: "Standin Away", toName: "Standin Colleague", canCancel: false });
+
+    // now the stand-in sees it as theirs, on behalf of the away approver, and new approvals reach them too
+    const row = (await standC.org.myApprovals({ orgId: co })).find((x) => x.id === ar1.id)!;
+    expect(row).toMatchObject({ onBehalfOfUserId: away.id, onBehalfOfName: "Standin Away" });
+    expect((await standC.pending.list()).items.some((i) => i.key === `ap:${ar1.id}`)).toBe(true);
+    const second = await publish(oc, reqInput(cat, { buyerOrgId: co, title: `Standin second ${Date.now()}` }));
+    const heard = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, stand.id), eq(s.notifications.type, "approval.needed")));
+    expect(heard.length).toBe(1);
+    const dec = await standC.request.decideApproval({ approvalRequestId: ar1.id, decision: "approved", comment: "On behalf" });
+    expect(dec.status).toBe("approved");
+    const rec = (await db().select().from(s.approvalDecisions).where(eq(s.approvalDecisions.approvalRequestId, ar1.id)))[0];
+    expect(rec).toMatchObject({ approverUserId: stand.id, onBehalfOfUserId: away.id });
+    expect((await oc.request.get({ id: first.id }))!.status).toBe("published");
+
+    // the away approver ends it: the colleague can no longer decide
+    await awayC.delegation.cancel({ id: dl.id });
+    const ar2 = (await awayC.org.myApprovals({ orgId: co })).find((x) => x.entityId === second.id)!;
+    await expect(standC.request.decideApproval({ approvalRequestId: ar2.id, decision: "approved" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await standC.delegation.list({ orgId: co }))[0].state).toBe("cancelled");
+    // the approver can still decide their own step
+    expect((await awayC.request.decideApproval({ approvalRequestId: ar2.id, decision: "approved" })).status).toBe("approved");
+  });
+});
+
 suite("scenario 49b: confirm it's you before sensitive actions", () => {
   it("lets a fresh sign-in through, stops an old one until confirmed, and confirms demo sign-ins only on a demo deployment", async () => {
     const u = await mkUser("Reauth Person", "user", `reauth-${Date.now()}@labbio.test`);

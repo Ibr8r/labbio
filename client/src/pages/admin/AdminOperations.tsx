@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatCard, Tag } from "@/components/app/ui";
 import { PlatformFunnel } from "./PlatformFunnel";
+import { SupplyDemand } from "./SupplyDemand";
 import { CapGate, ServerPager, compactTime, useCan, type PagedRow } from "./_shared";
 
 type OutboxRow = PagedRow<"outboxList">;
@@ -162,6 +163,7 @@ function OperationsContent() {
       />
 
       <PlatformFunnel />
+      <SupplyDemand />
 
       <Section
         id="gaps"

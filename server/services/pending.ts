@@ -10,7 +10,7 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, db, type Actor } from "./core";
 import { orgCan } from "../domain/permissions";
-import { isStepApproverFor } from "./requests";
+import { decidesAs } from "./approvalDelegation";
 import { billingSchedule, periodStarted } from "./maintenance";
 import { providerLinkFor, scopeFor } from "./notifyScope";
 import { noOfferAlertDue } from "../../shared/noOffers";
@@ -228,7 +228,7 @@ export async function approvalsFor(a: Actor): Promise<PendingItem[]> {
   for (const r of rows) {
     const m = mine.find((x) => x.orgId === r.ar.orgId)!;
     if (r.noSelf && r.ar.requestedByUserId === a.user.id) continue;
-    if (!isStepApproverFor(r.steps, r.ar.currentStep, a.user.id, m.role)) continue;
+    if (await decidesAs(d, { orgId: r.ar.orgId, steps: r.steps, currentStep: r.ar.currentStep, userId: a.user.id, role: m.role }) === false) continue;
     out.push({ key: `ap:${r.ar.id}`, kind: "approve_request", side: "buyer", priority: "high", title: r.title ?? r.ar.entityId, ref: r.no ?? null, dueAt: null, path: "", href: `/company/approvals?org=${encodeURIComponent(r.ar.orgId)}`, account: `company:${r.ar.orgId}`, meta: r.ar.amount != null ? { amount: String(r.ar.amount), currency: "AED" } : undefined });
   }
   return out;

@@ -1108,6 +1108,12 @@ export const adminRouter = router({
     }),
 
   /* -------------------------------------- operations, gaps, anti-leak */
+  /** Supply and demand per category × emirate for 30 / 90 days or since launch (0): where requests lack providers. */
+  supplyDemand: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(30), z.literal(90), z.literal(0)]).default(90) })).query(async ({ input }) => {
+    const { supplyDemand } = await import("./supplyDemand");
+    return supplyDemand(db(), input.days);
+  }),
+
   /** The conversion funnel for 7 / 30 / 90 days or since launch (0): sign-ups → active, requests → offer → award → completed. */
   funnel: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(0)]).default(30) })).query(async ({ input }) => {
     const { platformFunnel } = await import("./funnel");

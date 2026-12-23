@@ -1,4 +1,6 @@
 import { TRPCError } from "@trpc/server";
+import { alertsFor, recordHits } from "./opportunityAlerts";
+import { decidesAs, withStandIns } from "./approvalDelegation";
 import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { accountInput, buyerSideFilter, parseAccount } from "./accountScope";
 import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
@@ -172,7 +174,7 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null}>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
+export type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null}>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
@@ -210,13 +212,29 @@ export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number;
   // a profile marked «busy» hears of no new matched opportunity until its date; a request it was invited to still reaches it
   const now = Date.now();
   const invited = (await tx.select({ v: s.serviceRequests.visibility }).from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0]?.v === "invited";
+  // saved alerts: a new or reminded opportunity that fits one is highlighted; «only my alerts» mutes the others
+  const alertTypes = n.type === "request.matched" || n.type === "request.matched_reminder";
+  const { hits, onlyAlerts } = alertTypes ? await alertsFor(tx, requestId, matches.map((m) => m.profileId).filter((x): x is string => Boolean(x)), data.allCats) : { hits: new Map(), onlyAlerts: new Set<string>() };
+  const fired: string[] = [];
   for (const m of matches) {
     const busy = data.providers.find((p) => p.id === m.profileId)?.busyUntil;
     if (!invited && isBusy(busy, now)) continue;
     const { base, org } = profileBase(data.providers.find((p) => p.id === m.profileId)?.slot);
     const link = `${base}/opportunities/${requestId}${org ? `?org=${org}` : ""}`;
+    const hit = m.profileId ? hits.get(m.profileId) : undefined;
+    if (hit && n.type === "request.matched") {
+      fired.push(hit.id);
+      await notify(tx, [m.userId], {
+        ...n, type: "request.alert", priority: "high", link,
+        titleAr: `يطابق تنبيهك «${hit.name}»`, titleEn: `Matches your alert “${hit.name}”`,
+        dedupeKey: n.dedupeKey ? `${n.dedupeKey}${link.startsWith("/supplier") ? `:m${link.split("org=")[1]}` : ""}` : undefined,
+      });
+      continue;
+    }
+    if (!hit && m.profileId && onlyAlerts.has(m.profileId)) continue;
     groups.set(link, [...(groups.get(link) ?? []), m.userId]);
   }
+  await recordHits(tx, fired);
   for (const [link, ids] of groups) await notify(tx, ids, { ...n, link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}${link.startsWith("/supplier") ? `:m${link.split("org=")[1]}` : ""}` : undefined });
 }
 
@@ -303,6 +321,11 @@ async function findApprovalPolicy(tx: DbOrTx, orgId: string, amount: string | nu
 async function approverUserIds(tx: DbOrTx, orgId: string, orgRole: string) {
   const rows = await tx.select({ u: s.organizationMembers.userId }).from(s.organizationMembers).where(and(eq(s.organizationMembers.orgId, orgId), eq(s.organizationMembers.orgRole, orgRole as never), eq(s.organizationMembers.status, "active")));
   return rows.map((r) => r.u).filter((x): x is number => x !== null);
+}
+
+/** Who hears of an approval step: its assigned user or role members, plus the stand-ins of those away. */
+async function stepNotifyIds(tx: DbOrTx, orgId: string, step: { userId?: number; orgRole?: string } | undefined) {
+  return withStandIns(tx, orgId, step?.userId ? [step.userId] : await approverUserIds(tx, orgId, step?.orgRole ?? "approver"));
 }
 
 function sanitizeRequest(r: typeof s.serviceRequests.$inferSelect) {
@@ -631,7 +654,7 @@ export const requestRouter = router({
         const steps = (needsApproval.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }>).sort((x, y) => x.step - y.step);
         const arId = newId();
         await tx.insert(s.approvalRequests).values({ id: arId, orgId: input.buyerOrgId!, entityType: "service_request", entityId: rid, policyId: needsApproval.id, status: "pending", requestedByUserId: a.user.id, currentStep: 1, amount: input.budget ?? null, note: "Request awaiting internal approval" });
-        const approvers = steps[0]?.userId ? [steps[0].userId] : await approverUserIds(tx, input.buyerOrgId!, steps[0]?.orgRole ?? "approver");
+        const approvers = await stepNotifyIds(tx, input.buyerOrgId!, steps[0]);
         await notify(tx, approvers, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyAr: input.title, bodyEn: input.title, link: `/app/requests/${rid}`, priority: "high", dedupeKey: `approval:${arId}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.submitApproval", entityType: "service_request", entityId: rid, after: { policy: needsApproval.id } });
       } else {
@@ -987,9 +1010,10 @@ export const requestRouter = router({
       const policy = ar.policyId ? (await tx.select().from(s.approvalPolicies).where(eq(s.approvalPolicies.id, ar.policyId)))[0] : null;
       if (policy?.preventSelfApproval && ar.requestedByUserId === a.user.id) throw forbidden("You cannot approve your own request");
       const steps = (policy?.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }> | undefined)?.sort((x, y) => x.step - y.step) ?? [];
-      const isStepApprover = isStepApproverFor(policy?.steps, ar.currentStep, a.user.id, mem.role);
-      if (!isStepApprover) throw forbidden("This step is assigned to another approver role");
-      await tx.insert(s.approvalDecisions).values({ id: newId(), approvalRequestId: ar.id, step: ar.currentStep, approverUserId: a.user.id, decision: input.decision, comment: input.comment ?? null });
+      // the step's approver, or their stand-in while they are away (recorded on the decision)
+      const onBehalfOf = await decidesAs(tx, { orgId: ar.orgId, steps: policy?.steps, currentStep: ar.currentStep, userId: a.user.id, role: mem.role });
+      if (onBehalfOf === false) throw forbidden("This step is assigned to another approver role");
+      await tx.insert(s.approvalDecisions).values({ id: newId(), approvalRequestId: ar.id, step: ar.currentStep, approverUserId: a.user.id, decision: input.decision, comment: input.comment ?? null, onBehalfOfUserId: onBehalfOf });
       const req = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ar.entityId)))[0];
       if (input.decision === "rejected") {
         await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
@@ -997,19 +1021,19 @@ export const requestRouter = router({
           await tx.update(s.serviceRequests).set({ status: "draft" }).where(eq(s.serviceRequests.id, req.id));
           await notify(tx, [req.buyerUserId], { type: "approval.rejected", titleAr: "رُفض طلبك", titleEn: "Your request was rejected", bodyEn: `Request ${req.requestNo} was rejected internally.${input.comment ? ` Reason: ${input.comment}` : ""}`, bodyAr: `رُفض الطلب ${req.requestNo} داخلياً.${input.comment ? ` السبب: ${input.comment}` : ""}`, link: `/app/requests/${req.id}`, priority: "high" });
         }
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: "service_request", entityId: ar.entityId, reason: input.comment });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: "service_request", entityId: ar.entityId, reason: input.comment, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
         return { status: "rejected" as const };
       }
       const next = ar.currentStep + 1;
       if (next > Math.max(steps.length, 1)) {
         await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
         if (req) await finalizePublish(tx, { user: { id: req.createdByUserId, name: null } as never, roles: [], memberships: [], provider: null, serviceProvider: null, providers: [], buyerProfile: null, settings: null, staff: false, platformAdmin: false } as Actor, req.id, req.visibility);
-        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: "service_request", entityId: ar.entityId });
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: "service_request", entityId: ar.entityId, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
         return { status: "approved" as const };
       }
       await tx.update(s.approvalRequests).set({ currentStep: next }).where(eq(s.approvalRequests.id, ar.id));
       const stepNext = steps[next - 1];
-      const ids = stepNext?.userId ? [stepNext.userId] : await approverUserIds(tx, ar.orgId, stepNext?.orgRole ?? "approver");
+      const ids = await stepNotifyIds(tx, ar.orgId, stepNext);
       await notify(tx, ids, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyEn: req ? req.title : "", bodyAr: req ? req.title : "", link: `/company/requests?org=${encodeURIComponent(ar.orgId)}`, priority: "high" });
       return { status: "pending" as const, nextStep: next };
     });

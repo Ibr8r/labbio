@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { decidesAs } from "./approvalDelegation";
 import { assertRecentlyConfirmed } from "./auth/reauth";
 import { nextAccountNo } from "../domain/docnum";
 import { canonicalIds } from "./catalogLinks";
@@ -701,7 +702,17 @@ export const orgRouter = router({
     const orgIds = input?.orgId ? [input.orgId] : ctx.actor.memberships.map((m) => m.orgId);
     if (!orgIds.length) return [];
     const rows = await d.select().from(s.approvalRequests).where(sql`${s.approvalRequests.orgId} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)}) AND ${s.approvalRequests.status}='pending'`).orderBy(asc(s.approvalRequests.createdAt));
-    return rows;
+    // the server says who decides: this member themselves, or as the stand-in of an away approver (named)
+    const policies = new Map<string, unknown>();
+    const out = [];
+    for (const r of rows) {
+      const m = ctx.actor.memberships.find((x) => x.orgId === r.orgId);
+      if (r.policyId && !policies.has(r.policyId)) policies.set(r.policyId, (await d.select({ steps: s.approvalPolicies.steps }).from(s.approvalPolicies).where(eq(s.approvalPolicies.id, r.policyId)).limit(1))[0]?.steps);
+      const as = m ? await decidesAs(d, { orgId: r.orgId, steps: r.policyId ? policies.get(r.policyId) : undefined, currentStep: r.currentStep, userId: ctx.actor.user.id, role: m.role }) : false;
+      const onBehalfOfName = typeof as === "number" ? (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, as)).limit(1))[0]?.name ?? "—" : null;
+      out.push({ ...r, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName });
+    }
+    return out;
   }),
 });
 

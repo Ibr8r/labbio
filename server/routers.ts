@@ -21,6 +21,8 @@ import { sourcingRouter } from "./services/sourcing";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
 import { quickSearchRouter } from "./services/quickSearch";
+import { delegationRouter } from "./services/approvalDelegation";
+import { opportunityAlertsRouter } from "./services/opportunityAlerts";
 import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { reauthRouter } from "./services/auth/reauth";
@@ -81,6 +83,8 @@ export const appRouter = router({
   maintenance: maintenanceRouter,
   pending: pendingRouter,
   search: quickSearchRouter,
+  delegation: delegationRouter,
+  opportunityAlerts: opportunityAlertsRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
-import { CheckCheck, ClipboardList, Pencil, Plus, Workflow, XCircle } from "lucide-react";
+import { CheckCheck, ClipboardList, Pencil, Plus, UserRoundCheck, Workflow, XCircle } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDateTime } from "@/lib/format";
@@ -11,9 +11,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, KV, Money, Note, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { CompanyHeader, entityTypeLabel, orgCan, useOrg, type ApprovalRow, type MemberRow, type PolicyRow } from "./_shared";
+import { StandIns } from "./StandIns";
 import ApprovalPolicyDialog, { PolicyStepsSummary } from "./ApprovalPolicyDialog";
 
 function eligibility(a: ApprovalRow, role: string, userId: number | undefined, policies: PolicyRow[], L: (ar: string, en: string) => string): string | null {
+  // the server found this member is the stand-in of the step's away approver
+  if (a.onBehalfOfUserId) return null;
   if (!orgCan(role, "approve")) return L("قرار الموافقة يتطلب دور معتمد أو مدير أو مالك حسب صلاحيات الخادم.", "Decisions require the approver capability. The server grants it to owners, managers and approvers.");
   if (!userId) return L("يلزم حساب موثّق لاتخاذ القرار.", "A signed-in account is required.");
   const policy = policies.find((p) => p.id === a.policyId);
@@ -52,7 +55,7 @@ function PendingApproval({ approval, members, policies, canDecide, reason }: { a
   }
   return <article className="rounded-xl border border-border bg-card p-4 sm:p-5">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="amber"><Workflow className="size-3.5" aria-hidden />{L("بانتظار القرار", "Awaiting decision")}</Tag>{policy ? <span className="text-xs text-muted-foreground">{policy.name}</span> : null}</div>
+      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Tag tone="amber"><Workflow className="size-3.5" aria-hidden />{L("بانتظار القرار", "Awaiting decision")}</Tag>{approval.onBehalfOfName ? <Tag tone="blue" data-testid="on-behalf"><UserRoundCheck className="size-3.5" aria-hidden />{L("نيابة عن", "On behalf of")} {approval.onBehalfOfName}</Tag> : null}{policy ? <span className="text-xs text-muted-foreground">{policy.name}</span> : null}</div>
         {supported ? <Link href={`/company/requests/${approval.entityId}`} className="mt-3 block font-semibold text-foreground hover:text-teal">{title}</Link> : <p className="mt-3 font-semibold">{entityTypeLabel(approval.entityType, L)}</p>}
         {request.data ? <p className="mt-1 text-xs text-muted-foreground"><span className="num">{request.data.requestNo}</span></p> : null}
       </div>
@@ -113,6 +116,7 @@ export default function Approvals() {
       {unavailable.length ? <Note tone="info" className="mt-4"><span className="num">{unavailable.length}</span> {L("طلب معلّق معلن للشركة، لكنك لست مخوّلاً بقراره في خطوته الحالية. لا تُظهر بطاقاته أزرار قرار مفعّلة.", "pending organization approval records are not yours to decide at the current step. Their decision buttons remain disabled.")}</Note> : null}
       <Note className="mt-4">{L("واجهة org.myApprovals تعيد جميع الموافقات المعلّقة للشركة، لا الموافقات المكلّف بها حسابياً. طبّقنا فلترة الخطوة والدور ومنع الموافقة الذاتية في الواجهة، والخادم يتحقق منها عند اتخاذ القرار.", "org.myApprovals returns every pending approval for the organization, not a user-specific assignment filter. The UI filters by step, role and self-approval; the server rechecks all of these on a decision.")}</Note>
     </Section>
+    <StandIns orgId={orgId} role={role} myUserId={me.data?.user.id} members={members} />
     <Section className="mt-6" title={L("سياسات الموافقة", "Approval policies")} description={L("مثال: الطلبات فوق مبلغ X تحتاج إلى موافقة الدور Y.", "For example: requests above amount X need approval by role Y.")}>
       {policiesQuery.error ? <ErrorState error={policiesQuery.error} onRetry={() => void policiesQuery.refetch()} /> : <DataTable data={policies} columns={columns} rowKey={(p) => p.id} isLoading={policiesQuery.isLoading} exportName="company-approval-policies" filters={[{ key: "active", label: t("a.status"), options: [{ value: "active", label: L("مفعّلة", "Active") }, { value: "inactive", label: L("معطّلة", "Inactive") }], predicate: (p, v) => p.isActive === (v === "active") }, { key: "entity", label: L("نوع السجل", "Record type"), options: ["service_request", "purchase_order", "change_order", "award"].map((v) => ({ value: v, label: entityTypeLabel(v, L) })), predicate: (p, v) => p.entityType === v }]} emptyTitle={L("لم تُضف سياسات بعد", "No approval policies yet")} empty={L("يُنشر الطلب مباشرة دون موافقة حتى تُضاف سياسة مفعّلة تنطبق عليه.", "Until an active matching policy exists, a company request publishes without approval.")} />}
       {!canEdit ? <Note tone="info" className="mt-4">{L("يمكنك مراجعة السياسات؛ إنشاءها وتعديلها وتفعيلها متاح للمالك والمدير فقط.", "You can review policies. Only owners and managers can create, edit or activate them.")}</Note> : <Note className="mt-4">{L("لا تتوفر واجهة حذف للسياسات. استخدم تفعيلها أو تعطيلها؛ تبقى السجلات للتدقيق. المعالجة الآلية الحالية تقرأ سياسات طلبات الخدمات فقط.", "No policy-deletion endpoint is available. Activate or deactivate policies; their records remain audited. Runtime approval matching currently reads service-request policies only.")}</Note>}
