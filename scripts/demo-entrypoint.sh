@@ -32,6 +32,8 @@ if [ -z "$SESSION_SECRET" ]; then
   echo "[demo] no SESSION_SECRET set: generated one (demo sessions reset on restart)"
 fi
 
+# LABBIO_DEMO_BACKUP=<label>: copy the whole demo database before this version migrates it (once per label)
+node scripts/demo-backup.mjs
 echo "[demo] applying migrations..."
 node scripts/demo-migrate.mjs
 # LABBIO_DEMO_RESET_ACCOUNTS=<new token>: one-time fresh start (backup first; keeps the admin and platform setup)
