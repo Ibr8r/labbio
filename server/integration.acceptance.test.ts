@@ -38,6 +38,7 @@ import { setSmsSenderForTests } from "./services/sms/send";
 import { invalidateFlags } from "./services/core";
 import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
+import { dayToStored } from "../shared/dateOnly";
 
 // LABBIO_INTEGRATION=1 (the older MANUS_WEBDEV_TEST_ACTIVE=1 still works)
 const ISOLATED = process.env.LABBIO_INTEGRATION === "1" || process.env.MANUS_WEBDEV_TEST_ACTIVE === "1";
@@ -831,6 +832,39 @@ suite("scenario 3: reverse auction — decrement, idempotency, concurrency, anti
     expect(after.extensionsUsed).toBe(2);
     const ext = await d.select().from(s.auctionExtensions).where(eq(s.auctionExtensions.auctionId, au.id));
     expect(ext).toHaveLength(2);
+  });
+
+  it("B1/B3: a bid inside an extension is accepted after the original deadline, and the extension moves the request deadline too", async () => {
+    const d = db();
+    const au = (await d.select().from(s.auctions).where(eq(s.auctions.requestId, reqId)))[0];
+    // the original deadline has passed; the auction was extended and still runs for 30 s
+    await d.update(s.serviceRequests).set({ quotesDeadline: agoSec(5) }).where(eq(s.serviceRequests.id, reqId));
+    await d.update(s.auctions).set({ endAt: inSec(30), extensionsUsed: 0 }).where(eq(s.auctions.id, au.id));
+    const cur = Number((await activeOf(auctionP[0].u.id))?.amount);
+    const ok = (await auctionP[0].c.auction.bid({ requestId: reqId, amount: String(cur - 10), idempotencyKey: "key-ext-late-1", confirm: true })) as { ok: boolean; extended: boolean; endAt: Date };
+    expect(ok.ok).toBe(true);
+    expect(ok.extended).toBe(true);
+    const req = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    expect(req.quotesDeadline.getTime()).toBe(new Date(ok.endAt).getTime());
+    // the provider page reads the same end and extension count as the room
+    const st = (await auctionP[1].c.auction.state({ requestId: reqId })) as { endAt: Date; extensionsUsed: number };
+    expect(new Date(st.endAt).getTime()).toBe(new Date(ok.endAt).getTime());
+    expect(st.extensionsUsed).toBe(1);
+    // concurrent bids from two providers in the extension: both are accepted, and each provider keeps one active bid
+    const [a1, a2] = await Promise.allSettled([
+      auctionP[1].c.auction.bid({ requestId: reqId, amount: String(Number((await activeOf(auctionP[1].u.id))?.amount) - 10), idempotencyKey: "key-ext-conc-1", confirm: true }),
+      auctionP[2].c.auction.bid({ requestId: reqId, amount: String(Number((await activeOf(auctionP[2].u.id))?.amount) - 10), idempotencyKey: "key-ext-conc-2", confirm: true }),
+    ]);
+    expect(a1.status).toBe("fulfilled");
+    expect(a2.status).toBe("fulfilled");
+    for (const p of auctionP) {
+      const act = await d.select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.providerUserId} = ${p.u.id} AND ${s.bids.status} = 'active'`);
+      expect(act).toHaveLength(1);
+    }
+    // a new quote is not accepted once the auction's real end has passed
+    await d.update(s.auctions).set({ endAt: agoSec(1) }).where(eq(s.auctions.id, au.id));
+    await d.update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, reqId));
+    await expect(auctionP[0].c.auction.bid({ requestId: reqId, amount: "800", idempotencyKey: "key-ext-after-end", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("rejects a late bid after the end, and the sweep closes the auction without awarding it", async () => {
@@ -2267,7 +2301,10 @@ suite("scenario 16: annual maintenance contract — plan, visits, call-outs, per
   it("a recurring service is competed, awarded, signed and started as usual", async () => {
     b = await mkUser("Buyer Mona", "user", `buyer-amc-${Date.now()}@labbio.test`);
     bC = caller(b);
-    const reqId = (await publish(bC, reqInput(catIds["air-conditioning-installation"], { title: "Annual maintenance for 6 split AC units", requestType: "recurring" }))).id;
+    const reqId = (await publish(bC, reqInput(catIds["air-conditioning-installation"], { title: "Annual maintenance for 6 split AC units", requestType: "recurring", items: [
+      { description: "Quarterly maintenance visit, 6 units", quantity: "4", unit: "visit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+      { description: "Consumables for the year", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+    ] }))).id;
     const qid = await quoteFor(P().c, reqId, [
       { description: "Quarterly maintenance visit, 6 units", quantity: "4", unitPrice: "600", requestItemId: (await reqItems(reqId))[0].id },
       { description: "Consumables for the year", quantity: "1", unitPrice: "400", requestItemId: (await reqItems(reqId))[1].id },
@@ -4346,7 +4383,8 @@ suite("scenario 47: licence renewal reminders and the new accounts board", () =>
     // first approval: staff may correct the date read on the licence
     const firstDate = inDays(300);
     await adminC.admin.setOrganizationStatus({ orgId: co.id, decision: "approve", reason: "Documents verified", licenseExpiresAt: firstDate });
-    expect(Math.abs((await orgRow(co.id)).licenseExpiresAt!.getTime() - firstDate.getTime())).toBeLessThan(1000);
+    // a licence date is a calendar day: stored as 12:00 UTC of its UAE day (shared/dateOnly)
+    expect((await orgRow(co.id)).licenseExpiresAt!.getTime()).toBe(dayToStored(firstDate).getTime());
 
     // verified: the customer's date change is ignored
     const current = (await orgRow(co.id)).licenseExpiresAt!;
@@ -4365,7 +4403,7 @@ suite("scenario 47: licence renewal reminders and the new accounts board", () =>
     await approve(renewed);
     const row = await orgRow(co.id);
     expect(row.verificationStatus).toBe("verified");
-    expect(Math.abs(row.licenseExpiresAt!.getTime() - renewed.getTime())).toBeLessThan(1000);
+    expect(row.licenseExpiresAt!.getTime()).toBe(dayToStored(renewed).getTime());
     expect((await db().select().from(s.verificationDocuments).where(and(eq(s.verificationDocuments.orgId, co.id), eq(s.verificationDocuments.status, "pending")))).length).toBe(0);
     // the merchant opened from it follows: same licence date, its profile valid until then
     expect((await orgRow(m.orgId)).licenseExpiresAt!.getTime()).toBe(row.licenseExpiresAt!.getTime());
@@ -5688,5 +5726,70 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     await sweepInvoiceDue(new Date(due.getTime() + 10 * dayMs));
     expect(await status()).toBe("overdue");
     expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(2);
+  });
+});
+
+/* ========================================================================================== */
+suite("scenario 66: QA batch 1 — award equals the offer (fees and their tax), request quantities, calendar dates", () => {
+  const fees = { transportFee: "100", transportTaxRatePct: "5", installationFee: "50", installationTaxRatePct: "5" };
+
+  it("B4: a full award with transport and installation fees equals the offer's grand total (contract, PO amount and invoice too)", async () => {
+    const buyerX = caller(await mkUser("B4 buyer", "user", `b4-buyer-${Date.now()}@labbio.test`));
+    const r = await publish(buyerX, reqInput(catIds["air-conditioning-installation"], { title: "B4 fees award check for split AC units" }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(ac[0].c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "2800", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "300", requestItemId: items[1].id },
+    ], fees);
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, qid)))[0];
+    // 5600 + 300 = 5900 net, 295 line tax, fees 150 with 7.50 tax → 6352.50
+    expect(Number(q.grandTotal).toFixed(2)).toBe("6352.50");
+    const aw = (await buyerX.award.accept({ quotationId: qid, confirm: true })) as unknown as { amount: string; contractId: string; projectId: string };
+    expect(aw.amount).toBe(Number(q.grandTotal).toFixed(2));
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(Number(contract.total).toFixed(2)).toBe("6352.50");
+    // after both sign, the first invoice is for the whole contract value
+    await buyerX.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B4 Buyer" });
+    expect((await ac[0].c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B4 Provider" })).status).toBe("active");
+    await ac[0].c.project.start({ id: aw.projectId });
+    const inv = (await ac[0].c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { total: string };
+    expect(Number(inv.total).toFixed(2)).toBe("6352.50");
+  });
+
+  it("B4: a partial award carries its share of the fees and of their tax", async () => {
+    const buyerX = caller(await mkUser("B4p buyer", "user", `b4p-buyer-${Date.now()}@labbio.test`));
+    const r = await publish(buyerX, reqInput(catIds["air-conditioning-installation"], { title: "B4 partial fees award check for AC units", allowPartialAward: true }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(ac[1].c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "1500", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "1000", requestItemId: items[1].id },
+    ], fees);
+    // chosen line: 3000 net of 4000 → 75 % of fees (112.50) and of fee tax (5.63); line tax 150
+    const aw = (await buyerX.award.accept({ quotationId: qid, confirm: true, itemIds: [items[0].id] } as never)) as unknown as { amount: string };
+    expect(aw.amount).toBe("3268.13");
+  });
+
+  it("B5: an offer line must quote the requested quantity of its request item, and only items of that request", async () => {
+    const buyerX = caller(await mkUser("B5 buyer", "user", `b5-buyer-${Date.now()}@labbio.test`));
+    const r = await publish(buyerX, reqInput(catIds["air-conditioning-installation"], { title: "B5 quantity check for split AC units" }));
+    const other = await publish(buyerX, reqInput(catIds["air-conditioning-installation"], { title: "B5 another request for AC units" }));
+    const items = await reqItems(r.id);
+    const foreign = (await reqItems(other.id))[0];
+    const save = (lines: Array<{ description: string; quantity: string; unitPrice: string; requestItemId?: string }>) =>
+      ac[2].c.quote.saveDraft({ requestId: r.id, pricingModel: "fixed", taxInclusive: false, items: lines } as never);
+    await expect(save([{ description: "Split AC unit 1.5 ton, supply and install", quantity: "4", unitPrice: "2000", requestItemId: items[0].id }])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/quantity of a request item/i) });
+    await expect(save([{ description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "2000", requestItemId: foreign.id }])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/not in this request/i) });
+    const ok = (await save([{ description: "Split AC unit 1.5 ton, supply and install", quantity: "2.000", unitPrice: "2000", requestItemId: items[0].id }, { description: "Extra bracket kit", quantity: "3", unitPrice: "50" }])) as { id: string };
+    expect(ok.id).toBeTruthy();
+  });
+
+  it("B2: a licence date saved as UAE midnight is stored as that calendar day and never moves on later saves", async () => {
+    const oc = caller(await mkUser("B2 owner", "user", `b2-owner-${Date.now()}@labbio.test`));
+    // what a browser in Dubai sends for 31 Dec 2028 from a date input read as local midnight
+    const org = (await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", licenseExpiresAt: new Date("2028-12-30T20:00:00.000Z") } as never)) as { id: string };
+    const read = async () => (await db().select().from(s.organizations).where(eq(s.organizations.id, org.id)))[0].licenseExpiresAt!.toISOString();
+    expect(await read()).toBe("2028-12-31T12:00:00.000Z");
+    for (let i = 0; i < 3; i++) await oc.org.update({ orgId: org.id, licenseExpiresAt: new Date(await read()) } as never);
+    expect(await read()).toBe("2028-12-31T12:00:00.000Z");
   });
 });

@@ -31,10 +31,14 @@ export default function OpportunityDetail() {
   const r = request.data;
   const fields = trpc.catalog.get.useQuery({ slugOrId: r?.categoryId ?? "" }, { enabled: Boolean(r?.categoryId) });
   const [auctionOpen, setAuctionOpen] = useState(false);
-  const open = r?.status === "published" && new Date(r.quotesDeadline).getTime() > Date.now();
   const verified = provider?.verificationStatus === "verified";
-  const auction = r?.auction;
-  const auctionPublished = Boolean(auction && r?.status === "published" && auction.status !== "cancelled");
+  const auctionBase = r?.auction;
+  const auctionPublished = Boolean(auctionBase && r?.status === "published" && auctionBase.status !== "cancelled");
+  // the live auction state carries the real end (anti-snipe extensions), extension count and status
+  const live = trpc.auction.state.useQuery({ requestId: id }, { enabled: auctionPublished, retry: false, refetchInterval: (q) => (q.state.data?.status === "running" ? 5_000 : 20_000) });
+  const auction = auctionBase && live.data ? { ...auctionBase, status: live.data.status, endAt: live.data.endAt, extensionsUsed: live.data.extensionsUsed, maxExtensions: live.data.maxExtensions } : auctionBase;
+  const offersDeadline = auction && live.data ? live.data.endAt : r?.quotesDeadline;
+  const open = r?.status === "published" && !!offersDeadline && new Date(offersDeadline).getTime() > Date.now();
   const tender = useTenderForProvider(id, Boolean(r?.isTender));
   const tenderBlocked = Boolean(r?.isTender && !tender.data?.canQuote);
   const otherAccount = Boolean(r?.otherAccountOffer);
@@ -84,7 +88,7 @@ export default function OpportunityDetail() {
             { k: L("نوع الطلب", "Request type"), v: t(`type.${r.requestType}`) },
             { k: L("طريقة التنفيذ", "Delivery mode"), v: t(`exec.${r.executionMode}`) },
             { k: L("المنطقة", "Location"), v: [catalog.regionName(r.emirateCode), r.city, r.area].filter(Boolean).join(" · ") },
-            { k: L("آخر موعد للعروض", "Offer deadline"), v: <div><DeadlineCountdown to={r.quotesDeadline} active={r.status === "published"} /><p className="mt-1 text-xs font-normal text-muted-foreground">{fmtDateTime(r.quotesDeadline, locale)}</p></div> },
+            { k: L("آخر موعد للعروض", "Offer deadline"), v: <div><DeadlineCountdown to={offersDeadline ?? r.quotesDeadline} active={r.status === "published"} /><p className="mt-1 text-xs font-normal text-muted-foreground">{fmtDateTime(offersDeadline ?? r.quotesDeadline, locale)}</p></div> },
             { k: L("تاريخ البدء المطلوب", "Requested start date"), v: fmtDate(r.startDate, locale) },
             { k: t("m.budget"), v: r.budgetVisible || r.revealed ? <Money value={r.budget} currency={r.currency} /> : <Tag>{L("مخفية", "Hidden")}</Tag> },
             { k: L("الضمان المطلوب", "Requested warranty"), v: r.warrantyMonths == null ? "—" : <><Num>{r.warrantyMonths}</Num> {L("شهر", "months")}</> },

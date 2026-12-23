@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
+import { dayToStored } from "../../shared/dateOnly";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
 import { normalizeRegNo } from "./companyProfile";
@@ -1005,7 +1006,7 @@ export const adminRouter = router({
     .input(z.object({
       orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400),
       /** The trade licence expiry as read on the document. Required to approve a renewal (a verified or expired company). */
-      licenseExpiresAt: z.coerce.date().optional(),
+      licenseExpiresAt: z.coerce.date().transform((d) => dayToStored(d)).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const d = db();

@@ -4,6 +4,7 @@
  * One place for validation, duplicate-establishment checks and locale-aware display names.
  */
 import { and, eq, ne, sql } from "drizzle-orm";
+import { dayToStored } from "../../shared/dateOnly";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { badRequest, db } from "./core";
@@ -19,7 +20,7 @@ export const companyProfileFields = {
   aboutEn: z.string().trim().max(2000).optional(),
   licenseNo: z.string().trim().max(60).optional(),
   licenseAuthority: z.string().trim().max(120).optional(),
-  licenseExpiresAt: z.coerce.date().optional(),
+  licenseExpiresAt: z.coerce.date().transform((d) => dayToStored(d)).optional(),
   contactPersonName: z.string().trim().max(200).optional(),
   contactPersonTitle: z.string().trim().max(120).optional(),
   city: z.string().trim().max(120).optional(),

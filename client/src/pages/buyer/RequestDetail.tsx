@@ -39,7 +39,7 @@ export default function RequestDetail() {
   const compare = trpc.quote.compare.useQuery({ requestId: id }, { enabled: !!id });
   const awards = trpc.award.forRequest.useQuery({ id }, { enabled: !!id });
   const approvals = trpc.org.myApprovals.useQuery(undefined);
-  const auction = trpc.auction.state.useQuery({ requestId: id }, { enabled: !!id && !!request.data?.auction, refetchInterval: request.data?.status === "published" ? 10_000 : false });
+  const auction = trpc.auction.state.useQuery({ requestId: id }, { enabled: !!id && !!request.data?.auction, refetchInterval: request.data?.status === "published" ? 5_000 : false });
   const matchEligible = Boolean(request.data?.categoryId && ["draft", "pending_approval", "published"].includes(request.data.status));
   const matching = trpc.request.matchingCount.useQuery(
     {
@@ -83,6 +83,8 @@ export default function RequestDetail() {
   const auctionState = auction.data;
   const serverOffset = auctionState?.role === "buyer" ? new Date(auctionState.serverNow).getTime() - Date.now() : 0;
   const auctionExpired = !!r.auction && (auctionState?.role === "buyer" ? new Date(auctionState.endAt).getTime() <= new Date(auctionState.serverNow).getTime() : new Date(r.auction.endAt).getTime() <= Date.now());
+  // an auction's real end moves with anti-snipe extensions: read it from the live auction state when there is one
+  const offersDeadline = r.auction && auctionState?.endAt ? auctionState.endAt : r.quotesDeadline;
   const cancelled = r.status === "cancelled";
   const canCancel = !r.tender && ["draft", "pending_approval", "published", "closed", "no_award", "expired"].includes(r.status) && canPublish;
   const scopedApprovals = (approvals.data ?? []).filter((a) => a.entityType === "service_request" && a.entityId === r.id && a.status === "pending");
@@ -176,7 +178,7 @@ export default function RequestDetail() {
         )}
       </div>
     )}
-    {r.status === "published" && <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="text-xs text-muted-foreground">{L("الموعد النهائي لتقديم العروض", "Offers submission deadline")}</p><p className="num mt-1 text-sm font-medium">{fmtDateTime(r.quotesDeadline, locale)}</p></div><Countdown to={r.quotesDeadline} serverOffsetMs={serverOffset} className="text-lg font-bold text-teal" /></div>}
+    {r.status === "published" && <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="text-xs text-muted-foreground">{L("الموعد النهائي لتقديم العروض", "Offers submission deadline")}</p><p className="num mt-1 text-sm font-medium">{fmtDateTime(offersDeadline, locale)}</p></div><Countdown to={offersDeadline} serverOffsetMs={serverOffset} className="text-lg font-bold text-teal" /></div>}
     {r.status === "pending_approval" && <Note tone="warn" title={L("الطلب بانتظار موافقة الشركة", "Awaiting organization approval")}>{L("تحتاج شركتك إلى اعتماد الطلب قبل النشر. راجع تبويب الموافقات لمعرفة خطوات الموافقة، أو تواصل مع مالك الشركة إذا لم يكن لديك وصول للاعتماد.", "Your organization requires approval before publication. Check the approvals tab for steps, or contact the company owner if you cannot access approval decisions.")}</Note>}
     {awarded && <RevealIdentities requestId={r.id} awards={awards.data} />}
     {awards.error && <ErrorState error={awards.error} onRetry={() => void awards.refetch()} />}

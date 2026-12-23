@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { FollowsCompany, SharedLicence } from "./SharedLicence";
+import { dayToStored, uaeDay } from "@shared/dateOnly";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { errMsg } from "@/lib/format";
+import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
@@ -18,14 +19,11 @@ type Decision = "approve" | "reject" | "request_info" | "suspend" | "reinstate";
 type DocumentDecision = "approved" | "rejected" | "quarantined";
 
 /** Review of a company or merchant that has no provider profile: same documents, same decisions, as a provider review. */
-const dateInput = (v: Date | string | null | undefined) => {
-  const d = v ? new Date(v) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : "";
-};
+const dateInput = (v: Date | string | null | undefined) => uaeDay(v);
 
 function OrgVerificationContent() {
   const { id } = useParams<{ id: string }>();
-  const { t, L } = useI18n();
+  const { t, L, locale } = useI18n();
   const canAudit = useCan("audit.view");
   const utils = trpc.useUtils();
   const query = trpc.admin.orgVerificationDetail.useQuery({ orgId: id ?? "" }, { enabled: Boolean(id) });
@@ -96,7 +94,7 @@ function OrgVerificationContent() {
         { k: L("النوع", "Type"), v: typeLabel },
         { k: L("رقم الرخصة", "Licence number"), v: org.licenseNo ?? "—" },
         { k: L("جهة إصدار الرخصة", "Licensing authority"), v: org.licenseAuthority ?? "—" },
-        { k: L("انتهاء الرخصة", "Licence expiry"), v: compactTime(org.licenseExpiresAt) },
+        { k: L("انتهاء الرخصة", "Licence expiry"), v: org.licenseExpiresAt ? fmtDate(dayToStored(org.licenseExpiresAt), locale) : "—" },
         { k: L("الرقم الضريبي", "Tax registration"), v: org.taxRegNo ?? "—" },
         { k: L("الإمارة / المدينة", "Emirate / city"), v: [org.emirateCode, org.city].filter(Boolean).join(" · ") || "—" },
         { k: L("حالة المنشأة", "Company status"), v: org.status === "active" ? L("نشطة", "Active") : L("موقوفة", "Suspended") },
@@ -125,7 +123,7 @@ function OrgVerificationContent() {
     {canAudit && <Section title={L("سجل المراجعات السابقة", "Previous review history")}>
       <DataTable data={history.data?.items} columns={historyColumns} rowKey={(r) => r.id} isLoading={history.isLoading} error={history.error} onRetry={() => void history.refetch()} initialPageSize={10} exportName="org-verification-history" empty={L("لا توجد مراجعات مسجلة.", "No previous reviews are recorded.")} />
     </Section>}
-    <ReasonDialog open={Boolean(dialog)} onOpenChange={(open) => { if (!open && !decide.isPending) setDialog(null); }} title={dialog === "approve" && renewal ? L("اعتماد تجديد الرخصة", "Approve licence renewal") : dialog ? titles[dialog] : ""} description={name} reason={reason} setReason={setReason} pending={decide.isPending} destructive={dialog === "reject" || dialog === "suspend"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!dialog) return; if (reason.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } if (dialog === "approve" && renewal && !licenceDate) { toast.error(L("أدخل تاريخ انتهاء الرخصة المجدّدة.", "Enter the renewed licence's expiry date.")); return; } decide.mutate({ orgId: org.id, decision: dialog, reason: reason.trim(), ...(dialog === "approve" && licenceDate ? { licenseExpiresAt: new Date(`${licenceDate}T00:00:00`) } : {}) }); }}>
+    <ReasonDialog open={Boolean(dialog)} onOpenChange={(open) => { if (!open && !decide.isPending) setDialog(null); }} title={dialog === "approve" && renewal ? L("اعتماد تجديد الرخصة", "Approve licence renewal") : dialog ? titles[dialog] : ""} description={name} reason={reason} setReason={setReason} pending={decide.isPending} destructive={dialog === "reject" || dialog === "suspend"} confirmLabel={t("a.confirm")} onConfirm={() => { if (!dialog) return; if (reason.trim().length < 3) { toast.error(L("أدخل سبباً صالحاً.", "Enter a valid reason.")); return; } if (dialog === "approve" && renewal && !licenceDate) { toast.error(L("أدخل تاريخ انتهاء الرخصة المجدّدة.", "Enter the renewed licence's expiry date.")); return; } decide.mutate({ orgId: org.id, decision: dialog, reason: reason.trim(), ...(dialog === "approve" && licenceDate ? { licenseExpiresAt: dayToStored(licenceDate) } : {}) }); }}>
       {dialog === "approve" && <Field label={renewal ? L("تاريخ انتهاء الرخصة المجدّدة", "Renewed licence expiry date") : L("تاريخ انتهاء الرخصة", "Licence expiry date")} htmlFor="org-approve-lic-exp" required={renewal} hint={renewal ? L("كما يظهر في الرخصة المجدّدة. يُحدَّث للشركة وللحسابات المفتوحة منها، ولا يستطيع العميل تغييره بعد ذلك.", "As shown on the renewed licence. It is set for the company and the accounts opened from it; the customer cannot change it afterwards.") : L("تحقق منه مقابل الرخصة المرفوعة، وعدّله إن اختلف.", "Check it against the uploaded licence and correct it if it differs.")}>
         <Input id="org-approve-lic-exp" type="date" dir="ltr" className="text-start" value={licenceDate} onChange={(e) => setLicenceDate(e.target.value)} />
       </Field>}

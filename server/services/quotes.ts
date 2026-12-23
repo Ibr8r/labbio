@@ -53,7 +53,8 @@ export const quoteDraftInput = z.object({
 export type QuoteDraftInput = z.infer<typeof quoteDraftInput>;
 
 /** Eligibility gate: verified active provider offering the category subtree and area, request open. */
-export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string) {
+/** `forBid`: an auction bid, whose timing (start, end, anti-snipe extensions) checkBid checks on the locked auction row. */
+export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string, opts: { forBid?: boolean } = {}) {
   if (!actor.provider) throw forbidden("Create a provider profile first");
   const p = actor.provider;
   if (p.status !== "active") throw forbidden("Provider account is suspended");
@@ -66,7 +67,14 @@ export async function assertCanQuote(tx: DbOrTx, actor: Actor, requestId: string
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
   if (!r) throw notFound("Request");
   if (r.status !== "published") throw badRequest(`Request is not open for offers (status: ${r.status})`);
-  if (r.quotesDeadline.getTime() <= Date.now()) throw badRequest("The offers deadline has passed");
+  // An auction keeps its own clock (start, end and anti-snipe extensions are checked by checkBid on the locked auction row),
+  // so its bids are not cut off by the request deadline: an extension may run past it.
+  let deadline = r.quotesDeadline.getTime();
+  if (r.competitionMode === "auction") {
+    const au = (await tx.select({ endAt: s.auctions.endAt }).from(s.auctions).where(eq(s.auctions.requestId, r.id)).limit(1))[0];
+    if (au && au.endAt.getTime() > deadline) deadline = au.endAt.getTime();
+  }
+  if (!opts.forBid && deadline <= Date.now()) throw badRequest("The offers deadline has passed");
   if (r.buyerUserId === actor.user.id) throw badRequest("You cannot quote on your own request");
   // conflict of interest: a member of the buying company never competes on its requests, from any of their accounts
   if (r.buyerOrgId && actor.memberships.some((m) => m.orgId === r.buyerOrgId)) throw badRequest("You cannot quote on a request from a company you belong to");
@@ -151,6 +159,16 @@ async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision
     throw badRequest(existing.status === "draft" || !["submitted", "revised", "shortlisted"].includes(existing.status) ? `Quotation is ${existing.status} and cannot be edited` : "This offer was already submitted; send a revision instead");
   }
   if (revision && !existing) throw badRequest("There is no submitted offer to revise");
+  // a line priced against a request item quotes that item's exact quantity, so the offer, compare and award stay equal (B5)
+  const linked = input.items.filter((i) => i.requestItemId);
+  if (linked.length) {
+    const reqItems = await tx.select({ id: s.requestItems.id, quantity: s.requestItems.quantity }).from(s.requestItems).where(eq(s.requestItems.requestId, r.id));
+    for (const line of linked) {
+      const ri = reqItems.find((x) => x.id === line.requestItemId);
+      if (!ri) throw badRequest("An offer line points to an item that is not in this request");
+      if (!D(line.quantity).eq(D(ri.quantity))) throw badRequest("The quantity of a request item cannot be changed in the offer: quote the requested quantity");
+    }
+  }
   const { totals, tax, defRate } = await computeAndValidate(input, tx);
   await assertQuotableProducts(tx, a, input.items.map((i) => i.supplierProductId ?? ""));
   // identity leak guard on free text the buyer can see

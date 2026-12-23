@@ -212,17 +212,19 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
       itemsSnapshot.push({ description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
       lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: netR.plus(taxR).toFixed(2) });
     }
-    if (isPartial || reqItems.length === 0 || qItems.some((x) => !x.requestItemId)) {
-      const ratio = qItems.some((x) => !x.requestItemId) && !isPartial ? D(1) : null;
-      if (!ratio) {
-        // partial award: fees are prorated by share of chosen items
-        const base = qItems.reduce((acc, x) => acc.plus(D(x.lineNet)), D(0));
-        const share = base.gt(0) ? net.div(base) : D(0);
-        net = net.plus(D(q.transportFee).mul(share)).plus(D(q.installationFee).mul(share));
-        { const target = D(q.taxTotal).mul(share); if (target.gt(tax)) tax = target; }
-      }
+    // the tax the offer charges on its transport and installation fees (quote tax total minus its line taxes)
+    const lineTaxQ = qItems.reduce((acc, x) => acc.plus(D(x.taxAmount)), D(0));
+    const feeTaxQ = D(q.taxTotal).minus(lineTaxQ).gt(0) ? D(q.taxTotal).minus(lineTaxQ) : D(0);
+    if (isPartial) {
+      // partial award: fees and their tax are prorated by the share of the chosen items
+      const base = qItems.reduce((acc, x) => acc.plus(D(x.lineNet)), D(0));
+      const share = base.gt(0) ? net.div(base) : D(0);
+      net = net.plus(D(round2(D(q.transportFee).mul(share)))).plus(D(round2(D(q.installationFee).mul(share))));
+      tax = tax.plus(D(round2(feeTaxQ.mul(share))));
     } else {
+      // full award: the whole offer, fees with their tax included (equals the offer's grand total)
       net = net.plus(q.transportFee).plus(q.installationFee);
+      tax = tax.plus(feeTaxQ);
     }
     amount = round2(net.plus(tax));
   }

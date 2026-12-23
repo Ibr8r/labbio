@@ -62,7 +62,7 @@ export const auctionRouter = router({
     rateLimit(`bid:${a.user.id}`, 30, 60_000);
     const d = db();
     const out = await d.transaction(async (tx) => {
-      const r = await assertCanQuote(tx, a, input.requestId);
+      const r = await assertCanQuote(tx, a, input.requestId, { forBid: true });
       if (r.competitionMode !== "auction") throw badRequest("This request is not an auction");
       const au = (await tx.select().from(s.auctions).where(eq(s.auctions.requestId, r.id)).limit(1));
       if (!au[0]) throw notFound("Auction");
@@ -115,6 +115,8 @@ export const auctionRouter = router({
       if (res.ok && res.extension) {
         extension = res.extension;
         await tx.update(s.auctions).set({ endAt: extension.newEndAt, extensionsUsed: auLocked.extensionsUsed + 1 }).where(eq(s.auctions.id, auLocked.id));
+        // the request's offers deadline follows the auction end, so every page and the closing job see the extension
+        await tx.update(s.serviceRequests).set({ quotesDeadline: extension.newEndAt }).where(and(eq(s.serviceRequests.id, r.id), sql`${s.serviceRequests.quotesDeadline} < ${extension.newEndAt}`));
         await tx.insert(s.auctionExtensions).values({ id: newId(), auctionId: auLocked.id, previousEndAt: auLocked.endAt, newEndAt: extension.newEndAt, triggeredByBidId: bidId });
         await notifySides(tx, { buyers: [r.buyerUserId], providers: ranked.map((x) => x.providerUserId) }, { type: "auction.extended", titleEn: "Auction extended", titleAr: "تم تمديد المزاد", bodyEn: `Auction ${r.requestNo} was extended by the anti-sniping rule to ${extension.newEndAt.toISOString()}.`, bodyAr: `مُدّد المزاد ${r.requestNo} وفق قاعدة التمديد حتى ${extension.newEndAt.toISOString()}.`, dedupeKey: `auext:${auLocked.id}:${auLocked.extensionsUsed + 1}` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "auction.extension", entityType: "auction", entityId: auLocked.id, after: { newEndAt: extension.newEndAt } });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type ReactNode, type ChangeEvent } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
+import { dayToStored, uaeDay } from "@shared/dateOnly";
 import { Link, useSearchParams } from "wouter";
 
 import type { AppRouter } from "../../../../server/routers";
@@ -140,11 +141,10 @@ export function orgFormFrom(org: OrgDetail): OrgFormValues {
   // companies created before bilingual names: put the old name in the field matching its script
   const legacyAr = !org.nameAr && !org.nameEn && ARABIC_RE.test(org.name) ? org.name : "";
   const legacyEn = !org.nameAr && !org.nameEn && !ARABIC_RE.test(org.name) ? org.name : "";
-  const exp = org.licenseExpiresAt ? new Date(org.licenseExpiresAt) : null;
   return {
     name: org.name, legalName: org.legalName ?? "", type: org.type, emirateCode: org.emirateCode ?? "", taxRegNo: org.taxRegNo ?? "", email: org.email ?? "", phone: org.phone ?? "", website: org.website ?? "",
     nameAr: org.nameAr ?? legacyAr, nameEn: org.nameEn ?? legacyEn, aboutAr: org.aboutAr ?? "", aboutEn: org.aboutEn ?? "",
-    licenseNo: org.licenseNo ?? "", licenseAuthority: org.licenseAuthority ?? "", licenseExpiresAt: exp && !Number.isNaN(exp.getTime()) ? exp.toISOString().slice(0, 10) : "",
+    licenseNo: org.licenseNo ?? "", licenseAuthority: org.licenseAuthority ?? "", licenseExpiresAt: uaeDay(org.licenseExpiresAt),
     contactPersonName: org.contactPersonName ?? "", contactPersonTitle: org.contactPersonTitle ?? "", city: org.city ?? "", addressLine: org.addressLine ?? "",
   };
 }
@@ -155,7 +155,7 @@ export function orgPayload(v: OrgFormValues) {
     name: v.nameAr.trim() || v.nameEn.trim(), nameAr: v.nameAr.trim(), nameEn: v.nameEn.trim(), legalName: opt(v.legalName),
     emirateCode: opt(v.emirateCode), taxRegNo: opt(v.taxRegNo), email: opt(v.email), phone: opt(v.phone), website: opt(v.website),
     aboutAr: opt(v.aboutAr), aboutEn: opt(v.aboutEn), licenseNo: opt(v.licenseNo), licenseAuthority: opt(v.licenseAuthority),
-    licenseExpiresAt: v.licenseExpiresAt ? new Date(`${v.licenseExpiresAt}T00:00:00`) : undefined,
+    licenseExpiresAt: v.licenseExpiresAt ? dayToStored(v.licenseExpiresAt) : undefined,
     contactPersonName: opt(v.contactPersonName), contactPersonTitle: opt(v.contactPersonTitle), city: opt(v.city), addressLine: opt(v.addressLine),
   };
 }

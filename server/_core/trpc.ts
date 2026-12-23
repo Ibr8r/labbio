@@ -2,9 +2,12 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
+import { safeErrorShape } from "./errorShape";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  // no stack traces or internal error text in API responses, in any environment (logged server-side instead)
+  errorFormatter: ({ shape, error }) => safeErrorShape(shape, error),
 });
 
 export const router = t.router;
