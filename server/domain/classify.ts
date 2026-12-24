@@ -58,6 +58,9 @@ const SYNONYMS: Record<string, string[]> = {
   ركب: ["تركيب"], نركب: ["تركيب"], تركب: ["تركيب"], install: ["تركيب"], installation: ["تركيب"], fix: ["صيان", "اصلاح"], repair: ["صيان", "اصلاح"], maintenance: ["صيان"], servicing: ["صيان"], تصليح: ["صيان", "اصلاح"], صلح: ["صيان", "اصلاح"],
   حمام: ["سباك"], الحمام: ["سباك"], بالحمام: ["سباك"], مطبخ: ["سباك"], bathroom: ["سباك"],
   نظافه: ["تنظيف"], تنضيف: ["تنظيف"], clean: ["تنظيف"],
+  // "غسيل سجاد" is a cleaning service, not a laundry appliance
+  غسيل: ["تنظيف"], غسل: ["تنظيف"], washing: ["تنظيف"], wash: ["تنظيف"],
+  حديقه: ["حدائق"], حديقتي: ["حدائق"], جنينه: ["حدائق"], garden: ["حدائق"], landscaping: ["حدائق"],
   chairs: ["كراسي", "اثاث"], chair: ["كراسي", "اثاث"], desks: ["مكاتب", "اثاث"], كراسي: ["اثاث"], طاولات: ["اثاث"],
 };
 const UNIT_WORDS = new Set(["قطعه", "قطع", "طن", "متر", "مكعب", "مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "kg", "كغ", "كيلو", "ton", "tons", "pcs", "piece", "pieces"]);
@@ -105,13 +108,16 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     let score = 0;
     let coverage = 0;
     let contradicts = false; // the name asks for a different action ("تركيب مكيفات" when the text says "صيانة") // the best share of one label's words found in the text ("حمامات سباحة" for "تسريب بالحمام": 1/2)
+    const names = new Set([c.nameAr, c.nameEn]);
     for (const label of [c.nameAr, c.nameEn, ...aliases]) {
       const lt = tokens(label);
       if (!lt.length) continue;
       const hit = lt.filter((t) => words.has(t));
       // "صيانة وتنظيف" lists two actions: an action word the text did not use does not count against it
       const core = lt.filter((t) => words.has(t) || !GENERIC_ACTIONS.has(t));
-      coverage = Math.max(coverage, core.length ? hit.length / core.length : 0);
+      // a broad search word ("مكيفات" on "تكييف سيارات") cannot by itself say the whole name was asked for
+      const cap = names.has(label) ? 1 : 0.6;
+      coverage = Math.max(coverage, core.length ? Math.min(cap, hit.length / core.length) : 0);
       const acts = lt.filter((t) => GENERIC_ACTIONS.has(t));
       if (hit.length && acts.length && !acts.some((t) => words.has(t)) && [...words].some((w) => GENERIC_ACTIONS.has(w))) contradicts = true;
       hit.forEach((h) => matched.add(h));

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
 import { dayToStored } from "../../shared/dateOnly";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
@@ -18,7 +18,6 @@ import { invalidateCatalog } from "./catalog";
 import { evaluateMatches, invalidateMatchCache, loadMatchData, loadMatchRules } from "./requests";
 import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
-import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
 import { loadQueue, providerDocsWhere, syncDerivedVerification, verificationSourceOf, waitSummary } from "./verification";
 
@@ -113,16 +112,75 @@ async function sameLicence(d: ReturnType<typeof db>, licenseNo: string | null | 
   ];
 }
 
+const auditFilter = {
+  entityType: z.string().max(40).optional(), entityId: z.string().max(60).optional(), action: z.string().max(80).optional(),
+  actorUserId: z.number().int().optional(), from: z.date().optional(), to: z.date().optional(),
+};
+function auditWhere(input: { entityType?: string; entityId?: string; action?: string; actorUserId?: number; from?: Date; to?: Date }) {
+  const conds = [];
+  if (input.entityType) conds.push(eq(s.auditLogs.entityType, input.entityType));
+  if (input.entityId) conds.push(eq(s.auditLogs.entityId, input.entityId));
+  if (input.action) conds.push(sql`${s.auditLogs.action} LIKE ${input.action + "%"}`);
+  if (input.actorUserId) conds.push(eq(s.auditLogs.actorUserId, input.actorUserId));
+  if (input.from) conds.push(gte(s.auditLogs.createdAt, input.from));
+  if (input.to) conds.push(lt(s.auditLogs.createdAt, input.to));
+  return conds.length ? and(...conds) : undefined;
+}
+/** The actor's name and account number beside each audit row, so staff read people, not ids. */
+async function withActorNames<T extends { actorUserId: number | null }>(rows: T[]) {
+  const ids = [...new Set(rows.map((r) => r.actorUserId).filter((v): v is number => typeof v === "number"))];
+  const people = ids.length ? await db().select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, ids)) : [];
+  const byId = new Map(people.map((p) => [p.id, p]));
+  return rows.map((r) => ({ ...r, actorName: r.actorUserId ? byId.get(r.actorUserId)?.name ?? null : null, actorAccountNo: r.actorUserId ? byId.get(r.actorUserId)?.accountNo ?? null : null }));
+}
+
+/**
+ * What was reported, so staff judge without hunting for it: a short excerpt, its owner, and where it lives
+ * (request number, conversation). Only staff with moderation rights read this list.
+ */
+async function withModerationTargets<T extends { reporterUserId: number; targetType: string; targetId: string }>(rows: T[]) {
+  const d = db();
+  const ids = (t: string) => [...new Set(rows.filter((r) => r.targetType === t).map((r) => r.targetId))];
+  const [msgs, revs, quotes, reqs, files] = await Promise.all([
+    ids("message").length ? d.select({ id: s.messages.id, body: s.messages.body, owner: s.messages.senderUserId, conversationId: s.messages.conversationId }).from(s.messages).where(inArray(s.messages.id, ids("message"))) : [],
+    ids("review").length ? d.select({ id: s.reviews.id, body: s.reviews.comment, owner: s.reviews.authorUserId, rating: s.reviews.rating, requestId: s.reviews.requestId }).from(s.reviews).where(inArray(s.reviews.id, ids("review"))) : [],
+    ids("quotation").length ? d.select({ id: s.quotations.id, ref: s.quotations.quoteNo, owner: s.quotations.providerUserId, requestId: s.quotations.requestId }).from(s.quotations).where(inArray(s.quotations.id, ids("quotation"))) : [],
+    ids("request").length ? d.select({ id: s.serviceRequests.id, ref: s.serviceRequests.requestNo, body: s.serviceRequests.title, owner: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, ids("request"))) : [],
+    ids("attachment").length ? d.select({ id: s.attachments.id, body: s.attachments.displayName, owner: s.attachments.ownerUserId, requestId: s.attachments.requestId }).from(s.attachments).where(inArray(s.attachments.id, ids("attachment"))) : [],
+  ]);
+  const userTargets = rows.filter((r) => r.targetType === "user").map((r) => Number(r.targetId)).filter(Number.isFinite);
+  const owners = [...msgs, ...revs, ...quotes, ...reqs, ...files].map((x) => x.owner).filter((v): v is number => typeof v === "number");
+  const uids = [...new Set([...rows.map((r) => r.reporterUserId), ...userTargets, ...owners])];
+  const people = uids.length ? await d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, uids)) : [];
+  const person = (id: number | null | undefined) => (id ? people.find((p) => p.id === id) ?? { id, name: null, accountNo: null } : null);
+  const reqIds = [...new Set([...revs, ...quotes, ...files].map((x) => x.requestId).filter((v): v is string => !!v))];
+  const reqNos = reqIds.length ? await d.select({ id: s.serviceRequests.id, ref: s.serviceRequests.requestNo }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
+  const reqNo = (id: string | null | undefined) => (id ? reqNos.find((r) => r.id === id)?.ref ?? null : null);
+  const clip = (v: string | null | undefined) => (v ? (v.length > 280 ? `${v.slice(0, 280)}…` : v) : null);
+  return rows.map((r) => {
+    let target: { excerpt: string | null; owner: ReturnType<typeof person>; requestNo: string | null; conversationId: string | null; rating: number | null; found: boolean };
+    const none = { excerpt: null, owner: null, requestNo: null, conversationId: null, rating: null, found: false };
+    if (r.targetType === "message") { const m = msgs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), conversationId: m.conversationId } : none; }
+    else if (r.targetType === "review") { const m = revs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), rating: m.rating, requestNo: reqNo(m.requestId) } : none; }
+    else if (r.targetType === "quotation") { const m = quotes.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: m.ref, owner: person(m.owner), requestNo: reqNo(m.requestId) } : none; }
+    else if (r.targetType === "request") { const m = reqs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), requestNo: m.ref } : none; }
+    else if (r.targetType === "attachment") { const m = files.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: m.body, owner: person(m.owner), requestNo: reqNo(m.requestId) } : none; }
+    else { const u = person(Number(r.targetId)); target = u ? { ...none, found: true, owner: u } : none; }
+    return { ...r, reporter: person(r.reporterUserId), target };
+  });
+}
+
 export const adminRouter = router({
   ...privacyAdminProcedures,
   aiStatus: staffProcedure("ai.manage").query(async () => {
     const configured = getAiProvider();
-    try {
-      const catalog = await listLLMModels();
-      return { provider: configured.name, model: configured.model, available: catalog.data.some((model) => model.id === configured.model), checkedAt: new Date().toISOString() };
-    } catch {
-      return { provider: configured.name, model: configured.model, available: false, checkedAt: new Date().toISOString() };
-    }
+    const { askClaudeEnabled, askClaudeModel } = await import("./askClaude");
+    // no paid call just to check: "available" means a provider and key are set, not that a request succeeded
+    return {
+      provider: configured.name, model: configured.model || null, available: configured.configured,
+      askLabiBid: { enabled: askClaudeEnabled(), model: askClaudeEnabled() ? askClaudeModel() : null },
+      checkedAt: new Date().toISOString(),
+    };
   }),
 
   /** Real-data dashboard (no fabricated numbers). */
@@ -668,6 +726,12 @@ export const adminRouter = router({
     const before = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, input.key)).limit(1))[0];
     const value = JSON.stringify(input.value).length > 8000 ? (() => { throw badRequest("Settings value is too large"); })() : input.value;
     await d.execute(sql`INSERT INTO system_settings (\`key\`, value, updatedByUserId) VALUES (${input.key}, ${JSON.stringify(value)}, ${a.user.id}) ON DUPLICATE KEY UPDATE value=VALUES(value), updatedByUserId=VALUES(updatedByUserId)`);
+    // one default language for the whole platform: the brand and platform settings never disagree
+    const loc = (value as Record<string, unknown>).defaultLocale;
+    if (loc === "ar" || loc === "en") {
+      const other = input.key === "brand" ? "platform" : "brand";
+      await d.execute(sql`UPDATE system_settings SET value = JSON_SET(value, '$.defaultLocale', ${loc}) WHERE \`key\` = ${other} AND JSON_VALID(value)`);
+    }
     invalidateSettings();
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "settings.save", entityType: "settings", entityId: input.key, before: before?.value ?? null, after: value });
     return { ok: true };
@@ -707,17 +771,18 @@ export const adminRouter = router({
   }),
 
   /* ----------------------------------------------------------------- audit */
-  audit: staffProcedure("audit.view").input(pageInput.extend({ entityType: z.string().max(40).optional(), entityId: z.string().max(60).optional(), action: z.string().max(80).optional(), actorUserId: z.number().int().optional() })).query(async ({ input }) => {
+  audit: staffProcedure("audit.view").input(pageInput.extend(auditFilter)).query(async ({ input }) => {
     const d = db();
-    const conds = [];
-    if (input.entityType) conds.push(eq(s.auditLogs.entityType, input.entityType));
-    if (input.entityId) conds.push(eq(s.auditLogs.entityId, input.entityId));
-    if (input.action) conds.push(sql`${s.auditLogs.action} LIKE ${input.action + "%"}`);
-    if (input.actorUserId) conds.push(eq(s.auditLogs.actorUserId, input.actorUserId));
-    const where = conds.length ? and(...conds) : undefined;
+    const where = auditWhere(input);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM audit_logs WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.auditLogs).where(where).orderBy(desc(s.auditLogs.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return paged(rows, total, input);
+    return paged(await withActorNames(rows), total, input);
+  }),
+
+  /** Every row that matches the filters (up to 5,000, newest first), for a full export instead of one page. */
+  auditExport: staffProcedure("audit.view").input(z.object(auditFilter)).query(async ({ input }) => {
+    const rows = await db().select().from(s.auditLogs).where(auditWhere(input)).orderBy(desc(s.auditLogs.createdAt)).limit(5000);
+    return { items: await withActorNames(rows), capped: rows.length >= 5000 };
   }),
 
   /**
@@ -767,7 +832,7 @@ export const adminRouter = router({
     const where = input.status === "all" ? undefined : eq(s.moderationReports.status, input.status);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM moderation_reports WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.moderationReports).where(where).orderBy(desc(s.moderationReports.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return paged(rows, total, input);
+    return paged(await withModerationTargets(rows), total, input);
   }),
 
   resolveModeration: staffProcedure("moderation.manage").input(z.object({ reportId: z.string().max(26), action: z.enum(["dismiss", "hide", "remove", "warn"]), resolution: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
@@ -799,17 +864,34 @@ export const adminRouter = router({
     });
   }),
 
-  tickets: staffProcedure("support.manage").input(pageInput.extend({ status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed", "all"]).default("all"), priority: z.enum(["low", "normal", "high", "urgent"]).optional() })).query(async ({ input }) => {
+  tickets: staffProcedure("support.manage").input(pageInput.extend({
+    status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed", "all"]).default("all"), priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+    q: z.string().trim().max(120).optional(), assigned: z.enum(["any", "mine", "unassigned"]).default("any"), overdue: z.boolean().optional(), category: z.string().max(60).optional(),
+  })).query(async ({ ctx, input }) => {
     const d = db();
     const conds = [];
     if (input.status !== "all") conds.push(eq(s.supportTickets.status, input.status));
     if (input.priority) conds.push(eq(s.supportTickets.priority, input.priority));
+    if (input.category) conds.push(eq(s.supportTickets.category, input.category));
+    if (input.assigned === "mine") conds.push(eq(s.supportTickets.assignedToUserId, ctx.actor.user.id));
+    if (input.assigned === "unassigned") conds.push(isNull(s.supportTickets.assignedToUserId));
+    // past its response deadline and still waiting on staff
+    if (input.overdue) conds.push(sql`${s.supportTickets.slaDueAt} < NOW() AND ${s.supportTickets.status} IN ('open','in_progress')`);
+    if (input.q) {
+      // the whole table, not one page: ticket number, subject, or the person's name / email / account number
+      const like = `%${input.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      conds.push(sql`(${s.supportTickets.ticketNo} LIKE ${like} OR ${s.supportTickets.subject} LIKE ${like} OR ${s.supportTickets.userId} IN (SELECT ${s.users.id} FROM ${s.users} WHERE ${s.users.name} LIKE ${like} OR ${s.users.email} LIKE ${like} OR ${s.users.accountNo} LIKE ${like}))`);
+    }
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM support_tickets WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.supportTickets).where(where).orderBy(desc(s.supportTickets.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    const uids = [...new Set(rows.map((r) => r.userId))];
-    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, uids)) : [];
-    return paged(rows.map((t) => ({ ...t, user: users.find((u) => u.id === t.userId) ?? null })), total, input);
+    const uids = [...new Set(rows.flatMap((r) => [r.userId, r.assignedToUserId]).filter((v): v is number => typeof v === "number"))];
+    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, uids)) : [];
+    const now = Date.now();
+    return paged(rows.map((t) => ({
+      ...t, user: users.find((u) => u.id === t.userId) ?? null, assignee: t.assignedToUserId ? users.find((u) => u.id === t.assignedToUserId) ?? null : null,
+      overdue: !!t.slaDueAt && t.slaDueAt.getTime() < now && (t.status === "open" || t.status === "in_progress"),
+    })), total, input);
   }),
 
   updateTicket: staffProcedure("support.manage").input(z.object({ ticketId: z.string().max(26), status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed"]).optional(), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), assignedToUserId: z.number().int().positive().nullable().optional() })).mutation(async ({ ctx, input }) => {

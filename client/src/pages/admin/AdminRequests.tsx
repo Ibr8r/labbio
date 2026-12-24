@@ -225,7 +225,7 @@ function RequestsContent() {
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <>
-            <DataTable
+            <DataTable mobileCards
               data={query.data?.items}
               columns={columns}
               rowKey={(r) => r.id}

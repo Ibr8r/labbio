@@ -31,9 +31,9 @@ function DisputesList() {
     { key: "number", header: L("رقم النزاع", "Dispute number"), cell: (r: DisputeRow) => <Num className="font-semibold text-teal">{r.disputeNo}</Num>, searchValue: (r: DisputeRow) => r.disputeNo, sortValue: (r: DisputeRow) => r.disputeNo },
     { key: "reason", header: L("سبب النزاع", "Dispute reason"), cell: (r: DisputeRow) => reasonLabel(r.reason, L), searchValue: (r: DisputeRow) => r.reason },
     { key: "status", header: t("a.status"), cell: (r: DisputeRow) => <StatusBadge kind="dispute" status={r.status} />, searchValue: (r: DisputeRow) => r.status },
-    { key: "opened", header: L("فتح بواسطة", "Opened by"), cell: (r: DisputeRow) => <>{L("المستخدم", "User")} <Num>{r.openedByUserId}</Num></>, searchValue: (r: DisputeRow) => `${r.openedByUserId}`, sortValue: (r: DisputeRow) => r.openedByUserId },
-    { key: "against", header: L("ضد", "Against"), cell: (r: DisputeRow) => <>{L("المستخدم", "User")} <Num>{r.againstUserId}</Num></>, searchValue: (r: DisputeRow) => `${r.againstUserId}` },
-    { key: "request", header: L("الطلب / المشروع", "Request / project"), cell: (r: DisputeRow) => <span>{L("الطلب","Request")} <Num>{r.requestId ?? "—"}</Num> · {L("المشروع","Project")} <Num>{r.projectId ?? "—"}</Num></span>, csv: (r: DisputeRow) => `${r.requestId ?? ""} ${r.projectId ?? ""}` },
+    { key: "opened", header: L("فتح بواسطة", "Opened by"), cell: (r: DisputeRow) => <Party p={r.openedBy} id={r.openedByUserId} />, searchValue: (r: DisputeRow) => `${r.openedBy?.name ?? ""} ${r.openedBy?.accountNo ?? ""}`, sortValue: (r: DisputeRow) => r.openedBy?.name ?? "" },
+    { key: "against", header: L("ضد", "Against"), cell: (r: DisputeRow) => <Party p={r.against} id={r.againstUserId} />, searchValue: (r: DisputeRow) => `${r.against?.name ?? ""} ${r.against?.accountNo ?? ""}` },
+    { key: "request", header: L("الطلب / المشروع", "Request / project"), cell: (r: DisputeRow) => <div className="text-xs">{r.request ? <p><Num>{r.request.requestNo}</Num> · {r.request.title}</p> : null}{r.project ? <p className="text-muted-foreground">{L("المشروع","Project")} <Num>{r.project.projectNo}</Num></p> : null}{!r.request && !r.project ? "—" : null}</div>, csv: (r: DisputeRow) => `${r.request?.requestNo ?? ""} ${r.project?.projectNo ?? ""}`, searchValue: (r: DisputeRow) => `${r.request?.requestNo ?? ""} ${r.request?.title ?? ""} ${r.project?.projectNo ?? ""}` },
     { key: "created", header: L("تاريخ الفتح", "Opened date"), cell: (r: DisputeRow) => compactTime(r.createdAt), csv: (r: DisputeRow) => new Date(r.createdAt).toISOString(), sortValue: (r: DisputeRow) => new Date(r.createdAt).getTime() },
     { key: "age", header: L("العمر منذ الفتح", "Age since opening"), cell: (r: DisputeRow) => <Age value={r.createdAt} />, csv: (r: DisputeRow) => new Date(r.createdAt).toISOString() },
   ];
@@ -41,10 +41,16 @@ function DisputesList() {
     <PageHeader title={t("nav.disputes")} subtitle={L("سجل النزاعات بين الأطراف ومراجعة الأدلة والرسائل. لا تحتفظ المنصة بالأموال ولا تنفّذ استرداداً.","Review party disputes, evidence, and messages. The platform holds no funds and processes no refunds.")} badge={<Gavel className="size-5 text-teal" />} />
     <Note tone="warn"><p>{L("لبيبد لا تفصل النزاعات قضائياً. نتيجة الإدارة تسجل اتفاقاً أو قراراً إدارياً؛ تسوية المدفوعات والاستردادات تتم خارج المنصة.","LabiBid does not arbitrate disputes. An administrative outcome records a resolution; payments and refunds happen off-platform.")}</p></Note>
     <SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((value) => ({ value, label: t(`st.dispute.${value}`) }))]} ariaLabel={t("a.status")} className="sm:w-64" />
-    <DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/disputes/${r.id}`)} exportName="disputes-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد نزاعات مسجلة بهذه الحالة.","No disputes match this status.")} />
+    <DataTable mobileCards data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/disputes/${r.id}`)} exportName="disputes-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد نزاعات مسجلة بهذه الحالة.","No disputes match this status.")} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
-    <p className="text-xs text-muted-foreground">{L("العمر منذ الإنشاء ليس مؤشر التزام بخدمة. لا يعيد سجل القائمة أسماء الأطراف أو حالة الإسناد. التصدير للصفحة الحالية.","Age since opening is not a service-level metric. The list API returns no party names or assignment status. Export covers the current page.")}</p>
+    <p className="text-xs text-muted-foreground">{L("العمر منذ الفتح ليس مؤشر التزام بخدمة. التصدير للصفحة الحالية.","Age since opening is not a service-level metric. Export covers the current page.")}</p>
   </div>;
+}
+
+function Party({ p, id }: { p: { name: string | null; accountNo: string | null } | null; id: number | null }) {
+  const { L } = useI18n();
+  if (!p) return <span className="text-muted-foreground">{id ? `${L("المستخدم", "User")} ${id}` : "—"}</span>;
+  return <div><p>{p.name ?? L("بلا اسم", "No name")}</p>{p.accountNo && <Num className="text-xs text-muted-foreground">{p.accountNo}</Num>}</div>;
 }
 
 function DisputeDetail({ id }: { id: string }) {

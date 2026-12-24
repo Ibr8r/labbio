@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, RefNo, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { BusinessType, CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, DocExpiryField, useCan, type AdminOutputs, type AuditRow } from "./_shared";
+import { auditActionLabel } from "./auditLabels";
 
 type Detail = AdminOutputs["admin"]["verificationDetail"];
 type Document = Detail["documents"][number];
@@ -41,7 +42,7 @@ function VerificationDetailContent() {
   const detail = query.data;
   const historyColumns : Column<AuditRow>[] = [
     { key: "time", header: L("الوقت", "Time"), cell: (r: AuditRow) => compactTime(r.createdAt) },
-    { key: "action", header: L("الإجراء", "Action"), cell: (r: AuditRow) => <code className="text-xs" dir="ltr">{r.action}</code> },
+    { key: "action", header: L("الإجراء", "Action"), cell: (r: AuditRow) => <span title={r.action}>{auditActionLabel(r.action, L)}</span> },
     { key: "actor", header: L("منفّذ الإجراء", "Actor"), cell: (r: AuditRow) => <span><Num>{r.actorUserId ?? "—"}</Num> · {r.actorRole ?? "—"}</span> },
     { key: "reason", header: t("ad.reason"), cell: (r: AuditRow) => <span className="whitespace-pre-wrap">{r.reason ?? "—"}</span> },
   ];

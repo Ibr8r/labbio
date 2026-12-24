@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatusBadge, Tag } from "@/components/app/ui";
 import { useMe } from "@/lib/me";
-import { Age, CapGate, ServerPager, StaffMessageThread, compactTime, priorityLabel, priorityTone, type AdminOutputs, type PagedRow } from "./_shared";
+import { Age, CapGate, ServerPager, StaffMessageThread, compactTime, priorityLabel, priorityTone, ticketCategoryLabel, TICKET_CATEGORIES, type AdminOutputs, type PagedRow } from "./_shared";
 
 type TicketRow = PagedRow<"tickets">;
 type TicketDetailData = AdminOutputs["support"]["get"];
@@ -21,25 +21,37 @@ function TicketsList() {
   const { t, L } = useI18n();
   const [, nav] = useLocation();
   const [status, setStatus] = useState("");
+  const [category, setCategory] = useState("");
+  const [assigned, setAssigned] = useState<"any" | "mine" | "unassigned">("any");
+  const [overdue, setOverdue] = useState(false);
+  const [draftQ, setDraftQ] = useState("");
+  const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 20;
-  const query = trpc.admin.tickets.useQuery({ page, pageSize, status: status ? status as typeof STATUSES[number] : "all" });
+  const query = trpc.admin.tickets.useQuery({ page, pageSize, status: status ? status as typeof STATUSES[number] : "all", q: q || undefined, category: category || undefined, assigned, overdue: overdue || undefined });
   const columns : Column<TicketRow>[] = [
     { key: "number", header: L("رقم التذكرة", "Ticket number"), cell: (r: TicketRow) => <Num className="font-semibold text-teal">{r.ticketNo}</Num>, searchValue: (r: TicketRow) => r.ticketNo, sortValue: (r: TicketRow) => r.ticketNo },
     { key: "subject", header: L("الموضوع", "Subject"), cell: (r: TicketRow) => r.subject, searchValue: (r: TicketRow) => r.subject, sortValue: (r: TicketRow) => r.subject },
     { key: "user", header: L("المستخدم", "User"), cell: (r: TicketRow) => <div><p>{r.user?.name ?? L("مستخدم بدون اسم", "Unnamed user")}</p><p dir="ltr" className="text-xs text-muted-foreground">{r.user?.email ?? r.userId}</p></div>, searchValue: (r: TicketRow) => `${r.user?.name ?? ""} ${r.user?.email ?? ""} ${r.userId}` },
-    { key: "category", header: L("الفئة", "Category"), cell: (r: TicketRow) => r.category ?? "—", searchValue: (r: TicketRow) => r.category ?? "" },
+    { key: "category", header: L("الفئة", "Category"), cell: (r: TicketRow) => ticketCategoryLabel(r.category, L), searchValue: (r: TicketRow) => ticketCategoryLabel(r.category, L) },
     { key: "priority", header: L("الأولوية", "Priority"), cell: (r: TicketRow) => <Tag tone={priorityTone(r.priority)}>{priorityLabel(r.priority, L)}</Tag>, searchValue: (r: TicketRow) => r.priority },
-    { key: "status", header: t("a.status"), cell: (r: TicketRow) => <StatusBadge kind="ticket" status={r.status} />, searchValue: (r: TicketRow) => r.status },
-    { key: "assignee", header: L("المسؤول", "Assignee"), cell: (r: TicketRow) => r.assignedToUserId ? <>{L("المستخدم","User")} <Num>{r.assignedToUserId}</Num></> : L("غير مسندة", "Unassigned"), searchValue: (r: TicketRow) => r.assignedToUserId ? `${r.assignedToUserId}` : "" },
+    { key: "status", header: t("a.status"), cell: (r: TicketRow) => <div className="flex flex-wrap gap-1"><StatusBadge kind="ticket" status={r.status} />{r.overdue && <Tag tone="red">{L("متأخرة عن موعد الرد", "Past reply deadline")}</Tag>}</div>, searchValue: (r: TicketRow) => r.status },
+    { key: "assignee", header: L("المسؤول", "Assignee"), cell: (r: TicketRow) => r.assignedToUserId ? (r.assignee?.name ?? `#${r.assignedToUserId}`) : <span className="text-muted-foreground">{L("غير مسندة", "Unassigned")}</span>, searchValue: (r: TicketRow) => r.assignee?.name ?? "" },
     { key: "updated", header: L("آخر تحديث", "Updated"), cell: (r: TicketRow) => compactTime(r.updatedAt), csv: (r: TicketRow) => new Date(r.updatedAt).toISOString(), sortValue: (r: TicketRow) => new Date(r.updatedAt).getTime() },
   ];
   return <div className="space-y-6">
     <PageHeader title={t("nav.tickets")} subtitle={L("متابعة تذاكر الدعم والردود وإسناد المسؤولية إلى موظف موجود.","Monitor support tickets, replies, and assignment to an existing staff member.")} badge={<Headphones className="size-5 text-teal" />} />
-    <SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((value) => ({ value, label: t(`st.ticket.${value}`) }))]} ariaLabel={t("a.status")} className="sm:w-64" />
-    <DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/tickets/${r.id}`)} exportName="support-tickets-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد تذاكر بهذه الحالة.","No tickets match this status.")} />
+    <form role="search" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); setQ(draftQ.trim()); setPage(1); }}>
+      <Input value={draftQ} onChange={(e) => setDraftQ(e.target.value)} maxLength={120} placeholder={L("ابحث في كل التذاكر: الرقم، الموضوع، الاسم، البريد، رقم الحساب", "Search all tickets: number, subject, name, email, account no.")} className="sm:w-96" data-testid="ticket-search" />
+      <Button type="submit" variant="outline">{t("a.search")}</Button>
+      <SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((value) => ({ value, label: t(`st.ticket.${value}`) }))]} ariaLabel={t("a.status")} className="sm:w-48" />
+      <SimpleSelect value={category} onChange={(value) => { setCategory(value); setPage(1); }} options={[{ value: "", label: L("كل الفئات", "All categories") }, ...TICKET_CATEGORIES.filter((c) => c !== "payment").map((value) => ({ value, label: ticketCategoryLabel(value, L) }))]} ariaLabel={L("الفئة", "Category")} className="sm:w-48" />
+      <SimpleSelect value={assigned} onChange={(value) => { setAssigned(value as typeof assigned); setPage(1); }} options={[{ value: "any", label: L("كل التذاكر", "All tickets") }, { value: "mine", label: L("المسندة إليّ", "Assigned to me") }, { value: "unassigned", label: L("غير المسندة", "Unassigned") }]} ariaLabel={L("الإسناد", "Assignment")} className="sm:w-44" />
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={overdue} onChange={(e) => { setOverdue(e.target.checked); setPage(1); }} data-testid="ticket-overdue" />{L("المتأخرة فقط", "Overdue only")}</label>
+    </form>
+    <DataTable mobileCards data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/tickets/${r.id}`)} exportName="support-tickets-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد تذاكر بهذه الحالة.","No tickets match this status.")} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
-    <p className="text-xs text-muted-foreground">{L("البحث والتصدير يشملان الصفحة الحالية فقط؛ لا يوفر الخادم بحثاً عاماً بالتذاكر.","Search and export cover the current page only; the server does not offer global ticket search.")}</p>
+    <p className="text-xs text-muted-foreground">{L("مربع البحث أعلاه يبحث في كل التذاكر. موعد الرد: ساعتان للعاجلة، 8 ساعات للعالية، 24 ساعة لغيرها.","The search box above searches every ticket. Reply deadline: 2 hours for urgent, 8 for high, 24 otherwise.")}</p>
   </div>;
 }
 
@@ -72,7 +84,7 @@ function TicketDetail({ id }: { id: string }) {
       { k: L("الموضوع","Subject"), v: detail.subject },
       { k: L("حالة التذكرة","Ticket status"), v: <StatusBadge kind="ticket" status={detail.status} /> },
       { k: L("الأولوية","Priority"), v: <Tag tone={priorityTone(detail.priority)}>{priorityLabel(detail.priority, L)}</Tag> },
-      { k: L("الفئة","Category"), v: detail.category ?? "—" },
+      { k: L("الفئة","Category"), v: ticketCategoryLabel(detail.category, L) },
       { k: L("المستخدم","User"), v: <>{L("المستخدم","User")} <Num>{detail.userId}</Num></> },
       { k: L("المسؤول","Assignee"), v: detail.assignedToUserId ? <>{L("المستخدم","User")} <Num>{detail.assignedToUserId}</Num></> : L("غير مسندة", "Unassigned") },
       { k: L("الطلب المرتبط","Linked request"), v: <Num>{detail.requestId ?? "—"}</Num> },

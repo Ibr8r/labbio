@@ -40,7 +40,9 @@ export function useProviderCatalog() {
   const flat = trpc.catalog.flat.useQuery(undefined, { staleTime: 60_000 });
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
   const categories = useMemo(() => (flat.data ?? []).filter((c) => c.isActive), [flat.data]);
-  const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  // names come from every category, archived ones included, so old requests and specialties keep their name;
+  // only the active ones are offered for choosing
+  const byId = useMemo(() => new Map((flat.data ?? []).map((c) => [c.id, c])), [flat.data]);
   const emirates = useMemo(() => (regions.data ?? []).filter((r) => r.kind === "emirate" && r.isActive), [regions.data]);
   const crumb = (id: string | null | undefined): Category[] => {
     const out: Category[] = [];
@@ -56,7 +58,12 @@ export function useProviderCatalog() {
   return {
     categories, emirates, byId, isLoading: flat.isLoading || regions.isLoading,
     error: flat.error ?? regions.error, retry: () => { void flat.refetch(); void regions.refetch(); },
-    categoryName: (id: string | null | undefined) => id ? (byId.has(id) ? bi(byId.get(id)) : L("تصنيف غير متاح", "Unavailable category")) : "—",
+    categoryName: (id: string | null | undefined) => {
+      if (!id) return "—";
+      const c = byId.get(id);
+      if (!c) return L("تصنيف غير متاح", "Unavailable category");
+      return c.isActive ? bi(c) : `${bi(c)} ${L("(مؤرشف)", "(archived)")}`;
+    },
     categoryBreadcrumb: (id: string | null | undefined) => crumb(id).map(bi).join(" / "),
     categoryCrumb: crumb,
     regionName: (code: string | null | undefined) => code ? bi(emirates.find((r) => r.code === code)) || L("إمارة غير متاحة", "Unavailable emirate") : "—",

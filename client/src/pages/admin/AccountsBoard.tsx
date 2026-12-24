@@ -88,7 +88,7 @@ function BoardContent() {
     </div>
 
     {query.error && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-    <DataTable data={query.data?.items as Row[] | undefined} columns={columns} rowKey={(r) => `${r.kind}:${r.id}`} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(r.href)} exportName={`new-accounts-${stage}`} emptyTitle={L("لا توجد حسابات في هذه المرحلة", "No accounts at this stage")} />
+    <DataTable mobileCards data={query.data?.items as Row[] | undefined} columns={columns} rowKey={(r) => `${r.kind}:${r.id}`} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(r.href)} exportName={`new-accounts-${stage}`} emptyTitle={L("لا توجد حسابات في هذه المرحلة", "No accounts at this stage")} />
     <Note tone="info"><p>{L("التذكير يصل لمالك الحساب ومديريه كإشعار، مرة واحدة يومياً على الأكثر. يصلهم تلقائياً أيضاً تذكير تجديد الرخصة قبل 60 و30 و7 أيام من انتهائها، ويتوقف بعد رفع الرخصة المجدّدة.", "The reminder reaches the account owner and managers as a notification, at most once a day. Licence renewal reminders also go out automatically 60, 30 and 7 days before expiry, and stop once the renewed licence is uploaded.")}</p></Note>
   </div>;
 }

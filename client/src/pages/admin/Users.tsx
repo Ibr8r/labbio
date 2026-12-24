@@ -53,7 +53,7 @@ function UserDirectory() {
     { key: "name", header: L("الاسم", "Name"), cell: (r: UserRow) => r.name ?? "—", csv: (r: UserRow) => r.name ?? "", sortValue: (r: UserRow) => r.name ?? "" },
     { key: "email", header: L("البريد الإلكتروني", "Email"), cell: (r: UserRow) => <span dir="ltr">{r.email ?? "—"}</span>, csv: (r: UserRow) => r.email ?? "", sortValue: (r: UserRow) => r.email ?? "" },
     { key: "phone", header: L("الموبايل", "Mobile"), cell: (r: UserRow) => <span dir="ltr">{r.phone ?? "—"}</span>, csv: (r: UserRow) => r.phone ?? "", sortValue: (r: UserRow) => r.phone ?? "" },
-    { key: "role", header: L("الدور", "Role"), cell: (r: UserRow) => <div className="flex max-w-xs flex-wrap gap-1"><Tag>{appRoleLabel(r.role, L)}</Tag>{r.roles.map((role) => <Tag key={`${role.role}-${role.orgId ?? "platform"}`} tone={role.status === "suspended" ? "neutral" : STAFF_ROLES.includes(role.role as StaffRole) ? "teal" : "neutral"}>{appRoleLabel(role.role, L)}</Tag>)}</div>, csv: (r: UserRow) => [r.role, ...r.roles.map((role) => `${role.role}:${role.status}${role.orgId ? `:${role.orgId}` : ""}`)].join(" | "), sortValue: (r: UserRow) => r.role },
+    { key: "role", header: L("الدور", "Role"), cell: (r: UserRow) => <div className="flex max-w-xs flex-wrap gap-1"><Tag>{appRoleLabel(r.role, L)}</Tag>{distinctRoles(r).map(({ role, count, suspended }) => <Tag key={role} tone={suspended ? "neutral" : STAFF_ROLES.includes(role as StaffRole) ? "teal" : "neutral"}>{appRoleLabel(role, L)}{count > 1 ? ` ×${count}` : ""}</Tag>)}</div>, csv: (r: UserRow) => [r.role, ...r.roles.map((role) => `${role.role}:${role.status}${role.orgId ? `:${role.orgId}` : ""}`)].join(" | "), sortValue: (r: UserRow) => r.role },
     { key: "status", header: t("a.status"), cell: (r: UserRow) => <Tag tone={r.status === "active" ? "green" : "red"}>{accountStatusLabel(r.status, L)}</Tag>, csv: (r: UserRow) => r.status },
     { key: "created", header: L("تاريخ الإنشاء", "Created"), cell: (r: UserRow) => compactTime(r.createdAt), csv: (r: UserRow) => new Date(r.createdAt).toISOString(), sortValue: (r: UserRow) => new Date(r.createdAt).getTime() },
     { key: "signed", header: L("آخر دخول", "Last signed in"), cell: (r: UserRow) => compactTime(r.lastSignedIn), csv: (r: UserRow) => new Date(r.lastSignedIn).toISOString(), sortValue: (r: UserRow) => new Date(r.lastSignedIn).getTime() },
@@ -67,7 +67,7 @@ function UserDirectory() {
       <div className="flex flex-wrap items-center gap-3"><RequiredSearch value={q} busy={query.isFetching} onSearch={(value) => { setQ(value); setPage(1); }} placeholder={L("الاسم أو البريد أو الموبايل أو رقم الحساب","Name, email, mobile or account number")} /><SimpleSelect value={status} onChange={(value) => { setStatus(value); setPage(1); }} options={[{ value: "all", label: L("كل الحالات","All statuses") }, { value: "active", label: L("نشط","Active") }, { value: "suspended", label: L("موقوف","Suspended") }, { value: "closed", label: L("مغلق","Closed") }]} ariaLabel={L("حالة الحساب","Account status")} className="sm:w-44" /><label className="flex items-center gap-2 text-sm"><Checkbox checked={staffOnly} onCheckedChange={(checked) => { setStaffOnly(checked === true); setPage(1); }} disabled={query.isFetching} />{L("الموظفون فقط","Staff only")}</label></div>
       <p className="mt-3 text-xs text-muted-foreground">{L("البحث بالاسم والبريد ورقم الموبايل والحالة والموظفين يشمل كل المستخدمين. مرشح الدور أدناه يعمل على الصفحة المعروضة فقط.","Search by name, email, mobile number, status and staff covers all users. The role filter below applies to the current page only.")}</p>
     </Section>
-    <DataTable data={query.data?.items} columns={columns} rowKey={(r) => String(r.id)} isLoading={query.isLoading} error={query.error} onRetry={refresh} initialPageSize={Number(pageSize)} pageSizeOptions={[Number(pageSize)]} exportName="users-page" empty={L("لا توجد حسابات مطابقة. جرّب تغيير البحث أو المرشحات.","No matching accounts. Try a different search or filters.")} filters={[{ key: "role", label: L("تصفية الدور (الصفحة الحالية)","Role filter (current page)"), options: BASE_ROLE_FILTERS.map((role) => ({ value: role, label: appRoleLabel(role, L) })), predicate: (row, value) => row.role === value || row.roles.some((role) => role.role === value) }]} />
+    <DataTable mobileCards data={query.data?.items} columns={columns} rowKey={(r) => String(r.id)} isLoading={query.isLoading} error={query.error} onRetry={refresh} initialPageSize={Number(pageSize)} pageSizeOptions={[Number(pageSize)]} exportName="users-page" empty={L("لا توجد حسابات مطابقة. جرّب تغيير البحث أو المرشحات.","No matching accounts. Try a different search or filters.")} filters={[{ key: "role", label: L("تصفية الدور (الصفحة الحالية)","Role filter (current page)"), options: BASE_ROLE_FILTERS.map((role) => ({ value: role, label: appRoleLabel(role, L) })), predicate: (row, value) => row.role === value || row.roles.some((role) => role.role === value) }]} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
     <p className="text-xs text-muted-foreground">{L("التصدير يشمل الصفحة الحالية فقط. الأدوار المعروضة تتضمن الحالات النشطة والموقوفة التي أعادها الخادم.","Export includes the current page only. Displayed roles include the active and suspended records returned by the server.")}</p>
     <Dialog open={Boolean(rolesUser)} onOpenChange={(open) => { if (!open && !statusBusy) setRolesUser(null); }}><DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{L("أدوار المستخدم","User roles")}</DialogTitle><DialogDescription>{rolesUser?.name ?? "—"} · <Num>{rolesUser?.id}</Num></DialogDescription></DialogHeader>{rolesUser && <div className="space-y-4"><KV items={[
@@ -127,6 +127,18 @@ function AccountsDialog({ user, onClose }: { user: UserRow; onClose: () => void 
       <Note tone="warn">{L("يصل إشعار لصاحب الحساب بالسبب، ويُسجَّل القرار في سجل التدقيق.", "The account holder is notified with the reason, and the decision is recorded in the audit log.")}</Note>
     </ReasonDialog>
   </>;
+}
+
+/** One chip per role ("موظف شركة ×3" for three companies), the base role not repeated. */
+function distinctRoles(r: UserRow) {
+  const m = new Map<string, { role: string; count: number; suspended: boolean }>();
+  for (const x of r.roles) {
+    if ((x.role as string) === r.role && !x.orgId) continue;
+    const cur = m.get(x.role) ?? { role: x.role, count: 0, suspended: true };
+    cur.count++; cur.suspended = cur.suspended && x.status === "suspended";
+    m.set(x.role, cur);
+  }
+  return [...m.values()];
 }
 
 export default function Users() {

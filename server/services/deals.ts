@@ -1233,7 +1233,21 @@ export const disputeRouter = router({
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM disputes WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.disputes).where(where).orderBy(desc(s.disputes.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return paged(rows, total, input);
+    // staff read names and reference numbers, not ids (parties already know each other by their own pages)
+    const userIds = [...new Set(rows.flatMap((r) => [r.openedByUserId, r.againstUserId]).filter((v): v is number => typeof v === "number"))];
+    const reqIds = [...new Set(rows.map((r) => r.requestId).filter((v): v is string => !!v))];
+    const projIds = [...new Set(rows.map((r) => r.projectId).filter((v): v is string => !!v))];
+    const [people, reqs, projs] = await Promise.all([
+      userIds.length ? d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, userIds)) : [],
+      reqIds.length ? d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [],
+      projIds.length ? d.select({ id: s.projects.id, projectNo: s.projects.projectNo }).from(s.projects).where(inArray(s.projects.id, projIds)) : [],
+    ]);
+    const person = (id: number | null) => (id ? people.find((p) => p.id === id) ?? null : null);
+    return paged(rows.map((r) => ({
+      ...r,
+      openedBy: person(r.openedByUserId), against: person(r.againstUserId),
+      request: reqs.find((q) => q.id === r.requestId) ?? null, project: projs.find((p) => p.id === r.projectId) ?? null,
+    })), total, input);
   }),
 
   get: actorProcedure.input(idIn).query(async ({ ctx, input }) => {

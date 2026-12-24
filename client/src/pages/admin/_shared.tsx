@@ -144,7 +144,27 @@ export function accountTypeLabel(value: string, L: (ar: string, en: string) => s
 }
 
 export function appRoleLabel(role: string, L: (ar: string, en: string) => string): string {
-  return L({ user: "مستخدم", admin: "مدير قديم", buyer_individual: "مشترٍ فرد", company_employee: "موظف شركة", provider_individual: "مزود فرد", provider_company: "مزود شركة", supplier: "مورد", support: "دعم", supervisor: "مشرف", super_admin: "مدير المنصة" }[role] ?? role, { user: "User", admin: "Legacy admin", buyer_individual: "Individual buyer", company_employee: "Company employee", provider_individual: "Individual provider", provider_company: "Company provider", supplier: "Supplier", support: "Support", supervisor: "Supervisor", super_admin: "Super admin" }[role] ?? role);
+  return L({ user: "مستخدم", admin: "مدير (صلاحية سابقة)", buyer_individual: "مشترٍ فرد", company_employee: "موظف شركة", provider_individual: "مزود فرد", provider_company: "مزود شركة", supplier: "مورد", support: "دعم", supervisor: "مشرف", super_admin: "مدير المنصة" }[role] ?? role, { user: "User", admin: "Legacy admin", buyer_individual: "Individual buyer", company_employee: "Company employee", provider_individual: "Individual provider", provider_company: "Company provider", supplier: "Supplier", support: "Support", supervisor: "Supervisor", super_admin: "Super admin" }[role] ?? role);
+}
+
+/** A stored role list ("buyer_individual,company_employee,company_employee,+5") as distinct readable names. */
+export function roleListLabel(roles: string, L: (ar: string, en: string) => string): string {
+  const parts = roles.split(",").map((r) => r.trim()).filter(Boolean);
+  const more = parts.filter((p) => /^\+\d+$/.test(p));
+  const names = [...new Set(parts.filter((p) => !/^\+\d+$/.test(p)).map((p) => appRoleLabel(p, L)))];
+  return [...names, ...more].join("، ");
+}
+
+/** Ticket categories from every place a ticket is opened (support form, Ask LabiBid hand-off, account deletion). */
+export const TICKET_CATEGORIES = ["account", "account_deletion", "assistant", "billing", "payment", "project", "offers", "opportunities", "messages", "privacy", "technical", "other"] as const;
+export function ticketCategoryLabel(c: string | null | undefined, L: (ar: string, en: string) => string): string {
+  if (!c) return L("غير مصنّفة", "Uncategorized");
+  const m: Record<string, [string, string]> = {
+    account: ["الحساب", "Account"], account_deletion: ["حذف الحساب", "Account deletion"], assistant: ["من «اسأل لبيبد»", "From Ask LabiBid"],
+    billing: ["الفواتير والدفع", "Billing & payments"], payment: ["الفواتير والدفع", "Billing & payments"], project: ["مشروع", "Project"], offers: ["العروض", "Offers"],
+    opportunities: ["الفرص", "Opportunities"], messages: ["الرسائل", "Messages"], privacy: ["الخصوصية", "Privacy"], technical: ["مشكلة تقنية", "Technical issue"], other: ["موضوع آخر", "Other"],
+  };
+  return m[c] ? L(m[c][0], m[c][1]) : c;
 }
 
 export function accountStatusLabel(status: string, L: (ar: string, en: string) => string): string {

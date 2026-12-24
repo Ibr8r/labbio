@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Field, KV, Note, PageHeader, PageSkeleton, RefNo, Section, StatusBadge } from "@/components/app/ui";
 import { CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, DocExpiryField, useCan, type AdminOutputs, type AuditRow } from "./_shared";
+import { auditActionLabel } from "./auditLabels";
 
 type Detail = AdminOutputs["admin"]["orgVerificationDetail"];
 type Document = Detail["documents"][number];
@@ -70,7 +71,7 @@ function OrgVerificationContent() {
   ];
   const historyColumns: Column<AuditRow>[] = [
     { key: "time", header: L("الوقت", "Time"), cell: (r) => compactTime(r.createdAt) },
-    { key: "action", header: L("الإجراء", "Action"), cell: (r) => <code className="text-xs" dir="ltr">{r.action}</code> },
+    { key: "action", header: L("الإجراء", "Action"), cell: (r) => <span title={r.action}>{auditActionLabel(r.action, L)}</span> },
     { key: "reason", header: t("ad.reason"), cell: (r) => <span className="whitespace-pre-wrap">{r.reason ?? "—"}</span> },
   ];
   const titles: Record<Decision, string> = {

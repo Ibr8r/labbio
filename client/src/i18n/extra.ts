@@ -13,6 +13,7 @@ export const EXTRA_LANGS: Record<ExtraLang, { name: string; dir: "rtl" | "ltr" }
 
 const ROWS: Record<string, readonly [string, string]> = {
   "Unavailable category": ["زمرہ دستیاب نہیں","श्रेणी उपलब्ध नहीं"],
+  "(archived)": ["(محفوظ شدہ)","(संग्रहीत)"],
   "Unavailable emirate": ["امارت دستیاب نہیں","अमीरात उपलब्ध नहीं"],
   "Deadline passed": ["آخری تاریخ گزر گئی","अंतिम तिथि निकल गई"],
   "Offer from your other account": ["آپ کے دوسرے اکاؤنٹ کی پیشکش","आपके दूसरे खाते का ऑफ़र"],

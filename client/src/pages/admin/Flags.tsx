@@ -15,9 +15,13 @@ function flagLabel(key: string, L: (ar: string, en: string) => string): string {
     "ai.price_guidance": ["إرشادات التسعير بالذكاء الاصطناعي", "AI price guidance"],
     "ai.quotation_draft": ["مسودة عرض السعر بالذكاء الاصطناعي", "AI quotation draft"],
     "payments.online": ["المدفوعات الإلكترونية", "Online payments"],
+    "payments.online_provider": ["مزود المدفوعات الإلكترونية", "Online payments provider"],
+    "assistant.ask": ["«اسأل لبيبد» — المساعد في لوحات الحسابات", "Ask LabiBid — the assistant in dashboards"],
+    "auth.phone_otp": ["الدخول برمز يصل إلى الهاتف", "Sign-in with a code sent to the phone"],
+    "security.two_factor": ["التحقق الثنائي للحسابات", "Two-step verification for accounts"],
     "payments.escrow": ["حفظ الأموال", "Escrow"],
     "notifications.email_provider": ["مزود البريد", "Email provider"],
-    "notifications.push_provider": ["مزود Push", "Push provider"],
+    "notifications.push_provider": ["مزود إشعارات المتصفح والهاتف", "Push notifications provider"],
     "notifications.sms_whatsapp": ["SMS / WhatsApp", "SMS / WhatsApp"],
     "identity.two_factor": ["التحقق الثنائي", "Two-factor authentication"],
   };
@@ -59,7 +63,7 @@ function FlagsContent() {
   ];
   return <div className="space-y-6">
     <PageHeader title={t("nav.flags")} subtitle={L("إدارة أعلام الميزات دون الادعاء بأن أي مزود خارجي جاهز. تغيير الأعلام متاح لمدير المنصة فقط.","Manage feature flags without claiming that an external provider is ready. Only platform admins can change flags.")} badge={<FlagIcon className="size-5 text-teal" />} actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{t("a.retry")}</Button>} />
-    <Note tone="warn" title={t("ad.externalReq")}><p>{L("المدفوعات الإلكترونية تحتاج مزود دفع مرخص ومفاتيح اختبار ثم إنتاج وWebhooks موثقة. قراءة الطلب الذكي بالذكاء الاصطناعي تحتاج نموذجاً لغوياً مهيأً ويبقى خلف علم. البريد وPush وSMS/WhatsApp تحتاج مزودي تكامل، والتحقق الثنائي يحتاج مزود هوية. الحالات أدناه أعلام فعلية، وليست اختبارات صحة تكامل أو تأكيد إعداد المفاتيح.","Online payments need a licensed PSP, sandbox and production keys, and verified webhooks. AI reading of smart requests needs a configured language model and remains flag-gated. Email, push, and SMS/WhatsApp need integration providers; two-factor authentication needs an identity provider. The statuses below are real flags, not integration health checks or proof that keys are configured.")}</p></Note>
+    <Note tone="warn" title={t("ad.externalReq")}><p>{L("المدفوعات الإلكترونية تحتاج مزود دفع مرخص ومفاتيح اختبار ثم إنتاج وروابط الإشعارات موثقة. قراءة الطلب الذكي بالذكاء الاصطناعي تحتاج نموذجاً لغوياً مهيأً ويبقى خلف علم. البريد وإشعارات الهاتف والمتصفح والرسائل النصية وواتساب تحتاج مزودي تكامل، والتحقق الثنائي يحتاج مزود هوية. الحالات أدناه أعلام فعلية، وليست اختبارات صحة تكامل أو تأكيد إعداد المفاتيح.","Online payments need a licensed PSP, sandbox and production keys, and verified webhooks. AI reading of smart requests needs a configured language model and remains flag-gated. Email, push, and SMS/WhatsApp need integration providers; two-factor authentication needs an identity provider. The statuses below are real flags, not integration health checks or proof that keys are configured.")}</p></Note>
     <Note tone="warn" title={L("الإطلاق مجاني", "Free at launch")}><p>{L("لا تفعّل خطط الاشتراك أو الرسوم الإجبارية أو أعلام النمو عند الإطلاق. تمنع هذه الصفحة تفعيل أعلام billing وgrowth؛ الخادم الحالي لا يفرض هذا القيد، لذلك لا تستخدم الواجهة وحدها كضمان للإطلاق.","Do not enable subscription plans, mandatory fees, or growth flags at launch. This page blocks enabling billing and growth flags, but the current server does not enforce that launch restriction; the UI alone is not a launch guarantee.")}</p></Note>
     <Section title={L("تفاصيل القيود الفعلية", "Actual restrictions")}><p className="text-sm text-muted-foreground">{L("لا يمكن تفعيل «حفظ الأموال لدى المنصة» لأن المنصة لا تحتفظ بالأموال. بقية الميزات يستطيع مدير المنصة تفعيلها دون فحص جاهزية الخدمة المرتبطة بها. وصف المتطلب في الجدول للتوضيح فقط، وليس تأكيداً أن الخدمة متوفرة.","The platform escrow feature cannot be turned on because the platform holds no funds. Platform admins can turn on the other features without a readiness check of the related service. The requirement text in the table is a description only, not proof the service is available.")}</p></Section>
     <DataTable data={query.data} columns={columns} rowKey={(row) => row.key} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} exportName="feature-flags" initialPageSize={20} empty={L("لا توجد أعلام ميزات مسجلة.","No feature flags are recorded.")} />

@@ -28,7 +28,12 @@ function ErrorsContent() {
     onSuccess: () => { void utils.monitor.invalidate(); toast.success(L("تم التحديث", "Updated")); },
     onError: (e) => toast.error(errMsg(e, t)),
   });
-  useEffect(() => setPage(1), [status, source]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const many = trpc.monitor.setStatusMany.useMutation({
+    onSuccess: (r) => { setPicked(new Set()); void utils.monitor.invalidate(); toast.success(L(`تم إغلاق ${r.changed}`, `${r.changed} closed`)); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  useEffect(() => { setPage(1); setPicked(new Set()); }, [status, source]);
 
   const kindLabel = (k: string) => ({ trpc: L("طلب للخادم", "API call"), route: L("ملف أو تقرير", "File or report"), process: L("عملية الخادم", "Server process"), render: L("تعطل صفحة", "Page crash"), script: L("خطأ برمجي", "Script error"), promise: L("عملية لم تكتمل", "Unfinished action"), chunk: L("جزء من الصفحة لم يُحمَّل", "Page part did not load") } as Record<string, string>)[k] ?? k;
   const statusTag = (s: string) => s === "open" ? <Tag tone="red">{L("مفتوح", "Open")}</Tag> : s === "resolved" ? <Tag tone="green">{L("تم حله", "Resolved")}</Tag> : <Tag tone="neutral">{L("متجاهَل", "Ignored")}</Tag>;
@@ -40,12 +45,14 @@ function ErrorsContent() {
       <div className="w-44"><SimpleSelect ariaLabel={L("المصدر", "Source")} value={source} onChange={(v) => setSource(v as Source)} options={[{ value: "all", label: L("كل المصادر", "All sources") }, { value: "server", label: L("الخادم", "Server") }, { value: "client", label: L("المتصفح", "Browser") }]} /></div>
       {list.data && <p className="text-sm text-muted-foreground" data-testid="errors-open-count">{L("المفتوحة الآن:", "Open now:")} <Num>{list.data.open}</Num></p>}
     </div>
+    {!!list.data?.staleOpen && <Note tone="info" title={L("أخطاء «نسخة قديمة بعد تحديث الموقع»", "«Old version after a site update» errors")}><p>{L(`${list.data.staleOpen} خطأ مفتوح سببه متصفح كان يعرض النسخة السابقة من الموقع بعد نشر جديد. الصفحة تعيد التحميل تلقائياً فلا يتأثر المستخدم.`, `${list.data.staleOpen} open errors come from a browser showing the previous version after a new deploy. The page reloads itself, so users are not affected.`)}</p><Button size="sm" className="mt-2" disabled={many.isPending} onClick={() => many.mutate({ staleVersion: true, status: "resolved" })} data-testid="errors-close-stale">{L("إغلاقها كلها", "Close them all")}</Button></Note>}
+    {picked.size > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2 text-sm" data-testid="errors-bulk"><span><Num>{picked.size}</Num> {L("محدد", "selected")}</span><Button size="sm" disabled={many.isPending} onClick={() => many.mutate({ ids: [...picked], status: "resolved" })}>{L("تم الحل للمحدد", "Resolve selected")}</Button><Button size="sm" variant="ghost" disabled={many.isPending} onClick={() => many.mutate({ ids: [...picked], status: "ignored" })}>{L("تجاهل المحدد", "Ignore selected")}</Button><Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>{L("إلغاء التحديد", "Clear")}</Button></div>}
     {list.isLoading ? <SkeletonRows rows={4} /> : list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> : !list.data?.items.length ? <EmptyState icon={<CheckCircle2 className="size-6" />} title={status === "open" ? L("لا توجد أخطاء مفتوحة", "No open errors") : L("لا توجد أخطاء هنا", "No errors here")} hint={L("تُسجَّل الأخطاء غير المتوقعة تلقائياً عند حدوثها.", "Unexpected errors are recorded automatically when they happen.")} /> : (
       <ul className="space-y-3" data-testid="errors-list">
         {list.data.items.map((r) => <li key={r.id} className={`surface p-4 ${openId === r.id ? "ring-2 ring-teal" : ""}`}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs">{statusTag(r.status)}<Tag tone={r.source === "server" ? "blue" : "amber"}>{r.source === "server" ? L("الخادم", "Server") : L("المتصفح", "Browser")}</Tag><span className="text-muted-foreground">{kindLabel(r.kind)}</span></div>
+              <div className="flex flex-wrap items-center gap-2 text-xs"><input type="checkbox" aria-label={L("تحديد", "Select")} checked={picked.has(r.id)} onChange={(e) => setPicked((cur) => { const n = new Set(cur); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} />{statusTag(r.status)}{r.staleVersion && <Tag tone="neutral">{L("نسخة قديمة بعد تحديث الموقع", "Old version after an update")}</Tag>}<Tag tone={r.source === "server" ? "blue" : "amber"}>{r.source === "server" ? L("الخادم", "Server") : L("المتصفح", "Browser")}</Tag><span className="text-muted-foreground">{kindLabel(r.kind)}</span></div>
               <p className="break-words text-start font-medium" dir="ltr">{r.message}</p>
               <p className="text-xs text-muted-foreground">
                 {r.procedure ? <code dir="ltr">{r.procedure}</code> : r.path ? <code dir="ltr">{r.path}</code> : null}

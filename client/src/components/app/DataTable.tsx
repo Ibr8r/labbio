@@ -49,8 +49,11 @@ export function DataTable<T>({
   dense,
   className,
   footer,
+  mobileCards,
 }: {
   data: T[] | undefined;
+  /** below the md breakpoint, show each row as a card (label: value) instead of a wide table */
+  mobileCards?: boolean;
   columns: Column<T>[];
   rowKey: (row: T) => string;
   isLoading?: boolean;
@@ -211,7 +214,28 @@ export function DataTable<T>({
           ) : rows.length === 0 ? (
             <EmptyState title={(data ?? []).length ? t("dt.noMatch") : emptyTitle ?? t("a.noData")} hint={(data ?? []).length ? undefined : empty} className="border-0 bg-transparent" />
           ) : (
-            <table className="w-full min-w-[40rem] border-collapse text-sm">
+            <>
+            {mobileCards && (
+              <ul className="divide-y divide-border md:hidden" data-testid="dt-cards">
+                {slice.map((r) => (
+                  <li
+                    key={rowKey(r)}
+                    onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(r) : undefined}
+                    className={cn("space-y-2 p-4 text-sm", onRowClick && "cursor-pointer active:bg-muted/40")}
+                  >
+                    {columns.map((c, i) => (
+                      <div key={c.key} className={i === 0 ? "font-medium" : "grid grid-cols-[7rem_1fr] items-start gap-2"}>
+                        {i > 0 && <span className="text-xs text-muted-foreground">{c.header}</span>}
+                        <div className="min-w-0 break-words">{c.cell(r)}</div>
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <table className={cn("w-full min-w-[40rem] border-collapse text-sm", mobileCards && "hidden md:table")}>
               <thead className="bg-muted/60 text-start">
                 <tr>
                   {columns.map((c) => (
@@ -251,6 +275,7 @@ export function DataTable<T>({
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </div>
       </div>

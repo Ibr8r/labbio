@@ -152,7 +152,7 @@ function BroadcastContent() {
       />
 
       <Note tone="info" title={L("نطاق الإرسال الحالي", "Current delivery scope")}>
-        {L("الإشعارات الجماعية هنا تصل فوراً إلى جرس الإشعارات داخل المنصة لجميع المستلمين المختارين، وتُسجَّل في سجل التدقيق. أما البريد الإلكتروني وPush وSMS/WhatsApp فتتطلب ربط مزود إرسال خارجي لاحقاً.", "Broadcasts sent here are delivered immediately to the in-app notification bell for all selected recipients and recorded in the audit log. Email, push, and SMS/WhatsApp require external provider integrations.")}
+        {L("الإشعارات الجماعية هنا تصل فوراً إلى جرس الإشعارات داخل المنصة لجميع المستلمين المختارين، وتُسجَّل في سجل التدقيق. أما البريد الإلكتروني وإشعارات الهاتف والمتصفح والرسائل النصية وواتساب فتتطلب ربط مزود إرسال خارجي لاحقاً.", "Broadcasts sent here are delivered immediately to the in-app notification bell for all selected recipients and recorded in the audit log. Email, push, and SMS/WhatsApp require external provider integrations.")}
       </Note>
 
       <div className="grid gap-6 xl:grid-cols-2">
