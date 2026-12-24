@@ -314,6 +314,47 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
 
 /* ------------------------------------------------------------------ board */
 
+/* ------------------------------------------------------------------ best fit (personal buyers) */
+
+/**
+ * «الأنسب لك»: for a person (not a company), the offer with the highest value score is set apart with the plain
+ * facts behind it, so choosing does not need the comparison table. Facts only; the person decides.
+ */
+export function bestFitReasons(o: Offer, data: Data, L: (a: string, b: string) => string): string[] {
+  const out: string[] = [];
+  const minT = data.summary.min;
+  if (o.flags.cheapest) out.push(L("الأقل سعراً بين العروض", "The lowest price of the offers"));
+  else if (minT != null && o.total > minT) out.push(L(`أعلى من أقل عرض بـ ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% فقط`, `Only ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% above the lowest offer`));
+  if (o.reviewCount > 0 && o.rating != null) out.push(L(`تقييمه ${fmtNum(o.rating)} من 5 في ${fmtNum(o.reviewCount)} تقييم`, `Rated ${fmtNum(o.rating)} of 5 in ${fmtNum(o.reviewCount)} reviews`));
+  if (o.verification === "verified") out.push(L("مزوّد موثّق", "Verified provider"));
+  if (o.timelineDays != null) out.push(o.flags.fastest && data.summary.active > 1 ? L(`الأسرع: التنفيذ خلال ${fmtNum(o.timelineDays)} يوم`, `Fastest: done in ${fmtNum(o.timelineDays)} days`) : L(`التنفيذ خلال ${fmtNum(o.timelineDays)} يوم`, `Done in ${fmtNum(o.timelineDays)} days`));
+  if (o.warrantyMonths) out.push(L(`ضمان ${fmtNum(o.warrantyMonths)} شهر`, `${fmtNum(o.warrantyMonths)}-month warranty`));
+  if (o.coverage.complete) out.push(L("يغطي كل بنود طلبك", "Covers every line of your request"));
+  if (o.completedCount > 0) out.push(L(`أنجز ${fmtNum(o.completedCount)} مشروعاً على المنصة`, `${fmtNum(o.completedCount)} projects completed here`));
+  return out.slice(0, 5);
+}
+
+function BestFit({ data, a }: { data: Data; a: OfferActions }) {
+  const { L } = useI18n();
+  const o = data.offers.find((x) => x.id === data.bestValueId && !x.excluded && !x.expired);
+  if (!o || data.summary.active < 2) return null;
+  const eligible = a.eligible(o);
+  return <section data-testid="best-fit" className="surface border-teal/40 bg-teal/5 p-4" aria-label={L("الأنسب لك", "Best fit for you")}>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="flex items-center gap-2 text-sm font-semibold text-teal-700 dark:text-teal-300"><Award className="size-4" aria-hidden />{L("الأنسب لك", "Best fit for you")}</p>
+        <p className="mt-1 text-base font-semibold">{aliasText(o.alias, L)} · <Money value={o.total} currency={o.currency} /></p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => a.onDetails(o.id)} data-testid="best-fit-details"><Eye className="size-4" aria-hidden />{L("التفاصيل", "Details")}</Button>
+        {a.canDecide && <Button size="sm" disabled={!eligible} title={eligible ? undefined : a.blockReason(o)} onClick={() => a.onAward(o.id)} data-testid="best-fit-award"><Check className="size-4" aria-hidden />{L("اختر هذا العرض", "Choose this offer")}</Button>}
+      </div>
+    </div>
+    <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-2">{bestFitReasons(o, data, L).map((t) => <li key={t} className="flex items-start gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden />{t}</li>)}</ul>
+    <p className="mt-2 text-xs text-muted-foreground">{L("اخترناه لأنه يجمع بين السعر والتقييم والمدة والضمان معاً. هذه حقائق من العروض نفسها، والقرار لك: قد يناسبك عرض آخر.", "Picked because it balances price, rating, timeline and warranty together. These are facts from the offers; the choice is yours, and another offer may suit you better.")}</p>
+  </section>;
+}
+
 export function OffersBoard({ data, request, actions }: { data: Data; request: RequestFull; actions: OfferActions }) {
   const { L } = useI18n();
   const [view, setView] = useState<View>(() => { try { const v = localStorage.getItem(VIEW_KEY); return v === "table" || v === "compare" ? v : "cards"; } catch { return "cards"; } });
@@ -363,6 +404,7 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
 
   return <div className="min-w-0 max-w-full space-y-5" data-testid="offers-board">
     <OffersSummary data={data} request={request} />
+    {!request.buyerOrgId && <BestFit data={data} a={actions} />}
     <Section className="!p-3 sm:!p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div role="group" aria-label={L("طريقة العرض", "View")} className="flex gap-1 rounded-lg bg-muted p-1" data-testid="offers-view">
