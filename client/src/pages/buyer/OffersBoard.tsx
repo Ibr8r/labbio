@@ -324,13 +324,13 @@ export function bestFitReasons(o: Offer, data: Data, L: (a: string, b: string) =
   const out: string[] = [];
   const minT = data.summary.min;
   if (o.flags.cheapest) out.push(L("الأقل سعراً بين العروض", "The lowest price of the offers"));
-  else if (minT != null && o.total > minT) out.push(L(`أعلى من أقل عرض بـ ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% فقط`, `Only ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% above the lowest offer`));
-  if (o.reviewCount > 0 && o.rating != null) out.push(L(`تقييمه ${fmtNum(o.rating)} من 5 في ${fmtNum(o.reviewCount)} تقييم`, `Rated ${fmtNum(o.rating)} of 5 in ${fmtNum(o.reviewCount)} reviews`));
+  else if (minT != null && o.total > minT) out.push(L(`أعلى من أقل عرض بنسبة ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% فقط`, `Only ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% above the lowest offer`));
+  if (o.reviewCount > 0 && o.rating != null) out.push(L(`تقييمه ${fmtNum(o.rating)} من 5 (عدد التقييمات: ${fmtNum(o.reviewCount)})`, `Rated ${fmtNum(o.rating)} of 5 in ${fmtNum(o.reviewCount)} reviews`));
   if (o.verification === "verified") out.push(L("مزوّد موثّق", "Verified provider"));
-  if (o.timelineDays != null) out.push(o.flags.fastest && data.summary.active > 1 ? L(`الأسرع: التنفيذ خلال ${fmtNum(o.timelineDays)} يوم`, `Fastest: done in ${fmtNum(o.timelineDays)} days`) : L(`التنفيذ خلال ${fmtNum(o.timelineDays)} يوم`, `Done in ${fmtNum(o.timelineDays)} days`));
-  if (o.warrantyMonths) out.push(L(`ضمان ${fmtNum(o.warrantyMonths)} شهر`, `${fmtNum(o.warrantyMonths)}-month warranty`));
+  if (o.timelineDays != null) out.push(o.flags.fastest && data.summary.active > 1 ? L(`الأسرع تنفيذاً (مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)})`, `Fastest: done in ${fmtNum(o.timelineDays)} days`) : L(`مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)}`, `Done in ${fmtNum(o.timelineDays)} days`));
+  if (o.warrantyMonths) out.push(L(`مدة الضمان بالأشهر: ${fmtNum(o.warrantyMonths)}`, `${fmtNum(o.warrantyMonths)}-month warranty`));
   if (o.coverage.complete) out.push(L("يغطي كل بنود طلبك", "Covers every line of your request"));
-  if (o.completedCount > 0) out.push(L(`أنجز ${fmtNum(o.completedCount)} مشروعاً على المنصة`, `${fmtNum(o.completedCount)} projects completed here`));
+  if (o.completedCount > 0) out.push(L(`المشاريع المنجزة على المنصة: ${fmtNum(o.completedCount)}`, `${fmtNum(o.completedCount)} projects completed here`));
   return out.slice(0, 5);
 }
 
