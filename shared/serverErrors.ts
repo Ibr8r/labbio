@@ -51,6 +51,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Neighbours already joined: the group cannot be stopped now": "انضم جيران بالفعل: لا يمكن إيقاف المجموعة الآن",
   "This group is closed: the organizer already published the request": "المجموعة مغلقة: نشر المنظّم الطلب بالفعل",
   "This group is closed: offers have closed": "أُغلق الانضمام: انتهت مدة استقبال العروض",
+  "This location is outside the UAE": "هذا الموقع خارج دولة الإمارات",
+  "Add your approximate location or your building name so neighbours can find the group": "أضف موقعك التقريبي أو اسم البناية ليجد جيرانك الطلب",
   "The assistant is turned off.": "المساعد «اسأل لبيبد» متوقف حالياً.",
   "Offers have closed: you are part of this group until award": "انتهت مدة العروض: أنت ضمن هذه المجموعة حتى الترسية",
   "You organize this group: change your units from the request": "أنت منظّم هذه المجموعة: عدّل وحداتك من الطلب",

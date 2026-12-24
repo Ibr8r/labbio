@@ -13,6 +13,7 @@ const under = (prefix: string) => routes.filter((r) => r === prefix || r.startsW
 
 const BUYER_ONLY: Record<string, string> = {
   "/ai": "legacy redirect to the dashboard",
+  "/neighbourhood": "«حارتي» is for people at home: a company's group buying goes through its own requests",
   "/sites": "a company keeps its sites as branches (/company/branches: same details and service history)",
 };
 const PROVIDER_ONLY: Record<string, string> = {
