@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { ExtraLangPicker } from "@/components/app/ExtraLangPicker";
 import { useActingProvider, useCurrentAccount } from "@/components/app/HeaderMenus";
 import { LossInsights } from "../buyer/LossReasons";
 import { ArrowRight, ClipboardList, FileCheck2, Gavel, Package, PenLine, Search, ShieldCheck, Star, Target, Timer, FileSearch } from "lucide-react";
@@ -61,6 +62,8 @@ export default function Dashboard() {
         actions={<Button asChild data-tour="find-work"><Link href={`${providerBase()}/opportunities`}><Search className="size-4" aria-hidden />{L("تصفّح الفرص", "Browse opportunities")}</Link></Button>} />
 
       <SetupChecklist workspace="provider" slim />
+
+      <ExtraLangPicker />
 
       <BusyMode />
       <EmergencyAlerts />
