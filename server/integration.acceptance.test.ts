@@ -6904,4 +6904,23 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await neighbour.groupRequest.nearby({ near, radiusKm: 5 })).some((x) => x.code === code)).toBe(false);
     expect((await neighbour.groupRequest.preview({ code }))?.open).toBe(true);
   });
+
+  it("حارتي seasonal campaigns: the platform team creates one; people see it while it runs, in its emirates only", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const admin = caller(await mkUser("Campaign Admin", "admin", `camp-a-${Date.now()}@labbio.test`));
+    const person = caller(await mkUser("Campaign neighbour"));
+    await expect(person.campaign.save({ titleAr: "حملة", titleEn: "Campaign", startsAt: new Date(), endsAt: inDays(5), active: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(admin.campaign.save({ titleAr: "حملة خاطئة", titleEn: "Wrong one", startsAt: inDays(5), endsAt: inDays(1), active: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { id } = await admin.campaign.save({ titleAr: "تنظيف المكيفات قبل الصيف", titleEn: "AC cleaning before summer", categoryId: cat, emirates: ["DXB"], startsAt: new Date(Date.now() - 60_000), endsAt: inDays(30), active: true });
+    await admin.campaign.save({ titleAr: "حملة قادمة لاحقاً", titleEn: "A later campaign", startsAt: inDays(10), endsAt: inDays(20), active: true });
+    const inDubai = await person.campaign.active({ emirateCode: "DXB" });
+    const mine = inDubai.find((c) => c.id === id)!;
+    expect(mine).toMatchObject({ titleAr: "تنظيف المكيفات قبل الصيف", category: { id: cat } });
+    expect(inDubai.some((c) => c.titleEn === "A later campaign")).toBe(false);
+    expect((await person.campaign.active({ emirateCode: "SHJ" })).some((c) => c.id === id)).toBe(false);
+    // stopping it hides it at once
+    await admin.campaign.save({ id, titleAr: "تنظيف المكيفات قبل الصيف", titleEn: "AC cleaning before summer", categoryId: cat, emirates: ["DXB"], startsAt: new Date(Date.now() - 60_000), endsAt: inDays(30), active: false });
+    expect((await person.campaign.active({ emirateCode: "DXB" })).some((c) => c.id === id)).toBe(false);
+    expect((await admin.campaign.list()).find((c) => c.id === id)).toMatchObject({ active: false, running: false });
+  });
 });

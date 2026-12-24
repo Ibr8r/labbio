@@ -2080,3 +2080,30 @@ export const servicePackages = mysqlTable(
   },
   (t) => ({ byProvider: index("sp_provider").on(t.providerProfileId, t.status), byCategory: index("sp_category").on(t.categoryId, t.status) }),
 );
+
+/**
+ * «حارتي» seasonal campaigns, created by the platform team: e.g. «AC cleaning before summer» for a service, in some
+ * emirates (or all), between two dates. People see it in «My neighbourhood» with the open group requests nearby in
+ * that service, and start a group request with the service already chosen. No money, no discount promised.
+ */
+export const neighbourhoodCampaigns = mysqlTable(
+  "neighbourhood_campaigns",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    titleAr: varchar("titleAr", { length: 160 }).notNull(),
+    titleEn: varchar("titleEn", { length: 160 }).notNull(),
+    bodyAr: text("bodyAr"),
+    bodyEn: text("bodyEn"),
+    /** the service people request together (categories.id); null = any service */
+    categoryId: varchar("categoryId", { length: 26 }),
+    /** emirate codes it shows in; null = every emirate */
+    emirates: json("emirates").$type<string[]>(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    active: boolean("active").default(true).notNull(),
+    createdBy: int("createdBy").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("nc_live").on(t.active, t.endsAt) }),
+);

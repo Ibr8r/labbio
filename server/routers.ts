@@ -22,6 +22,7 @@ import { sourcingRouter } from "./services/sourcing";
 import { siteRouter } from "./services/sites";
 import { siteVisitRouter } from "./services/siteVisits";
 import { groupRequestRouter } from "./services/groupRequests";
+import { campaignRouter } from "./services/campaigns";
 import { packageRouter } from "./services/packages";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
@@ -92,6 +93,7 @@ export const appRouter = router({
   site: siteRouter,
   siteVisit: siteVisitRouter,
   groupRequest: groupRequestRouter,
+  campaign: campaignRouter,
   servicePackage: packageRouter,
   maintenance: maintenanceRouter,
   pending: pendingRouter,

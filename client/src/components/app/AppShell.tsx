@@ -121,6 +121,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/organizations", labelKey: "nav.organizations", icon: Building2 },
     { to: "/admin/operations", labelKey: "nav.operations", icon: Workflow },
     { to: "/admin/broadcast", labelKey: "nav.broadcast", icon: Megaphone },
+    { to: "/admin/campaigns", labelKey: "nav.campaigns", icon: Sun },
     { to: "/admin/accounts", labelKey: "nav.newAccounts", icon: UserPlus },
     { to: "/admin/verification", labelKey: "nav.verification", icon: ShieldCheck },
     { to: "/admin/disputes", labelKey: "nav.disputes", icon: Scale },

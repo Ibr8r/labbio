@@ -1,5 +1,6 @@
 // Demo deployments only: one copy of the whole demo database before a change, on the same server.
 //
+// Keeps the newest LABBIO_DEMO_BACKUP_KEEP copies (default 3): older ones are removed after a new copy is verified.
 // Triggered by LABBIO_DEMO_BACKUP=<label> (letters, digits, "_"; a new label = one more backup; the same label never runs twice).
 // Refuses unless the database is marked demo-only (LABBIO_DEMO_DATABASE=yes) and NODE_ENV/APP_ENV are not production.
 // Runs before migrations, so the copy holds the data exactly as it was before the new version.
@@ -49,6 +50,24 @@ try {
   history.push({ label, database: bak, tables: tables.length, rows, at: new Date().toISOString() });
   await conn.query("INSERT INTO system_settings (`key`, value) VALUES ('demo_backups', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", [JSON.stringify(history)]);
   log(`backup ${bak}: ${tables.length} tables, ${rows} rows, row counts verified`);
+
+  // keep the newest copies only (owner's decision, 24 Dec 2026: «نبقي آخر نسختين أو تلاتة والأقدم تنحذف لحالها»), so the
+  // disk never fills up again. Runs only after the new copy is verified; removes only older copies named <db>_bak_*,
+  // oldest first, never the live database and never the copy just made. LABBIO_DEMO_BACKUP_KEEP (default 3, at least 2).
+  const keepN = Math.max(2, Number.parseInt(process.env.LABBIO_DEMO_BACKUP_KEEP ?? "3", 10) || 3);
+  const prefix = `${name}_bak_`;
+  const [schemas] = await conn.query("SELECT schema_name AS s FROM information_schema.schemata");
+  const copies = schemas.map((r) => r.s ?? r.SCHEMA_NAME).filter((x) => x.startsWith(prefix) && x !== name);
+  const at = (db) => { const h = history.find((x) => x.database === db); return h ? Date.parse(h.at) : 0; };
+  const older = copies.filter((x) => x !== bak).sort((a, b) => at(b) - at(a)).slice(keepN - 1);
+  for (const old of older) {
+    await conn.query(`DROP DATABASE \`${old}\``);
+    log(`removed older backup copy ${old} (keeping the newest ${keepN})`);
+  }
+  if (older.length) {
+    const left = history.filter((h) => !older.includes(h.database));
+    await conn.query("INSERT INTO system_settings (`key`, value) VALUES ('demo_backups', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", [JSON.stringify(left)]);
+  }
 } catch (e) {
   console.error("[demo-backup] FAILED — stopping before migrations:", e.message);
   // an incomplete copy is no backup: remove the one this run made (e.g. the disk filled up), so it never passes for one

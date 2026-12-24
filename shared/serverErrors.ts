@@ -16,7 +16,7 @@ const WORD_AR: Record<string, string> = {
   dispatched: "مُرسَل للتسليم", delivered: "تم التسليم", returned: "مُرجَع", unverified: "غير موثّق", verified: "موثّق",
   renewal_due: "بحاجة إلى تجديد", lapsed: "منتهي", revoked: "ملغى", not_started: "لم يبدأ", on_hold: "معلّق", paused: "متوقف",
   // record names used in "<X> not found"
-  Group: "المجموعة", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
+  Group: "المجموعة", Campaign: "الحملة", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
   Addendum: "الملحق", "Withdrawal request": "طلب السحب", Template: "القالب", "Warranty claim": "طلب الضمان", "Excluded provider": "المزوّد المستبعد", fixed: "تمت معالجته", Application: "طلب التأهيل", "Approval policy": "سياسة الموافقة", Auction: "المزاد", Bid: "المزايدة",
   "Bid bond": "ضمان العطاء", Branch: "الفرع", Category: "التصنيف", Contract: "العقد", Conversation: "المحادثة", Dispute: "النزاع",
   "Deletion request": "طلب الحذف", "Cost center": "مركز التكلفة", Device: "الجهاز", Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", "Stand-in": "التفويض", Alert: "التنبيه", Message: "الرسالة", Order: "الطلبية",
@@ -52,6 +52,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This group is closed: the organizer already published the request": "المجموعة مغلقة: نشر المنظّم الطلب بالفعل",
   "This group is closed: offers have closed": "أُغلق الانضمام: انتهت مدة استقبال العروض",
   "This location is outside the UAE": "هذا الموقع خارج دولة الإمارات",
+  "The campaign must end after it starts": "يجب أن تنتهي الحملة بعد بدايتها",
+  "A campaign runs for 6 months at most": "مدة الحملة 6 أشهر على الأكثر",
   "Add your approximate location or your building name so neighbours can find the group": "أضف موقعك التقريبي أو اسم البناية ليجد جيرانك الطلب",
   "The assistant is turned off.": "المساعد «اسأل لبيبد» متوقف حالياً.",
   "Offers have closed: you are part of this group until award": "انتهت مدة العروض: أنت ضمن هذه المجموعة حتى الترسية",

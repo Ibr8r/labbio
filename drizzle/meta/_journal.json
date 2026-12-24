@@ -365,6 +365,13 @@
       "when": 1798128435729,
       "tag": "0051_nearby_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "5",
+      "when": 1798130882751,
+      "tag": "0052_neighbourhood_campaigns",
+      "breakpoints": true
     }
   ]
 }

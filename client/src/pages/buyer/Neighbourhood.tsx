@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Building2, Clock, LocateFixed, MapPin, Plus, ShieldCheck, Users, UsersRound } from "lucide-react";
+import { Building2, Clock, LocateFixed, MapPin, Pencil, Plus, ShieldCheck, Sun, Users, UsersRound, X } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EMIRATE_PLACES } from "@shared/places";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +30,13 @@ export default function Neighbourhood() {
   const [geoError, setGeoError] = useState<string | null>(null);
   const save = (p: typeof prefs) => { setPrefs(p); try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* private mode */ } };
   const ready = Boolean(prefs.near || prefs.emirate || prefs.community.trim());
-  const q = trpc.groupRequest.nearby.useQuery({
+  const [service, setService] = useState<{ id: string; name: string } | null>(null);
+  // one place for everything in «حارتي»: a tab per part, remembered in the link (?tab=)
+  const [tab, setTabState] = useState<"groups" | "campaigns">(() => new URLSearchParams(window.location.search).get("tab") === "campaigns" ? "campaigns" : "groups");
+  const setTab = (t: "groups" | "campaigns") => { setTabState(t); const u = new URL(window.location.href); u.searchParams.set("tab", t); window.history.replaceState(null, "", u); };
+  const [editArea, setEditArea] = useState(false);
+  const campaigns = trpc.campaign.active.useQuery(prefs.emirate ? { emirateCode: prefs.emirate } : undefined, { staleTime: 5 * 60_000 });
+  const q = trpc.groupRequest.nearby.useQuery({ categoryId: service?.id,
     near: prefs.near, radiusKm: prefs.radius, emirateCode: prefs.near ? undefined : prefs.emirate || undefined,
     area: prefs.near ? undefined : prefs.area.trim() || undefined, community: prefs.community.trim() || undefined,
   }, { enabled: ready });
@@ -44,6 +51,11 @@ export default function Neighbourhood() {
     );
   };
 
+  const areaLabel = prefs.near ? L(`موقعي التقريبي · ضمن ${prefs.radius} كم`, `My approximate location · within ${prefs.radius} km`)
+    : [emirateLabel(prefs.emirate, L), prefs.area.trim()].filter(Boolean).join(" · ");
+  const areaSummary = [areaLabel, prefs.community.trim()].filter(Boolean).join(" · ");
+  const showAreaForm = !ready || editArea;
+
   const dist = (d: string, km: number | null) => d === "same" ? L("في مجمّعك نفسه", "In your compound")
     : d === "lt1" ? L("على بعد أقل من 1 كم", "Less than 1 km away") : d === "lt2" ? L("على بعد أقل من 2 كم", "Less than 2 km away")
     : d === "lt5" ? L(`على بعد نحو ${Math.round(km ?? 5)} كم`, `About ${Math.round(km ?? 5)} km away`) : L("في منطقتك", "In your area");
@@ -52,12 +64,18 @@ export default function Neighbourhood() {
     <div className="space-y-5" data-testid="neighbourhood-page">
       <PageHeader
         title={<span className="flex items-center gap-2"><UsersRound className="size-6 text-teal" aria-hidden />{L("حارتي", "My neighbourhood")}</span>}
-        subtitle={L("انضم إلى جيرانك في طلب واحد واحصلوا على سعر أفضل؛ كل واحد يدفع حصته ويوقّع عقده.", "Join your neighbours in one request for a better price; each pays their own share and signs their own contract.")}
+        subtitle={L("ما يجري حولك في مكان واحد: طلبات جماعية مع جيرانك بسعر أفضل، وحملات الموسم.", "What is happening around you, in one place: group requests with your neighbours for a better price, and seasonal campaigns.")}
         actions={<Button asChild><Link href="/request?for=me&card=service"><Plus className="size-4" aria-hidden />{L("ابدأ طلباً جماعياً", "Start a group request")}</Link></Button>}
       />
 
+      {!showAreaForm ? (
+        <section className="surface flex flex-wrap items-center justify-between gap-2 px-4 py-3 shadow-xs" data-testid="near-area-summary">
+          <p className="flex min-w-0 items-center gap-2 text-sm"><MapPin className="size-4 shrink-0 text-teal" aria-hidden /><span className="text-muted-foreground">{L("منطقتي:", "My area:")}</span><span className="truncate font-medium">{areaSummary}</span></p>
+          <Button size="sm" variant="ghost" onClick={() => setEditArea(true)}><Pencil className="size-4" aria-hidden />{L("تغيير", "Change")}</Button>
+        </section>
+      ) : (
       <section className="surface space-y-3 p-4 shadow-xs sm:p-5" aria-labelledby="near-where">
-        <h2 id="near-where" className="font-semibold">{L("طلبات جماعية قريبة منك", "Group requests near you")}</h2>
+        <h2 id="near-where" className="font-semibold">{L("أين تسكن؟", "Where do you live?")}</h2>
         <div className="flex flex-wrap items-end gap-2">
           <Button type="button" variant={prefs.near ? "secondary" : "default"} onClick={locate} disabled={locating} data-testid="near-locate">
             {locating ? <Spinner /> : <LocateFixed className="size-4" aria-hidden />}{prefs.near ? L("حدّث موقعي التقريبي", "Refresh my approximate location") : L("استخدم موقعي التقريبي", "Use my approximate location")}
@@ -84,8 +102,37 @@ export default function Neighbourhood() {
         {prefs.near && <Field label={L("اسم البناية أو المجمّع (اختياري) — لترى طلبات مجمّعك أولاً", "Building or compound (optional) — to see your compound first")} htmlFor="near-community2"><Input id="near-community2" value={prefs.community} onChange={(e) => save({ ...prefs, community: e.target.value })} className="max-w-sm" /></Field>}
         {geoError && <p className="text-sm text-destructive" role="alert">{geoError}</p>}
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{L("نستخدم موقعاً تقريبياً (نحو 100 متر) للبحث فقط، ولا نعرض عنوان أحد ولا اسمه.", "We use an approximate location (about 100 m) for the search only, and never show anyone's address or name.")}</p>
+        {ready && editArea && <Button size="sm" onClick={() => setEditArea(false)}>{L("تم", "Done")}</Button>}
       </section>
+      )}
 
+      <Tabs value={tab} onValueChange={(v) => setTab(v as "groups" | "campaigns")}>
+        <TabsList className="max-w-full overflow-x-auto">
+          <TabsTrigger value="groups" data-testid="hood-tab-groups"><Users className="size-4" aria-hidden />{L("طلبات الجيران", "Neighbours' requests")}</TabsTrigger>
+          <TabsTrigger value="campaigns" data-testid="hood-tab-campaigns"><Sun className="size-4" aria-hidden />{L("حملات الموسم", "Seasonal campaigns")}{(campaigns.data?.length ?? 0) > 0 && <span className="ms-1 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{campaigns.data!.length}</span>}</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {tab === "campaigns" ? (
+        <div className="space-y-3" data-testid="hood-campaigns">
+          {campaigns.isLoading ? <SkeletonRows rows={2} /> : !(campaigns.data ?? []).length ? (
+            <EmptyState icon={<Sun className="size-6" aria-hidden />} title={L("لا توجد حملات في منطقتك الآن", "No campaigns in your area right now")} hint={L("حين تبدأ حملة موسمية، مثل تنظيف المكيفات قبل الصيف، تظهر هنا.", "When a seasonal campaign starts, like AC cleaning before summer, it shows here.")} />
+          ) : null}
+          {(campaigns.data ?? []).map((c) => {
+            const name = c.category ? (locale === "ar" ? c.category.nameAr : c.category.nameEn) : null;
+            return <section key={c.id} className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900 dark:bg-amber-950/30" data-testid="campaign-banner">
+              <p className="flex items-center gap-2 font-semibold"><Sun className="size-5 text-amber-600" aria-hidden />{locale === "ar" ? c.titleAr : c.titleEn}</p>
+              {(locale === "ar" ? c.bodyAr : c.bodyEn) && <p className="mt-1 text-sm text-muted-foreground">{locale === "ar" ? c.bodyAr : c.bodyEn}</p>}
+              <p className="mt-1 text-xs text-muted-foreground">{L("حتى", "Until")} {fmtRel(c.endsAt, locale)}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button asChild size="sm"><Link href={`/request?for=me&card=service${c.category ? `&cat=${c.category.id}` : ""}`}><Plus className="size-4" aria-hidden />{L("ابدأ طلباً جماعياً", "Start a group request")}</Link></Button>
+                {c.category && name && <Button size="sm" variant="outline" onClick={() => { setService({ id: c.category!.id, name }); setTab("groups"); }} data-testid="campaign-filter">{L(`الطلبات القريبة في «${name}»`, `Nearby requests in «${name}»`)}</Button>}
+              </div>
+            </section>;
+          })}
+        </div>
+      ) : <>
+      {service && <p className="flex items-center gap-2 text-sm" data-testid="hood-service-filter"><Tag tone="teal">{service.name}</Tag><Button type="button" size="sm" variant="ghost" onClick={() => setService(null)}><X className="size-4" aria-hidden />{L("كل الخدمات", "All services")}</Button></p>}
       {!ready ? (
         <EmptyState icon={<MapPin className="size-6" aria-hidden />} title={L("أين تسكن؟", "Where do you live?")} hint={L("استخدم موقعك التقريبي أو اختر الإمارة لترى الطلبات الجماعية حولك.", "Use your approximate location or choose the emirate to see group requests around you.")} />
       ) : q.isLoading ? <SkeletonRows rows={4} /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : !q.data?.length ? (
@@ -113,7 +160,8 @@ export default function Neighbourhood() {
           ))}
         </ul>
       )}
-      <Note>{L("ترى هنا الطلبات التي اختار أصحابها عرضها للجيران فقط. ولعرض طلبك الجماعي: افتح الطلب ثم اختر «اعرضه للجيران القريبين».", "You only see requests whose organizers chose to show them. To show your group request: open it and choose «Show to nearby neighbours».")}</Note>
+      </>}
+      {tab === "groups" && <Note>{L("ترى هنا الطلبات التي اختار أصحابها عرضها للجيران فقط. ولعرض طلبك الجماعي: افتح الطلب ثم اختر «اعرضه للجيران القريبين».", "You only see requests whose organizers chose to show them. To show your group request: open it and choose «Show to nearby neighbours».")}</Note>}
     </div>
   );
 }
