@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { detectIntent, rankHelp, sameQuestion } from "../../shared/ask";
+
+describe("Ask LabiBid: understanding a question", () => {
+  it("reads Gulf, Levantine and standard Arabic and English", () => {
+    expect(detectIntent("شو صار بطلبي؟", "buyer")).toBe("requests");
+    expect(detectIntent("وش صار على طلباتي", "buyer")).toBe("requests");
+    expect(detectIntent("كم عرض وصلني؟", "buyer")).toBe("offers");
+    expect(detectIntent("شو لازم اعمل هلأ", "buyer")).toBe("pending");
+    expect(detectIntent("عندي عقد لازم اوقعه", "buyer")).toBe("contracts");
+    expect(detectIntent("متى ينتهي الضمان", "buyer")).toBe("warranty");
+    expect(detectIntent("عندي فاتورة؟", "buyer")).toBe("invoices");
+    expect(detectIntent("بدي احكي مع موظف", "buyer")).toBe("human");
+    expect(detectIntent("بدي اطلب سباك", "buyer")).toBe("new_request");
+    expect(detectIntent("what happened to my request", "buyer")).toBe("requests");
+    expect(detectIntent("مرحبا", "buyer")).toBe("greeting");
+    expect(detectIntent("شكراً", "buyer")).toBe("thanks");
+  });
+  it("gives the provider their own offers and opportunities", () => {
+    expect(detectIntent("شو صار بعروضي", "provider")).toBe("my_quotes");
+    expect(detectIntent("في عروض؟", "provider")).toBe("my_quotes");
+    expect(detectIntent("في فرص جديدة؟", "provider")).toBe("opportunities");
+    expect(detectIntent("في فرص جديدة؟", "buyer")).toBe("help");
+  });
+  it("falls back to help for anything else", () => {
+    expect(detectIntent("كيف أغير كلمة السر", "buyer")).toBe("help");
+    expect(detectIntent("   ", "buyer")).toBe("help");
+  });
+});
+
+describe("Ask LabiBid: help answers", () => {
+  const e = (id: string, qa: string, aa: string) => ({ id, questionAr: qa, questionEn: id, answerAr: aa, answerEn: aa });
+  const entries = [e("verify", "كيف أوثق حسابي؟", "ارفع الرخصة التجارية من صفحة التوثيق"), e("cancel", "كيف ألغي طلباً؟", "افتح الطلب واضغط إلغاء")];
+  it("finds the closest answer and ignores unrelated ones", () => {
+    expect(rankHelp("ابي اوثق الحساب", entries)[0]?.id).toBe("verify");
+    expect(rankHelp("الغاء الطلب كيف", entries)[0]?.id).toBe("cancel");
+    expect(rankHelp("الطقس اليوم", entries)).toEqual([]);
+  });
+  it("treats reworded copies of a question as the same", () => {
+    expect(sameQuestion("كيف أوثق حسابي؟", "حسابي كيف اوثق")).toBe(true);
+    expect(sameQuestion("كيف أوثق حسابي؟", "كيف ألغي طلباً؟")).toBe(false);
+  });
+});
+
+describe("Ask LabiBid: how-to questions", () => {
+  it("spots questions about using the platform", async () => {
+    const { isHowQuestion } = await import("../../shared/ask");
+    expect(isHowQuestion("كيف ألغي طلباً؟")).toBe(true);
+    expect(isHowQuestion("شلون اوثق حسابي")).toBe(true);
+    expect(isHowQuestion("how do I cancel a request")).toBe(true);
+    expect(isHowQuestion("شو صار بطلبي")).toBe(false);
+  });
+});

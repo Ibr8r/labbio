@@ -25,6 +25,7 @@ import { groupRequestRouter } from "./services/groupRequests";
 import { packageRouter } from "./services/packages";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
+import { askRouter } from "./services/ask";
 import { requestTemplateRouter } from "./services/requestTemplates";
 import { warrantyRouter } from "./services/warranty";
 import { providerExclusionRouter } from "./services/exclusions";
@@ -94,6 +95,7 @@ export const appRouter = router({
   servicePackage: packageRouter,
   maintenance: maintenanceRouter,
   pending: pendingRouter,
+  ask: askRouter,
   requestTemplate: requestTemplateRouter,
   warranty: warrantyRouter,
   providerExclusion: providerExclusionRouter,

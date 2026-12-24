@@ -47,6 +47,8 @@ export const FLAGS = {
   aiAssistant: "ai.assistant",
   aiQuotationDraft: "ai.quotation_draft",
   aiPriceGuidance: "ai.price_guidance",
+  /** «اسأل لبيبد»: the assistant in every dashboard. ON from migration 0049; it answers from the account's own data and the help answers, with no AI key. */
+  askAssistant: "assistant.ask",
   billingProIndividual: "billing.pro_individual",
   billingCompanyPlans: "billing.company_plans",
   billingSuccessFee: "billing.success_fee",

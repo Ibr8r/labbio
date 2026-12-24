@@ -1445,13 +1445,16 @@ export const messages = mysqlTable("messages", {
   createdAt: created(),
 });
 
-/* ------------------------------------------------------------- labbio AI */
+/* ------------------------------------------------------------- «اسأل لبيبد» */
+/** Conversations with the «Ask LabiBid» assistant, one account at a time. Rows from the removed 2026-12-16 assistant are kept, archived (migration 0049). */
 export const aiConversations = mysqlTable(
   "ai_conversations",
   {
     id: id(),
     ownerUserId: int("ownerUserId").notNull(),
     orgId: varchar("orgId", { length: 26 }),
+    /** The account the conversation belongs to ("buyer", "provider", "company:<id>", "supplier:<id>"); null on the old assistant's rows. */
+    account: varchar("account", { length: 40 }),
     mode: mysqlEnum("mode", ["buyer", "provider", "company", "admin"]).default("buyer").notNull(),
     title: varchar("title", { length: 200 }),
     status: mysqlEnum("status", ["active", "archived"]).default("active").notNull(),
@@ -1474,9 +1477,20 @@ export const aiMessages = mysqlTable(
     promptVersion: varchar("promptVersion", { length: 40 }).notNull(),
     promptTokens: int("promptTokens"),
     completionTokens: int("completionTokens"),
+    /** What the assistant understood the question to be (requests, offers, help, …). */
+    intent: varchar("intent", { length: 40 }),
+    /** A question the assistant could not answer: listed for staff, who write the answer once. */
+    answered: boolean("answered").default(true).notNull(),
+    /** The asker's verdict on an answer. */
+    feedback: mysqlEnum("feedback", ["up", "down"]),
+    /** Staff dealt with it (answered an unanswered question, or reviewed a down-voted answer). */
+    resolvedAt: timestamp("resolvedAt"),
+    resolvedByUserId: int("resolvedByUserId"),
+    /** The help answer staff wrote from it, now known to the assistant. */
+    faqEntryId: varchar("faqEntryId", { length: 26 }),
     createdAt: created(),
   },
-  (t) => ({ conversation: index("aim_conversation_created").on(t.conversationId, t.createdAt) }),
+  (t) => ({ conversation: index("aim_conversation_created").on(t.conversationId, t.createdAt), review: index("aim_review").on(t.answered, t.resolvedAt, t.createdAt) }),
 );
 
 export const notifications = mysqlTable(

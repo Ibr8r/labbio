@@ -61,6 +61,7 @@ import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu, useAccountKey, useCurrentAccount } from "./HeaderMenus";
 import { WorkspaceTour } from "./Tour";
 import { QuickSearch, type SearchPage } from "./QuickSearch";
+import { AskLabiBid } from "./AskLabiBid";
 import { TOURS } from "@/lib/tours";
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
@@ -500,6 +501,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* the first-visit tour waits until the terms are accepted, so the two never cover each other */}
       {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />}
+
+      {/* «اسأل لبيبد»: the assistant of the account in use (not on staff pages) */}
+      <AskLabiBid ws={ws} />
 
       {/* mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">

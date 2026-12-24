@@ -1,4 +1,11 @@
-import { Activity, CheckCircle2, CircleAlert, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Activity, CheckCircle2, CircleAlert, MessageCircleQuestion, Sparkles, ThumbsDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { EmptyState, Num, Tag } from "@/components/app/ui";
+import { errMsg, fmtDateTime } from "@/lib/format";
 import { Note, PageHeader, Section } from "@/components/app/ui";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -24,6 +31,77 @@ export default function AdminAI() {
           <ul className="space-y-2 text-sm text-muted-foreground"><li className="flex gap-2"><Activity className="mt-0.5 size-4 shrink-0 text-teal" />{L("الاستدعاءات خادمية فقط", "Server-side calls only")}</li><li className="flex gap-2"><Activity className="mt-0.5 size-4 shrink-0 text-teal" />{L("لا ترسية أو إجراء مالي تلقائي", "No auto-award or financial action")}</li><li className="flex gap-2"><Activity className="mt-0.5 size-4 shrink-0 text-teal" />{L("عزل المحادثات حسب الصلاحية", "Permission-scoped conversations")}</li></ul>
         </Section>
       </div>
+      <AskReview />
     </>
+  );
+}
+
+/**
+ * «اسأل لبيبد» review: the questions the assistant could not answer (asked once or many times) and the answers people marked unhelpful.
+ * Staff write the answer once; it becomes a published help answer that the assistant and the help page use from then on.
+ */
+function AskReview() {
+  const { L, locale } = useI18n();
+  const [kind, setKind] = useState<"unanswered" | "down">("unanswered");
+  const stats = trpc.ask.stats.useQuery();
+  const list = trpc.ask.review.useQuery({ kind, showResolved: false });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [f, setF] = useState({ questionAr: "", questionEn: "", answerAr: "", answerEn: "" });
+  const utils = trpc.useUtils();
+  const resolve = trpc.ask.resolve.useMutation({
+    onSuccess: (r) => { toast.success(r.faqEntryId ? L("أُضيف الجواب، وصار المساعد يعرفه", "Answer added — the assistant knows it now") : L("عُلّم كمُراجَع", "Marked as reviewed")); setEditing(null); void utils.ask.invalidate(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const s = stats.data;
+  const valid = f.questionAr.trim().length >= 3 && f.questionEn.trim().length >= 3 && f.answerAr.trim().length >= 3 && f.answerEn.trim().length >= 3;
+  return (
+    <Section title={L("«اسأل لبيبد» — التعلّم من الأسئلة", "«Ask LabiBid» — learning from questions")} className="mt-6">
+      <p className="mb-4 text-sm text-muted-foreground">{L("المساعد يجيب من بيانات حساب السائل ومن إجابات المساعدة المنشورة، دون مفتاح ذكاء اصطناعي. ما لا يعرفه يظهر هنا؛ اكتب الجواب مرة واحدة فيعرفه المساعد لكل الناس بعدها، ويظهر في صفحة المساعدة.", "The assistant answers from the asker's account data and the published help answers, with no AI key. What it does not know appears here: write the answer once and the assistant knows it for everyone, and it shows on the help page.")}</p>
+      {s && (
+        <dl className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-5" data-testid="ask-stats">
+          {[[L("الأسئلة", "Questions"), s.questions], [L("بلا جواب بانتظار المراجعة", "Unanswered, to review"), s.open], [L("مفيد", "Helpful"), s.up], [L("غير مفيد", "Not helpful"), s.down], [L("إجابات تعلّمها", "Answers learned"), s.learned]].map(([k, v]) => (
+            <div key={String(k)} className="rounded-lg border border-border p-3"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="text-lg font-semibold"><Num>{Number(v)}</Num></dd></div>
+          ))}
+        </dl>
+      )}
+      <div className="mb-3 flex gap-2" role="tablist">
+        <Button size="sm" variant={kind === "unanswered" ? "default" : "outline"} onClick={() => setKind("unanswered")} className="gap-1.5" role="tab" aria-selected={kind === "unanswered"}><MessageCircleQuestion className="size-4" aria-hidden />{L("أسئلة بلا جواب", "Unanswered questions")}</Button>
+        <Button size="sm" variant={kind === "down" ? "default" : "outline"} onClick={() => setKind("down")} className="gap-1.5" role="tab" aria-selected={kind === "down"}><ThumbsDown className="size-4" aria-hidden />{L("إجابات غير مفيدة", "Unhelpful answers")}</Button>
+      </div>
+      {!list.data?.length ? (
+        <EmptyState title={kind === "unanswered" ? L("لا توجد أسئلة بلا جواب", "No unanswered questions") : L("لا توجد إجابات غير مفيدة", "No unhelpful answers")} hint={L("ستظهر هنا عند وصولها.", "They will show here when they come in.")} />
+      ) : (
+        <ul className="divide-y divide-border rounded-lg border border-border" data-testid="ask-review">
+          {list.data.map((r) => (
+            <li key={r.id} className="space-y-2 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="min-w-0 flex-1 font-medium">{r.question || "—"}</p>
+                {r.count > 1 && <Tag tone="amber">{L(`سُئل ${r.count} مرات`, `Asked ${r.count} times`)}</Tag>}
+                <Tag>{r.side === "provider" ? L("مزوّد", "Provider") : L("مشترٍ", "Buyer")}</Tag>
+                <span className="text-xs text-muted-foreground">{fmtDateTime(r.at, locale)}</span>
+              </div>
+              {r.given && <p className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">{L("جواب المساعد: ", "Assistant answered: ")}{locale === "ar" ? r.given.ar : r.given.en}</p>}
+              {editing === r.id ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input value={f.questionAr} onChange={(e) => setF({ ...f, questionAr: e.target.value })} placeholder={L("السؤال بالعربية", "Question in Arabic")} dir="rtl" />
+                  <Input value={f.questionEn} onChange={(e) => setF({ ...f, questionEn: e.target.value })} placeholder={L("السؤال بالإنجليزية", "Question in English")} dir="ltr" />
+                  <Textarea value={f.answerAr} onChange={(e) => setF({ ...f, answerAr: e.target.value })} placeholder={L("الجواب بالعربية", "Answer in Arabic")} dir="rtl" rows={3} />
+                  <Textarea value={f.answerEn} onChange={(e) => setF({ ...f, answerEn: e.target.value })} placeholder={L("الجواب بالإنجليزية", "Answer in English")} dir="ltr" rows={3} />
+                  <div className="flex gap-2 sm:col-span-2">
+                    <Button size="sm" disabled={!valid || resolve.isPending} onClick={() => resolve.mutate({ messageId: r.id, faq: f })}>{L("احفظ الجواب وانشره", "Save and publish the answer")}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{L("إلغاء", "Cancel")}</Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => { setEditing(r.id); setF({ questionAr: r.question, questionEn: "", answerAr: "", answerEn: "" }); }}>{L("اكتب الجواب", "Write the answer")}</Button>
+                  <Button size="sm" variant="ghost" disabled={resolve.isPending} onClick={() => resolve.mutate({ messageId: r.id })}>{L("عُلّم كمُراجَع", "Mark reviewed")}</Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }

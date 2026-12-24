@@ -6738,4 +6738,52 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await anon.servicePackage.browse({})).some((x) => x.id === pkgId)).toBe(false);
     await expect(mc.servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "DXB" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+  it("Ask LabiBid: answers from the account's own records only, keeps questions it cannot answer, and learns the answer staff write", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const me = await mkUser("Ask buyer");
+    const c = caller(me);
+    const org = await createBusiness(c, { type: "buyer_company", countryCode: "AE", emirateCode: "DXB", name: "Ask Co", ...biz("Ask Co") });
+    await c.request.saveDraft(reqInput(cat, { title: "Personal ask request" }));
+    await c.request.saveDraft(reqInput(cat, { buyerOrgId: org.id, title: "Company ask request" }));
+    const titles = (r: { answer: { items: Array<{ title: string; href: string }> } }) => r.answer.items.map((i) => i.title);
+    const personal = await c.ask.send({ account: "buyer", text: "شو صار بطلبي؟" });
+    expect(personal.intent).toBe("requests");
+    expect(titles(personal)).toEqual(["Personal ask request"]);
+    expect(personal.answer.items[0].href).toMatch(/^\/app\/requests\//);
+    const company = await c.ask.send({ account: `company:${org.id}`, text: "what happened to my request" });
+    expect(titles(company)).toEqual(["Company ask request"]);
+    expect(company.answer.items[0].href).toContain(`?org=${org.id}`);
+    // another person cannot ask in this company, nor rate these answers
+    const other = caller(await mkUser("Ask stranger"));
+    await expect(other.ask.send({ account: `company:${org.id}`, text: "طلباتي" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(other.ask.feedback({ messageId: personal.id, value: "down" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await c.ask.feedback({ messageId: personal.id, value: "up" });
+    // history is per account
+    expect((await c.ask.history({ account: "buyer" })).messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect((await c.ask.history({ account: `company:${org.id}` })).messages).toHaveLength(2);
+    // an unknown question is kept for staff (once, however often it is asked), staff answer it, and the assistant knows it from then on
+    const q = "كيف أغير رقم جوالي المسجل؟";
+    const miss = await c.ask.send({ account: "buyer", text: q });
+    expect(miss.answered).toBe(false);
+    expect(miss.answer.actions.some((x) => x.kind === "support")).toBe(true);
+    await other.ask.send({ account: "buyer", text: "رقم جوالي المسجل كيف أغير" });
+    await expect(c.ask.review({ kind: "unanswered" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const open = (await adminC.ask.review({ kind: "unanswered" })).find((x) => x.ids.includes(miss.questionId));
+    expect(open).toMatchObject({ count: 2 });
+    const r = await adminC.ask.resolve({ messageId: miss.questionId, faq: { questionAr: "كيف أغير رقم الجوال المسجل؟", questionEn: "How do I change my registered mobile number?", answerAr: "من الإعدادات ثم الأمان، أدخل الرقم الجديد وأكّده برمز التحقق.", answerEn: "In Settings, Security, enter the new number and confirm it with the code." } });
+    expect(r.resolved).toBe(2);
+    expect((await adminC.ask.review({ kind: "unanswered" })).some((x) => x.ids.includes(miss.questionId))).toBe(false);
+    const learned = await c.ask.send({ account: "buyer", text: "كيف أغير رقم جوالي؟" });
+    expect(learned.answered).toBe(true);
+    expect(learned.answer.ar).toContain("رمز التحقق");
+    expect((await anon.cms.faq()).some((f) => f.id === r.faqEntryId)).toBe(true);
+    // an unhelpful answer reaches staff with the question it answered
+    await c.ask.feedback({ messageId: learned.id, value: "down" });
+    expect((await adminC.ask.review({ kind: "down" })).find((x) => x.id === learned.id)).toMatchObject({ question: "كيف أغير رقم جوالي؟" });
+    expect((await adminC.ask.stats()).learned).toBeGreaterThanOrEqual(1);
+    // starting over archives the conversation, it is not deleted
+    await c.ask.clear({ account: "buyer" });
+    expect((await c.ask.history({ account: "buyer" })).messages).toHaveLength(0);
+    expect((await db().select().from(s.aiConversations).where(and(eq(s.aiConversations.ownerUserId, me.id), eq(s.aiConversations.status, "archived")))).length).toBe(1);
+  });
 });
