@@ -316,18 +316,27 @@ export const messagingRouter = router({
   }),
 });
 
+/** Notification type prefixes behind each tab of the notifications page. */
+export const NOTIFICATION_GROUPS: Record<"offers" | "deals" | "messages", string[]> = {
+  offers: ["request.", "quote.", "auction.", "tender.", "award.", "group.", "visit.", "final_offer.", "rfi."],
+  deals: ["contract.", "invoice.", "payment", "delivery.", "milestone.", "project.", "warranty.", "maintenance.", "refund.", "change.", "return.", "credit."],
+  messages: ["message.", "ticket.", "dispute.", "review."],
+};
+
 export const notificationRouter = router({
   /**
    * Notifications of the account in use: `scopes` are its keys ("buyer", "provider", "company:<id>", ...); notices
    * for every account ("all") are always included. Without scopes, everything (older clients).
    */
-  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false), scopes: z.array(z.string().max(40)).max(8).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false), scopes: z.array(z.string().max(40)).max(8).optional(), group: z.enum(["offers", "deals", "messages"]).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     await backfillScopes(d, a.user.id);
     const mine = and(eq(s.notifications.userId, a.user.id), inScopes(input.scopes ?? []));
     const conds = [mine];
     if (input.unreadOnly) conds.push(sql`${s.notifications.readAt} IS NULL`);
+    // the notifications page tabs: offers and requests · contracts, work and payments · messages, support and disputes
+    if (input.group) conds.push(sql`(${sql.join(NOTIFICATION_GROUPS[input.group].map((p) => sql`${s.notifications.type} LIKE ${`${p}%`}`), sql` OR `)})`);
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.notifications).where(where).orderBy(desc(s.notifications.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);

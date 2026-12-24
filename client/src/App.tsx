@@ -51,6 +51,7 @@ const Auctions = lazy(() => import("./pages/provider/Auctions"));
 const Quotes = lazy(() => import("./pages/provider/Quotes"));
 const Sourcing = lazy(() => import("./pages/provider/Sourcing"));
 const Pending = lazy(() => import("./pages/shared/Pending"));
+const Notifications = lazy(() => import("./pages/shared/Notifications"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
 const Verification = lazy(() => import("./pages/provider/Verification"));
 const Profile = lazy(() => import("./pages/provider/Profile"));
@@ -247,6 +248,7 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app" component={BuyerDashboard} />
       <Route path="/app/ai">{() => <Redirect to="/app" replace />}</Route>
       <Route path="/app/pending" component={Pending} />
+      <Route path="/app/notifications" component={Notifications} />
       <Route path="/app/requests" component={RequestsList} />
       {/* one way to create a request: the smart request (the full form edits a saved request) */}
       <Route path="/app/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>
@@ -283,6 +285,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/auctions" component={Auctions} />
       <Route path="/provider/quote/:requestId" component={QuoteEditor} />
       <Route path="/provider/pending" component={Pending} />
+      <Route path="/provider/notifications" component={Notifications} />
       <Route path="/provider/quotes" component={Quotes} />
       <Route path="/provider/sourcing" component={Sourcing} />
       <Route path="/provider/packages" component={ProviderPackages} />
@@ -317,6 +320,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/members" component={Members} />
       <Route path="/company/approvals" component={Approvals} />
       <Route path="/company/pending" component={Pending} />
+      <Route path="/company/notifications" component={Notifications} />
       <Route path="/company/branches" component={Branches} />
       <Route path="/company/requests" component={CompanyRequests} />
       <Route path="/company/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>
@@ -356,6 +360,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/auctions" component={Auctions} />
       <Route path="/supplier/quote/:requestId" component={QuoteEditor} />
       <Route path="/supplier/pending" component={Pending} />
+      <Route path="/supplier/notifications" component={Notifications} />
       <Route path="/supplier/quotes" component={Quotes} />
       <Route path="/supplier/catalog" component={SupplierCatalog} />
       <Route path="/supplier/inventory" component={SupplierInventory} />

@@ -6796,4 +6796,20 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await c.me.markTourSeen({ workspace: "provider" });
     expect((await c.me.bootstrap()).settings.seenTours).toEqual(["buyer", "provider"]);
   });
+  it("notifications page: tabs filter by kind (offers / contracts and payments / messages)", async () => {
+    const u = await mkUser("Notif tabs");
+    const d = db();
+    const base = { userId: u.id, titleAr: "x", titleEn: "x", scope: "buyer" };
+    await d.insert(s.notifications).values([
+      { id: newId(), type: "quote.received", ...base },
+      { id: newId(), type: "invoice.issued", ...base },
+      { id: newId(), type: "message.new", ...base },
+    ] as never);
+    const c = caller(u);
+    const all = await c.notification.list({ scopes: ["buyer"] });
+    expect(all.total).toBe(3);
+    expect((await c.notification.list({ scopes: ["buyer"], group: "offers" })).items.map((n) => n.type)).toEqual(["quote.received"]);
+    expect((await c.notification.list({ scopes: ["buyer"], group: "deals" })).items.map((n) => n.type)).toEqual(["invoice.issued"]);
+    expect((await c.notification.list({ scopes: ["buyer"], group: "messages" })).items.map((n) => n.type)).toEqual(["message.new"]);
+  });
 });

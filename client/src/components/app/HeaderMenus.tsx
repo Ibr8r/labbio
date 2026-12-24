@@ -282,6 +282,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
             </ul>
           )}
         </div>
+        {ws !== "admin" && <Link href={`${ws === "buyer" ? "/app" : `/${ws}`}/notifications`} onClick={() => setOpen(false)} className="block border-t border-border px-4 py-2.5 text-center text-sm font-medium text-primary hover:bg-muted/50" data-testid="notif-see-all">{L("عرض كل الإشعارات", "See all notifications")}</Link>}
         {others.length > 0 && (
           <div className="border-t border-border bg-muted/30 px-2 py-2">
             <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{L("جديد في حساباتك الأخرى", "New in your other accounts")}</p>
@@ -308,7 +309,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
   );
 }
 
-function notificationPath(link: string, workspace: Workspace): string {
+export function notificationPath(link: string, workspace: Workspace): string {
   // The merchant workspace hosts the provider pages under /supplier.
   if (workspace === "supplier") {
     const r: string = notificationPath(link, "provider");
