@@ -160,6 +160,17 @@ function isValidationList(msg: string): boolean {
   }
 }
 
+/** The first issue in such a list that carries one of our own messages (one with Arabic text), if any. */
+function knownValidationMessage(msg: string): string | null {
+  try {
+    const list = JSON.parse(msg) as Array<{ message?: unknown }>;
+    for (const issue of list) if (typeof issue?.message === "string" && serverErrorAr(issue.message)) return issue.message;
+  } catch {
+    /* not a list */
+  }
+  return null;
+}
+
 /**
  * Human error message for any thrown value, in the page language.
  * Server messages are English; shared/serverErrors.ts holds their Arabic (a test keeps it complete).
@@ -177,7 +188,12 @@ export function errMsg(e: unknown, _t?: (k: string) => string): string {
     }
     if (code === "UNAUTHORIZED" || (code === "TOO_MANY_REQUESTS" && !serverErrorAr(msg))) return tr(ERR_MAP[code]);
     if (code === "INTERNAL_SERVER_ERROR") return tr("e.server");
-    if (code === "BAD_REQUEST" && isValidationList(msg)) return tr("e.fields");
+    if (code === "BAD_REQUEST" && isValidationList(msg)) {
+      // a field check with its own message (for example a payment stage without a name) says what to fix
+      const own = knownValidationMessage(msg);
+      if (own) return locale === "ar" ? serverErrorAr(own)! : own;
+      return tr("e.fields");
+    }
     const ar = serverErrorAr(msg);
     if (ar) return locale === "ar" ? ar : msg.replace(/^[A-Z_]+: /, "");
     if (code === "FORBIDDEN") return tr("e.forbidden");

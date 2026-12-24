@@ -16,7 +16,7 @@ const pctStr = z.string().trim().regex(/^\d{1,3}(\.\d{1,2})?$/, "Percent with up
 const amountStr = z.string().trim().regex(/^\d{1,13}(\.\d{1,2})?$/, "Amount with up to 2 decimals");
 
 export const paymentStageInput = z.object({
-  label: z.string().trim().min(2).max(120),
+  label: z.string().trim().min(2, "Each payment stage needs a name of at least 2 characters").max(120),
   pct: pctStr,
   /** Offers only: a fixed amount for the stage (all stages or none). Scaled if the contract total differs from the offer. */
   amount: amountStr.optional(),
@@ -41,6 +41,7 @@ export function planProblems(plan: PaymentPlan, ctx: { itemNos?: number[]; total
   const out: string[] = [];
   const st = plan.stages;
   const bp = st.reduce((a, x) => a + pctToBp(x.pct), 0);
+  if (st.some((x) => (x.label ?? "").trim().length < 2)) out.push("Each payment stage needs a name of at least 2 characters");
   if (st.some((x) => pctToBp(x.pct) <= 0)) out.push("Each payment stage needs a share above 0%");
   const withAmount = st.filter((x) => x.amount != null && x.amount !== "");
   if (withAmount.length && !ctx.allowAmounts) out.push("Fixed amounts can be set only in an offer, where the price is known");

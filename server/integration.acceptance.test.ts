@@ -6143,6 +6143,8 @@ suite("scenario 69: agreed payment schedule — buyer proposes, provider counter
     pbC = caller(pb);
     const cat = catIds["air-conditioning-installation"];
     await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "Half", pct: "50", trigger: "signing" }, { label: "Some", pct: "40", trigger: "acceptance" }] } }))).rejects.toMatchObject({ message: "The payment stage shares must add up to 100%" });
+    // a stage with an empty name is refused with a message that says so (the page shows it in Arabic), not a bare field list
+    await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "", pct: "50", trigger: "signing" }, { label: "Rest", pct: "50", trigger: "acceptance" }] } }))).rejects.toMatchObject({ message: expect.stringContaining("Each payment stage needs a name of at least 2 characters") });
     await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "All", pct: "100", amount: "5000", trigger: "signing" }] } }))).rejects.toMatchObject({ message: "Fixed amounts can be set only in an offer, where the price is known" });
     await expect(publish(pbC, reqInput(cat, { paymentPlan: { stages: [{ label: "All", pct: "100", trigger: "milestone", itemNo: 9 }] } }))).rejects.toMatchObject({ message: "A payment stage refers to an item that is not in the request" });
     reqId = (await publish(pbC, reqInput(cat, { paymentPlan: buyerPlan }))).id;

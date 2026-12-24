@@ -38,15 +38,17 @@ describe("payment plan", () => {
   });
 
   it("rejects shares that do not add up, amounts on a request, missing item or date, past dates, item stages in an auction", () => {
-    expect(planProblems(plan([{ label: "A", pct: "50", trigger: "signing" }, { label: "B", pct: "40", trigger: "acceptance" }]))).toContain("The payment stage shares must add up to 100%");
-    expect(planProblems(plan([{ label: "A", pct: "100", amount: "10", trigger: "signing" }]), { allowAmounts: false })).toContain("Fixed amounts can be set only in an offer, where the price is known");
-    expect(planProblems(plan([{ label: "A", pct: "100", trigger: "milestone" }]))).toContain("Choose the item whose work stage makes the payment due");
-    expect(planProblems(plan([{ label: "A", pct: "100", trigger: "milestone", itemNo: 3 }]), { itemNos: [1, 2] })).toContain("A payment stage refers to an item that is not in the request");
-    expect(planProblems(plan([{ label: "A", pct: "100", trigger: "date" }]))).toContain("Choose the date the payment is due");
-    expect(planProblems(plan([{ label: "A", pct: "100", trigger: "date", dueDate: "2026-01-01" }]), { today: "2026-12-23" })).toContain("A payment due date is in the past");
-    expect(planProblems(plan([{ label: "A", pct: "100", trigger: "milestone", itemNo: 1 }]), { allowMilestones: false })[0]).toMatch(/cannot be tied/);
-    expect(planProblems(plan([{ label: "A", pct: "60", amount: "600", trigger: "signing" }, { label: "B", pct: "40", trigger: "acceptance" }]), { allowAmounts: true })).toContain("Give an amount for every payment stage, or for none");
-    expect(planProblems(plan([{ label: "A", pct: "60", amount: "600", trigger: "signing" }, { label: "B", pct: "40", amount: "300", trigger: "acceptance" }]), { allowAmounts: true, total: "1000" })).toContain("The payment stage amounts must add up to the offer total");
+    expect(planProblems(plan([{ label: "Stage A", pct: "50", trigger: "signing" }, { label: "Stage B", pct: "40", trigger: "acceptance" }]))).toContain("The payment stage shares must add up to 100%");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", amount: "10", trigger: "signing" }]), { allowAmounts: false })).toContain("Fixed amounts can be set only in an offer, where the price is known");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", trigger: "milestone" }]))).toContain("Choose the item whose work stage makes the payment due");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", trigger: "milestone", itemNo: 3 }]), { itemNos: [1, 2] })).toContain("A payment stage refers to an item that is not in the request");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", trigger: "date" }]))).toContain("Choose the date the payment is due");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", trigger: "date", dueDate: "2026-01-01" }]), { today: "2026-12-23" })).toContain("A payment due date is in the past");
+    expect(planProblems(plan([{ label: "Stage A", pct: "100", trigger: "milestone", itemNo: 1 }]), { allowMilestones: false })[0]).toMatch(/cannot be tied/);
+    expect(planProblems(plan([{ label: "Stage A", pct: "60", amount: "600", trigger: "signing" }, { label: "Stage B", pct: "40", trigger: "acceptance" }]), { allowAmounts: true })).toContain("Give an amount for every payment stage, or for none");
+    expect(planProblems(plan([{ label: "Stage A", pct: "60", amount: "600", trigger: "signing" }, { label: "Stage B", pct: "40", amount: "300", trigger: "acceptance" }]), { allowAmounts: true, total: "1000" })).toContain("The payment stage amounts must add up to the offer total");
+    // a stage without a name (or one letter) is caught here too, so the editor warns before the server refuses
+    expect(planProblems(plan([{ label: " ", pct: "50", trigger: "signing" }, { label: "Stage B", pct: "50", trigger: "acceptance" }]))).toEqual(["Each payment stage needs a name of at least 2 characters"]);
   });
 
   it("compares schedules by shares and moments, not by labels; normalises what a trigger does not use", () => {

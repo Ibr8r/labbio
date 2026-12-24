@@ -67,6 +67,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Give an amount for every payment stage, or for none": "حدّد مبلغاً لكل دفعة أو لا تحدد مبالغ لأي منها",
   "The payment stage amounts must add up to the offer total": "مجموع مبالغ الدفعات يجب أن يساوي إجمالي العرض",
   "The payment stage shares must add up to 100%": "مجموع نسب الدفعات يجب أن يساوي 100%",
+  "Each payment stage needs a name of at least 2 characters": "اكتب اسماً لكل دفعة، من حرفين على الأقل",
   "Here a payment cannot be tied to an item's work stage; use signing, delivery, acceptance or a date": "لا يمكن هنا ربط دفعة بمرحلة بند؛ اختر التوقيع أو التسليم أو القبول أو تاريخاً",
   "Choose the item whose work stage makes the payment due": "اختر البند الذي يجعل إنجازُ مرحلته الدفعةَ مستحقة",
   "A payment stage refers to an item that is not in the request": "إحدى الدفعات مرتبطة ببند غير موجود في الطلب",
