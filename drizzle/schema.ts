@@ -477,6 +477,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   capacityNote: varchar("capacityNote", { length: 300 }),
   /** «Busy» until this time: no new matched opportunities are announced to this profile (direct invitations still are). Work and offers already running are not affected. */
   busyUntil: timestamp("busyUntil"),
+  /** Working days and hours plus days off (UAE time): {week:[{day,open,close}], off:[{from,to,note}]} — see shared/workSchedule. Days off mute new matched opportunities like «busy»; urgent requests go only to providers working at that moment. */
+  workSchedule: json("workSchedule"),
   /** hears of urgent requests in its emirates (a few hours to answer); the provider can turn it off */
   emergencyAlerts: boolean("emergencyAlerts").default(true).notNull(),
   /** With saved opportunity alerts: hear only of new opportunities that match an alert (the list still shows all). */

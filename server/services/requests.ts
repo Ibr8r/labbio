@@ -1,4 +1,5 @@
 import { assertInviteesAllowed, excludedProfileIds, orgsExcluding } from "./exclusions";
+import { dayOffNow, parseSchedule, workingNow } from "../../shared/workSchedule";
 import { TRPCError } from "@trpc/server";
 import { alertsFor, recordHits } from "./opportunityAlerts";
 import { decidesAs, withStandIns } from "./approvalDelegation";
@@ -186,14 +187,14 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-export type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null; emergencyAlerts?: boolean }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
+export type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null; workSchedule?: unknown; emergencyAlerts?: boolean }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote, busyUntil: s.providerProfiles.busyUntil, emergencyAlerts: s.providerProfiles.emergencyAlerts }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote, busyUntil: s.providerProfiles.busyUntil, workSchedule: s.providerProfiles.workSchedule, emergencyAlerts: s.providerProfiles.emergencyAlerts }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
   ]);
   const rules = await loadMatchRules(tx);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
@@ -229,8 +230,9 @@ export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number;
   const { hits, onlyAlerts } = alertTypes ? await alertsFor(tx, requestId, matches.map((m) => m.profileId).filter((x): x is string => Boolean(x)), data.allCats) : { hits: new Map(), onlyAlerts: new Set<string>() };
   const fired: string[] = [];
   for (const m of matches) {
-    const busy = data.providers.find((p) => p.id === m.profileId)?.busyUntil;
-    if (!invited && isBusy(busy, now)) continue;
+    const prof = data.providers.find((p) => p.id === m.profileId);
+    // a day off counts as «busy» for that day
+    if (!invited && (isBusy(prof?.busyUntil, now) || dayOffNow(parseSchedule(prof?.workSchedule), now))) continue;
     const { base, org } = profileBase(data.providers.find((p) => p.id === m.profileId)?.slot);
     const link = `${base}/opportunities/${requestId}${org ? `?org=${org}` : ""}`;
     const hit = m.profileId ? hits.get(m.profileId) : undefined;
@@ -266,7 +268,8 @@ export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   // urgent request: only providers available now (not «busy») who keep urgent alerts on
   if (req.emergency) {
     const now = Date.now();
-    data = { ...data, providers: data.providers.filter((p) => p.businessType !== "supplier" && p.emergencyAlerts !== false && !isBusy(p.busyUntil, now)) };
+    // …and working at this moment by their stated hours (no stated hours → available)
+    data = { ...data, providers: data.providers.filter((p) => p.businessType !== "supplier" && p.emergencyAlerts !== false && !isBusy(p.busyUntil, now) && workingNow(parseSchedule(p.workSchedule), now)) };
   }
   const cat = data.allCats.find((c) => c.id === req.categoryId);
   if (!cat) return [];

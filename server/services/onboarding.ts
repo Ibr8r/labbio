@@ -387,6 +387,33 @@ export const providerRouter = router({
     return { busyUntil: until };
   }),
 
+  /**
+   * Working days, hours and days off (UAE time). Days off mute new matched opportunities like «busy»; urgent
+   * requests reach only providers working at that moment. Buyers see the hours and a current day off on offers.
+   * null clears the schedule (treated as available).
+   */
+  setWorkSchedule: actorProcedure.input(z.object({ schedule: z.object({
+    week: z.array(z.object({ day: z.number().int().min(0).max(6), open: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), close: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })).max(7),
+    off: z.array(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(80).optional() })).max(30),
+  }).nullable() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const sc = input.schedule;
+    if (sc) {
+      if (new Set(sc.week.map((w) => w.day)).size !== sc.week.length) throw badRequest("Each day can appear only once");
+      if (sc.off.some((o) => o.from > o.to)) throw badRequest("A day off must end on or after its start");
+      const today = new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10);
+      const limit = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
+      if (sc.off.some((o) => o.to < today || o.from > limit)) throw badRequest("Days off must be between today and one year ahead");
+    }
+    const value = sc && (sc.week.length || sc.off.length) ? { week: [...sc.week].sort((x, y) => x.day - y.day), off: [...sc.off].sort((x, y) => x.from.localeCompare(y.from)) } : null;
+    const d = db();
+    await d.update(s.providerProfiles).set({ workSchedule: value }).where(eq(s.providerProfiles.id, a.provider.id));
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.schedule.set", entityType: "provider_profile", entityId: a.provider.id, after: { workSchedule: value } });
+    return { workSchedule: value };
+  }),
+
   /** Urgent requests: hear at once of urgent requests in my emirates (on by default). Service profiles only. */
   setEmergencyAlerts: actorProcedure.input(z.object({ on: z.boolean() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;

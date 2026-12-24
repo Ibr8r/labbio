@@ -393,6 +393,13 @@
       "when": 1798145813117,
       "tag": "0055_company_api",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "5",
+      "when": 1798146737415,
+      "tag": "0056_work_schedule",
+      "breakpoints": true
     }
   ]
 }

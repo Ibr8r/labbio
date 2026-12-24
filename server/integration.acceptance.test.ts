@@ -6502,6 +6502,42 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await off.c.provider.setEmergencyAlerts({ on: true });
   });
 
+  it("working hours and days off: a day off mutes new matches, urgent requests skip those not working now, buyers see the hours", async () => {
+    const cat = catIds["it-support-and-hardware-maintenance"];
+    const working = await newProvider("wh-on", cat, ["UAQ"]);
+    const closed = await newProvider("wh-closed", cat, ["UAQ"]);
+    const leave = await newProvider("wh-leave", cat, ["UAQ"]);
+    const uaeToday = new Date(Date.now() + 4 * 3600_000);
+    const today = uaeToday.toISOString().slice(0, 10);
+    const day = uaeToday.getUTCDay();
+    const nowMin = uaeToday.getUTCHours() * 60 + uaeToday.getUTCMinutes();
+    const hhmm = (m: number) => `${String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, "0")}:${String(((m % 60) + 60) % 60).padStart(2, "0")}`;
+    // validation
+    await expect(working.c.provider.setWorkSchedule({ schedule: { week: [{ day: 1, open: "08:00", close: "18:00" }, { day: 1, open: "09:00", close: "10:00" }], off: [] } })).rejects.toMatchObject({ message: "Each day can appear only once" });
+    await expect(working.c.provider.setWorkSchedule({ schedule: { week: [], off: [{ from: "2020-01-01", to: "2020-01-02" }] } })).rejects.toMatchObject({ message: "Days off must be between today and one year ahead" });
+    // working now: today's shift covers the next hour; closed now: today's shift ended an hour ago; on leave today
+    await working.c.provider.setWorkSchedule({ schedule: { week: [{ day, open: hhmm(nowMin - 60), close: hhmm(nowMin + 120) }], off: [] } });
+    await closed.c.provider.setWorkSchedule({ schedule: { week: [{ day, open: hhmm(nowMin - 180), close: hhmm(nowMin - 60) }], off: [] } });
+    await leave.c.provider.setWorkSchedule({ schedule: { week: [], off: [{ from: today, to: today, note: "Eid" }] } });
+    invalidateMatchCache();
+    const me = caller(await mkUser("Hours buyer"));
+    const rid = (await publish(me, reqInput(cat, { emirateCode: "UAQ", city: "Umm Al Quwain", area: "Al Salamah", emergency: true, quotesDeadline: new Date(Date.now() + 3 * 3_600_000) }))).id;
+    expect(await notifsOf(working.u.id, "request.emergency", rid)).toHaveLength(1);
+    for (const p of [closed, leave]) expect(await notifsOf(p.u.id, "request.emergency", rid)).toHaveLength(0);
+    // an ordinary request: hours do not matter, but a day off still mutes the new-match notice
+    const rid2 = (await publish(me, reqInput(cat, { emirateCode: "UAQ", city: "Umm Al Quwain", area: "Al Salamah" }))).id;
+    expect(await notifsOf(closed.u.id, "request.matched", rid2)).toHaveLength(1);
+    expect(await notifsOf(leave.u.id, "request.matched", rid2)).toHaveLength(0);
+    // the buyer sees the hours on the offer
+    const items = await reqItems(rid2);
+    await quoteFor(closed.c, rid2, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "100", requestItemId: it.id })));
+    const cmp = (await me.quote.compare({ requestId: rid2 })) as unknown as { offers: Array<{ availability: { workingNow: boolean; offUntil: string | null; week: unknown[] } | null }> };
+    expect(cmp.offers[0].availability).toMatchObject({ workingNow: false, offUntil: null, week: [{ day }] });
+    // clearing the schedule makes the provider available again
+    await leave.c.provider.setWorkSchedule({ schedule: null });
+    expect((await leave.c.provider.profile())?.workSchedule).toBeNull();
+  });
+
   it("group request: neighbours join with their units, the line counts everyone, and each one gets their own contract and project", async () => {
     const cat = catIds["hvac-maintenance-cleaning"];
     const org = await mkUser("Group organizer");

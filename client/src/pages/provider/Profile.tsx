@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, Field, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, SimpleSelect, SkeletonRows, Spinner, StatusBadge, Tag, revealFirstError } from "@/components/app/ui";
 import { useProviderCatalog, type RouterInputs } from "./_shared";
 import { PublicPageCard } from "./PublicPageCard";
+import { WorkScheduleCard } from "@/components/app/WorkSchedule";
 import { CompanyLogo } from "@/pages/company/CompanyFiles";
 import { ProviderLogo } from "@/components/app/ProfilePhoto";
 import { useCurrentAccount } from "@/components/app/HeaderMenus";
@@ -215,6 +216,7 @@ export default function Profile() {
             <p className="mt-4 text-xs text-muted-foreground">{L("التقييمات والخبرة والمشاريع المكتملة حقائق من سجلك. لا يُنشأ تقييم عند غياب المراجعات، ولا تُستبدل شارة التوثيق بالدفع.", "Reviews, experience and completed projects come from your record. No rating is invented when there are no reviews, and verification cannot be bought.")}</p>
           </Section>
           {profile && <PublicPageCard profile={profile} />}
+          {profile && <WorkScheduleCard />}
           {profile && <ProfileImageCard profileId={profile.id} orgId={profile.orgId ?? null} hasOwnLogo={Boolean((profile as { logoKey?: string | null }).logoKey)} />}
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
         </aside>

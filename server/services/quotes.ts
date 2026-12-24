@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { dayOffNow, parseSchedule, workingNow } from "../../shared/workSchedule";
 import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { unpackLossReasons } from "../../shared/lossReasons";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
@@ -484,6 +485,8 @@ export const quoteRouter = router({
         timelineDays: q.timelineDays, warrantyMonths: q.warrantyMonths, paymentTerms: q.paymentTerms, paymentPlan: (q.paymentPlan as PaymentPlan | null) ?? null, paymentPlanDiffers: !samePlan(q.paymentPlan as PaymentPlan | null, r.paymentPlan as PaymentPlan | null), inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, validUntil: q.validUntil, shortlisted: q.shortlisted, needsReconfirmation: q.needsReconfirmation,
         verification: p.verificationStatus, rating: rating === null ? null : Math.round(rating * 10) / 10, reviewCount: p.reviewCount, completedCount: p.completedCount, experienceYears: p.experienceYears,
         response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },
+        /** stated working days and hours, and a day off running now (no identity in either) */
+        availability: (() => { const sc = parseSchedule(p.workSchedule); const off = dayOffNow(sc); return sc ? { week: sc.week, offUntil: off?.to ?? null, workingNow: workingNow(sc) } : null; })(),
         /** finished projects: completion, on-time delivery, disputes lost (rates only from 3 projects; identity stays hidden) */
         track: tracks.get(trackKey({ userId: q.providerUserId, orgId: q.providerOrgId ?? null }))!,
         pricingModel: q.pricingModel, isAuctionBid: Boolean(bidByQuote.get(q.id)),

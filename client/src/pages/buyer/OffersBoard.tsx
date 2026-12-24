@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { weekSummary } from "@shared/workSchedule";
 import { Award, Ban, Check, ChevronDown, Clock, Columns3, Eye, FileText, LayoutGrid, List, MessageSquare, Paperclip, RotateCcw, ShieldCheck, Star, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum } from "@/lib/format";
@@ -152,6 +153,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
             <ResponseSpeed speed={o.response} />
           </p>
           <TrackRecord track={o.track} className="mt-1" />
+          <WorkHours availability={o.availability} />
         </div>
       </div>
       <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted" title={selectDisabled && !selected ? L(`حتى ${MAX_COMPARE} عروض للمقارنة`, `Up to ${MAX_COMPARE} offers`) : undefined}>
@@ -442,4 +444,16 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
     </div>}
     <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
   </div>;
+}
+
+/** Stated working days and hours, and a day off running now (from the provider's «ساعات العمل والإجازات»). */
+function WorkHours({ availability }: { availability: { week: Array<{ day: number; open: string; close: string }>; offUntil: string | null; workingNow: boolean } | null | undefined }) {
+  const { L, locale } = useI18n();
+  if (!availability) return null;
+  const week = weekSummary({ week: availability.week, off: [] }, locale);
+  return <p data-testid="offer-hours" className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+    <Clock className="size-3.5" aria-hidden />
+    {availability.offUntil ? <span className="text-amber-700 dark:text-amber-300">{L(`في إجازة حتى ${fmtDate(availability.offUntil, locale)}`, `On leave until ${fmtDate(availability.offUntil, locale)}`)}</span> : week ? <span className={availability.workingNow ? "text-teal-700 dark:text-teal-300" : undefined}>{availability.workingNow ? L("يعمل الآن", "Working now") : L("خارج ساعات العمل الآن", "Outside working hours now")}</span> : null}
+    {week && <span>{week}</span>}
+  </p>;
 }
