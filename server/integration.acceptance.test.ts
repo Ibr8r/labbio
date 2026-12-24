@@ -6553,6 +6553,50 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect(await notifsOf(n1.id, "award.created")).not.toHaveLength(0);
   });
 
+  it("group request publishes by itself when the wait ends: as a group with neighbours, alone when nobody joined", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const { sweepGroupAutoPublish } = await import("./services/groupAutoPublish");
+    const one = () => reqInput(cat, { title: "AC cleaning, wait for neighbours", description: "Deep cleaning of split AC units for flats in the same building in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }], quotesDeadline: inDays(9) });
+    // with a neighbour
+    const org = await mkUser("Auto group organizer");
+    const oc = caller(org);
+    const d1 = (await oc.request.saveDraft(one() as never)) as { id: string };
+    const { code } = await oc.groupRequest.open({ requestId: d1.id, units: 2, waitHours: 24 });
+    const m0 = await oc.groupRequest.members({ requestId: d1.id });
+    expect(m0.autoPublishAt).toBeTruthy();
+    expect(((await anon.groupRequest.preview({ code })) as { autoPublishAt: Date | null }).autoPublishAt).toBeTruthy();
+    const n1 = await mkUser("Auto group neighbour");
+    await caller(n1).groupRequest.join({ code, units: 4, addressLine: "Flat 801, Marina Tower" });
+    // not yet due: nothing happens
+    await sweepGroupAutoPublish(new Date());
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d1.id)))[0].status).toBe("draft");
+    const later = new Date(Date.now() + 25 * 3_600_000);
+    expect(await sweepGroupAutoPublish(later)).toBeGreaterThanOrEqual(1);
+    const r1 = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d1.id)))[0];
+    expect(r1).toMatchObject({ status: "published", groupCode: code, groupAutoPublishAt: null });
+    expect(money((await reqItems(d1.id))[0].quantity)).toBe("6.00");
+    expect(await notifsOf(org.id, "group.autoPublished", d1.id)).toHaveLength(1);
+    expect(await notifsOf(n1.id, "group.published")).toHaveLength(1);
+    // runs again: nothing twice
+    await sweepGroupAutoPublish(later);
+    expect(await notifsOf(org.id, "group.autoPublished", d1.id)).toHaveLength(1);
+    // nobody joined: published as the organizer's own request
+    const solo = await mkUser("Auto group alone");
+    const sc = caller(solo);
+    const d2 = (await sc.request.saveDraft(one() as never)) as { id: string };
+    await sc.groupRequest.open({ requestId: d2.id, units: 3, waitHours: 48 });
+    expect(await sweepGroupAutoPublish(new Date(Date.now() + 49 * 3_600_000))).toBeGreaterThanOrEqual(1);
+    const r2 = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d2.id)))[0];
+    expect(r2).toMatchObject({ status: "published", groupCode: null, groupAutoPublishAt: null });
+    expect(money((await reqItems(d2.id))[0].quantity)).toBe("2.00");
+    expect(await notifsOf(solo.id, "group.autoPublished", d2.id)).toHaveLength(1);
+    // stopping the group also stops the automatic publish
+    const d3 = (await sc.request.saveDraft(one() as never)) as { id: string };
+    await sc.groupRequest.open({ requestId: d3.id, units: 1, waitHours: 72 });
+    await sc.groupRequest.close({ requestId: d3.id });
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d3.id)))[0]).toMatchObject({ status: "draft", groupAutoPublishAt: null });
+  });
+
   it("site visits: the client offers times, a provider books one before its offer and sees the address, reminders go a day before", async () => {
     const cat = catIds["scaffolding-rental"];
     const me = await mkUser("Visit buyer");

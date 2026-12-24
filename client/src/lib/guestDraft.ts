@@ -65,14 +65,26 @@ export type SmartDraft = {
   siteId?: string;
   /** urgent request: offers within this many hours (2, 4 or 6), sent at once to available providers; 0 or absent = normal */
   emergencyHours?: number;
+  /** the type card the person chose first (absent on older drafts and with «لست متأكداً»: the reading suggests it) */
+  typeChosen?: boolean;
+  /** the card chosen at the start (shown in the heading and used for the next step) */
+  startCard?: StartCard;
+  /** how offers are gathered: best price (default), urgent, with neighbours, or (company) a reverse auction */
+  how?: "best" | "urgent" | "group" | "auction";
+  /** with neighbours: my own units and how long to wait before the request publishes by itself */
+  group?: { units: number; waitHours: 24 | 48 | 72 } | null;
   /** what to do once the person is back from sign-in */
-  pendingAction: "save" | "publish" | "professional" | "tender" | null;
+  pendingAction: "save" | "publish" | "professional" | "tender" | "group" | null;
   /** the server request once saved (after sign-in) */
   requestId: string | null;
   uploadedIds: Record<string, string>; // file key → attachment id
   savedAt: string;
   expiresAt: string;
 };
+
+/** The cards at the start of a request. Personal: once, maintenance, products, rental, a provider I know, not sure.
+ * Company: service/works, maintenance contract, supply, phased project, rental, formal (RFQ, RFP, tender), not sure. */
+export type StartCard = "service" | "recurring" | "supply" | "rental" | "favorites" | "phased" | "rfq" | "rfp" | "tender" | "unsure";
 
 export function newClientRef(): string {
   const bytes = new Uint8Array(12);

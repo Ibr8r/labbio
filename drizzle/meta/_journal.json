@@ -337,6 +337,13 @@
       "when": 1798100622871,
       "tag": "0047_new_features",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "5",
+      "when": 1798108096438,
+      "tag": "0048_group_auto_publish",
+      "breakpoints": true
     }
   ]
 }

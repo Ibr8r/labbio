@@ -252,6 +252,8 @@ function FormEditor({
     )
       base.categoryId = initialCategory;
     if (!initial && initialFlow === "professional" && query.get("invite") === "favorites") base.visibility = "invited";
+    // «مزاد عكسي» chosen in the quick request: the saved draft opens here with the auction settings to fill in
+    if (initial?.status === "draft" && query.get("mode") === "auction" && base.competitionMode === "rfq") base.competitionMode = "auction";
     return base;
   });
   const [savedAttachments, setSavedAttachments] = useState<

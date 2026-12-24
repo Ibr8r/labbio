@@ -26,7 +26,8 @@ import { Note, Spinner } from "@/components/app/ui";
 import { roleLabel } from "@/pages/company/_shared";
 import { newRequestHref } from "@/lib/requestLinks";
 import { DraftFileList, SmartRequestBox } from "@/components/smart/SmartRequestBox";
-import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind } from "@/lib/guestDraft";
+import { RequestTypeCards, START_CARD_EFFECT, StartShortcuts, startCardTitle } from "@/components/smart/RequestTypeCards";
+import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind, type StartCard } from "@/lib/guestDraft";
 import { useDebounced } from "@/pages/buyer/_shared";
 
 type Understood = NonNullable<ReturnType<typeof trpc.intake.understand.useMutation>["data"]>;
@@ -82,6 +83,12 @@ function UrgentRow({ hours, emirate, onChange }: { hours: number; emirate: boole
 }
 
 /** An urgent request is a personal or company service request open to all matching providers, with ordinary offers. */
+/** «مع الجيران»: a personal service with one line, open to all matching providers. */
+export function canBeGroup(d: SmartDraft) {
+  return !d.buyerOrgId && (d.requestType === "service" || d.requestType === "recurring") && !d.invite && d.items.length <= 1;
+}
+const groupOf = (d: SmartDraft) => (d.how === "group" && d.group && canBeGroup(d) ? d.group : null);
+
 export function canBeUrgent(d: SmartDraft) {
   return (d.requestType === "service" || d.requestType === "recurring") && !d.invite?.userIds.length && !d.tender && d.competitionMode !== "sealed" && !d.items.length;
 }
@@ -119,7 +126,7 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     urgency: d.urgent || emergency ? ("high" as const) : ("normal" as const),
     emergency,
     startDate: d.startDate ? new Date(`${d.startDate}T09:00:00+04:00`) : undefined,
-    quotesDeadline: new Date(Date.now() + (emergency ? d.emergencyHours! * 3_600_000 : deadlineDays * 86_400_000)),
+    quotesDeadline: new Date(Date.now() + (emergency ? d.emergencyHours! * 3_600_000 : deadlineDays * 86_400_000 + (groupOf(d) ? groupOf(d)!.waitHours * 3_600_000 : 0))),
     // a saved site (personal requests only): the server fills the place and the private address from it
     siteId: !d.buyerOrgId && d.siteId ? d.siteId : null,
     warrantyMonths: d.warrantyMonths !== "" && Number.isFinite(Number(d.warrantyMonths)) ? Number(d.warrantyMonths) : undefined,
@@ -286,10 +293,12 @@ export default function SmartRequest() {
   const [understood, setUnderstood] = useState<Understood | null>(null);
   const [showPicker, setShowPicker] = useState(false);
   const [editTitle, setEditTitle] = useState(false);
-  const [busy, setBusy] = useState<null | "save" | "publish" | "professional" | "tender">(null);
+  const [busy, setBusy] = useState<null | "save" | "publish" | "professional" | "tender" | "group">(null);
   // the company flow starts by choosing what kind of purchase this is
   const [showChooser, setShowChooser] = useState(false);
   const [firstType, setFirstType] = useState<"single" | "items" | "tender">(tenderMode ? "tender" : "single");
+  // step 1: the type card. A link that already says what it is (tender, supply, favourites, a category or text) skips the cards
+  const [startCard, setStartCard] = useState<StartCard | null>(() => tenderMode ? "tender" : inviteParam ? "favorites" : !orgParam && params.get("kind") === "supply" ? "supply" : null);
   const [boq, setBoq] = useState<{ key: string; items: Array<{ description: string; quantity: string; unit: string; specs: string; keep: boolean }>; errors: string[] } | null>(null);
   const resumed = useRef(false);
 
@@ -306,6 +315,7 @@ export default function SmartRequest() {
   const saveDraftM = trpc.request.saveDraft.useMutation();
   const publishM = trpc.request.publish.useMutation();
   const parseBoq = trpc.request.parseBoq.useMutation();
+  const groupOpen = trpc.groupRequest.open.useMutation();
 
   // understand the text (again when the category changes, to get that category's questions)
   const runUnderstand = useCallback(async (draft: SmartDraft, categoryId?: string | null) => {
@@ -318,7 +328,7 @@ export default function SmartRequest() {
           title: r.facts.title,
           categoryId: r.categoryId,
           candidates: r.candidates.map((c) => ({ id: c.id, nameAr: c.nameAr, nameEn: c.nameEn, path: c.path, breadcrumb: c.breadcrumb })),
-          requestType: draft.kind === "supply" && r.facts.requestType === "service" ? "supply" : r.facts.requestType,
+          requestType: draft.typeChosen ? draft.requestType : draft.kind === "supply" && r.facts.requestType === "service" ? "supply" : r.facts.requestType,
           emirateCode: draft.emirateCode || r.facts.emirateCode || "",
           city: draft.city || r.facts.city || "",
           quantity: q ? String(q.qty) : "",
@@ -354,7 +364,7 @@ export default function SmartRequest() {
   }, [d?.step]);
 
   /* ---- server actions (signed in) */
-  async function persist(action: "save" | "publish" | "professional" | "tender") {
+  async function persist(action: "save" | "publish" | "professional" | "tender" | "group") {
     if (!d) return;
     const missing = missingFor(d, L);
     if (missing.length) { toast.error(missing[0].label); update({ step: "review" }); return; }
@@ -405,7 +415,11 @@ export default function SmartRequest() {
       await clearDraft(draft);
       setD(null);
       void utils.request.invalidate();
-      if (action === "professional") navigate(`/app/requests/${first.id}/edit?flow=professional`);
+      if (action === "group" && draft.group) {
+        await groupOpen.mutateAsync({ requestId: first.id, units: draft.group.units, waitHours: draft.group.waitHours });
+        toast.success(L("جُهّز الطلب الجماعي. شارك الرابط مع جيرانك، وسيُنشر تلقائياً عند انتهاء مدة الانتظار.", "The group request is ready. Share the link with your neighbours; it publishes by itself when the wait ends."));
+        navigate(`/app/requests/${first.id}?group=1`);
+      } else if (action === "professional") navigate(`/app/requests/${first.id}/edit?flow=professional${draft.how === "auction" ? "&mode=auction" : ""}`);
       else if (action === "tender") { toast.success(L("حُفظ المشروع كمسودة. اختر الآن إعدادات المناقصة.", "The project is saved as a draft. Now choose the tender settings.")); navigate(`/app/requests/${first.id}?tab=tender`); }
       else { toast.success(L("حُفظت المسودة في طلباتك.", "Saved as a draft in your requests.")); navigate(`/app/requests/${first.id}`); }
     } catch (e) {
@@ -425,7 +439,7 @@ export default function SmartRequest() {
     resumed.current = true;
     const action = d.pendingAction;
     update({ pendingAction: null });
-    if (action === "save" || action === "professional" || action === "tender") void persist(action);
+    if (action === "save" || action === "professional" || action === "tender" || action === "group") void persist(action);
     else if (action === "publish") { update({ step: "review" }); toast.message(L("تم تسجيل دخولك. راجع طلبك ثم اضغط «تأكيد ونشر الطلب».", "You're signed in. Review your request, then press «Confirm and publish».")); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resume, me.isLoading, me.data, boot.data, d?.clientRef, d?.decided, d?.buyerOrgId]);
@@ -519,18 +533,37 @@ export default function SmartRequest() {
     />
   ) : null;
 
-  /* ---- step: write (no draft yet) */
+  /* ---- step: write (no draft yet) — first the type card, then the description */
   if (!d || d.step === "write") {
+    const company = Boolean(orgParam);
+    const card: StartCard | null = startCard ?? (d?.startCard ?? (d?.text.trim() || catParam || textParam ? "unsure" : null));
+    const effect = card ? START_CARD_EFFECT[card] : null;
+    const pick = (c: StartCard) => { setStartCard(c); if (company) setFirstType(START_CARD_EFFECT[c].companyType ?? "single"); };
+    const boxKind = kindParam ?? (!company && card === "supply" ? "supply" : null);
     return (
       <div className="container max-w-3xl py-8 sm:py-12">
         {identityBar}
-        {orgParam && <Steps step="write" company tender={firstType === "tender"} />}
-        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{orgParam && firstType === "tender" ? L("مناقصة جديدة: صف المشروع", "New tender: describe the project") : orgParam ? L("طلب شراء للشركة", "Company purchase request") : kindParam === "supply" ? L("طلب توريد", "Supply request") : kindParam === "procurement" ? L("مشتريات الشركات", "Company procurement") : L("اطلب خدمة", "Request a service")}</h1>
-        {orgParam && orgName(orgParam) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam)}</p>}
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{orgParam ? L("اختر نوع الشراء، ثم صف ما تحتاجه بكلماتك. بعدها تحدد الفرع ومركز التكلفة ومن يقدّم العروض.", "Choose the kind of purchase, then describe what you need. Next you set the branch, cost center and who may offer.") : L("اكتب احتياجك بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We'll suggest the category and only ask what's missing.")}</p>
-        {orgParam && <CompanyTypeChoice value={firstType} onChange={setFirstType} canTender={orgMayTender(orgParam)} />}
-        {inviteParam && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
-        <SmartRequestBox kind={kindParam} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => { const next = orgParam ? { ...x, decided: true, companyType: firstType, tender: firstType === "tender", requestType: firstType === "items" ? ("supply" as const) : x.requestType } : forMe ? { ...x, buyerOrgId: "", decided: true } : x; if (next !== x) saveDraft(next); setD(next); }} />
+        {company && <Steps step="write" company tender={firstType === "tender"} />}
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{card ? startCardTitle(card, company, L) : company ? L("طلب شراء للشركة: ما الذي تحتاجه؟", "Company purchase: what do you need?") : L("ماذا تريد أن تطلب؟", "What would you like to request?")}</h1>
+        {company && orgName(orgParam!) && <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-foreground"><Building2 className="size-4 text-teal" aria-hidden />{orgName(orgParam!)}</p>}
+        {!card ? (
+          <>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{company ? L("اختر نوع الشراء، ثم صف ما تحتاجه بكلماتك. بعدها تحدد الفرع ومركز التكلفة ومن يقدّم العروض.", "Choose the kind of purchase, then describe what you need. Next you set the branch, cost center and who may offer.") : L("اختر نوع طلبك، ثم صفه بكلماتك. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Choose the kind of request, then describe it in your own words. We suggest the category and only ask what's missing.")}</p>
+            <RequestTypeCards company={company} canTender={company && orgMayTender(orgParam!)} hasFavorites={!company && !!favorites.data?.length} onPick={pick} />
+            {me.data && <StartShortcuts orgId={orgParam} />}
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{card === "unsure" ? L("اكتب احتياجك بكلماتك. سنقترح نوع الطلب والتصنيف، ويمكنك تغييرهما.", "Describe what you need in your own words. We suggest the type and category; you can change them.") : card === "tender" ? L("صف المشروع. بعد الحفظ تختار التأهيل والمشاركين وضمان العطاء ولجنة التقييم.", "Describe the project. After saving you choose prequalification, participants, bid bond and the committee.") : card === "phased" ? L("صف المشروع كاملاً. ستحدد المراحل ودفعة كل مرحلة قبل النشر.", "Describe the whole project. You set the phases and each phase's payment before publishing.") : card === "rfp" ? L("صف نطاق العمل والمتطلبات. تصل العروض مغلقة، وتحدد معايير التقييم قبل النشر.", "Describe the scope and requirements. Offers arrive sealed; you set the evaluation criteria before publishing.") : company ? L("صف ما تحتاجه بكلماتك، أو ارفع ملف المواصفات وجدول الكميات.", "Describe what you need, or upload the specification and the bill of quantities.") : L("صف ما تحتاجه بكلماتك، بأي لهجة. سنقترح التصنيف ونسألك فقط عمّا ينقص.", "Describe what you need in your own words. We suggest the category and only ask what's missing.")}</p>
+            {!tenderMode && !inviteParam && <button type="button" data-testid="change-type" className="mt-2 text-xs font-medium text-teal underline underline-offset-4" onClick={() => { setStartCard(null); if (d) update({ startCard: undefined, typeChosen: false }); }}>{L("غيّر نوع الطلب", "Change the request type")}</button>}
+            {(inviteParam || card === "favorites") && <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 dark:bg-amber-400/10 dark:text-amber-300"><Star className="size-3.5" aria-hidden />{L("طلب بدعوة لمزوديك المفضلين: تختارهم في خطوة المراجعة.", "Invite-only request to your favourite providers: you pick them at review.")}</p>}
+            <SmartRequestBox kind={boxKind} buyerOrgId={orgParam} preset={{ ...(catParam ? { categoryId: catParam } : {}), ...(emirateParam ? { emirateCode: emirateParam } : {}), ...(inviteParam || effect?.invite ? { invite: { userIds: [] } } : {}) }} className="mt-6" autoFocus onStarted={(x) => {
+              const typed = { startCard: card, typeChosen: card !== "unsure", ...(effect?.requestType ? { requestType: effect.requestType } : {}), ...(effect?.sealed ? { competitionMode: "sealed" as const } : {}), ...(effect?.invite ? { invite: x.invite ?? { userIds: [] } } : {}) };
+              const next = company ? { ...x, ...typed, decided: true, companyType: firstType, tender: firstType === "tender", requestType: firstType === "items" ? ("supply" as const) : (effect?.requestType ?? x.requestType) } : forMe ? { ...x, ...typed, buyerOrgId: "", decided: true } : { ...x, ...typed };
+              saveDraft(next); setD(next);
+            }} />
+          </>
+        )}
         <p className="mt-3 text-xs text-muted-foreground">{me.data ? L(`تُحفظ المسودة على هذا الجهاز لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء حتى تحفظها أو تنشرها.`, `The draft is kept on this device for ${DRAFT_TTL_DAYS} days. Nothing is sent until you save or publish it.`) : L(`تُحفظ المسودة على هذا الجهاز فقط لمدة ${DRAFT_TTL_DAYS} أيام، ولا يُرسل شيء قبل تسجيل الدخول.`, `The draft is kept on this device only, for ${DRAFT_TTL_DAYS} days. Nothing is sent before you sign in.`)}</p>
       </div>
     );
@@ -610,6 +643,7 @@ export default function SmartRequest() {
               </Fact>
               {d.budget && <Fact icon={Wallet} label={L("الميزانية التي ذكرتها", "Budget you mentioned")}><span className="text-sm font-medium text-foreground" dir="ltr">AED {Number(d.budget).toLocaleString()}</span></Fact>}
             </dl>
+            {me.data && d.categoryId && <PriceHint categoryId={d.categoryId} />}
             {companyFlow && d.companyType === "items" && (
               <div className="rounded-xl border border-dashed border-teal/50 bg-teal/5 p-3 sm:p-4" data-testid="boq-box">
                 <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground"><FileSpreadsheet className="size-4 text-teal" aria-hidden />{L("جدول الكميات", "Bill of quantities")}</p>
@@ -659,15 +693,18 @@ export default function SmartRequest() {
   const xlsx = d.files.filter((f) => /\.(xlsx|csv)$/i.test(f.name));
   const competitionRow = (
 <ReviewRow icon={ClipboardList} title={L("طريقة استقبال العروض", "How offers are received")}>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {([["rfq", L("عروض أسعار مفصّلة", "Detailed quotations"), L("يرسل كل مزود عرضه ويمكنه تحديثه حتى الموعد.", "Each provider sends an offer and may update it until the deadline.")], ["sealed", L("عروض مغلقة", "Sealed offers"), L("لا يُرى أي عرض قبل الإغلاق، ثم تُفتح معاً.", "No offer is visible before closing; then all open together.")]] as const).map(([v, t, b]) => (
-            <button key={v} type="button" onClick={() => update({ competitionMode: v })} aria-pressed={d.competitionMode === v} className={cn("rounded-xl border p-3 text-start", d.competitionMode === v ? "border-teal bg-accent" : "border-border hover:border-teal/50")}>
-              <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">{d.competitionMode === v && <Check className="size-4 text-teal" aria-hidden />}{v === "sealed" && <Lock className="size-3.5" aria-hidden />}{t}</span>
+        <div className="grid gap-2 sm:grid-cols-3" data-testid="company-how">
+          {([["rfq", L("أفضل سعر", "Best price"), L("عروض أسعار مفصّلة، ويمكن للمزود تحديث عرضه حتى الموعد.", "Detailed quotations; a provider may update the offer until the deadline.")], ["sealed", L("عروض مغلقة", "Sealed offers"), L("لا يُرى أي عرض قبل الإغلاق، ثم تُفتح معاً.", "No offer is visible before closing; then all open together.")], ["auction", L("مزاد عكسي", "Reverse auction"), L("يتنافس المزودون مباشرة بتخفيض السعر في وقت محدد.", "Providers compete live by lowering the price in a set time.")]] as const).map(([v, t, b]) => {
+            const on = v === "auction" ? d.how === "auction" : d.how !== "auction" && d.competitionMode === v;
+            return (
+            <button key={v} type="button" data-testid={`how-${v}`} onClick={() => update(v === "auction" ? { how: "auction", competitionMode: "rfq" } : { how: "best", competitionMode: v })} aria-pressed={on} className={cn("rounded-xl border p-3 text-start", on ? "border-teal bg-accent" : "border-border hover:border-teal/50")}>
+              <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">{on && <Check className="size-4 text-teal" aria-hidden />}{v === "sealed" && <Lock className="size-3.5" aria-hidden />}{t}</span>
               <span className="mt-1 block text-xs text-muted-foreground">{b}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">{L("المزاد العكسي والبنود المتعددة والموافقات متاحة في الطلب الاحترافي.", "Reverse auctions, multiple items and approvals are in the professional request.")}</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">{d.how === "auction" ? L("تحدد مواعيد المزاد وأقل تخفيض مسموح وقواعده في الخطوة التالية بعد الحفظ.", "You set the auction times, minimum decrement and rules in the next step after saving.") : L("تقييم العروض بمعايير وأوزان، والدفعات، وزيارة الموقع في «خيارات متقدمة».", "Weighted evaluation criteria, payments and site visits are under «Advanced options».")}</p>
       </ReviewRow>
   );
   const audienceRow = (
@@ -823,7 +860,7 @@ export default function SmartRequest() {
           <label className="flex items-center gap-2">{L("استقبال العروض لمدة", "Receive offers for")}<select value={d.answers.deadlineDays || "7"} onChange={(e) => update({ answers: { ...d.answers, deadlineDays: e.target.value } })} className="h-10 rounded-lg border border-input bg-card px-2">{["3", "7", "14"].map((n) => <option key={n} value={n}>{L(`${n} أيام`, `${n} days`)}</option>)}</select></label>
         </div>
       </ReviewRow>
-      {canBeUrgent(d) && <UrgentRow hours={d.emergencyHours ?? 0} emirate={!!d.emirateCode} onChange={(h) => update({ emergencyHours: h })} />}
+      {!companyFlow ? <HowChoice d={d} update={update} /> : canBeUrgent(d) && <UrgentRow hours={d.emergencyHours ?? 0} emirate={!!d.emirateCode} onChange={(h) => update({ emergencyHours: h })} />}
       <ReviewRow icon={FileSpreadsheet} title={L("المرفقات", "Attachments")}>
         {d.files.length ? <DraftFileList files={d.files} uploaded={d.uploadedIds} onRemove={(key) => { void deleteBlob(key); update({ files: d.files.filter((f) => f.key !== key) }); }} /> : <p className="text-sm text-muted-foreground">{L("لا توجد مرفقات.", "No attachments.")}</p>}
         {d.voice && <p className="mt-2 text-[11px] text-muted-foreground">{L("التسجيل الصوتي يبقى على جهازك ولا يُرفق بالطلب.", "The voice note stays on your device and isn't attached to the request.")}</p>}
@@ -837,6 +874,7 @@ export default function SmartRequest() {
           <Link href="/company/new" className="font-medium text-teal underline underline-offset-4">{L("أنشئ حساب شركة", "Create a company account")}</Link>
         </p>
       )}
+      <AdvancedOptions company={companyFlow} busy={!!busy} onOpen={() => void persist("professional")} />
       <ReviewRow icon={ShieldCheck} title={L("الخصوصية", "Privacy")}>
         <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
           <li className="flex gap-1.5"><EyeOff className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{L("هويتك وبيانات التواصل مخفية عن المزودين حتى الترسية.", "Your identity and contact details are hidden from providers until award.")}</li>
@@ -847,18 +885,25 @@ export default function SmartRequest() {
     </div>
   );
 
+  // a phased project, an RFP or a reverse auction is finished in the full editor (phases and payments, criteria, auction rules)
+  const nextInEditor = d.startCard === "phased" ? L("حفظ ومتابعة لتحديد المراحل والدفعات", "Save and continue to the phases and payments")
+    : companyFlow && d.how === "auction" ? L("حفظ ومتابعة لإعداد المزاد العكسي", "Save and continue to the reverse auction")
+    : companyFlow && d.startCard === "rfp" ? L("حفظ ومتابعة لمعايير التقييم", "Save and continue to the evaluation criteria")
+    : null;
   const actions = (
     <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:items-center">
       {inviteEmpty && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("اختر مزوداً مفضلاً واحداً على الأقل لطلب بالدعوة، أو اجعله مفتوحاً للمزودين المطابقين.", "Pick at least one favourite provider for an invite-only request, or open it to matching providers.")}</p>}
       {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
       {requiredOpen.length > 0 && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400" data-testid="answer-before-publish">{L("بقي سؤال لم تُجب عنه:", "A question is still unanswered:")} {requiredOpen.map((q) => bi(q)).join("، ")}. <button type="button" className="font-medium underline" onClick={() => update({ step: "understand" })}>{L("أجب عنه", "Answer it")}</button></p>}
-      {me.data && !isTender && <p className="w-full text-xs text-muted-foreground sm:order-last" data-testid="publish-explainer">{needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("بالضغط على النشر يصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Publishing sends your request to matching providers and offers start arriving. You can cancel it later, before award.")}</p>}
-      {isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("tender")}>{busy === "tender" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
+      {me.data && !isTender && !nextInEditor && <p className="w-full text-xs text-muted-foreground sm:order-last" data-testid="publish-explainer">{groupOf(d) ? L("يُحفظ الطلب ويُفتح لجيرانك. يُنشر تلقائياً عند انتهاء مدة الانتظار: مع من انضم، أو باسمك وحدك إن لم ينضم أحد.", "The request is saved and opened to your neighbours. It publishes by itself when the wait ends: with whoever joined, or for you alone if nobody did.") : needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("بالضغط على النشر يصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Publishing sends your request to matching providers and offers start arriving. You can cancel it later, before award.")}</p>}
+      {nextInEditor && !isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="editor-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("professional")}>{busy === "professional" && <Spinner />}{nextInEditor}</Button> :
+      groupOf(d) ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="group-start" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("group")}>{busy === "group" && <Spinner />}{L("جهّز الطلب وشارك الرابط مع الجيران", "Prepare the request and share the link")}</Button> :
+      isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("tender")}>{busy === "tender" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
       <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => void persist("publish")}>{busy === "publish" && <Spinner />}{needsApproval ? L("إرسال للموافقة", "Send for approval") : companyFlow ? L("نشر باسم الشركة", "Publish for the company") : me.data ? L("نشر طلبي", "Publish my request") : L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>}
       <div className={cn("grid gap-1.5", companyFlow ? "grid-cols-3" : "grid-cols-2", " sm:flex sm:flex-1 sm:flex-wrap sm:gap-2")}>
         <Button variant="ghost" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => update({ step: "understand" })} disabled={!!busy}><Pencil className="hidden size-4 sm:block" aria-hidden />{L("تعديل الطلب", "Edit request")}</Button>
         <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("save")} disabled={!!busy}>{busy === "save" && <Spinner />}{L("حفظ كمسودة", "Save as draft")}</Button>
-        {companyFlow && <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("professional")} disabled={!!busy}>{busy === "professional" && <Spinner />}{L("متابعة للطلب الاحترافي", "Continue to professional request")}</Button>}
+        {companyFlow && !nextInEditor && <Button variant="outline" size="sm" className="h-auto min-h-10 whitespace-normal px-1.5 text-xs leading-tight sm:h-9 sm:px-3 sm:text-sm" onClick={() => void persist("professional")} disabled={!!busy}>{busy === "professional" && <Spinner />}{L("متابعة للطلب الاحترافي", "Continue to professional request")}</Button>}
       </div>
     </div>
   );
@@ -917,6 +962,99 @@ export default function SmartRequest() {
   );
 }
 
+/** What this service usually cost on the platform: shown only with at least three awarded projects (never estimated). */
+function PriceHint({ categoryId }: { categoryId: string }) {
+  const { L } = useI18n();
+  const status = trpc.ai.status.useQuery(undefined, { retry: false, staleTime: 300_000 });
+  const q = trpc.ai.priceGuidance.useQuery({ categoryId }, { enabled: !!status.data?.priceGuidance, retry: false, staleTime: 300_000 });
+  if (!q.data?.available) return null;
+  const n = (x: string | number) => Number(x).toLocaleString("en-US");
+  return (
+    <div className="rounded-xl border border-teal/30 bg-teal/5 p-3 text-sm" data-testid="price-hint">
+      <p className="flex items-center gap-1.5 font-semibold text-foreground"><Wallet className="size-4 text-teal" aria-hidden />{L("الأسعار المعتادة لهذه الخدمة", "Usual prices for this service")}</p>
+      <p className="mt-1 text-foreground">{L("بين", "Between")} <span dir="ltr" className="font-medium tabular-nums">AED {n(q.data.low)}</span> {L("و", "and")} <span dir="ltr" className="font-medium tabular-nums">AED {n(q.data.high)}</span> · {L("الوسيط", "median")} <span dir="ltr" className="tabular-nums">AED {n(q.data.median)}</span></p>
+      <p className="mt-1 text-[11px] text-muted-foreground">{L(`محسوبة من ${q.data.sampleSize} مشاريع مُرسّاة على المنصة. للاسترشاد فقط، ولست ملزماً باختيار الأرخص.`, `From ${q.data.sampleSize} awarded projects on the platform. A guide only; you are not obliged to choose the cheapest.`)}</p>
+    </div>
+  );
+}
+
+/** Personal: how the offers come in. Best price is the default; urgent within hours; or together with neighbours. */
+function HowChoice({ d, update }: { d: SmartDraft; update: (p: Partial<SmartDraft>) => void }) {
+  const { L } = useI18n();
+  const urgentOk = canBeUrgent(d);
+  const groupOk = canBeGroup(d);
+  const how = d.how ?? (d.emergencyHours ? "urgent" : "best");
+  const units = Math.max(1, Math.round(Number(d.quantity) || 1));
+  const opts = [
+    ["best", Wallet, L("أفضل سعر", "Best price"), L("تصلك عروض المزودين المطابقين خلال المدة التي تحددها، وتختار الأنسب.", "Matching providers send offers within the period you set; you choose the best fit."), true],
+    ["urgent", Siren, L("طلب عاجل", "Urgent"), L("للطوارئ: تصلك العروض خلال 2 أو 4 أو 6 ساعات.", "For emergencies: offers within 2, 4 or 6 hours."), urgentOk],
+    ["group", Users, L("مع الجيران", "With neighbours"), L("اجمع طلبك مع جيرانك في البناية أو المجمع لسعر أفضل.", "Join with neighbours in the building or compound for a better price."), groupOk],
+  ] as const;
+  return (
+    <ReviewRow icon={ClipboardList} title={L("كيف تريد استقبال العروض؟", "How would you like to receive offers?")}>
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" data-testid="how-choice">
+        {opts.map(([v, Icon, t, b, ok]) => (
+          <button key={v} type="button" role="radio" aria-checked={how === v} disabled={!ok} data-testid={`how-${v}`}
+            onClick={() => update(v === "best" ? { how: "best", emergencyHours: 0, group: null } : v === "urgent" ? { how: "urgent", emergencyHours: d.emergencyHours || 4, group: null } : { how: "group", emergencyHours: 0, group: d.group ?? { units, waitHours: 48 } })}
+            className={cn("rounded-xl border p-3 text-start disabled:cursor-not-allowed disabled:opacity-50", how === v ? (v === "urgent" ? "border-red-400 bg-red-50/60 dark:bg-red-400/10" : "border-teal bg-accent") : "border-border hover:border-teal/50")}>
+            <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">{how === v ? <Check className="size-4 text-teal" aria-hidden /> : <Icon className="size-4 text-teal" aria-hidden />}{t}</span>
+            <span className="mt-1 block text-xs text-muted-foreground">{b}</span>
+          </button>
+        ))}
+      </div>
+      {!groupOk && !d.buyerOrgId && <p className="mt-2 text-[11px] text-muted-foreground">{L("الطلب مع الجيران متاح لطلب خدمة واحدة مفتوح للمزودين المطابقين (بدون دعوة وبدون بنود متعددة).", "With neighbours works for one service open to matching providers (no invitation, no multiple items).")}</p>}
+      {how === "urgent" && urgentOk && <div className="mt-3"><UrgentRow hours={d.emergencyHours ?? 0} emirate={!!d.emirateCode} onChange={(h) => update(h ? { emergencyHours: h } : { emergencyHours: 0, how: "best" })} /></div>}
+      {how === "group" && groupOk && d.group && (
+        <div className="mt-3 space-y-3 rounded-xl border border-teal/30 bg-teal/5 p-3 sm:p-4" data-testid="group-setup">
+          <label className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">{L("عدد وحداتك أنت", "Your own units")}</span>
+            <Input type="number" min={1} max={200} value={d.group.units} onChange={(e) => update({ group: { ...d.group!, units: Math.min(200, Math.max(1, Number(e.target.value) || 1)) } })} className="h-9 w-24" dir="ltr" data-testid="group-units-input" />
+            <span className="text-xs text-muted-foreground">{L("مثل عدد المكيفات في شقتك", "e.g. the AC units in your flat")}</span>
+          </label>
+          <div className="text-sm"><p className="font-medium">{L("انتظر انضمام الجيران مدة", "Wait for neighbours for")}</p>
+            <div className="mt-1.5 flex flex-wrap gap-2">{([24, 48, 72] as const).map((h) => <button key={h} type="button" data-testid={`group-wait-${h}`} onClick={() => update({ group: { ...d.group!, waitHours: h } })} className={cn("h-9 rounded-full border px-3 text-sm", d.group!.waitHours === h ? "border-teal bg-teal text-white" : "border-input bg-card")}>{h === 72 ? L("3 أيام", "3 days") : L(`${h} ساعة`, `${h} hours`)}</button>)}</div>
+          </div>
+          <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+            <li>• {L("بعد الحفظ تحصل على رابط ورمز QR لمشاركتهما عبر واتساب أو مجموعة البناية.", "After saving you get a link and a QR code to share on WhatsApp or the building group.")}</li>
+            <li>• {L("يضيف كل جار وحداته وعنوانه الخاص، ولا يرى أحد عنوان غيره.", "Each neighbour adds their units and own address; nobody sees another's address.")}</li>
+            <li>• {L("عند انتهاء المدة يُنشر الطلب تلقائياً، وإن لم ينضم أحد يُنشر باسمك وحدك.", "When the wait ends the request publishes by itself; if nobody joined, it publishes for you alone.")}</li>
+            <li>• {L("بعد الترسية يحصل كل مشارك على عقده ومشروعه، ويدفع حصته ويقيّم بنفسه.", "After award each member gets their own contract and project, pays their share and rates on their own.")}</li>
+          </ul>
+        </div>
+      )}
+    </ReviewRow>
+  );
+}
+
+/** Every option of the full request editor stays one click away, without crowding the quick request. */
+function AdvancedOptions({ company, busy, onOpen }: { company: boolean; busy: boolean; onOpen: () => void }) {
+  const { L } = useI18n();
+  const [open, setOpen] = useState(false);
+  const items = [
+    L("بنود متعددة بمواصفات وكميات، واستيراد جدول كميات", "Several items with specs and quantities, and importing a bill of quantities"),
+    L("زيارة الموقع قبل التسعير ومواعيدها", "A site visit before pricing, and its times"),
+    L("شروط الدفع وخطة دفعات على مراحل", "Payment terms and a staged payment plan"),
+    L("مدة الضمان، والسماح بالبدائل، والترسية الجزئية", "Warranty period, alternatives and partial award"),
+    L("معايير تقييم العروض وأوزانها", "Offer evaluation criteria and weights"),
+    L("من يقدّم: الجميع أو بالدعوة أو الموردون المعتمدون", "Who may offer: everyone, by invitation or approved suppliers"),
+    ...(company ? [L("المزاد العكسي: المواعيد، أقل تخفيض، التمديد التلقائي", "Reverse auction: times, minimum decrement, automatic extension")] : []),
+    L("بيانات التواصل وطريقة التنفيذ وملاحظات الوصول", "Contact details, delivery mode and access notes"),
+  ];
+  return (
+    <section className="rounded-xl border border-dashed border-border bg-card p-3.5 sm:p-4" data-testid="advanced-options">
+      <button type="button" className="flex w-full items-center gap-2 text-start" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Wrench className="size-4 text-teal" aria-hidden /><span className="text-sm font-semibold text-foreground">{L("خيارات متقدمة", "Advanced options")}</span>
+        <span className="text-xs text-muted-foreground">{L("(اختيارية)", "(optional)")}</span>
+        <ChevronDown className={cn("ms-auto size-4 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && <div className="mt-3 space-y-3">
+        <ul className="grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">{items.map((x) => <li key={x} className="flex gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal" aria-hidden />{x}</li>)}</ul>
+        <Button variant="outline" size="sm" disabled={busy} onClick={onOpen} data-testid="advanced-open">{L("حفظ وفتح المحرر الكامل", "Save and open the full editor")}</Button>
+        <p className="text-[11px] text-muted-foreground">{L("يُحفظ طلبك كمسودة بكل ما كتبته، وتكمل الخيارات ثم تنشر من المحرر.", "Your request is saved as a draft with everything you wrote; you finish the options and publish from the editor.")}</p>
+      </div>}
+    </section>
+  );
+}
+
 /** Always on top of the request: whose request this is, with a way to change it. */
 function IdentityBar({ company, onChange }: { company: string | null; onChange?: () => void }) {
   const { L } = useI18n();
@@ -928,26 +1066,6 @@ function IdentityBar({ company, onChange }: { company: string | null; onChange?:
         <span className={cn("block text-xs", company ? "text-white/75 dark:text-muted-foreground" : "text-muted-foreground")}>{company ? L("يمر بموافقات الشركة ويُحسب على فرعها ومركز تكلفتها.", "Goes through the company's approvals, charged to its branch and cost center.") : L("لا علاقة لشركتك به ولا يظهر في طلباتها.", "Nothing to do with your company; not in its requests.")}</span>
       </span>
       {onChange && <button type="button" data-testid="identity-change" onClick={onChange} className={cn("shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium underline-offset-4 hover:underline", company ? "text-white" : "text-teal")}>{L("غيّر", "Change")}</button>}
-    </div>
-  );
-}
-
-/** Step 1 of a company purchase: one service or supply, a quote on many items (Excel), or a formal tender. */
-function CompanyTypeChoice({ value, onChange, canTender }: { value: "single" | "items" | "tender"; onChange: (v: "single" | "items" | "tender") => void; canTender: boolean }) {
-  const { L } = useI18n();
-  const opts = [
-    ["single", ClipboardList, L("خدمة أو توريد", "A service or supply"), L("حاجة واحدة واضحة: صيانة، تركيب، توريد صنف…", "One clear need: maintenance, installation, one product…")],
-    ["items", FileSpreadsheet, L("عرض سعر لعدة بنود", "A quote on many items"), L("جدول كميات: ترفع ملف Excel ونقرأ البنود منه.", "A bill of quantities: upload an Excel file and we read the items.")],
-    ...(canTender ? [["tender", Building2, L("مناقصة رسمية", "A formal tender"), L("مشروع كبير: تأهيل، ملاحق، ضمان عطاء ولجنة تقييم.", "A large project: prequalification, addenda, bid bond and a committee.")] as const] : []),
-  ] as const;
-  return (
-    <div className="mt-5 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label={L("نوع الشراء", "Kind of purchase")} data-testid="company-type">
-      {opts.map(([v, Icon, title, hint]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} data-testid={`company-type-${v}`} onClick={() => onChange(v)} className={cn("rounded-xl border p-3 text-start transition", value === v ? "border-teal bg-teal/5 ring-1 ring-teal" : "border-border hover:border-teal/50")}>
-          <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground"><Icon className="size-4 text-teal" aria-hidden />{title}</span>
-          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{hint}</span>
-        </button>
-      ))}
     </div>
   );
 }

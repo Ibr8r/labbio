@@ -695,6 +695,8 @@ export const serviceRequests = mysqlTable(
     emergency: boolean("emergency").default(false).notNull(),
     /** group request: neighbours join with their own units through this code until the organizer publishes */
     groupCode: varchar("groupCode", { length: 16 }),
+    /** group request: when the wait for neighbours ends and the request publishes by itself (null = the organizer publishes) */
+    groupAutoPublishAt: timestamp("groupAutoPublishAt"),
     /** ordered from a provider's fixed-price package (no competition) */
     packageId: varchar("packageId", { length: 26 }),
     createdAt: created(),

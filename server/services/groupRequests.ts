@@ -90,6 +90,7 @@ function publicGroupView(r: Req, members: Array<{ userId: number; units: number 
     members: members.length, totalUnits: members.reduce((acc, m) => acc + m.units, 0),
     open: r.status === "draft" && Boolean(r.groupCode),
     status: r.status,
+    autoPublishAt: r.status === "draft" && r.groupCode ? r.groupAutoPublishAt : null,
     isOrganizer: me === r.buyerUserId,
     myUnits: members.find((m) => m.userId === me)?.units ?? null,
   };
@@ -97,7 +98,7 @@ function publicGroupView(r: Req, members: Array<{ userId: number; units: number 
 
 export const groupRequestRouter = router({
   /** Organizer: open my draft to neighbours (one line; my own units count too). Returns the join code. */
-  open: actorProcedure.input(z.object({ requestId: z.string().max(26), units: z.number().int().min(1).max(MAX_UNITS) })).mutation(async ({ ctx, input }) => {
+  open: actorProcedure.input(z.object({ requestId: z.string().max(26), units: z.number().int().min(1).max(MAX_UNITS), waitHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -113,11 +114,13 @@ export const groupRequestRouter = router({
         code = newCode();
         await tx.update(s.serviceRequests).set({ groupCode: code }).where(eq(s.serviceRequests.id, r.id));
       }
+      // optional: publish by itself when the wait for neighbours ends (with them, or alone if nobody joined)
+      if (input.waitHours) await tx.update(s.serviceRequests).set({ groupAutoPublishAt: new Date(Date.now() + input.waitHours * 3600_000) }).where(eq(s.serviceRequests.id, r.id));
       const mine = (await tx.select().from(s.requestGroupMembers).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, a.user.id))).limit(1))[0];
       const vals = { units: input.units, privateAddress: r.privateAddress ?? null, status: "joined" as const, leftAt: null };
       if (mine) await tx.update(s.requestGroupMembers).set(vals).where(eq(s.requestGroupMembers.id, mine.id));
       else await tx.insert(s.requestGroupMembers).values({ id: newId(), requestId: r.id, userId: a.user.id, ...vals });
-      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "group.open", entityType: "service_request", entityId: r.id, requestId: r.id, after: { units: input.units } });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "group.open", entityType: "service_request", entityId: r.id, requestId: r.id, after: { units: input.units, waitHours: input.waitHours ?? null } });
       return { code };
     });
   }),
@@ -132,7 +135,7 @@ export const groupRequestRouter = router({
       if (r.status !== "draft" || !r.groupCode) throw badRequest("This request is not an open group");
       const others = (await joinedMembers(tx, r.id)).filter((m) => m.userId !== a.user.id);
       if (others.length) throw badRequest("Neighbours already joined: the group cannot be stopped now");
-      await tx.update(s.serviceRequests).set({ groupCode: null }).where(eq(s.serviceRequests.id, r.id));
+      await tx.update(s.serviceRequests).set({ groupCode: null, groupAutoPublishAt: null }).where(eq(s.serviceRequests.id, r.id));
       await tx.update(s.requestGroupMembers).set({ status: "left", leftAt: new Date() }).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, a.user.id)));
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "group.close", entityType: "service_request", entityId: r.id, requestId: r.id });
       return { ok: true };
@@ -148,6 +151,7 @@ export const groupRequestRouter = router({
     const users = rows.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, rows.map((m) => m.userId))) : [];
     return {
       code: r.groupCode, open: r.status === "draft" && Boolean(r.groupCode), status: r.status,
+      autoPublishAt: r.status === "draft" && r.groupCode ? r.groupAutoPublishAt : null,
       totalUnits: rows.reduce((acc, m) => acc + m.units, 0),
       members: rows.map((m) => ({ id: m.id, name: users.find((u) => u.id === m.userId)?.name ?? null, units: m.units, note: m.note, joinedAt: m.joinedAt, isOrganizer: m.userId === r.buyerUserId, projectId: m.projectId })),
     };
