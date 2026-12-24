@@ -110,9 +110,9 @@ export default function Neighbourhood() {
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as HoodTab)}>
         <TabsList className="max-w-full overflow-x-auto">
-          <TabsTrigger value="groups" data-testid="hood-tab-groups"><Users className="size-4" aria-hidden />{L("طلبات الجيران", "Neighbours' requests")}</TabsTrigger>
-          <TabsTrigger value="offers" data-testid="hood-tab-offers"><BadgePercent className="size-4" aria-hidden />{L("عروض المزوّدين", "Provider offers")}</TabsTrigger>
-          <TabsTrigger value="campaigns" data-testid="hood-tab-campaigns"><Sun className="size-4" aria-hidden />{L("حملات الموسم", "Seasonal campaigns")}{(campaigns.data?.length ?? 0) > 0 && <span className="ms-1 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{campaigns.data!.length}</span>}</TabsTrigger>
+          <TabsTrigger value="groups" data-testid="hood-tab-groups"><Users className="size-4" aria-hidden /><span className="sm:hidden">{L("الطلبات", "Requests")}</span><span className="hidden sm:inline">{L("طلبات الجيران", "Neighbours' requests")}</span></TabsTrigger>
+          <TabsTrigger value="offers" data-testid="hood-tab-offers"><BadgePercent className="size-4" aria-hidden /><span className="sm:hidden">{L("العروض", "Offers")}</span><span className="hidden sm:inline">{L("عروض المزوّدين", "Provider offers")}</span></TabsTrigger>
+          <TabsTrigger value="campaigns" data-testid="hood-tab-campaigns"><Sun className="size-4" aria-hidden /><span className="sm:hidden">{L("الحملات", "Campaigns")}</span><span className="hidden sm:inline">{L("حملات الموسم", "Seasonal campaigns")}</span>{(campaigns.data?.length ?? 0) > 0 && <span className="ms-1 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{campaigns.data!.length}</span>}</TabsTrigger>
         </TabsList>
       </Tabs>
 
