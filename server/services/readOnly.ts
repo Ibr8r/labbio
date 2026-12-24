@@ -1,7 +1,7 @@
 /**
  * Maintenance (read-only) mode: while it is on, people can still open every page and sign in or out, but nothing
- * else is saved, the background jobs pause, and every page shows why. Used for a data move (for example leaving
- * Manus) or an upgrade, so no change made during the copy is lost.
+ * else is saved, the background jobs pause, and every page shows why. Used for a data move (for example a move
+ * between hosts) or an upgrade, so no change made during the copy is lost.
  *
  * On by either: LABBIO_READ_ONLY=1 on the server (for the move itself, cannot be switched off from the site), or
  * the staff switch in the admin area (system setting `read_only`).

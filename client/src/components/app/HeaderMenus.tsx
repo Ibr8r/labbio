@@ -378,12 +378,6 @@ function useAuthLogout() {
         await queryClient.cancelQueries();
         await m.mutateAsync().catch(() => undefined);
       } finally {
-        try {
-          sessionStorage.removeItem("manus-cookie");
-          localStorage.removeItem("manus-runtime-user-info");
-        } catch {
-          /* ignore */
-        }
         queryClient.clear();
         announceSignOut();
         window.location.replace("/");

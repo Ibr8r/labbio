@@ -2,7 +2,7 @@
  * labbio database schema (MySQL / TiDB compatible).
  *
  * Conventions
- * - `users.id` is the platform auth user (int, Manus OAuth). Every other table uses ULID varchar(26) ids.
+ * - `users.id` is the platform auth user (int; sign-in by email or phone code). Every other table uses ULID varchar(26) ids.
  * - Money/quantities: decimal(18,4) strings; all math is done in TypeScript with decimal.js.
  * - Timestamps are UTC (MySQL timestamp) and rendered in the viewer's locale/timezone.
  * - We intentionally do NOT declare FOREIGN KEY / CHECK / FULLTEXT constraints: the managed
@@ -54,7 +54,7 @@ export const phoneOtpChallenges = mysqlTable(
     id: id(),
     /** E.164 number for SMS codes; empty for email codes. */
     phone: varchar("phone", { length: 20 }).notNull(),
-    /** How the code was sent. Email codes sign in without a Manus account (independent hosting). */
+    /** How the code was sent. Email codes or SMS codes. */
     channel: mysqlEnum("channel", ["sms", "email"]).default("sms").notNull(),
     /** Lower-cased address for email codes; NULL for SMS codes. */
     email: varchar("email", { length: 320 }),

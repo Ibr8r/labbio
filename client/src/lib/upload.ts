@@ -1,19 +1,7 @@
-import { COOKIE_NAME } from "@shared/const";
 import { requestAccountHeader } from "./requestAccount";
 
-/** Auth headers for plain fetch() calls (PDF/upload endpoints). Cookie is primary; bearer is the Preview fallback. */
+/** Headers for plain fetch() calls (PDF/upload endpoints): the session cookie goes by itself; add the open account. */
 export function authHeaders(): Record<string, string> {
-  try {
-    const raw = sessionStorage.getItem("manus-cookie");
-    if (raw) {
-      const prefix = `${COOKIE_NAME}=`;
-      const pair = raw.split(";").find((s) => s.trim().startsWith(prefix));
-      const token = pair?.trim().slice(prefix.length);
-      if (token) return { ...requestAccountHeader(), Authorization: `Bearer ${token}` };
-    }
-  } catch {
-    /* ignore */
-  }
   // the open account (provider / merchant), so files are attached to that account's profile
   return requestAccountHeader();
 }

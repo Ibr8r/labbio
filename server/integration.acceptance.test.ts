@@ -46,8 +46,8 @@ import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
 import { dayToStored } from "../shared/dateOnly";
 
-// LABBIO_INTEGRATION=1 (the older MANUS_WEBDEV_TEST_ACTIVE=1 still works)
-const ISOLATED = process.env.LABBIO_INTEGRATION === "1" || process.env.MANUS_WEBDEV_TEST_ACTIVE === "1";
+// LABBIO_INTEGRATION=1
+const ISOLATED = process.env.LABBIO_INTEGRATION === "1";
 const suite = ISOLATED ? describe : describe.skip;
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -257,11 +257,11 @@ beforeAll(async () => {
   app.use(express.json({ limit: "5mb" }));
   app.get("/api/health", (_q, r) => r.json({ status: "ok" }));
   // the same routes as the real server (sign-in return address, files, API), with no Manus settings
-  const { registerOAuthRoutes } = await import("./_core/oauth");
+  const { registerLegacyLoginRedirect } = await import("./_core/legacyLogin");
   const { registerStorageProxy } = await import("./_core/storageProxy");
   const { createExpressMiddleware } = await import("@trpc/server/adapters/express");
   const { createContext } = await import("./_core/context");
-  registerOAuthRoutes(app);
+  registerLegacyLoginRedirect(app);
   registerAppRoutes(app);
   registerStorageProxy(app);
   registerDevRoutes(app);
@@ -3301,12 +3301,12 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
   it("voice transcription refuses guests and says plainly when it is not configured", async () => {
     const form = () => { const f = new FormData(); f.append("audio", new Blob([Buffer.from("OggS\0\0\0\0\0\0\0\0\0\0\0\0")], { type: "audio/ogg" }), "a.ogg"); f.append("consent", "yes"); return f; };
     expect((await http(null, "/api/intake/transcribe", { method: "POST", body: form() })).status).toBe(401);
-    const saved = { url: process.env.MANUS_API_URL, key: process.env.MANUS_API_KEY };
-    process.env.MANUS_API_URL = "";
+    const saved = { url: process.env.AI_API_URL };
+    process.env.AI_API_URL = "";
     const res = await http(buyer, "/api/intake/transcribe", { method: "POST", body: form() });
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ code: "NOT_CONFIGURED" });
-    process.env.MANUS_API_URL = saved.url ?? "";
+    process.env.AI_API_URL = saved.url ?? "";
   });
 });
 
