@@ -68,3 +68,18 @@ describe("Ask LabiBid: status questions are not how-to questions", () => {
     expect(isHowQuestion("How do I sign a contract?")).toBe(true);
   });
 });
+
+describe("ask: time and date", () => {
+  it("knows clock questions, but not deadline questions", async () => {
+    for (const q of ["كم الساعة الآن؟", "الساعة كم", "ما تاريخ اليوم", "اليوم كم؟", "what time is it", "what day is it today"]) expect(detectIntent(q, "buyer"), q).toBe("time");
+    expect(detectIntent("ما موعد إغلاق العروض على طلبي؟", "buyer")).not.toBe("time");
+    expect(detectIntent("what time does my auction close", "buyer")).not.toBe("time");
+  });
+  it("answers in UAE time", async () => {
+    const { timeAnswer } = await import("../services/ask");
+    const a = timeAnswer(new Date("2026-12-24T11:05:00Z"));
+    expect(a.ar).toContain("3:05");
+    expect(a.ar).toContain("بتوقيت الإمارات");
+    expect(a.en).toContain("24 December 2026");
+  });
+});

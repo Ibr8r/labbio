@@ -3,10 +3,11 @@ import { normalizeSearch } from "./search";
 
 export type AskIntent =
   | "greeting" | "thanks" | "pending" | "requests" | "offers" | "projects" | "contracts" | "invoices" | "warranty"
-  | "opportunities" | "my_quotes" | "human" | "new_request" | "help";
+  | "opportunities" | "my_quotes" | "human" | "new_request" | "time" | "help";
 
 /** Keywords per intent, written as normalizeSearch leaves them (no hamza forms, ة → ه, ى → ي). Gulf and Levantine wording included. */
 const WORDS: Array<[AskIntent, string[]]> = [
+  ["time", ["كم الساعه", "الساعه كم", "قديش الساعه", "الوقت الان", "كم الوقت", "الوقت كم", "تاريخ اليوم", "اليوم كم", "اي يوم", "اي تاريخ", "ما اليوم", "شو اليوم", "وش اليوم", "التاريخ اليوم", "what time", "the time", "today's date", "todays date", "what date", "what day"]],
   ["human", ["موظف", "خدمه العملاء", "كلم احد", "اكلم", "انسان", "شكوي", "تذكره دعم", "agent", "human", "support ticket", "complaint", "talk to someone"]],
   ["new_request", ["طلب جديد", "اطلب خدمه", "انشي طلب", "انشاء طلب", "ابي اطلب", "بدي اطلب", "ابغي اطلب", "كيف اطلب", "new request", "create a request", "post a request"]],
   ["pending", ["بانتظاري", "بانتظارك", "مطلوب مني", "شو لازم", "وش لازم", "ايش لازم", "ماذا علي", "شو علي", "المطلوب", "مهامي", "waiting for me", "to do", "todo", "pending", "what should i do", "what do i need"]],
@@ -31,6 +32,8 @@ export function detectIntent(question: string, side: "buyer" | "provider"): AskI
   for (const [intent, words] of WORDS) {
     if (!words.some((w) => has(t, normalizeSearch(w)))) continue;
     if ((intent === "greeting" || intent === "thanks") && t.split(" ").length > 4) continue;
+    // «when is my offer due / what date is the deadline» is about the account, not the clock
+    if (intent === "time" && /(طلب|عرض|عقد|فاتور|مشروع|موعد|مزاد|مناقص|اغلاق|ينتهي|يغلق|request|offer|quote|contract|invoice|project|deadline|auction|tender|close|end)/.test(t)) continue;
     // a provider asking about «offers» means their own offers; a buyer about «opportunities» has none
     if (intent === "offers" && side === "provider") return "my_quotes";
     if ((intent === "opportunities" || intent === "my_quotes") && side === "buyer") return intent === "my_quotes" ? "offers" : "help";

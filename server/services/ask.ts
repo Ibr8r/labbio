@@ -172,6 +172,16 @@ async function helpEntries(): Promise<HelpEntry[]> {
     .from(s.faqEntries).where(eq(s.faqEntries.isPublished, true));
 }
 
+/** The time and date now, in UAE time (the platform's time zone, used for every deadline). */
+export function timeAnswer(now = new Date()): AskAnswer {
+  const f = (loc: string) => ({
+    time: new Intl.DateTimeFormat(loc, { timeZone: "Asia/Dubai", hour: "numeric", minute: "2-digit" }).format(now),
+    date: new Intl.DateTimeFormat(loc, { timeZone: "Asia/Dubai", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now),
+  });
+  const ar = f("ar-AE-u-nu-latn"), en = f("en-GB");
+  return answer(`الساعة الآن ${ar.time} بتوقيت الإمارات، واليوم ${ar.date}. مواعيد العروض والمزادات في المنصة كلها بهذا التوقيت.`, `It is ${en.time} UAE time, ${en.date}. All offer and auction deadlines on the platform use this time.`);
+}
+
 /** Answer one question for one account. Exported for tests. */
 export async function answerQuestion(a: Actor, key: string, scope: AccountScope, question: string): Promise<{ intent: AskIntent; answer: AskAnswer; answered: boolean }> {
   const { q } = bases(scope);
@@ -183,6 +193,7 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
   if (help.length && isHowQuestion(question) && intent !== "human") return { intent: "help", answered: true, answer: helpAnswer() };
   switch (intent) {
     case "greeting": return { intent, answered: true, answer: answer("أهلاً بك! أنا «اسأل لبيبد». اسألني عن طلباتك أو عروضك أو عقودك أو ما ينتظرك، أو عن طريقة استخدام المنصة.", "Hello! I am «Ask LabiBid». Ask me about your requests, offers, contracts or what is waiting for you, or how to use the platform.") };
+    case "time": return { intent, answered: true, answer: timeAnswer() };
     case "thanks": return { intent, answered: true, answer: answer("على الرحب والسعة. أنا هنا متى احتجتني.", "You are welcome. I am here whenever you need me.") };
     case "human": return { intent, answered: true, answer: answer("سأحوّلك إلى فريق الدعم. اضغط الزر وسنرسل لهم المحادثة ليكملوا معك.", "I will pass you to the support team. Press the button and we will send them this conversation.", [], [{ kind: "support" }]) };
     case "new_request": return { intent, answered: true, answer: answer("ابدأ طلباً جديداً واختر نوعه، ثم صِف ما تحتاجه وتصلك العروض من المزودين.", "Start a new request, choose its type, describe what you need and offers come to you.", [], [link("طلب جديد", "New request", `/request${q}`)]) };
