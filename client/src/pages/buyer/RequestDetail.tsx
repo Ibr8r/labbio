@@ -1,3 +1,6 @@
+import { SiteFacts, type SiteDetails } from "./Sites";
+import { GroupPanel } from "./GroupRequest";
+import { VisitSlotsEditor } from "../shared/SiteVisits";
 import { useBuyerBase, useCanonicalArea } from "@/pages/shared/common";
 import { ShareLink } from "@/components/app/CalendarShare";
 import { useState } from "react";
@@ -122,7 +125,14 @@ export default function RequestDetail() {
       {canExtend && <ExtendDeadline requestId={r.id} reopen />}
       {canEdit && <Button className="mt-3" size="sm" asChild><Link href={`${buyerBase}/requests/${r.id}/edit`}><Pencil className="size-4" aria-hidden />{L("تعديل الطلب وإعادة فتحه", "Edit and re-open")}</Link></Button>}
     </Note>}
-    {r.sourcingProjectId && <Note tone="privacy" title={L("طلب مواد لمشروعك", "Materials request for your project")}>{L("هذا الطلب يصل إلى التجار والموردين فقط، ولا يعرفون المشروع أو العميل. ", "Only merchants & suppliers receive this request; they do not know the project or client. ")}<Link href={`/provider/projects/${r.sourcingProjectId}`} className="font-medium underline">{L("فتح المشروع", "Open project")}</Link></Note>}
+    {r.sourcingProjectId && (r.requestType === "service"
+      ? <Note tone="privacy" title={L("تعاقد من الباطن لجزء من مشروعك", "Subcontract for part of your project")}>{L("يصل هذا الطلب لمزوّدي الخدمة الآخرين فقط، ولا يعرفون المشروع أو عميلك. تبقى أنت المسؤول أمام عميلك عن العمل كاملاً. ", "Only other service providers receive this request; they do not know the project or your client. You stay responsible to your client for the whole work. ")}<Link href={`/provider/projects/${r.sourcingProjectId}`} className="font-medium underline">{L("فتح المشروع", "Open project")}</Link></Note>
+      : <Note tone="privacy" title={L("طلب مواد لمشروعك", "Materials request for your project")}>{L("هذا الطلب يصل إلى التجار والموردين فقط، ولا يعرفون المشروع أو العميل. ", "Only merchants & suppliers receive this request; they do not know the project or client. ")}<Link href={`/provider/projects/${r.sourcingProjectId}`} className="font-medium underline">{L("فتح المشروع", "Open project")}</Link></Note>)}
+    {r.emergency && <Note tone="warn" title={L("طلب عاجل", "Urgent request")} data-testid="emergency-buyer">{L("وصل الطلب فوراً للمزوّدين المتاحين في إمارتك، والعروض تُغلق خلال ساعات.", "The request reached the available providers in your emirate at once; offers close within hours.")}</Note>}
+    {r.packageId && <Note tone="success" title={L("طلب باقة بسعر ثابت", "Fixed-price package order")}>{L("طلبت هذه الباقة مباشرة من المزوّد بسعرها المعلن، فأُنشئ العقد والمشروع بلا مناقصة.", "You ordered this package directly at its listed price, so the contract and project were made without a tender.")}</Note>}
+    {r.site && <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-testid="request-site"><div><p className="text-xs text-muted-foreground">{L("الموقع", "Site")}</p><p className="font-medium">{r.site.name}</p></div><SiteFacts kind={r.siteInfo?.kind} details={r.siteInfo?.details as SiteDetails | undefined} /><Button size="sm" variant="ghost" asChild><Link href="/app/sites">{L("مواقعي", "My sites")}</Link></Button></div>}
+    {own && !r.buyerOrgId && <GroupPanel request={r} />}
+    {canEdit && !r.tender && r.competitionMode !== "auction" && ["draft", "published"].includes(r.status) && <VisitSlotsEditor requestId={r.id} editable={canEdit && ["draft", "published"].includes(r.status)} />}
     {matchEligible && (
       <div className="surface space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

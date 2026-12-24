@@ -61,6 +61,10 @@ export type SmartDraft = {
   branchId?: string;
   costCenterId?: string;
   internalRef?: string;
+  /** a saved site of the person («مواقعي»): fills the place, and providers see its type and size (absent on older drafts) */
+  siteId?: string;
+  /** urgent request: offers within this many hours (2, 4 or 6), sent at once to available providers; 0 or absent = normal */
+  emergencyHours?: number;
   /** what to do once the person is back from sign-in */
   pendingAction: "save" | "publish" | "professional" | "tender" | null;
   /** the server request once saved (after sign-in) */

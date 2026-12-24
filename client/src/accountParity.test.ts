@@ -13,10 +13,12 @@ const under = (prefix: string) => routes.filter((r) => r === prefix || r.startsW
 
 const BUYER_ONLY: Record<string, string> = {
   "/ai": "legacy redirect to the dashboard",
+  "/sites": "a company keeps its sites as branches (/company/branches: same details and service history)",
 };
 const PROVIDER_ONLY: Record<string, string> = {
   "/ai": "legacy redirect to the dashboard",
   "/sourcing": "a provider buys materials from merchants; a merchant is the one selling them",
+  "/packages": "fixed-price service packages are services; a merchant sells fixed-price products from its catalog (/supplier/catalog)",
 };
 
 describe("account parity", () => {

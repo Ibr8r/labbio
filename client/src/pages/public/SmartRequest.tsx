@@ -6,11 +6,12 @@
  * publishing go through the existing request.saveDraft / request.publish with the draft's clientRef, so retries and
  * double clicks never create a second request. Publishing always needs an explicit confirmation.
  */
+import { SitePicker } from "@/pages/buyer/Sites";
 import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO } from "@shared/requestTypes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Building2, User, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
+import { Siren, ArrowLeft, ArrowRight, Building2, User, Star, Users, CalendarDays, Check, ChevronDown, ClipboardList, EyeOff, FileSpreadsheet, HelpCircle, Lock, MapPin, Package, Pencil, Search, ShieldCheck, Sparkles, Tag as TagIcon, Trash2, Wallet, Wrench } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { findPlace } from "@shared/places";
 import { trpc } from "@/lib/trpc";
@@ -68,9 +69,27 @@ function missingFor(d: SmartDraft, L: (ar: string, en: string) => string): Array
   return out;
 }
 
+/** «طلب عاجل»: offers within 2, 4 or 6 hours, sent at once to the available providers in the emirate. */
+function UrgentRow({ hours, emirate, onChange }: { hours: number; emirate: boolean; onChange: (h: number) => void }) {
+  const { L } = useI18n();
+  return <div className={cn("rounded-xl border p-3 sm:p-4", hours ? "border-red-300 bg-red-50/60 dark:border-red-400/40 dark:bg-red-400/10" : "border-border")} data-testid="urgent-row">
+    <label className="flex items-start gap-2 text-sm font-semibold"><input type="checkbox" className="mt-0.5 size-4" checked={!!hours} onChange={(e) => onChange(e.target.checked ? 4 : 0)} data-testid="urgent-toggle" /><span><Siren className="me-1 inline size-4 text-red-600" aria-hidden />{L("طلب عاجل (طوارئ)", "Urgent request (emergency)")}<span className="mt-0.5 block text-xs font-normal text-muted-foreground">{L("مثل تسرّب ماء أو عطل مكيف في الصيف: يصل فوراً للمزوّدين المتاحين في إمارتك وتصلك العروض خلال ساعات.", "Such as a water leak or a broken AC in summer: it reaches the available providers in your emirate at once and offers come within hours.")}</span></span></label>
+    {!!hours && <div className="mt-2 flex flex-wrap items-center gap-2 ps-6 text-sm">{L("استقبال العروض خلال", "Receive offers within")}
+      {[2, 4, 6].map((h) => <button key={h} type="button" onClick={() => onChange(h)} className={cn("h-9 rounded-full border px-3 text-sm", hours === h ? "border-red-600 bg-red-600 text-white" : "border-input bg-card")} data-testid={`urgent-${h}`}>{L(`${h} ساعات`, `${h} hours`)}</button>)}
+      {!emirate && <p className="w-full text-xs text-amber-700 dark:text-amber-400">{L("اختر الإمارة: الطلب العاجل يُرسل لمزوّدي الإمارة فقط.", "Choose the emirate: an urgent request goes to that emirate's providers.")}</p>}
+    </div>}
+  </div>;
+}
+
+/** An urgent request is a personal or company service request open to all matching providers, with ordinary offers. */
+export function canBeUrgent(d: SmartDraft) {
+  return (d.requestType === "service" || d.requestType === "recurring") && !d.invite?.userIds.length && !d.tender && d.competitionMode !== "sealed" && !d.items.length;
+}
+
 function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, attachmentIds: string[], publishing = false) {
   const invited = publishing && d.invite?.userIds.length ? [...new Set(d.invite.userIds)] : [];
   const deadlineDays = Number(d.answers.deadlineDays || 7);
+  const emergency = canBeUrgent(d) && !!d.emergencyHours;
   const unit = d.unit || (d.requestType === "service" || d.requestType === "recurring" ? "lot" : "pcs");
   const items = d.items.length
     ? d.items.map((it, i) => ({ description: it.description.slice(0, 1000), specs: it.specs || undefined, quantity: it.quantity, unit: it.unit || undefined, alternativesAllowed: false, isMandatory: true, sortOrder: i }))
@@ -97,9 +116,12 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     emirateCode: d.emirateCode || undefined,
     city: d.city || undefined,
     executionMode: "onsite" as const,
-    urgency: d.urgent ? ("high" as const) : ("normal" as const),
+    urgency: d.urgent || emergency ? ("high" as const) : ("normal" as const),
+    emergency,
     startDate: d.startDate ? new Date(`${d.startDate}T09:00:00+04:00`) : undefined,
-    quotesDeadline: new Date(Date.now() + deadlineDays * 86_400_000),
+    quotesDeadline: new Date(Date.now() + (emergency ? d.emergencyHours! * 3_600_000 : deadlineDays * 86_400_000)),
+    // a saved site (personal requests only): the server fills the place and the private address from it
+    siteId: !d.buyerOrgId && d.siteId ? d.siteId : null,
     warrantyMonths: d.warrantyMonths !== "" && Number.isFinite(Number(d.warrantyMonths)) ? Number(d.warrantyMonths) : undefined,
     siteVisitRequired: false,
     allowPartialAward: d.items.length > 1,
@@ -792,7 +814,8 @@ export default function SmartRequest() {
           <select value={d.emirateCode} onChange={(e) => update({ emirateCode: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الإمارة", "Emirate")}><option value="">{L("اختر الإمارة", "Choose emirate")}</option>{emirates.map((e) => <option key={e.code} value={e.code}>{bi(e)}</option>)}</select>
           <Input value={d.city} onChange={(e) => update({ city: e.target.value.slice(0, 120) })} placeholder={L("المدينة أو المنطقة (اختياري)", "City or area (optional)")} className="h-10 max-w-56" dir="auto" aria-label={L("المدينة", "City")} />
         </div>
-        <p className="mt-1.5 text-[11px] text-muted-foreground">{L("العنوان الدقيق لا يُطلب هنا ولا يظهر للمزودين قبل الترسية.", "The exact address isn't asked here and isn't shown to providers before award.")}</p>
+        {me.data && !companyFlow && !d.buyerOrgId ? <SitePicker className="mt-2" value={d.siteId ?? ""} onPick={(x) => update(x ? { siteId: x.id, ...(x.emirateCode ? { emirateCode: x.emirateCode } : {}), ...(x.city || x.area ? { city: [x.city, x.area].filter(Boolean).join(" — ").slice(0, 120) } : {}) } : { siteId: undefined })} />
+          : <p className="mt-1.5 text-[11px] text-muted-foreground">{L("العنوان الدقيق لا يُطلب هنا ولا يظهر للمزودين قبل الترسية.", "The exact address isn't asked here and isn't shown to providers before award.")}</p>}
       </ReviewRow>
       <ReviewRow icon={CalendarDays} title={L("التوقيت", "Timing")}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -800,6 +823,7 @@ export default function SmartRequest() {
           <label className="flex items-center gap-2">{L("استقبال العروض لمدة", "Receive offers for")}<select value={d.answers.deadlineDays || "7"} onChange={(e) => update({ answers: { ...d.answers, deadlineDays: e.target.value } })} className="h-10 rounded-lg border border-input bg-card px-2">{["3", "7", "14"].map((n) => <option key={n} value={n}>{L(`${n} أيام`, `${n} days`)}</option>)}</select></label>
         </div>
       </ReviewRow>
+      {canBeUrgent(d) && <UrgentRow hours={d.emergencyHours ?? 0} emirate={!!d.emirateCode} onChange={(h) => update({ emergencyHours: h })} />}
       <ReviewRow icon={FileSpreadsheet} title={L("المرفقات", "Attachments")}>
         {d.files.length ? <DraftFileList files={d.files} uploaded={d.uploadedIds} onRemove={(key) => { void deleteBlob(key); update({ files: d.files.filter((f) => f.key !== key) }); }} /> : <p className="text-sm text-muted-foreground">{L("لا توجد مرفقات.", "No attachments.")}</p>}
         {d.voice && <p className="mt-2 text-[11px] text-muted-foreground">{L("التسجيل الصوتي يبقى على جهازك ولا يُرفق بالطلب.", "The voice note stays on your device and isn't attached to the request.")}</p>}

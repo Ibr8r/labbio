@@ -13,7 +13,7 @@ import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge } from "@/components/app/ui";
 import { DashHeader, Kpis, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 import { SetupChecklist } from "@/components/app/SetupChecklist";
-import { BusyMode } from "@/components/app/BusyMode";
+import { BusyMode, EmergencyAlerts } from "@/components/app/BusyMode";
 import { DeadlineCountdown, ModeBadge, MyQuoteStatus, useProviderCatalog, type QuoteRow, type RequestRow } from "./_shared";
 
 export default function Dashboard() {
@@ -63,6 +63,7 @@ export default function Dashboard() {
       <SetupChecklist workspace="provider" slim />
 
       <BusyMode />
+      <EmergencyAlerts />
 
       {s && isNew && (
         <StartSteps

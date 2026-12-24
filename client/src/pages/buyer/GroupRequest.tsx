@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { Link, useLocation, useParams } from "wouter";
+import { toast } from "sonner";
+import { Copy, LogIn, MapPin, Share2, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { EmptyState, ErrorState, Field, Note, PageHeader, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
+import { trpc } from "@/lib/trpc";
+import { useI18n } from "@/i18n";
+import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
+import { emirateLabel } from "./Sites";
+
+const joinUrl = (code: string) => `${window.location.origin}/group/${code}`;
+
+async function share(code: string, title: string, L: (ar: string, en: string) => string) {
+  const url = joinUrl(code);
+  const text = L(`انضم لطلبنا الجماعي «${title}» واحصل على سعر أفضل`, `Join our group request «${title}» for a better price`);
+  if (navigator.share) { try { await navigator.share({ title, text, url }); return; } catch { /* closed */ } }
+  await navigator.clipboard?.writeText(url).catch(() => undefined);
+  toast.success(L("نُسخ رابط الانضمام", "Join link copied"));
+}
+
+/**
+ * On my personal draft: invite neighbours (same building or compound) to join one request. Their units add up;
+ * after award each one gets their own contract and project, pays their share and rates the provider.
+ */
+export function GroupPanel({ request }: { request: { id: string; title: string; status: string; buyerOrgId: string | null; competitionMode: string; requestType: string; items: Array<{ quantity: string }>; groupCode?: string | null; sourcingProjectId?: string | null } }) {
+  const { t, L, locale } = useI18n();
+  const utils = trpc.useUtils();
+  const members = trpc.groupRequest.members.useQuery({ requestId: request.id });
+  const [units, setUnits] = useState(() => Math.max(1, Math.round(Number(request.items[0]?.quantity ?? 1))) || 1);
+  const done = () => { void utils.groupRequest.invalidate(); void utils.request.invalidate(); };
+  const open = trpc.groupRequest.open.useMutation({ onSuccess: (x) => { toast.success(L("فُتح الطلب الجماعي — شارك الرابط مع جيرانك", "Group opened — share the link with your neighbours")); done(); void share(x.code, request.title, L); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const close = trpc.groupRequest.close.useMutation({ onSuccess: () => { toast.success(L("أُوقف الطلب الجماعي", "Group stopped")); done(); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const m = members.data;
+  const eligible = !request.buyerOrgId && !request.sourcingProjectId && request.competitionMode === "rfq" && (request.requestType === "service" || request.requestType === "recurring") && request.items.length === 1;
+  if (!m) return null;
+  if (!m.code && (request.status !== "draft" || !eligible)) return null;
+  return <div data-testid="group-panel"><Section title={<span className="flex items-center gap-2"><Users className="size-4 text-teal" aria-hidden />{L("طلب جماعي مع الجيران", "Group request with neighbours")}</span>}
+    description={L("اجمع طلبك مع جيرانك في نفس البناية أو المجمع لسعر أفضل. كل جار يضيف وحداته وعنوانه، وبعد الترسية يحصل كل واحد على عقده ومشروعه ويدفع حصته ويقيّم بنفسه.", "Combine your request with neighbours in the same building or compound for a better price. Each adds their units and address; after award each gets their own contract and project, pays their share and rates on their own.")}>
+    {!m.code ? <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); open.mutate({ requestId: request.id, units }); }}>
+      <Field label={L("وحداتي أنا", "My own units")} htmlFor="group-units"><Input id="group-units" type="number" min={1} max={500} value={units} onChange={(e) => setUnits(Math.max(1, Number(e.target.value) || 1))} className="w-28" dir="ltr" /></Field>
+      <Button type="submit" disabled={open.isPending} data-testid="group-open">{open.isPending ? <Spinner /> : <Share2 className="size-4" />}{L("افتح للجيران", "Open to neighbours")}</Button>
+    </form> : <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Tag tone={m.open ? "green" : "neutral"}>{m.open ? L("مفتوح للانضمام", "Open to join") : L("مغلق — نُشر الطلب", "Closed — request published")}</Tag>
+        <Tag tone="blue">{L(`${m.members.length} مشاركين · ${m.totalUnits} وحدة`, `${m.members.length} members · ${m.totalUnits} units`)}</Tag>
+        <code className="rounded bg-muted px-2 py-0.5 text-xs" dir="ltr" data-testid="group-code">{m.code}</code>
+      </div>
+      {m.open && <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => void share(m.code!, request.title, L)} data-testid="group-share"><Share2 className="size-4" />{L("شارك الرابط", "Share link")}</Button>
+        <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard?.writeText(joinUrl(m.code!)); toast.success(L("نُسخ الرابط", "Link copied")); }}><Copy className="size-4" />{L("نسخ", "Copy")}</Button>
+        {m.members.length <= 1 && <Button size="sm" variant="ghost" disabled={close.isPending} onClick={() => close.mutate({ requestId: request.id })}>{L("إيقاف الطلب الجماعي", "Stop the group")}</Button>}
+      </div>}
+      <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+        {m.members.map((x) => <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <span>{x.isOrganizer ? L("أنت (المنظّم)", "You (organizer)") : x.name ?? L("جار", "Neighbour")} {x.note && <span className="text-xs text-muted-foreground">— {x.note}</span>}</span>
+          <span className="flex items-center gap-2"><Tag>{L(`${x.units} وحدة`, `${x.units} units`)}</Tag><span className="text-xs text-muted-foreground">{fmtDate(x.joinedAt, locale)}</span></span>
+        </li>)}
+      </ul>
+      {m.open && (m.members.length < 2
+        ? <Note tone="warn">{L("انتظر انضمام جار واحد على الأقل، ثم انشر الطلب. يُغلق الانضمام عند النشر.", "Wait for at least one neighbour to join, then publish. Joining closes when you publish.")}</Note>
+        : <Note tone="info">{L("عند النشر تُجمع الوحدات في بند واحد ويُغلق الانضمام. يرى المزوّد العدد الكلي فقط، وتصل عناوين المشاركين لمن يُرسى عليه.", "On publishing, units add up in one line and joining closes. Providers see only the total; addresses go to the awarded provider.")}</Note>)}
+    </div>}
+  </Section></div>;
+}
+
+/** /group/:code — what the group is about, and joining with my units and address (sign-in needed to join). */
+export default function GroupJoinPage() {
+  const { t, L, locale } = useI18n();
+  const { code = "" } = useParams<{ code: string }>();
+  const [, navigate] = useLocation();
+  const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 60_000 });
+  const q = trpc.groupRequest.preview.useQuery({ code }, { enabled: code.length >= 6 });
+  const utils = trpc.useUtils();
+  const [units, setUnits] = useState(1);
+  const [address, setAddress] = useState("");
+  const [notes, setNotes] = useState("");
+  const join = trpc.groupRequest.join.useMutation({ onSuccess: () => { toast.success(L("انضممت للطلب الجماعي", "You joined the group request")); void utils.groupRequest.invalidate(); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const leave = trpc.groupRequest.leave.useMutation({ onSuccess: () => { toast.success(L("غادرت الطلب الجماعي", "You left the group")); void utils.groupRequest.invalidate(); }, onError: (e) => toast.error(errMsg(e, t)) });
+  const g = q.data;
+  return <div className="container max-w-2xl py-8">
+    {q.isLoading ? <PageSkeleton /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : !g ? <EmptyState icon={<Users className="size-6" />} title={L("الرابط غير صحيح أو انتهى", "This link is wrong or has ended")} /> : <>
+      <PageHeader title={g.title} subtitle={<span className="flex flex-wrap items-center gap-2"><Tag tone="teal">{L("طلب جماعي", "Group request")}</Tag>{g.category && <span>{L(g.category.nameAr, g.category.nameEn)}</span>}<span className="flex items-center gap-1"><MapPin className="size-3.5" />{[emirateLabel(g.emirateCode, L), g.city, g.area].filter(Boolean).join(" · ")}</span></span>} />
+      <Section>
+        <p className="whitespace-pre-wrap text-sm leading-relaxed">{g.description}</p>
+        <div className="mt-4 flex flex-wrap gap-2 text-sm"><Tag tone="blue">{L(`${g.members} مشاركين`, `${g.members} members`)}</Tag><Tag>{L(`${g.totalUnits} وحدة حتى الآن`, `${g.totalUnits} units so far`)}</Tag>{g.startDate && <Tag>{L(`البدء ${fmtDate(g.startDate, locale)}`, `Start ${fmtDate(g.startDate, locale)}`)}</Tag>}</div>
+        <Note tone="privacy" className="mt-4">{L("لا نعرض أسماء المشاركين أو عناوينهم. عنوانك يصل فقط للمزوّد الذي يُرسى عليه الطلب، وتحصل على عقدك ومشروعك وفاتورتك باسمك، وتقيّم المزوّد بنفسك.", "Members' names and addresses are not shown. Your address goes only to the awarded provider; you get your own contract, project and invoice, and you rate the provider yourself.")}</Note>
+      </Section>
+      <div className="mt-4">
+        {g.isOrganizer ? <Note tone="info">{L("أنت منظّم هذا الطلب.", "You organize this request.")} <Link href={`/app/requests/${g.requestId}`} className="font-medium underline">{L("افتح الطلب", "Open the request")}</Link></Note>
+          : g.myUnits != null ? <Note tone="success" title={L("أنت مشارك في هذا الطلب", "You are part of this request")}>
+            <p>{L(`وحداتك: ${g.myUnits}`, `Your units: ${g.myUnits}`)} · {g.open ? L("يمكنك المغادرة قبل النشر.", "You can leave before it is published.") : <StatusBadge kind="request" status={g.status} />}</p>
+            {g.open && <Button size="sm" variant="ghost" className="mt-2" disabled={leave.isPending} onClick={() => leave.mutate({ requestId: g.requestId })}>{L("مغادرة", "Leave")}</Button>}
+          </Note>
+          : !g.open ? <Note tone="warn">{L("أُغلق الانضمام: نشر المنظّم الطلب.", "Joining is closed: the organizer published the request.")}</Note>
+          : !me.data ? <Section><p className="text-sm">{L("سجّل الدخول للانضمام بوحداتك وعنوانك.", "Sign in to join with your units and address.")}</p><Button className="mt-3" onClick={() => navigate(`/login?next=${encodeURIComponent(`/group/${code}`)}`)}><LogIn className="size-4" />{t("nav.login")}</Button></Section>
+          : <Section title={L("انضم للطلب", "Join the request")}>
+            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); join.mutate({ code, units, addressLine: address, notes: notes || undefined }); }}>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label={L("عدد الوحدات", "Units")} htmlFor="join-units" hint={g.unit ?? undefined}><Input id="join-units" type="number" min={1} max={500} value={units} onChange={(e) => setUnits(Math.max(1, Number(e.target.value) || 1))} dir="ltr" data-testid="join-units" /></Field>
+                <Field label={L("عنوانك (شقة/فيلا)", "Your address (flat/villa)")} htmlFor="join-address" required className="sm:col-span-2" hint={L("خاص: يصل للمزوّد بعد الترسية فقط", "Private: goes to the provider after award only")}><Input id="join-address" value={address} onChange={(e) => setAddress(e.target.value)} minLength={3} maxLength={300} required data-testid="join-address" /></Field>
+              </div>
+              <Field label={L("ملاحظة للمنظّم (اختياري)", "Note for the organizer (optional)")} htmlFor="join-notes"><Input id="join-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} /></Field>
+              <Button type="submit" disabled={join.isPending} data-testid="join-submit">{join.isPending && <Spinner />}{L("انضم", "Join")}</Button>
+            </form>
+          </Section>}
+      </div>
+    </>}
+  </div>;
+}
+
+/** The group requests I joined (organized by someone else), with my project once awarded. */
+export function JoinedGroups() {
+  const { L, locale } = useI18n();
+  const q = trpc.groupRequest.joined.useQuery(undefined, { retry: false });
+  const rows = q.data ?? [];
+  if (!rows.length) return null;
+  return <div data-testid="joined-groups"><Section title={L("طلبات جماعية انضممت لها", "Group requests I joined")}>
+    <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+      {rows.map((g) => <li key={g.requestId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+        <div className="min-w-0"><p className="font-medium">{g.title}</p><p className="text-xs text-muted-foreground">{L(`وحداتي ${g.myUnits} من ${g.totalUnits} · ${g.members} مشاركين`, `My units ${g.myUnits} of ${g.totalUnits} · ${g.members} members`)} · {fmtDateTime(g.quotesDeadline, locale)}</p></div>
+        <div className="flex items-center gap-2"><StatusBadge kind="request" status={g.status} />
+          {g.projectId ? <Button size="sm" asChild><Link href={`/app/projects/${g.projectId}`}>{L("مشروعي", "My project")}</Link></Button> : g.code ? <Button size="sm" variant="outline" asChild><Link href={`/group/${g.code}`}>{L("التفاصيل", "Details")}</Link></Button> : null}
+        </div>
+      </li>)}
+    </ul>
+  </Section></div>;
+}

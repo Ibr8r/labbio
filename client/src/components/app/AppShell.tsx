@@ -46,7 +46,7 @@ import {
   Undo2,
   BarChart3,
   type LucideIcon,
-  BellRing, FileSignature, UserPlus } from "lucide-react";
+  BellRing, FileSignature, UserPlus, Tags } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -77,6 +77,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 3, group: "work" },
     { to: "/app/projects", labelKey: "nav.projects", icon: Package, mobile: 4, group: "work" },
     { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
+    { to: "/app/sites", labelKey: "nav.sites", icon: Home, group: "work" },
     { to: "/app/contracts", labelKey: "nav.moneyHub", icon: ScrollText, group: "deals" },
     { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],
@@ -87,6 +88,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, mobile: 4, group: "work" },
     { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
     { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
+    { to: "/provider/packages", labelKey: "nav.packages", icon: Tags, group: "work" },
     { to: "/provider/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],

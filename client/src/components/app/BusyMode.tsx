@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarClock, Coffee } from "lucide-react";
+import { CalendarClock, Coffee, Siren } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -71,4 +71,23 @@ export function BusyMode({ compact = false }: { compact?: boolean }) {
       )}
     </section>
   );
+}
+
+/** Urgent requests (2–6 hour offers) reach available providers at once; a provider who cannot come fast turns them off. */
+export function EmergencyAlerts() {
+  const { L } = useI18n();
+  const utils = trpc.useUtils();
+  const profile = trpc.provider.profile.useQuery(undefined, { staleTime: 30_000 });
+  const set = trpc.provider.setEmergencyAlerts.useMutation({
+    onSuccess: (_r, v) => { void utils.provider.profile.invalidate(); toast.success(v.on ? L("ستصلك الطلبات العاجلة فوراً", "Urgent requests will reach you at once") : L("لن تصلك الطلبات العاجلة", "Urgent requests will not reach you")); },
+    onError: (e) => toast.error(e.message),
+  });
+  const p = profile.data;
+  if (!p || p.businessType === "supplier") return null;
+  const on = p.emergencyAlerts !== false;
+  return <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3" data-testid="emergency-alerts">
+    <div className="min-w-0"><p className="flex items-center gap-1.5 text-sm font-semibold"><Siren className="size-4 text-red-600" aria-hidden />{L("الطلبات العاجلة (طوارئ)", "Urgent requests (emergency)")}</p>
+      <p className="text-xs text-muted-foreground">{on ? L("تصلك فوراً الطلبات العاجلة في إماراتك، والعروض عليها تُغلق خلال 2 إلى 6 ساعات.", "Urgent requests in your emirates reach you at once; their offers close within 2 to 6 hours.") : L("متوقفة: لا تصلك الطلبات العاجلة.", "Off: urgent requests do not reach you.")}</p></div>
+    <Button size="sm" variant={on ? "outline" : "default"} disabled={set.isPending} onClick={() => set.mutate({ on: !on })} data-testid="emergency-toggle">{on ? L("إيقاف", "Turn off") : L("تفعيل", "Turn on")}</Button>
+  </div>;
 }

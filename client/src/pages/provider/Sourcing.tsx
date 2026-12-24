@@ -30,14 +30,15 @@ export default function Sourcing() {
   const columns: Column<Row>[] = [
     { key: "title", header: L("الطلب", "Request"), cell: (r) => <div><p className="font-medium">{r.title}</p><p className="num text-xs text-muted-foreground">{r.requestNo}</p></div>, searchValue: (r) => `${r.title} ${r.requestNo}` },
     { key: "project", header: L("المشروع", "Project"), cell: (r) => r.project ? <Link href={`/provider/projects/${r.project.id}`} className="text-primary hover:underline" onClick={(e) => e.stopPropagation()}><Num>{r.project.projectNo}</Num></Link> : "—", searchValue: (r) => r.project?.projectNo ?? "" },
+    { key: "kind", header: L("النوع", "Type"), cell: (r) => r.kind === "subcontract" ? <Tag tone="blue">{L("من الباطن", "Subcontract")}</Tag> : <Tag tone="teal">{L("مواد", "Materials")}</Tag>, searchValue: (r) => r.kind },
     { key: "status", header: t("a.status"), cell: (r) => <StatusBadge kind="request" status={r.status} />, searchValue: (r) => r.status },
-    { key: "offers", header: L("عروض الموردين", "Supplier offers"), cell: (r) => <Num>{r.offers}</Num>, sortValue: (r) => r.offers },
+    { key: "offers", header: L("العروض", "Offers"), cell: (r) => <Num>{r.offers}</Num>, sortValue: (r) => r.offers },
     { key: "deadline", header: L("آخر موعد", "Deadline"), cell: (r) => fmtDate(r.quotesDeadline, locale), sortValue: (r) => new Date(r.quotesDeadline).getTime() },
     { key: "awarded", header: L("قيمة الترسية", "Awarded"), cell: (r) => r.awarded ? <Money value={r.awarded} currency={r.currency} className="font-semibold" /> : "—", sortValue: (r) => Number(r.awarded ?? 0) },
   ];
   return <div className="space-y-6">
-    <PageHeader title={L("التوريد من الموردين", "Sourcing from suppliers")} subtitle={L("اطلب مواد مشاريعك من التجار والموردين على المنصة؛ يتنافسون بأسماء مستعارة وتختار أنت.", "Request your projects' materials from merchants & suppliers on the platform; they compete under aliases and you choose.")}
-      actions={<Button onClick={() => setOpen(true)}><PackagePlus className="size-4" aria-hidden />{L("طلب مواد جديد", "New materials request")}</Button>} />
+    <PageHeader title={L("التوريد من الموردين", "Sourcing from suppliers")} subtitle={L("اطلب مواد مشاريعك من التجار والموردين، أو أعطِ جزءاً من العمل لمزوّد آخر من الباطن؛ يتنافسون بأسماء مستعارة وتختار أنت.", "Request your projects' materials from merchants & suppliers, or give part of the work to another provider as a subcontract; they compete under aliases and you choose.")}
+      actions={<Button onClick={() => setOpen(true)}><PackagePlus className="size-4" aria-hidden />{L("طلب جديد", "New request")}</Button>} />
     <PrivacyNote>{L("لا يعرف المورد أي مشروع أو عميل تخصه المواد، ولا يرى عميلك عمليات الشراء. تتم المقارنة والترسية من صفحة الطلب كأي طلب عادي.", "Suppliers never learn which project or client the materials are for, and your client never sees your purchasing. Compare and award from the request page like any request.")}</PrivacyNote>
     <Section>
       <DataTable data={q.data} columns={columns} rowKey={(r) => r.id} isLoading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} onRowClick={(r) => nav(`/app/requests/${r.id}`)} exportName="materials-sourcing"
@@ -55,16 +56,18 @@ export function ProjectMaterialsPanel({ projectId }: { projectId: string }) {
   const d = q.data;
   if (!d) return null;
   return <Section title={L("المواد والتوريد", "Materials & sourcing")} description={L("ما التزمت به للموردين مقابل قيمة عقد المشروع. يظهر لك فقط.", "What you committed to suppliers against the project's contract value. Visible to you only.")}
-    actions={d.canSource ? <Button onClick={() => setOpen(true)}><PackagePlus className="size-4" aria-hidden />{L("طلب مواد", "Request materials")}</Button> : undefined}>
+    actions={d.canSource ? <Button onClick={() => setOpen(true)}><PackagePlus className="size-4" aria-hidden />{L("طلب مواد أو تعاقد من الباطن", "Materials or subcontract")}</Button> : undefined}>
     <div className="grid gap-3 sm:grid-cols-3">
       <div className="rounded-xl border border-border bg-muted/30 p-4"><p className="text-xs text-muted-foreground">{L("قيمة العقد", "Contract value")}</p><p className="mt-1 text-xl font-bold">{d.contractValue ? <Money value={d.contractValue} currency={d.currency} /> : "—"}</p></div>
       <div className="rounded-xl border border-border bg-muted/30 p-4"><p className="text-xs text-muted-foreground">{L("مواد مرساة", "Materials awarded")}</p><p className="mt-1 text-xl font-bold"><Money value={d.materialsCommitted} currency={d.currency} /></p>{d.materialsSharePct != null && <p className="num text-xs text-muted-foreground">{d.materialsSharePct}% {L("من العقد", "of contract")}</p>}</div>
+      {Number(d.subcontracted ?? 0) > 0 && <div className="rounded-xl border border-border bg-muted/30 p-4" data-testid="subcontracted"><p className="text-xs text-muted-foreground">{L("أعمال من الباطن مرساة", "Subcontracts awarded")}</p><p className="mt-1 text-xl font-bold"><Money value={d.subcontracted} currency={d.currency} /></p></div>}
       <div className="rounded-xl border border-border bg-muted/30 p-4"><p className="text-xs text-muted-foreground">{L("المتبقي قبل المصاريف الأخرى", "Left before other costs")}</p><p className={`mt-1 text-xl font-bold ${d.remaining && Number(d.remaining) < 0 ? "text-destructive" : ""}`}>{d.remaining ? <Money value={d.remaining} currency={d.currency} /> : "—"}</p></div>
     </div>
     {d.remaining && Number(d.remaining) < 0 && <Note className="mt-3" tone="warn">{L("تكلفة المواد تجاوزت قيمة العقد.", "Materials cost exceeds the contract value.")}</Note>}
     <ul className="mt-4 divide-y divide-border rounded-xl border border-border text-sm">
       {d.requests.length === 0 ? <li className="p-4 text-muted-foreground">{L("لا طلبات مواد لهذا المشروع.", "No materials requests for this project.")}</li> : d.requests.map((r) => <li key={r.id} className="flex flex-wrap items-center gap-2 p-3">
         <Link href={`/app/requests/${r.id}`} className="font-medium text-primary hover:underline">{r.title}</Link>
+        {r.kind === "subcontract" && <Tag tone="blue">{L("من الباطن", "Subcontract")}</Tag>}
         <StatusBadge kind="request" status={r.status} />
         <span className="text-xs text-muted-foreground"><Num>{r.offers}</Num> {L("عروض", "offers")} · {fmtDate(r.quotesDeadline, locale)}</span>
         {r.orders.map((o) => <Tag key={o.id} tone="teal"><Num>{o.projectNo}</Num></Tag>)}
@@ -86,7 +89,7 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [type, setType] = useState<"supply" | "rental">("supply");
+  const [type, setType] = useState<"supply" | "rental" | "service">("supply");
   const [mode, setMode] = useState<"rfq" | "sealed">("rfq");
   const [emirate, setEmirate] = useState("");
   const [city, setCity] = useState("");
@@ -96,7 +99,7 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
   const [lines, setLines] = useState<Line[]>([{ description: "", quantity: "1", unit: "unit" }]);
   const [tried, setTried] = useState(false);
   const publish = trpc.request.publish.useMutation({
-    onSuccess: (r) => { onOpenChange(false); void utils.sourcing.invalidate(); toast.success(L("نُشر طلب المواد للموردين المطابقين.", "Materials request published to matching suppliers.")); nav(`/app/requests/${r.id}`); },
+    onSuccess: (r) => { onOpenChange(false); void utils.sourcing.invalidate(); toast.success(type === "service" ? L("نُشر طلب التعاقد من الباطن للمزوّدين المطابقين.", "Subcontract request published to matching providers.") : L("نُشر طلب المواد للموردين المطابقين.", "Materials request published to matching suppliers.")); nav(`/app/requests/${r.id}`); },
     onError: (e) => toast.error(errMsg(e, t)),
   });
   const catOptions = useMemo(() => {
@@ -134,7 +137,7 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
       emirateCode: emirate, city: city.trim() || undefined, privateAddress: address.trim() ? { line1: address.trim() } : undefined,
       executionMode: "onsite", urgency: "normal", startDate: needBy ? new Date(needBy) : undefined, quotesDeadline: dl,
       siteVisitRequired: false, allowPartialAward: lines.length > 1, visibility: "public",
-      items: lines.map((l, i) => ({ description: l.description.trim(), quantity: l.quantity, unit: l.unit.trim() || "unit", alternativesAllowed: true, isMandatory: true, sortOrder: i })),
+      items: lines.map((l, i) => ({ description: l.description.trim(), quantity: l.quantity, unit: l.unit.trim() || "unit", alternativesAllowed: type !== "service", isMandatory: true, sortOrder: i })),
       fieldValues: [], invitedUserIds: [], attachmentIds: [], sourcingProjectId: project,
     });
   }
@@ -142,8 +145,8 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
   return <Dialog open={open} onOpenChange={(v) => { if (!publish.isPending) onOpenChange(v); }}>
     <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle>{L("طلب مواد من الموردين", "Request materials from suppliers")}</DialogTitle>
-        <DialogDescription>{L("يصل الطلب إلى التجار والموردين فقط، دون اسم مشروعك أو عميلك.", "Only merchants & suppliers receive it, without your project or client name.")}</DialogDescription>
+        <DialogTitle>{type === "service" ? L("تعاقد من الباطن لجزء من المشروع", "Subcontract part of the project") : L("طلب مواد من الموردين", "Request materials from suppliers")}</DialogTitle>
+        <DialogDescription>{type === "service" ? L("يصل الطلب لمزوّدي الخدمة الآخرين المطابقين فقط، دون اسم مشروعك أو عميلك. تبقى أنت المسؤول أمام عميلك عن العمل كاملاً، ويكون العقد مع المقاول من الباطن باسمك.", "Only other matching service providers receive it, without your project or client name. You stay responsible to your client for the whole work; the subcontract is in your name.") : L("يصل الطلب إلى التجار والموردين فقط، دون اسم مشروعك أو عميلك.", "Only merchants & suppliers receive it, without your project or client name.")}</DialogDescription>
       </DialogHeader>
       <div className="space-y-4">
         <Field label={L("المشروع", "Project")} required error={err("project")}>
@@ -163,7 +166,7 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
             </Select>
           </Field>
           <Field label={L("النوع", "Type")}>
-            <Select value={type} onValueChange={(v) => setType(v as "supply" | "rental")}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="supply">{L("توريد", "Supply")}</SelectItem><SelectItem value="rental">{L("تأجير معدات", "Equipment rental")}</SelectItem></SelectContent></Select>
+            <Select value={type} onValueChange={(v) => setType(v as "supply" | "rental" | "service")}><SelectTrigger className="w-full" data-testid="src-type"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="supply">{L("توريد", "Supply")}</SelectItem><SelectItem value="rental">{L("تأجير معدات", "Equipment rental")}</SelectItem><SelectItem value="service">{L("جزء من العمل (من الباطن)", "Part of the work (subcontract)")}</SelectItem></SelectContent></Select>
           </Field>
           <Field label={L("طريقة المنافسة", "Competition")}>
             <Select value={mode} onValueChange={(v) => setMode(v as "rfq" | "sealed")}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="rfq">{L("عروض أسعار", "Quotes (RFQ)")}</SelectItem><SelectItem value="sealed">{L("عروض مغلقة", "Sealed offers")}</SelectItem></SelectContent></Select>
@@ -193,7 +196,7 @@ export function NewSourcingDialog({ open, onOpenChange, projectId }: { open: boo
       </div>
       <DialogFooter className="gap-2">
         <Button variant="outline" onClick={() => onOpenChange(false)} disabled={publish.isPending}>{t("a.cancel")}</Button>
-        <Button onClick={submit} disabled={publish.isPending || (tried && invalid)}>{publish.isPending && <Spinner />}{L("نشر للموردين", "Publish to suppliers")}</Button>
+        <Button onClick={submit} disabled={publish.isPending || (tried && invalid)}>{publish.isPending && <Spinner />}{type === "service" ? L("نشر للمزوّدين", "Publish to providers") : L("نشر للموردين", "Publish to suppliers")}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

@@ -157,6 +157,11 @@ function Footer() {
               </Link>
             </li>
             <li>
+              <Link href="/packages" className="hover:text-white">
+                {t("nav.packagesBrowse")}
+              </Link>
+            </li>
+            <li>
               <Link href="/providers/join" className="hover:text-white">
                 {t("nav.forProviders")}
               </Link>

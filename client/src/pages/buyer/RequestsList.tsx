@@ -1,3 +1,4 @@
+import { JoinedGroups } from "./GroupRequest";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
@@ -50,6 +51,7 @@ export default function RequestsList() {
   ];
   return <>
     <PageHeader title={t("nav.requests")} subtitle={L("إدارة طلباتك من المسودة إلى المقارنة والترسية.", "Manage your requests from draft through comparison and award.")} actions={<Button asChild><Link href="/request?for=me"><Plus className="size-4" aria-hidden />{L("طلب شخصي جديد", "New personal request")}</Link></Button>} />
+    <div className="mb-4"><JoinedGroups /></div>
     <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <SimpleSelect value={status} onChange={(v) => { setStatus(v); reset(); }} options={[{ value: "", label: L("كل الحالات", "All statuses") }, ...STATUSES.map((s) => ({ value: s, label: t(`st.request.${s}`) }))]} ariaLabel={t("a.status")} />
       <SimpleSelect value={categoryId} onChange={(v) => { setCategoryId(v); reset(); }} options={[{ value: "", label: L("كل الفئات", "All categories") }, ...categories]} ariaLabel={L("تصفية حسب الفئة", "Filter by category")} />

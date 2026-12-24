@@ -20,6 +20,10 @@ import Home from "./pages/public/Home";
 const Categories = lazy(() => import("./pages/public/Categories"));
 const CategoryDetail = lazy(() => import("./pages/public/CategoryDetail"));
 const ProviderPublic = lazy(() => import("./pages/public/ProviderPublic"));
+const PackagesBrowse = lazy(() => import("./pages/public/Packages"));
+const PackageOrder = lazy(() => import("./pages/public/Packages").then((m) => ({ default: m.PackageOrderPage })));
+const GroupJoin = lazy(() => import("./pages/buyer/GroupRequest"));
+const ProviderPackages = lazy(() => import("./pages/provider/Packages"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Business = lazy(() => import("./pages/public/Business"));
 const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
@@ -37,6 +41,7 @@ const BuyerDashboard = lazy(() => import("./pages/buyer/Dashboard"));
 const RequestsList = lazy(() => import("./pages/buyer/RequestsList"));
 const RequestWizard = lazy(() => import("./pages/buyer/RequestWizard"));
 const RequestDetail = lazy(() => import("./pages/buyer/RequestDetail"));
+const SitesPage = lazy(() => import("./pages/buyer/Sites"));
 
 /* provider */
 const ProviderDashboard = lazy(() => import("./pages/provider/Dashboard"));
@@ -199,6 +204,9 @@ const HomePage = pub(Home);
 const CategoriesPage = pub(Categories);
 const CategoryDetailPage = pub(CategoryDetail);
 const ProviderPublicPage = pub(ProviderPublic);
+const PackagesBrowsePage = pub(PackagesBrowse);
+const PackageOrderPage = pub(PackageOrder);
+const GroupJoinPage = pub(GroupJoin);
 const HowItWorksPage = pub(HowItWorks);
 const BusinessPage = pub(Business);
 const ProviderJoinPage = pub(ProviderJoin);
@@ -246,6 +254,7 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app/requests/:id" component={RequestDetail} />
       <Route path="/app/projects" component={() => <ProjectsList scope="buyer" />} />
       <Route path="/app/warranties" component={MyWarranties} />
+      <Route path="/app/sites" component={SitesPage} />
       <Route path="/app/projects/:id" component={ProjectDetailRoute} />
       <Route path="/app/contracts" component={() => <ContractsList scope="buyer" />} />
       <Route path="/app/contracts/:id" component={ContractDetailRoute} />
@@ -276,6 +285,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/pending" component={Pending} />
       <Route path="/provider/quotes" component={Quotes} />
       <Route path="/provider/sourcing" component={Sourcing} />
+      <Route path="/provider/packages" component={ProviderPackages} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
       <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
       <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />
@@ -454,6 +464,9 @@ export default function App() {
       <Route path="/business" component={BusinessPage} />
       <Route path="/providers/join" component={ProviderJoinPage} />
       <Route path="/providers/:id" component={ProviderPublicPage} />
+      <Route path="/packages" component={PackagesBrowsePage} />
+      <Route path="/packages/:id" component={PackageOrderPage} />
+      <Route path="/group/:code" component={GroupJoinPage} />
       <Route path="/suppliers/join" component={SupplierJoinPage} />
       <Route path="/suppliers">{() => <Redirect to="/suppliers/join" />}</Route>
       <Route path="/help" component={HelpPage} />
