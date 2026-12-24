@@ -72,6 +72,7 @@ describe("workspace pages are linked from the control panel", () => {
   const OPENED_FROM_A_PAGE = new Set([
     "/app/requests/new", // "new request" buttons
     "/company/new", "/supplier/register", // account sign-up (account types page, gates)
+    "/app/notifications", "/provider/notifications", "/company/notifications", "/supplier/notifications", // «See all» in the bell of every account
   ]);
   // a route that only redirects (an old address) is not a page of its own
   const pages = [...app.matchAll(/<Route path="([^"]+)"[^\n]*/g)]
