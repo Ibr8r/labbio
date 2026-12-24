@@ -102,7 +102,7 @@ export function CategoryBrowser({ onPick, selected, multi = false, minLevel = 2,
           )}
 
           {step.kind === "groups" && (groups.isLoading ? <Spinner /> : (
-            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
               {shown.map((g) => (
                 <li key={g.id}>
                   <button type="button" onClick={() => setStep({ kind: "group", id: g.id })} className="flex h-full w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-start text-sm hover:border-teal/60 hover:bg-accent">
@@ -115,7 +115,7 @@ export function CategoryBrowser({ onPick, selected, multi = false, minLevel = 2,
           ))}
 
           {step.kind === "group" && group && (
-            <ul className="grid gap-2 sm:grid-cols-2">
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
               {group.sections.map((c) => (
                 <li key={c.id}>
                   <button type="button" onClick={() => setStep({ kind: "children", parent: c, trail: [c] })} className="flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-start text-sm hover:border-teal/60 hover:bg-accent">
