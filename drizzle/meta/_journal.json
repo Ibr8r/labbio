@@ -351,6 +351,13 @@
       "when": 1798122308579,
       "tag": "0049_ask_labibid",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "5",
+      "when": 1798123734426,
+      "tag": "0050_tours_on_account",
+      "breakpoints": true
     }
   ]
 }

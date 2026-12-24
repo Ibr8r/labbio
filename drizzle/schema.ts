@@ -81,6 +81,8 @@ export const userSettings = mysqlTable("user_settings", {
   activeWorkspace: varchar("activeWorkspace", { length: 32 }).default("buyer").notNull(),
   notifPrefs: json("notifPrefs"),
   quietHours: json("quietHours"),
+  /** Account types whose first-visit tour the person finished or closed: kept on the account, so it does not come back on another device. */
+  seenTours: json("seenTours").$type<string[]>(),
   updatedAt: updated(),
 });
 

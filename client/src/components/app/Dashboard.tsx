@@ -51,7 +51,14 @@ export function PendingPreview({ ws, title, only }: { ws: Workspace; title?: str
   const inAccount = (q.data?.items ?? []).filter((i) => i.account === cur?.key);
   const mine = inAccount.filter((i) => !only || only(i.kind));
   const rest = inAccount.length - mine.length;
-  const top = mine.slice(0, 3);
+  // the same kind of step many times («3 contracts to sign») is one line with its count; it opens the full list
+  const groups: Array<{ first: (typeof mine)[number]; count: number }> = [];
+  for (const i of mine) {
+    const g = groups.find((x) => x.first.kind === i.kind);
+    if (g) g.count += 1;
+    else groups.push({ first: i, count: 1 });
+  }
+  const top = groups.slice(0, 3);
   return (
     <section className="surface overflow-hidden" data-testid="dash-pending" aria-labelledby="dash-pending-h">
       <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
@@ -59,7 +66,7 @@ export function PendingPreview({ ws, title, only }: { ws: Workspace; title?: str
           {title ?? L("بانتظارك", "Waiting for you")}
           {mine.length > 0 && <span className="num rounded-full bg-[var(--st-warn-bg)] px-2 text-xs font-bold leading-6 text-[var(--st-warn-fg)]">{mine.length}</span>}
         </h2>
-        {mine.length > 3 && <Link href={pendingPage(ws)} className="text-sm font-medium text-primary hover:underline">{L("عرض الكل", "View all")} (<Num>{mine.length}</Num>)</Link>}
+        {groups.length > 3 && <Link href={pendingPage(ws)} className="text-sm font-medium text-primary hover:underline">{L("عرض الكل", "View all")} (<Num>{mine.length}</Num>)</Link>}
       </div>
       {q.isLoading ? <div className="p-4"><SkeletonRows rows={2} /></div> : !top.length ? (
         <p className="flex items-center gap-2 px-4 py-4 text-sm text-muted-foreground" data-testid="dash-pending-empty">
@@ -67,16 +74,16 @@ export function PendingPreview({ ws, title, only }: { ws: Workspace; title?: str
         </p>
       ) : (
         <ul className="divide-y divide-border">
-          {top.map((i) => {
+          {top.map(({ first: i, count }) => {
             const k = PENDING_KIND[i.kind];
             const I = k.icon;
             return (
               <li key={i.key}>
-                <Link href={i.href ?? `${base(i.side)}/${i.path}`} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50">
+                <Link href={count > 1 ? pendingPage(ws) : i.href ?? `${base(i.side)}/${i.path}`} data-testid={count > 1 ? "dash-pending-group" : undefined} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50">
                   <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", i.priority === "high" ? "bg-[var(--st-warn-bg)] text-[var(--st-warn-fg)]" : "bg-muted text-muted-foreground")}><I className="size-4" aria-hidden /></span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-2 text-sm font-medium">{k.label(L, i)}{i.priority === "high" && <Tag tone="urgent">{L("عاجل", "Urgent")}</Tag>}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{i.title}{i.ref && i.ref !== i.title ? <> · <Num>{i.ref}</Num></> : null}</span>
+                    <span className="flex flex-wrap items-center gap-2 text-sm font-medium">{k.label(L, i)}{count > 1 && <span className="num rounded-full bg-muted px-2 text-xs leading-5">×<Num>{count}</Num></span>}{i.priority === "high" && <Tag tone="urgent">{L("عاجل", "Urgent")}</Tag>}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{count > 1 ? L(`${i.title} و${count - 1} غيره`, `${i.title} and ${count - 1} more`) : <>{i.title}{i.ref && i.ref !== i.title ? <> · <Num>{i.ref}</Num></> : null}</>}</span>
                   </span>
                   <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-primary sm:flex">{k.action(L)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
                 </Link>
@@ -179,5 +186,18 @@ export function ListCard({ title, href, linkLabel, children, testId }: { title: 
       </div>
       {children}
     </section>
+  );
+}
+
+/** The platform's legal points in one short line; the full text opens on request (it used to fill every dashboard). */
+export function LegalLine() {
+  const { L, t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <p className="text-xs leading-relaxed text-muted-foreground" data-testid="legal-line">
+      {t("flags.free")}{" "}
+      {open ? <>{t("m.noFunds")} {t("m.noTaxInvoice")} </> : null}
+      <button type="button" className="font-medium text-primary hover:underline" onClick={() => setOpen((v) => !v)} aria-expanded={open}>{open ? L("أقل", "Less") : L("اعرف أكثر", "Learn more")}</button>
+    </p>
   );
 }

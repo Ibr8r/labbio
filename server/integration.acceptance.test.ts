@@ -6787,4 +6787,13 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await c.ask.history({ account: "buyer" })).messages).toHaveLength(0);
     expect((await db().select().from(s.aiConversations).where(and(eq(s.aiConversations.ownerUserId, me.id), eq(s.aiConversations.status, "archived")))).length).toBe(1);
   });
+  it("the first-visit tour is remembered on the account, for every device", async () => {
+    const u = await mkUser("Tour person");
+    const c = caller(u);
+    expect((await c.me.bootstrap()).settings.seenTours ?? null).toBeNull();
+    await c.me.markTourSeen({ workspace: "buyer" });
+    await c.me.markTourSeen({ workspace: "buyer" });
+    await c.me.markTourSeen({ workspace: "provider" });
+    expect((await c.me.bootstrap()).settings.seenTours).toEqual(["buyer", "provider"]);
+  });
 });

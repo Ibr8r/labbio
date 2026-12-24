@@ -11,6 +11,7 @@ import {
   X,
   FileText,
 } from "lucide-react";
+import { Link } from "wouter";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -247,6 +248,7 @@ export function StatCard({
   icon,
   tone = "default",
   className,
+  href,
 }: {
   label: ReactNode;
   value: ReactNode;
@@ -254,6 +256,8 @@ export function StatCard({
   icon?: ReactNode;
   tone?: "default" | "teal" | "gold" | "danger";
   className?: string;
+  /** The list the figure counts: the whole card opens it. */
+  href?: string;
 }) {
   const tones = {
     default: "bg-navy/5 text-navy dark:bg-white/10 dark:text-white",
@@ -261,8 +265,8 @@ export function StatCard({
     gold: "bg-gold/15 text-[#8a6d12] dark:text-gold",
     danger: "bg-destructive/10 text-destructive",
   } as const;
-  return (
-    <div className={cn("surface p-4 shadow-xs sm:p-5", className)}>
+  const body = (
+    <>
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-medium text-muted-foreground">{label}</p>
         {icon && (
@@ -283,7 +287,12 @@ export function StatCard({
         {value}
       </p>
       {hint && <div className="mt-1 text-xs text-muted-foreground">{hint}</div>}
-    </div>
+    </>
+  );
+  return href ? (
+    <Link href={href} className={cn("surface block p-4 shadow-xs transition-colors hover:border-teal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5", className)} data-testid="stat-link">{body}</Link>
+  ) : (
+    <div className={cn("surface p-4 shadow-xs sm:p-5", className)}>{body}</div>
   );
 }
 

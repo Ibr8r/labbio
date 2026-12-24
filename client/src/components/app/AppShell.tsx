@@ -500,7 +500,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* the first-visit tour waits until the terms are accepted, so the two never cover each other */}
-      {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />}
+      {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} seenOnAccount={(me.data.settings as { seenTours?: string[] | null } | null)?.seenTours} />}
 
       {/* «اسأل لبيبد»: the assistant of the account in use (not on staff pages) */}
       <AskLabiBid ws={ws} />

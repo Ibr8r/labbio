@@ -84,9 +84,9 @@ export default function CompanyHome() {
         <OrgPublishingNote org={o} />
         <PendingPreview ws="company" />
         <Kpis>
-          <StatCard label={L("طلباتي المفتوحة", "My open requests")} value={<Num>{openReqs.data?.total ?? 0}</Num>} icon={<ClipboardList className="size-5" aria-hidden />} />
-          <StatCard label={L("بانتظار الموافقة", "Awaiting approval")} value={<Num>{waitingApproval.data?.total ?? 0}</Num>} icon={<Hourglass className="size-5" aria-hidden />} />
-          <StatCard label={L("كل طلباتي", "All my requests")} value={<Num>{requests.data?.total ?? 0}</Num>} />
+          <StatCard href={`/company/requests?org=${orgId}&status=published`} label={L("طلباتي المفتوحة", "My open requests")} value={<Num>{openReqs.data?.total ?? 0}</Num>} icon={<ClipboardList className="size-5" aria-hidden />} />
+          <StatCard href={`/company/requests?org=${orgId}&status=pending_approval`} label={L("بانتظار الموافقة", "Awaiting approval")} value={<Num>{waitingApproval.data?.total ?? 0}</Num>} icon={<Hourglass className="size-5" aria-hidden />} />
+          <StatCard href={`/company/requests?org=${orgId}`} label={L("كل طلباتي", "All my requests")} value={<Num>{requests.data?.total ?? 0}</Num>} />
         </Kpis>
         {requestsCard}
       </div>
@@ -123,10 +123,10 @@ export default function CompanyHome() {
       )}
       {!isNew && (
         <Kpis>
-          <StatCard label={L("طلبات مفتوحة", "Open requests")} value={<Num>{openReqs.data?.total ?? 0}</Num>} hint={L("تستقبل العروض الآن", "Receiving offers now")} icon={<ClipboardList className="size-5" aria-hidden />} />
-          <StatCard label={L("بانتظار الموافقة", "Awaiting approval")} value={<Num>{waitingApproval.data?.total ?? 0}</Num>} hint={L("قبل النشر", "Before publishing")} icon={<Hourglass className="size-5" aria-hidden />} />
-          <StatCard label={L("مشاريع قيد التنفيذ", "Projects in progress")} value={<Num>{projects.data?.total ?? 0}</Num>} icon={<FolderKanban className="size-5" aria-hidden />} />
-          <StatCard label={L("موافقات معلّقة", "Pending approvals")} value={approvals.data ? <Num>{approvals.data.length}</Num> : "—"} hint={L("في الشركة كلها", "Across the company")} icon={<Workflow className="size-5" aria-hidden />} />
+          <StatCard href={`/company/requests?org=${orgId}&status=published`} label={L("طلبات مفتوحة", "Open requests")} value={<Num>{openReqs.data?.total ?? 0}</Num>} hint={L("تستقبل العروض الآن", "Receiving offers now")} icon={<ClipboardList className="size-5" aria-hidden />} />
+          <StatCard href={`/company/requests?org=${orgId}&status=pending_approval`} label={L("بانتظار الموافقة", "Awaiting approval")} value={<Num>{waitingApproval.data?.total ?? 0}</Num>} hint={L("قبل النشر", "Before publishing")} icon={<Hourglass className="size-5" aria-hidden />} />
+          <StatCard href={`/company/projects?org=${orgId}`} label={L("مشاريع قيد التنفيذ", "Projects in progress")} value={<Num>{projects.data?.total ?? 0}</Num>} icon={<FolderKanban className="size-5" aria-hidden />} />
+          <StatCard href={`/company/approvals?org=${orgId}`} label={L("موافقات معلّقة", "Pending approvals")} value={approvals.data ? <Num>{approvals.data.length}</Num> : "—"} hint={L("في الشركة كلها", "Across the company")} icon={<Workflow className="size-5" aria-hidden />} />
         </Kpis>
       )}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

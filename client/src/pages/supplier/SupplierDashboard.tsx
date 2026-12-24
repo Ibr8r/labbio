@@ -50,9 +50,9 @@ export default function SupplierDashboard() {
 
       {!isNew && (
         <Kpis>
-          <StatCard label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} hint={d.winRate == null ? undefined : <>{L("نسبة الفوز", "Win rate")} <Num>{`${d.winRate}%`}</Num></>} icon={<Briefcase className="size-5" />} />
-          <StatCard label={L("طلبات قيد التنفيذ", "Open orders")} value={<Num>{d.openOrders}</Num>} icon={<Truck className="size-5" />} />
-          <StatCard label={L("أصناف تحت حد الطلب", "Items below reorder point")} value={<Num>{d.lowStock}</Num>} icon={<AlertTriangle className="size-5" />} tone={d.lowStock ? "danger" : "default"} />
+          <StatCard href={`/supplier/quotes?org=${org.orgId}`} label={L("عروض نشطة", "Active offers")} value={<Num>{d.activeQuotes}</Num>} hint={d.winRate == null ? undefined : <>{L("نسبة الفوز", "Win rate")} <Num>{`${d.winRate}%`}</Num></>} icon={<Briefcase className="size-5" />} />
+          <StatCard href={`/supplier/orders?org=${org.orgId}`} label={L("طلبات قيد التنفيذ", "Open orders")} value={<Num>{d.openOrders}</Num>} icon={<Truck className="size-5" />} />
+          <StatCard href={`/supplier/inventory?org=${org.orgId}`} label={L("أصناف تحت حد الطلب", "Items below reorder point")} value={<Num>{d.lowStock}</Num>} icon={<AlertTriangle className="size-5" />} tone={d.lowStock ? "danger" : "default"} />
           <StatCard label={L("مرتجعات مفتوحة", "Open returns")} value={<Num>{d.openReturns}</Num>} icon={<Undo2 className="size-5" />} tone={d.openReturns ? "danger" : "default"} />
         </Kpis>
       )}

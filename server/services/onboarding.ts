@@ -66,7 +66,7 @@ export const meRouter = router({
       pendingInvites,
       /** Terms / privacy versions still to accept: the app asks before going on. */
       pendingTerms: a.user.id > 0 ? await (await import("./legal")).pendingTerms(d, a.user.id) : [],
-      settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer" },
+      settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer", seenTours: null },
       capabilities: {
         canBuy: true,
         canProvide: Boolean(a.serviceProvider && a.serviceProvider.status === "active"),
@@ -93,6 +93,17 @@ export const meRouter = router({
 
   /** "Complete your account": what a provider, company or merchant workspace still needs. */
   setupChecklist: setupChecklistProcedure,
+
+  /** The first-visit tour of an account type was finished or closed: remembered on the account (every device). */
+  markTourSeen: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const userId = ctx.actor.user.id;
+    const ex = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, userId)))[0];
+    const seen = Array.from(new Set([...((ex?.seenTours as string[] | null) ?? []), input.workspace]));
+    if (ex) await d.update(s.userSettings).set({ seenTours: seen }).where(eq(s.userSettings.userId, userId));
+    else await d.insert(s.userSettings).values({ userId, seenTours: seen });
+    return { ok: true, seenTours: seen };
+  }),
 
   /** Workspace switch: only allowed to a workspace the actor actually has. */
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {

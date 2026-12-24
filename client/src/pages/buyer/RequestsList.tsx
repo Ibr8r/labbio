@@ -24,7 +24,8 @@ export default function RequestsList() {
   const catalog = useBuyerCatalog();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
-  const [status, setStatus] = useState("");
+  // a dashboard figure opens the list already filtered (?status=published)
+  const [status, setStatus] = useState(() => { const v = new URLSearchParams(window.location.search).get("status") ?? ""; return (STATUSES as readonly string[]).includes(v) ? v : ""; });
   // the personal account lists personal requests only; an old "?org=" link opens that company's own list
   const [orgId] = useState(() => new URLSearchParams(window.location.search).get("org") ?? "");
   const [categoryId, setCategoryId] = useState("");

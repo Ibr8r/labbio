@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Note, Num, PageHeader, PageSkeleton, Section, StatCard, StatusBadge } from "@/components/app/ui";
-import { DashHeader, Kpis, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
+import { DashHeader, Kpis, LegalLine, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 import { SetupChecklist } from "@/components/app/SetupChecklist";
 import { BusyMode, EmergencyAlerts } from "@/components/app/BusyMode";
 import { DeadlineCountdown, ModeBadge, MyQuoteStatus, useProviderCatalog, type QuoteRow, type RequestRow } from "./_shared";
@@ -83,9 +83,9 @@ export default function Dashboard() {
         <>
           {!isNew && <>
           <Kpis>
-            <StatCard label={L("عروضي النشطة", "My active offers")} value={<Num>{s.activeQuotes}</Num>} hint={L("عروض مُقدَّمة أو معدّلة أو في القائمة المختصرة.", "Submitted, revised or shortlisted offers.")} icon={<PenLine className="size-5" aria-hidden />} tone="teal" />
+            <StatCard href="/provider/quotes" label={L("عروضي النشطة", "My active offers")} value={<Num>{s.activeQuotes}</Num>} hint={L("عروض مُقدَّمة أو معدّلة أو في القائمة المختصرة.", "Submitted, revised or shortlisted offers.")} icon={<PenLine className="size-5" aria-hidden />} tone="teal" />
             <StatCard label={L("نسبة الفوز", "Win rate")} value={s.winRate == null ? L("لا توجد نتائج محسومة بعد", "No decisions yet") : <><Num>{fmtNum(s.winRate)}</Num>%</>} hint={<TooltipProvider><Tooltip><TooltipTrigger asChild><span tabIndex={0} className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4">{L("كيف تُحسب؟", "How is this calculated?")}</span></TooltipTrigger><TooltipContent className="max-w-xs">{L("العروض المقبولة ÷ (المقبولة + غير المختارة + منتهية الصلاحية).", "Accepted offers / (accepted + not selected + expired).")}</TooltipContent></Tooltip></TooltipProvider>} icon={<Target className="size-5" aria-hidden />} tone="gold" />
-            <StatCard label={L("مشاريع جارية", "Active projects")} value={<Num>{s.projectsActive}</Num>} icon={<Package className="size-5" aria-hidden />} />
+            <StatCard href="/provider/projects" label={L("مشاريع جارية", "Active projects")} value={<Num>{s.projectsActive}</Num>} icon={<Package className="size-5" aria-hidden />} />
             <StatCard label={t("r.rating")} value={s.rating == null ? t("r.noReviews") : <><Num>{fmtNum(s.rating, 1)}</Num><span className="text-sm text-muted-foreground"> / 5</span></>} hint={s.reviewCount ? <><Num>{s.reviewCount}</Num> {t("r.reviews")}</> : t("r.noReviews")} icon={<Star className="size-5" aria-hidden />} tone="gold" />
           </Kpis>
           <div className="grid gap-3 md:grid-cols-2">
@@ -105,7 +105,7 @@ export default function Dashboard() {
       <Section title={t("nav.quotes")} actions={<Button asChild variant="ghost" size="sm"><Link href={`${providerBase()}/quotes`}>{L("عرض الكل", "View all")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>}>
         <DataTable data={quotes.data?.items} columns={quoteColumns} rowKey={(r) => r.id} isLoading={quotes.isLoading} error={quotes.error} onRetry={() => void quotes.refetch()} onRowClick={(r) => nav(`${providerBase()}/quotes?quote=${r.id}`)} initialPageSize={5} pageSizeOptions={[5]} empty={L("قدّم أول عرضك على طلب مناسب. تظهر هنا المسودات والعروض المقدّمة وقرارات العميل.", "Submit your first offer on a suitable request. Drafts, submitted offers and buyer decisions will appear here.")} />
       </Section>
-      <Note tone="legal">{t("flags.free")} {t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
+      <LegalLine />
     </div>
   );
 }

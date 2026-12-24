@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -19,10 +19,12 @@ export default function CompanyRequests() {
   const [, nav] = useLocation();
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
+  // a dashboard figure opens the list already filtered (?status=published)
+  const [status, setStatus] = useState(() => new URLSearchParams(window.location.search).get("status")?.replace(/[^a-z_]/g, "") ?? "");
   const [page, setPage] = useState(1);
+  const prevOrg = useRef(orgId);
   useEffect(() => { const timer = window.setTimeout(() => { setSearch(q); setPage(1); }, 250); return () => window.clearTimeout(timer); }, [q]);
-  useEffect(() => { setPage(1); setQ(""); setSearch(""); setStatus(""); }, [orgId]);
+  useEffect(() => { if (prevOrg.current === orgId) return; prevOrg.current = orgId; setPage(1); setQ(""); setSearch(""); setStatus(""); }, [orgId]);
   const query = trpc.request.mine.useQuery({ orgId, page, pageSize: 100, q: search || undefined, status: status || undefined }, { enabled: Boolean(orgId) });
   const members = trpc.org.members.useQuery({ orgId }, { enabled: Boolean(orgId) });
   const requester = (id: number) => members.data?.find((m) => m.userId === id)?.name || L("عضو الشركة", "Organization member");
