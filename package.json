@@ -24,6 +24,7 @@
     "db:backup": "node scripts/db-backup.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-s3": "^3.1164.0",
     "@aws-sdk/s3-request-presigner": "^3.1164.0",
     "@hookform/resolvers": "^5.2.2",

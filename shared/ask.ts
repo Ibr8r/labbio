@@ -56,7 +56,7 @@ const STOP = new Set(["في", "من", "على", "الى", "عن", "ما", "ما�
 const tokens = (s: string) => normalizeSearch(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)).map((w) => w.replace(/^(ال|وال|بال|لل)/, ""));
 
 /** The help answers that best match a question: word overlap, the question text weighing more than the answer. */
-export function rankHelp(question: string, entries: HelpEntry[], limit = 2): HelpEntry[] {
+export function rankHelp(question: string, entries: HelpEntry[], limit = 2, minScore = 1): HelpEntry[] {
   const q = new Set(tokens(question));
   if (!q.size) return [];
   const scored = entries.map((e) => {
@@ -66,7 +66,7 @@ export function rankHelp(question: string, entries: HelpEntry[], limit = 2): Hel
     for (const w of Array.from(q)) score += head.has(w) ? 3 : body.has(w) ? 1 : 0;
     return { e, score: score / q.size };
   });
-  return scored.filter((x) => x.score >= 1).sort((a, b) => b.score - a.score).slice(0, limit).map((x) => x.e);
+  return scored.filter((x) => x.score >= minScore && x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit).map((x) => x.e);
 }
 
 /** Two questions are the same for staff review when their words are. */

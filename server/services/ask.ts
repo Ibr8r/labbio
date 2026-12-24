@@ -15,6 +15,7 @@ import { approvalsFor, pendingFor, withAccounts, type PendingItem } from "./pend
 import { FLAGS, UAE_EMIRATES } from "../domain/constants";
 import { understand } from "./intake";
 import { scrubPii } from "../domain/privacy";
+import { ASK_CLAUDE_PROMPT_VERSION, askClaude } from "./askClaude";
 import { detectIntent, findReference, isCancel, isSkip, requestNeed, type AskChip, type AskDraft, type AskDraftQuestion, isHowQuestion, isWhereQuestion, rankHelp, sameQuestion, vatAmount, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
 
 export const ASK_PROMPT_VERSION = "ask.rules.v1";
@@ -288,9 +289,9 @@ async function referenceAnswer(a: Actor, scope: AccountScope, ref: string): Prom
 }
 
 /** «Where do I find …?»: the pages of this account by the words people use for them. */
-function whereAnswer(question: string, scope: AccountScope): AskAnswer | null {
+/** The pages of this kind of account (null: the page is not in this kind of account). */
+function accountPages(scope: AccountScope): Array<[RegExp, string, string, string | null]> {
   const { root, q, side } = bases(scope);
-  const t = question.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
   const org = scope.kind === "company" || scope.kind === "supplier";
   const PAGES: Array<[RegExp, string, string, string | null]> = [
     [/(فاتور|فواتير|invoice)/, "الفواتير", "Invoices", `${root}/invoices${q}`],
@@ -327,7 +328,12 @@ function whereAnswer(question: string, scope: AccountScope): AskAnswer | null {
     [/(طلب|طلبات|request)/, "الطلبات", "Requests", side === "buyer" ? `${root}/requests${q}` : `${root}/opportunities${q}`],
     [/(مساعد|help|faq|اسئله)/, "مركز المساعدة", "Help center", "/help"],
   ];
-  for (const [re, ar, en, href] of PAGES) {
+  return PAGES;
+}
+
+function whereAnswer(question: string, scope: AccountScope): AskAnswer | null {
+  const t = question.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
+  for (const [re, ar, en, href] of accountPages(scope)) {
     if (!re.test(t)) continue;
     if (!href) return answer(`صفحة «${ar}» ليست في هذا النوع من الحسابات. بدّل إلى الحساب المناسب من قائمة الحسابات أعلى الصفحة.`, `The «${en}» page is not in this kind of account. Switch to the right account from the accounts menu at the top.`);
     return answer(`تجد «${ar}» هنا:`, `You will find «${en}» here:`, [], [link(ar, en, href)]);
@@ -432,7 +438,7 @@ export function timeAnswer(now = new Date()): AskAnswer {
 }
 
 /** Answer one question for one account. Exported for tests. */
-export async function answerQuestion(a: Actor, key: string, scope: AccountScope, question: string, prev: AskAnswer | null = null): Promise<{ intent: AskIntent; answer: AskAnswer; answered: boolean }> {
+export async function answerQuestion(a: Actor, key: string, scope: AccountScope, question: string, prev: AskAnswer | null = null): Promise<{ intent: AskIntent; answer: AskAnswer; answered: boolean; model?: string }> {
   const { q } = bases(scope);
   const side = accountSide(scope);
   // the person is answering the assistant's question about a request it is preparing
@@ -478,6 +484,10 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
   }
   intent = "help";
   if (help.length) return { intent, answered: true, answer: helpAnswer() };
+  // nothing built in fits: Claude answers if the owner turned it on (ANTHROPIC_API_KEY), from the help answers and the page list only
+  const pages = accountPages(scope).filter((p): p is [RegExp, string, string, string] => !!p[3]).map(([, ar, en, href]) => ({ labelAr: ar, labelEn: en, href }));
+  const ai = await askClaude({ question: scrubPii(question), accountKind: scope.kind, help: rankHelp(question, await helpEntries(), 6, 0.2), pages: [...new Map(pages.map((p) => [p.href, p])).values()] });
+  if (ai) return { intent, answered: true, answer: ai.answer, model: ai.model };
   return {
     intent, answered: false,
     answer: answer("لم أجد جواباً لهذا السؤال بعد. سجّلته ليضيف فريقنا الجواب، ويمكنك إرساله للدعم الآن.", "I do not have an answer to this yet. I saved it so our team adds one, and you can send it to support now.", [], [{ kind: "support" }, link("مركز المساعدة", "Help center", "/help")]),
@@ -534,7 +544,7 @@ export const askRouter = router({
     const now = new Date();
     // the question is kept as asked for its owner; staff review shows it with numbers and contacts masked
     await d.insert(s.aiMessages).values({ id: qId, conversationId: c.id, role: "user", content: input.text, provider: "rules", promptVersion: ASK_PROMPT_VERSION, intent: res.intent, answered: res.answered, createdAt: now });
-    await d.insert(s.aiMessages).values({ id: aId, conversationId: c.id, role: "assistant", content: JSON.stringify(res.answer), provider: "rules", promptVersion: ASK_PROMPT_VERSION, intent: res.intent, createdAt: new Date(now.getTime() + 1) });
+    await d.insert(s.aiMessages).values({ id: aId, conversationId: c.id, role: "assistant", content: JSON.stringify(res.answer), provider: res.model ? "claude" : "rules", model: res.model ?? null, promptVersion: res.model ? ASK_CLAUDE_PROMPT_VERSION : ASK_PROMPT_VERSION, intent: res.intent, createdAt: new Date(now.getTime() + 1) });
     await d.update(s.aiConversations).set({ lastMessageAt: now, ...(c.title ? {} : { title: input.text.slice(0, 200) }) }).where(eq(s.aiConversations.id, c.id));
     return { questionId: qId, id: aId, intent: res.intent, answered: res.answered, answer: res.answer };
   }),
