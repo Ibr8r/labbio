@@ -49,13 +49,14 @@ export function workspaceOf(path: string): Workspace {
 /** Apply the user's stored locale + theme once bootstrap arrives (local choice still wins afterwards). */
 export function useUserPrefs() {
   const me = useMe();
-  const { locale, setLocale } = useI18n();
+  const { locale, setLocale, extra } = useI18n();
   const { theme, setTheme } = useTheme();
   const s = me.data?.settings;
   const serverLocale = s?.locale as "ar" | "en" | undefined;
   const serverTheme = s?.theme as Theme | undefined;
   useEffect(() => {
-    if (!serverLocale || serverLocale === locale) return;
+    // Urdu or Hindi chosen on this device (picker or ?lang=) wins over the account's stored Arabic/English
+    if (!serverLocale || serverLocale === locale || extra) return;
     let local: string | null = null;
     try {
       local = localStorage.getItem("labbio-locale");
@@ -63,7 +64,7 @@ export function useUserPrefs() {
       /* ignore */
     }
     if (!local) setLocale(serverLocale);
-  }, [serverLocale, locale, setLocale]);
+  }, [serverLocale, locale, setLocale, extra]);
   useEffect(() => {
     if (!serverTheme || serverTheme === theme) return;
     let local: string | null = null;

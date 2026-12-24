@@ -120,6 +120,8 @@ const ROWS: Record<string, readonly [string, string]> = {
   "Send your first offer": ["اپنی پہلی پیشکش بھیجیں","अपना पहला ऑफ़र भेजें"],
   "Pick a matching opportunity and send a clear offer with price and time.": ["کوئی مطابق موقع چنیں اور قیمت اور وقت کے ساتھ واضح پیشکش بھیجیں۔","कोई मेल खाता अवसर चुनें और कीमत व समय के साथ स्पष्ट ऑफ़र भेजें।"],
   "Opportunities": ["مواقع","अवसर"],
+  "Good morning": ["صبح بخیر","सुप्रभात"],
+  "Good evening": ["شام بخیر","शुभ संध्या"],
   "My active offers": ["میری فعال پیشکشیں","मेरे सक्रिय ऑफ़र"],
   "Submitted, revised or shortlisted offers.": ["جمع کرائی گئی، ترمیم شدہ یا مختصر فہرست والی پیشکشیں۔","जमा किए गए, संशोधित या शॉर्टलिस्ट किए गए ऑफ़र।"],
   "Win rate": ["کامیابی کی شرح","जीत दर"],
