@@ -122,7 +122,7 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
               </div>
             )}
             {history.isLoading && <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" aria-hidden />}
-            {msgs.map((m) => m.role === "user" ? (
+            {msgs.map((m, idx) => m.role === "user" ? (
               <p key={m.id} className="ms-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground" data-testid="ask-q">{m.text}</p>
             ) : m.answer && (
               <div key={m.id} className="max-w-[92%] space-y-2" data-testid="ask-a">
@@ -141,6 +141,14 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
                       </li>
                     ))}
                   </ul>
+                )}
+                {/* quick answers to the assistant's question (only on its latest message) */}
+                {m.answer.chips && m.answer.chips.length > 0 && idx === msgs.length - 1 && !send.isPending && (
+                  <div className="flex flex-wrap gap-1.5" data-testid="ask-chips">
+                    {m.answer.chips.map((c) => (
+                      <button key={c.value} type="button" onClick={() => ask(locale === "ar" ? c.labelAr : c.labelEn)} className={cn("rounded-full border px-3 py-1 text-xs font-medium hover:bg-muted", c.value === "skip" || c.value === "cancel" ? "border-dashed border-border text-muted-foreground" : "border-teal/40 text-foreground")} data-testid="ask-chip">{locale === "ar" ? c.labelAr : c.labelEn}</button>
+                    ))}
+                  </div>
                 )}
                 {m.answer.actions.length > 0 && (
                   <div className="flex flex-wrap gap-2">

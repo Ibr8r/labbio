@@ -6838,4 +6838,37 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await c.ask.send({ account: "buyer", text: "ماذا تستطيع أن تفعل؟" })).intent).toBe("about");
     expect((await c.ask.send({ account: "buyer", text: "كم العمولة؟" })).answer.ar).toContain("مجانية");
   });
+  it("Ask LabiBid prepares a request by asking what is missing, one question at a time, and saves nothing until the person publishes", async () => {
+    const me = await mkUser("Ask drafter");
+    const c = caller(me);
+    const before = (await db().select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests).where(eq(s.serviceRequests.buyerUserId, me.id)))[0].n;
+    let r = await c.ask.send({ account: "buyer", text: "سوي لي طلب تنظيف مكيفات سبليت" });
+    expect(r.intent).toBe("new_request");
+    expect(r.answer.draft?.pending).toBeTruthy();
+    expect(r.answer.chips?.some((x) => x.value === "cancel")).toBe(true);
+    // the emirate was not said: it is asked first, with the seven emirates as buttons
+    expect(r.answer.draft?.pending?.key).toBe("emirate");
+    r = await c.ask.send({ account: "buyer", text: "دبي" });
+    expect(r.answer.draft?.emirate).toBe("DXB");
+    // answer or skip the rest until the request is ready
+    for (let i = 0; i < 8 && r.answer.draft?.pending; i++) {
+      const chip = r.answer.chips?.find((x) => x.value !== "skip" && x.value !== "cancel");
+      r = await c.ask.send({ account: "buyer", text: chip ? chip.labelAr : "4 وحدات" });
+    }
+    expect(r.answer.draft).toBeUndefined();
+    const done = r.answer.actions.find((x) => x.kind === "link") as { href: string; labelAr: string };
+    expect(done.labelAr).toBe("أكمل الطلب");
+    expect(done.href).toMatch(/^\/request\?/);
+    const params = new URLSearchParams(done.href.split("?")[1]);
+    expect(params.get("emirate")).toBe("DXB");
+    expect(params.get("cat")).toBeTruthy();
+    expect(params.get("text")).toContain("تنظيف مكيفات");
+    // nothing was created
+    expect((await db().select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests).where(eq(s.serviceRequests.buyerUserId, me.id)))[0].n).toBe(before);
+    // cancel stops it; another question mid-way leaves the request for later
+    await c.ask.send({ account: "buyer", text: "بدي اطلب تنظيف مكيفات سبليت" });
+    expect((await c.ask.send({ account: "buyer", text: "إلغاء" })).answer.ar).toContain("ألغيتُ");
+    await c.ask.send({ account: "buyer", text: "بدي اطلب تنظيف مكيفات سبليت" });
+    expect((await c.ask.send({ account: "buyer", text: "ما الذي بانتظاري؟" })).intent).toBe("pending");
+  });
 });

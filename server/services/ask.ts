@@ -12,9 +12,10 @@ import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, flagEnabled, newId, notFound, rateLimit, staffProcedure, type Actor } from "./core";
 import { accountInput, accountSide, parseAccount, partyFilter, type AccountScope } from "./accountScope";
 import { approvalsFor, pendingFor, withAccounts, type PendingItem } from "./pending";
-import { FLAGS } from "../domain/constants";
+import { FLAGS, UAE_EMIRATES } from "../domain/constants";
+import { understand } from "./intake";
 import { scrubPii } from "../domain/privacy";
-import { detectIntent, findReference, isHowQuestion, isWhereQuestion, rankHelp, sameQuestion, vatAmount, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
+import { detectIntent, findReference, isCancel, isSkip, requestNeed, type AskChip, type AskDraft, type AskDraftQuestion, isHowQuestion, isWhereQuestion, rankHelp, sameQuestion, vatAmount, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
 
 export const ASK_PROMPT_VERSION = "ask.rules.v1";
 const LIST = 5;
@@ -334,6 +335,87 @@ function whereAnswer(question: string, scope: AccountScope): AskAnswer | null {
   return null;
 }
 
+const SKIP_CHIP: AskChip = { value: "skip", labelAr: "تخطَّ", labelEn: "Skip" };
+const CANCEL_CHIP: AskChip = { value: "cancel", labelAr: "إلغاء", labelEn: "Cancel" };
+const WHEN_Q: AskDraftQuestion = { key: "when", labelAr: "متى تحتاج الخدمة؟", labelEn: "When do you need it?", type: "chips", options: [
+  { value: "asap", labelAr: "في أقرب وقت", labelEn: "As soon as possible" }, { value: "week", labelAr: "خلال أسبوع", labelEn: "Within a week" },
+  { value: "month", labelAr: "خلال شهر", labelEn: "Within a month" }, { value: "flexible", labelAr: "الموعد مرن", labelEn: "Flexible" }] };
+
+const askNext = (d: AskDraft, leadAr = "", leadEn = ""): AskAnswer => {
+  const q = d.pending!;
+  const n = d.total - d.queue.length;
+  const chips = [...(q.options ?? []), ...(q.required ? [] : [SKIP_CHIP]), CANCEL_CHIP];
+  return { ...answer(`${leadAr}(${n}/${d.total}) ${q.labelAr}`, `${leadEn}(${n}/${d.total}) ${q.labelEn}`), chips, draft: d };
+};
+
+/** The request ready for review: «أكمل الطلب» opens the request page filled in; the person completes and publishes it there. */
+function draftReady(d: AskDraft): AskAnswer {
+  const emirate = d.emirate ? UAE_EMIRATES.find((e) => e.code === d.emirate) : null;
+  const text = [d.text, ...d.answers.map((x) => `${x.labelAr}: ${x.value}`)].join("\n").slice(0, 2000);
+  const q = new URLSearchParams();
+  if (d.org) q.set("org", d.org); else q.set("for", "me");
+  q.set("cat", d.catId);
+  if (emirate) q.set("emirate", emirate.code);
+  q.set("text", text);
+  const href = `/request?${q.toString()}`;
+  const subAr = [`الخدمة: ${d.catAr}`, `الإمارة: ${emirate ? emirate.ar : "لم تُحدَّد"}`, ...(d.urgent ? ["عاجل"] : [])].join(" · ");
+  const subEn = [`Service: ${d.catEn}`, `Emirate: ${emirate ? emirate.en : "not set"}`, ...(d.urgent ? ["Urgent"] : [])].join(" · ");
+  const linesAr = d.answers.map((x) => `• ${x.labelAr} ${x.value}`).join("\n");
+  const linesEn = d.answers.map((x) => `• ${x.labelEn} ${x.value}`).join("\n");
+  return answer(
+    `طلبك جاهز للمراجعة. لم يُحفظ ولم يُنشر بعد: اضغط «أكمل الطلب» لتراجعه وتضيف الصور إن شئت ثم تنشره بنفسك.${linesAr ? `\n${linesAr}` : ""}`,
+    `Your request is ready to review. It is not saved or published yet: press «Complete the request» to check it, add photos if you like, and publish it yourself.${linesEn ? `\n${linesEn}` : ""}`,
+    [{ title: d.title || d.catAr, ref: "", subAr, subEn, href }],
+    [link("أكمل الطلب", "Complete the request", href)],
+  );
+}
+
+/**
+ * «سوّي لي طلب تنظيف مكيفات في دبي»: the request is understood with the same rules as the smart request page; the assistant
+ * then asks what is missing (emirate, the service's own details, when), one short question at a time. Nothing is saved or
+ * published here (D-015).
+ */
+async function startDraft(a: Actor, scope: AccountScope, question: string): Promise<AskAnswer | null> {
+  const need = requestNeed(question);
+  if (need.split(" ").filter((w) => w.length > 1).length < 2) return null;
+  const org = scope.kind === "company" ? scope.orgId : null;
+  const u = await understand({ text: question.trim().slice(0, 2000), locale: "ar", kind: org ? "procurement" : undefined });
+  const cat = u.candidates.find((c) => c.id === u.categoryId) ?? null;
+  if (!cat) return null;
+  const queue: AskDraftQuestion[] = u.questions.slice(0, 4).map((q) => ({
+    key: q.key, labelAr: q.labelAr, labelEn: q.labelEn, type: q.type, required: q.key === "emirate",
+    options: q.type === "emirate" ? UAE_EMIRATES.map((e) => ({ value: e.code, labelAr: e.ar, labelEn: e.en }))
+      : q.type === "boolean" ? [{ value: "yes", labelAr: "نعم", labelEn: "Yes" }, { value: "no", labelAr: "لا", labelEn: "No" }]
+      : q.options?.map((o) => ({ value: String(o.value), labelAr: o.labelAr, labelEn: o.labelEn })),
+  }));
+  if (!queue.some((q) => /(when|موعد|متي|date|timing)/i.test(`${q.key} ${q.labelAr} ${q.labelEn}`)) && !u.facts.urgent) queue.push(WHEN_Q);
+  const d: AskDraft = { text: question.trim().slice(0, 1500), title: u.facts.title, catId: cat.id, catAr: cat.nameAr, catEn: cat.nameEn, emirate: u.facts.emirateCode ?? null, urgent: Boolean(u.facts.urgent), org, answers: [], queue, pending: null, total: queue.length };
+  if (!queue.length) return draftReady(d);
+  d.pending = d.queue.shift()!;
+  return askNext(d, `فهمت أنك تحتاج: ${cat.nameAr}. سأسألك ${d.total} أسئلة قصيرة لأجهّز طلبك، ويمكنك تخطّي ما لا تعرفه.\n\n`, `Got it: you need ${cat.nameEn}. I will ask ${d.total} short questions to prepare your request; skip any you do not know.\n\n`);
+}
+
+/** The reply to the question the assistant asked about a request; null when the person moved on to something else. */
+function continueDraft(prev: AskDraft, reply: string, side: "buyer" | "provider"): AskAnswer | null {
+  const q = prev.pending!;
+  if (isCancel(reply)) return answer("ألغيتُ تجهيز الطلب. لم يُحفظ شيء. اطلب مني ذلك متى شئت.", "I stopped preparing the request. Nothing was saved. Ask me again whenever you like.");
+  const chip = q.options?.find((o) => [o.value, o.labelAr, o.labelEn].some((v) => v.toLowerCase() === reply.trim().toLowerCase()));
+  // a question about something else (not an answer to a choice) leaves the request for later
+  if (!chip && q.type !== "text" && q.type !== "number" && !isSkip(reply) && !["help", "new_request"].includes(detectIntent(reply, side))) return null;
+  const d: AskDraft = { ...prev, answers: [...prev.answers], queue: [...prev.queue] };
+  if (!isSkip(reply)) {
+    if (q.key === "emirate") {
+      const e = UAE_EMIRATES.find((x) => x.code === chip?.value || [x.ar, x.en].some((v) => reply.includes(v)));
+      if (!e) return askNext(d, "لم أتعرّف على الإمارة. اختر من الأزرار:\n", "I did not recognise the emirate. Pick one below:\n");
+      d.emirate = e.code;
+    } else {
+      d.answers.push({ labelAr: q.labelAr.replace(/[؟?]$/, ":").replace(/:?$/, ":"), labelEn: q.labelEn.replace(/\?$/, ":").replace(/:?$/, ":"), value: chip ? chip.labelAr : reply.trim().slice(0, 200) });
+    }
+  }
+  d.pending = d.queue.shift() ?? null;
+  return d.pending ? askNext(d) : draftReady({ ...d, pending: null });
+}
+
 async function helpEntries(): Promise<HelpEntry[]> {
   return db().select({ id: s.faqEntries.id, questionAr: s.faqEntries.questionAr, questionEn: s.faqEntries.questionEn, answerAr: s.faqEntries.answerAr, answerEn: s.faqEntries.answerEn })
     .from(s.faqEntries).where(eq(s.faqEntries.isPublished, true));
@@ -350,9 +432,11 @@ export function timeAnswer(now = new Date()): AskAnswer {
 }
 
 /** Answer one question for one account. Exported for tests. */
-export async function answerQuestion(a: Actor, key: string, scope: AccountScope, question: string): Promise<{ intent: AskIntent; answer: AskAnswer; answered: boolean }> {
+export async function answerQuestion(a: Actor, key: string, scope: AccountScope, question: string, prev: AskAnswer | null = null): Promise<{ intent: AskIntent; answer: AskAnswer; answered: boolean }> {
   const { q } = bases(scope);
   const side = accountSide(scope);
+  // the person is answering the assistant's question about a request it is preparing
+  if (prev?.draft?.pending) { const next = continueDraft(prev.draft, question, side); if (next) return { intent: "new_request", answered: true, answer: next }; }
   // a help answer that matches the question closely wins over a guessed data intent
   const help = rankHelp(question, await helpEntries(), 2);
   let intent = detectIntent(question, side);
@@ -376,7 +460,11 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
     case "verification": return { intent, answered: true, answer: await verificationAnswer(a, scope) };
     case "thanks": return { intent, answered: true, answer: answer("على الرحب والسعة. أنا هنا متى احتجتني.", "You are welcome. I am here whenever you need me.") };
     case "human": return { intent, answered: true, answer: answer("سأحوّلك إلى فريق الدعم. اضغط الزر وسنرسل لهم المحادثة ليكملوا معك.", "I will pass you to the support team. Press the button and we will send them this conversation.", [], [{ kind: "support" }]) };
-    case "new_request": return { intent, answered: true, answer: answer("ابدأ طلباً جديداً واختر نوعه، ثم صِف ما تحتاجه وتصلك العروض من المزودين.", "Start a new request, choose its type, describe what you need and offers come to you.", [], [link("طلب جديد", "New request", `/request${q}`)]) };
+    case "new_request": {
+      const draft = side === "buyer" ? await startDraft(a, scope, question) : null;
+      if (draft) return { intent, answered: true, answer: draft };
+      return { intent, answered: true, answer: answer("ابدأ طلباً جديداً واختر نوعه، ثم صِف ما تحتاجه وتصلك العروض من المزودين.", "Start a new request, choose its type, describe what you need and offers come to you.", [], [link("طلب جديد", "New request", `/request${q}`)]) };
+    }
     case "pending": return { intent, answered: true, answer: await pendingAnswer(a, key, scope) };
     case "requests": return { intent, answered: true, answer: side === "buyer" ? await requestsAnswer(a, scope, false) : await myQuotesAnswer(a, scope) };
     case "offers": return { intent, answered: true, answer: await requestsAnswer(a, scope, true) };
@@ -435,8 +523,11 @@ export const askRouter = router({
     const a = ctx.actor;
     rateLimit(`ask:${a.user.id}`, 30, 60_000);
     const scope = parseAccount(a, input.account)!;
-    const res = await answerQuestion(a, input.account, scope, input.text);
     const c = (await conversationFor(a.user.id, input.account, true))!;
+    // the assistant's last answer, if recent: it may be asking about a request it is preparing
+    const last = (await db().select({ content: s.aiMessages.content, at: s.aiMessages.createdAt }).from(s.aiMessages).where(and(eq(s.aiMessages.conversationId, c.id), eq(s.aiMessages.role, "assistant"))).orderBy(desc(s.aiMessages.createdAt), desc(s.aiMessages.id)).limit(1))[0];
+    const prev = last && Date.now() - new Date(last.at).getTime() < 30 * 60_000 ? parseAnswer(last.content) : null;
+    const res = await answerQuestion(a, input.account, scope, input.text, prev);
     const d = db();
     // ids order the question before its answer (they share the same second)
     const [qId, aId] = [newId(), newId()].sort();
