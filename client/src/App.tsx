@@ -6,7 +6,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
-import { reportError } from "./lib/errorReporter";
+import { reloadOnceForNewVersion, reportError } from "./lib/errorReporter";
 import { Redirect, Route, Switch, useParams } from "wouter";
 import { fromLegacyNewRequest } from "./lib/requestLinks";
 import { AppShell } from "@/components/app/AppShell";
@@ -133,6 +133,8 @@ class AppErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     reportError("render", error, info.componentStack ?? undefined);
+    // a new version was deployed while this tab was open: load it instead of showing the error page
+    reloadOnceForNewVersion(error);
     if (import.meta.env.DEV) {
       console.error("[UI render error]", error, info.componentStack);
     }

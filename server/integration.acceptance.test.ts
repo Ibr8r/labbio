@@ -788,7 +788,7 @@ suite("scenario 3: reverse auction — decrement, idempotency, concurrency, anti
   it("a confirmed bid cannot be raised and must improve by the minimum decrement", async () => {
     const bid = (i: number, amount: string, key: string) => auctionP[i].c.auction.bid({ requestId: reqId, amount, idempotencyKey: key, confirm: true });
     await expect(bid(0, "1010", "key-auction-1010")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/cannot be raised/i) });
-    await expect(bid(0, "1000", "key-auction-same")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bid(0, "1000", "key-auction-same")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/SAME_AS_CURRENT|already your current bid/i) });
     await expect(bid(0, "995", "key-auction-0995")).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/BELOW_MIN_DECREMENT|at least/i) });
     const ok = (await bid(0, "989", "key-auction-0989")) as { ok: boolean; rank: number };
     expect(ok.ok).toBe(true);

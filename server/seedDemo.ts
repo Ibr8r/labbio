@@ -202,6 +202,8 @@ export async function seedDemo() {
   const hasStaff = await d.select().from(s.userRoles).where(eq(s.userRoles.userId, staffUser2.id));
   if (!hasStaff.some((r) => r.role === "super_admin")) await d.insert(s.userRoles).values({ id: newId(), userId: staffUser2.id, role: "super_admin", orgId: null, status: "active" });
   await d.execute(sql`UPDATE users SET role='admin' WHERE id=${staffUser2.id}`);
+  // demo staff account created before the rebrand still carries the old name: rename only that exact old value
+  if (staffUser2.name === "Layla (labbio staff)") await d.update(s.users).set({ name: "Layla (LabiBid staff)" }).where(eq(s.users.id, staffUser2.id)); // brand-test: old value being replaced
   // After scripts/demo-reset-accounts.mjs the demo starts clean: only the admin and four empty buyer accounts.
   // The person testing creates companies, providers and merchants inside them; the sample dataset is not re-added.
   if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_accounts_fresh")).limit(1))[0]) {

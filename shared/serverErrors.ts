@@ -478,6 +478,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Auction is closed": "المزاد مغلق",
   "Invalid amount": "المبلغ غير صحيح",
   "A confirmed bid cannot be raised; withdraw it through the documented request instead": "لا يمكن رفع مزايدة مؤكدة؛ اسحبها عبر طلب السحب الموثّق",
+  "This is already your current bid; enter a lower amount": "هذا هو مبلغ مزايدتك الحالية؛ أدخل مبلغاً أقل",
   // file routes (upload, download, voice, reports)
   "Attachments can only be added while the offer is a draft": "تُضاف المرفقات والعرض مسودة فقط",
   "Audio file exceeds maximum size limit": "الملف الصوتي أكبر من الحد المسموح",

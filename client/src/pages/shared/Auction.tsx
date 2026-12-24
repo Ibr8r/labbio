@@ -90,7 +90,8 @@ function ProviderBids({ requestId, s, historyLabel }: { requestId: string; s: Pr
     if (s.maxBid != null && n.gt(new Decimal(s.maxBid))) return L("المبلغ أعلى من الحد الأعلى للمزايدة.","The amount is above the auction's maximum bid.");
     if (s.myBest != null) {
       const prev = new Decimal(s.myBest);
-      if (n.gte(prev)) return L("لا يمكن رفع مزايدتك. يجب تخفيضها عن أفضل عرض ساري لديك.","Your bid cannot be raised. It must be lower than your own best active bid.");
+      if (n.eq(prev)) return L("هذا هو مبلغ مزايدتك الحالية. أدخل مبلغاً أقل منه بالحد الأدنى المعلن على الأقل.","This is already your current bid. Enter an amount lower by at least the published minimum decrement.");
+      if (n.gt(prev)) return L("لا يمكن رفع مزايدتك. يجب تخفيضها عن أفضل عرض ساري لديك.","Your bid cannot be raised. It must be lower than your own best active bid.");
       const step = s.decrementType === "percent" ? prev.times(new Decimal(s.decrementValue).div(100)) : new Decimal(s.decrementValue);
       if (prev.minus(n).lt(step.minus(new Decimal("0.000001")))) return L("التخفيض أقل من الحد المطلوب عن أفضل عرض لديك.","The decrement is below the required improvement against your own best bid.");
     }
@@ -150,7 +151,8 @@ function bidServerError(e: unknown, L: (ar: string, en: string) => string) {
     BELOW_MIN_DECREMENT: L("يجب تخفيض مزايدتك عن أفضل عرض لديك بالحد الأدنى المعلن.","Your bid must improve your own best bid by the published minimum decrement."),
     ABOVE_MAX_BID: L("المزايدة أعلى من الحد الأعلى المعلن.","The bid is above the published maximum."),
     BELOW_MIN_BID: L("المزايدة أقل من الحد الأدنى المعلن أو المبلغ غير صالح.","The bid is below the published minimum or the amount is invalid."),
-    SAME_PROVIDER_HIGHER: L("لا يمكن رفع مزايدتك أو تكرارها؛ يجب أن تكون أقل.","Your bid cannot be raised or repeated; it must be lower."),
+    SAME_AS_CURRENT: L("هذا هو مبلغ مزايدتك الحالية. أدخل مبلغاً أقل منه بالحد الأدنى المعلن على الأقل.","This is already your current bid. Enter an amount lower by at least the published minimum decrement."),
+    SAME_PROVIDER_HIGHER: L("لا يمكن رفع مزايدتك؛ يجب أن تكون أقل من مزايدتك الحالية.","Your bid cannot be raised; it must be lower than your current bid."),
   };
   const code = Object.keys(known).find(k => raw.includes(k));
   return code ? known[code] : raw;

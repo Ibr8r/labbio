@@ -18,7 +18,7 @@ export type AuctionState = {
 
 export type BidCheck =
   | { ok: true; extension?: { newEndAt: Date } }
-  | { ok: false; code: "NOT_STARTED" | "CLOSED" | "CANCELLED" | "BELOW_MIN_DECREMENT" | "ABOVE_MAX_BID" | "BELOW_MIN_BID" | "SAME_PROVIDER_HIGHER"; message: string };
+  | { ok: false; code: "NOT_STARTED" | "CLOSED" | "CANCELLED" | "BELOW_MIN_DECREMENT" | "ABOVE_MAX_BID" | "BELOW_MIN_BID" | "SAME_PROVIDER_HIGHER" | "SAME_AS_CURRENT"; message: string };
 
 export type PreviousBid = { providerUserId: number; amount: string } | null;
 
@@ -50,7 +50,8 @@ export function checkBid(a: AuctionState, p: PreviousBid, amount: string, server
   if (a.maxBid && amt.gt(new Decimal(a.maxBid))) return { ok: false, code: "ABOVE_MAX_BID", message: `Bid above maximum ${a.maxBid}` };
   if (p) {
     const prev = new Decimal(p.amount);
-    if (amt.gte(prev)) return { ok: false, code: "SAME_PROVIDER_HIGHER", message: "A confirmed bid cannot be raised; withdraw it through the documented request instead" };
+    if (amt.eq(prev)) return { ok: false, code: "SAME_AS_CURRENT", message: "This is already your current bid; enter a lower amount" };
+    if (amt.gt(prev)) return { ok: false, code: "SAME_PROVIDER_HIGHER", message: "A confirmed bid cannot be raised; withdraw it through the documented request instead" };
     const step = a.decrementType === "percent" ? prev.times(new Decimal(a.decrementValue).div(100)) : new Decimal(a.decrementValue);
     if (prev.minus(amt).lt(step.minus(new Decimal("0.000001")))) {
       return { ok: false, code: "BELOW_MIN_DECREMENT", message: `Improvement must be at least ${step.toFixed(2)}` };
