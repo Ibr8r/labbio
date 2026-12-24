@@ -2212,3 +2212,46 @@ export const buildingRequestNotes = mysqlTable(
   },
   (t) => ({ byRequest: index("brn_request").on(t.buildingId, t.requestId, t.createdAt) }),
 );
+
+/**
+ * Company API (Settings → «ربط الأنظمة»): read-only keys a company uses to pull its own requests, offers, contracts,
+ * projects and invoices into its own systems. Only a hash of the key is stored; the key is shown once.
+ * A key acts as the member who made it, inside that company only, and stops when that member leaves or loses the role.
+ */
+export const orgApiKeys = mysqlTable(
+  "org_api_keys",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 80 }).notNull(),
+    /** The first characters, shown in the list ("lbk_ab12…"). */
+    prefix: varchar("prefix", { length: 16 }).notNull(),
+    keyHash: varchar("keyHash", { length: 64 }).notNull().unique(),
+    createdByUserId: int("createdByUserId").notNull(),
+    lastUsedAt: timestamp("lastUsedAt"),
+    revokedAt: timestamp("revokedAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byOrg: index("oak_org").on(t.orgId) }),
+);
+
+/** Company webhooks: LabiBid POSTs a short signed event (no personal data) to the company's https address. */
+export const orgWebhooks = mysqlTable(
+  "org_webhooks",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    url: varchar("url", { length: 500 }).notNull(),
+    /** Signs each delivery (HMAC-SHA256); shown once when the webhook is made. */
+    secret: varchar("secret", { length: 80 }).notNull(),
+    events: json("events").$type<string[]>().notNull(),
+    status: mysqlEnum("status", ["active", "paused"]).default("active").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    lastStatus: varchar("lastStatus", { length: 40 }),
+    lastAt: timestamp("lastAt"),
+    failCount: int("failCount").default(0).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ byOrg: index("owh_org").on(t.orgId) }),
+);

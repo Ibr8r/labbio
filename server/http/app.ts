@@ -1,4 +1,5 @@
 import { routeError } from "../services/monitoring";
+import { registerCompanyApi } from "../services/companyApi";
 import { TRIGGER_LABEL } from "../../shared/paymentPlan";
 import { partyProfileIs } from "../services/partyProfile";
 import { canSeeOrgLogo, canSeeUserAvatar, providerImageKeyFor } from "../services/profileImages";
@@ -239,6 +240,8 @@ export function registerAppRoutes(app: Express) {
     if (req.accepts(["json", "html"]) === "html") return res.status(503).type("text/plain; charset=utf-8").send("الموقع في وضع الصيانة ولا يمكن حفظ التغيير الآن. حاول لاحقاً.\nThe site is under maintenance: the change cannot be saved now. Please try again later.");
     return res.status(503).json({ error: READ_ONLY_ERROR });
   });
+  // «ربط الأنظمة»: read-only company API with company keys (services/companyApi)
+  registerCompanyApi(app);
   /**
    * Smart request voice note → text. Signed-in people only, only when a transcription service is configured, and only
    * with the person's consent (sent by the client when they press "convert to text"). The audio is sent to the

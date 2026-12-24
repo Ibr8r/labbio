@@ -1,5 +1,6 @@
 import { sweepWarrantyEnding } from "./warranty";
 import { deliverTextAlert, TEXT_EVENT } from "./textAlerts";
+import { deliverWebhook, WEBHOOK_EVENT } from "./companyApi";
 import { sweepSiteVisitReminders } from "./siteVisits";
 import { withOwner } from "./projectOwner";
 import { creditedFor, invoiceBalance } from "./credits";
@@ -37,6 +38,7 @@ type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; p
 async function handleEvent(ev: OutboxRow): Promise<HandleResult> {
   if (ev.type === EMAIL_EVENT) return deliverNotificationEmail((ev.payload ?? {}) as Record<string, unknown>);
   if (ev.type === TEXT_EVENT) return deliverTextAlert(db(), (ev.payload ?? {}) as Record<string, unknown>);
+  if (ev.type === WEBHOOK_EVENT) return deliverWebhook((ev.payload ?? {}) as Record<string, unknown>);
   // Pre-SMTP builds queued template-only events without a recipient; email now follows each in-app notification.
   if (ev.type === "notify.email") return { ok: true, note: "superseded: email is sent from the in-app notification (email.notification)" };
   return { ok: false, reason: `unknown_event_type:${ev.type}`, permanent: true };

@@ -7100,4 +7100,63 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
       setSmsSenderForTests(null);
     }
   });
+
+  it("company API: read-only keys see only their company; webhooks are signed, safe and per company", async () => {
+    const { setWebhookNetForTests, deliverWebhook, signWebhook, WEBHOOK_EVENT } = await import("./services/companyApi");
+    const { notify } = await import("./services/core");
+    const posts: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+    setWebhookNetForTests({
+      resolve: async (h) => (h === "inside.example.com" ? ["10.0.0.5"] : ["93.184.216.34"]),
+      fetch: (async (url: string, init: RequestInit) => { posts.push({ url, headers: init.headers as Record<string, string>, body: String(init.body) }); return new Response("ok", { status: 200 }); }) as never,
+    });
+    try {
+      // members without org.manage cannot make keys
+      await expect(financeC.companyApi.createKey({ orgId, name: "Finance key" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const { key } = await orgC.companyApi.createKey({ orgId, name: "ERP" });
+      expect(key).toMatch(/^lbk_/);
+      const stored = await db().select().from(s.orgApiKeys).where(eq(s.orgApiKeys.orgId, orgId));
+      expect(stored.some((k) => k.keyHash === key)).toBe(false);
+      const get = (path: string, k = key) => fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${k}` } });
+      expect((await fetch(`${base}/api/v1/requests`)).status).toBe(401);
+      expect((await get("/api/v1/requests", "lbk_wrongwrongwrongwrongwrongwrong")).status).toBe(401);
+      const list = await get("/api/v1/requests");
+      expect(list.status).toBe(200);
+      const body = (await list.json()) as { data: { items: Array<{ id: string; buyerOrgId: string | null }> } };
+      expect(body.data.items.every((r) => r.buyerOrgId === orgId)).toBe(true);
+      for (const path of ["/api/v1/contracts", "/api/v1/projects", "/api/v1/invoices"]) expect((await get(path)).status).toBe(200);
+      // another person's request is not reachable through the key
+      const stranger = await mkUser("Stranger buyer");
+      const otherReq = (await db().select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(sql`${s.serviceRequests.buyerOrgId} IS NULL OR ${s.serviceRequests.buyerOrgId} <> ${orgId}`).limit(1))[0];
+      if (otherReq) expect((await get(`/api/v1/requests/${otherReq.id}/offers`)).status).toBe(404);
+      void stranger;
+      // write methods do not exist
+      expect((await fetch(`${base}/api/v1/requests`, { method: "POST", headers: { Authorization: `Bearer ${key}` } })).status).toBe(404);
+
+      // webhooks: https only, no private networks
+      await expect(orgC.companyApi.createWebhook({ orgId, url: "http://erp.example.com/x", events: ["quote.new"] })).rejects.toMatchObject({ message: "The webhook address must start with https://" });
+      await expect(orgC.companyApi.createWebhook({ orgId, url: "https://inside.example.com/x", events: ["quote.new"] })).rejects.toMatchObject({ message: "The webhook address must be on the public internet" });
+      await expect(orgC.companyApi.createWebhook({ orgId, url: "https://127.0.0.1/x", events: ["quote.new"] })).rejects.toMatchObject({ message: "The webhook address must be on the public internet" });
+      const hook = await orgC.companyApi.createWebhook({ orgId, url: "https://erp.example.com/labibid", events: ["quote.new", "invoice.issued"] });
+      expect(await orgC.companyApi.testWebhook({ orgId, id: hook.id })).toMatchObject({ ok: true, status: 200 });
+      const ping = posts.at(-1)!;
+      expect(ping.headers["X-LabiBid-Signature"]).toBe(signWebhook(hook.secret, ping.headers["X-LabiBid-Timestamp"], ping.body));
+
+      // a company notification to two members queues ONE delivery; a personal one queues none
+      const link = `/app/requests/WH${Date.now()}`;
+      await notify(db(), [orgOwner.id, approver.id], { type: "quote.new", titleAr: "عرض جديد", titleEn: "New offer", link, scope: `company:${orgId}` } as never);
+      await notify(db(), [orgOwner.id], { type: "quote.new", titleAr: "عرض جديد", titleEn: "New offer", link: `${link}x`, scope: "buyer" } as never);
+      const queued = await db().select().from(s.outboxEvents).where(and(eq(s.outboxEvents.type, WEBHOOK_EVENT), eq(s.outboxEvents.aggregateId, hook.id)));
+      expect(queued).toHaveLength(1);
+      expect(await deliverWebhook(queued[0].payload as Record<string, unknown>)).toEqual({ ok: true });
+      const sent = JSON.parse(posts.at(-1)!.body);
+      expect(sent).toEqual({ event: "quote.new", organizationId: orgId, link, occurredAt: expect.any(String) });
+
+      // revoking the key stops it at once
+      const k = (await orgC.companyApi.overview({ orgId })).keys.find((x) => x.name === "ERP")!;
+      await orgC.companyApi.revokeKey({ orgId, id: k.id });
+      expect((await get("/api/v1/requests")).status).toBe(401);
+    } finally {
+      setWebhookNetForTests(null);
+    }
+  });
 });

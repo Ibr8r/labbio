@@ -16,7 +16,7 @@ const WORD_AR: Record<string, string> = {
   dispatched: "مُرسَل للتسليم", delivered: "تم التسليم", returned: "مُرجَع", unverified: "غير موثّق", verified: "موثّق",
   renewal_due: "بحاجة إلى تجديد", lapsed: "منتهي", revoked: "ملغى", not_started: "لم يبدأ", on_hold: "معلّق", paused: "متوقف",
   // record names used in "<X> not found"
-  Group: "المجموعة", Campaign: "الحملة", "Neighbourhood offer": "عرض الحارة", Building: "البناية", Resident: "الساكن", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
+  Group: "المجموعة", Campaign: "الحملة", "Neighbourhood offer": "عرض الحارة", Building: "البناية", "API key": "مفتاح الربط", Webhook: "عنوان الإشعار", Resident: "الساكن", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
   Addendum: "الملحق", "Withdrawal request": "طلب السحب", Template: "القالب", "Warranty claim": "طلب الضمان", "Excluded provider": "المزوّد المستبعد", fixed: "تمت معالجته", Application: "طلب التأهيل", "Approval policy": "سياسة الموافقة", Auction: "المزاد", Bid: "المزايدة",
   "Bid bond": "ضمان العطاء", Branch: "الفرع", Category: "التصنيف", Contract: "العقد", Conversation: "المحادثة", Dispute: "النزاع",
   "Deletion request": "طلب الحذف", "Cost center": "مركز التكلفة", Device: "الجهاز", Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", "Stand-in": "التفويض", Alert: "التنبيه", Message: "الرسالة", Order: "الطلبية",
@@ -54,6 +54,13 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This location is outside the UAE": "هذا الموقع خارج دولة الإمارات",
   "Only the building manager can do this": "هذا الإجراء لمدير البناية فقط",
   "Add and verify your phone number first": "أضف رقم هاتفك ووثّقه أولاً",
+  "Unknown webhook event": "حدث غير معروف للربط",
+  "The webhook address is not a valid URL": "عنوان الربط ليس رابطاً صحيحاً",
+  "The webhook address must start with https://": "يجب أن يبدأ عنوان الربط بـ https://",
+  "The webhook address must use the standard https port": "يجب أن يستخدم عنوان الربط منفذ https المعتاد",
+  "The webhook address must not contain a user name or password": "يجب ألا يحتوي عنوان الربط على اسم مستخدم أو كلمة مرور",
+  "The webhook address must be on the public internet": "يجب أن يكون عنوان الربط على الإنترنت العام",
+  "The webhook address could not be found": "تعذّر العثور على عنوان الربط",
   "Choose the building's emirate": "اختر إمارة البناية",
   "The building manager removed you from this building": "أزالك مدير البناية من هذه البناية",
   "This building is full": "اكتمل عدد السكان في هذه البناية",
@@ -649,6 +656,8 @@ type Pattern = readonly [RegExp, (m: RegExpExecArray) => string | null];
 
 /** Messages with values filled in. Each pattern must match the whole message. */
 export const SERVER_ERROR_PATTERNS_AR: readonly Pattern[] = [
+  [/^A company can have up to (\d+) active keys$/, (m) => `يمكن للشركة امتلاك ${m[1]} مفاتيح فعّالة كحد أقصى`],
+  [/^A company can have up to (\d+) webhooks$/, (m) => `يمكن للشركة امتلاك ${m[1]} عناوين إشعار كحد أقصى`],
   [/^"(.+)" is too long$/, (m) => `«${m[1]}» طويل جداً`],
   [/^"(.+)" must be a date$/, (m) => `«${m[1]}» يجب أن يكون تاريخاً`],
   [/^"(.+)" must be a number$/, (m) => `«${m[1]}» يجب أن يكون رقماً`],

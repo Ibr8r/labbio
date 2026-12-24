@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorState, KV, Note, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { CompanyLogo } from "./CompanyFiles";
 import { ExcludedProvidersSection } from "../shared/Warranty";
+import { CompanyApiSection } from "./CompanyApi";
 import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, orgPayload, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
 
 /** The owner pauses the company or merchant for a while and resumes it; staff suspension is separate and only staff lift it. */
@@ -84,5 +85,5 @@ export default function CompanySettings() {
   if (me.isLoading || query.isLoading) return <PageSkeleton />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
-  return <><CompanyHeader tabs title={L("ملف المنشأة", "Company profile")} subtitle={L("بيانات المنشأة بالعربية والإنجليزية والرخصة والشعار. المستندات في تبويب «التوثيق».", "Company details in Arabic and English, licence and logo. Documents are in the “Verification” tab.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /><ExcludedProvidersSection orgId={orgId} canManage={role === "owner" || role === "manager"} /></>;
+  return <><CompanyHeader tabs title={L("ملف المنشأة", "Company profile")} subtitle={L("بيانات المنشأة بالعربية والإنجليزية والرخصة والشعار. المستندات في تبويب «التوثيق».", "Company details in Arabic and English, licence and logo. Documents are in the “Verification” tab.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /><ExcludedProvidersSection orgId={orgId} canManage={role === "owner" || role === "manager"} />{query.data.type === "buyer_company" && orgCan(role, "manage") ? <CompanyApiSection orgId={orgId} /> : null}</>;
 }

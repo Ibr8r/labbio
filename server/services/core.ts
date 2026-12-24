@@ -269,6 +269,9 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
   if (!created.length) return;
   // important events also go by SMS/WhatsApp to those who chose it (services/textAlerts)
   await queueTextAlerts(tx, created, enqueue);
+  // company events also go to the company's webhooks (services/companyApi)
+  // (loaded lazily: companyApi builds tRPC procedures from this module)
+  await (await import("./companyApi")).queueWebhooks(tx, created, enqueue);
   if (!(await flagEnabled(FLAGS.emailProvider))) return;
   for (const r of created) {
     if (!categoryOf(r.type, r.priority)) continue;
