@@ -6,6 +6,7 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { EMAIL_CATEGORIES, isMandatory } from "./email/categories";
 import { readEmailPrefs, setEmailCategory } from "./email/prefs";
+import { channelReady, DAILY_CAP as TEXT_DAILY_CAP, TEXT_EVENTS, textChannelOf, withTextChannel } from "./textAlerts";
 import { emailSendingConfigured } from "./email/send";
 import { FLAGS } from "../domain/constants";
 import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type Db, type DbOrTx } from "./core";
@@ -375,6 +376,30 @@ export const notificationRouter = router({
   setEmailPref: actorProcedure.input(z.object({ category: z.enum(EMAIL_CATEGORIES), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
     if (isMandatory(input.category) && !input.enabled) throw badRequest("Account and security emails cannot be turned off");
     await setEmailCategory(ctx.actor.user.id, input.category, input.enabled);
+    return { ok: true };
+  }),
+
+  /** «التنبيه بالرسائل»: important events by SMS or WhatsApp (services/textAlerts). */
+  textPrefs: actorProcedure.query(async ({ ctx }) => {
+    const row = (await db().select().from(s.userSettings).where(eq(s.userSettings.userId, ctx.actor.user.id)).limit(1))[0];
+    const u = ctx.actor.user;
+    return {
+      channel: textChannelOf(row?.notifPrefs),
+      phone: u.phone && u.phoneVerifiedAt ? u.phone : null,
+      ready: { sms: channelReady("sms"), whatsapp: channelReady("whatsapp") },
+      events: Object.entries(TEXT_EVENTS).map(([type, l]) => ({ type, ar: l.ar, en: l.en })),
+      dailyCap: TEXT_DAILY_CAP,
+    };
+  }),
+
+  setTextChannel: actorProcedure.input(z.object({ channel: z.enum(["sms", "whatsapp"]).nullable() })).mutation(async ({ ctx, input }) => {
+    const u = ctx.actor.user;
+    if (input.channel && !(u.phone && u.phoneVerifiedAt)) throw badRequest("Add and verify your phone number first");
+    const d = db();
+    const row = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, u.id)).limit(1))[0];
+    const notifPrefs = withTextChannel(row?.notifPrefs, input.channel);
+    if (row) await d.update(s.userSettings).set({ notifPrefs }).where(eq(s.userSettings.userId, u.id));
+    else await d.insert(s.userSettings).values({ userId: u.id, notifPrefs });
     return { ok: true };
   }),
 

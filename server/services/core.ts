@@ -1,4 +1,5 @@
 import { isAccountNo } from "../domain/docnum";
+import { queueTextAlerts } from "./textAlerts";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -265,7 +266,10 @@ export async function notify(tx: DbOrTx, userIds: Array<number | null | undefine
       if (!isDup(e)) throw e;
     }
   }
-  if (!created.length || !(await flagEnabled(FLAGS.emailProvider))) return;
+  if (!created.length) return;
+  // important events also go by SMS/WhatsApp to those who chose it (services/textAlerts)
+  await queueTextAlerts(tx, created, enqueue);
+  if (!(await flagEnabled(FLAGS.emailProvider))) return;
   for (const r of created) {
     if (!categoryOf(r.type, r.priority)) continue;
     const dedupeKey = emailDedupeKey({ userId: r.userId, type: r.type, link: r.link, notificationId: r.id }, (v) => createHash("sha1").update(v).digest("hex"));

@@ -35,6 +35,9 @@ export const ENV = {
   get smsFrom() { return process.env.SMS_FROM ?? ""; },
   /** Twilio Messaging Service SID (MG...), preferred for UAE sender ID routing. */
   get twilioMessagingServiceSid() { return process.env.TWILIO_MESSAGING_SERVICE_SID ?? ""; },
+  /** WhatsApp alerts through Twilio: the approved WhatsApp sender ("whatsapp:+971...") and an approved template (Content SID HX...) with {{1}} text and {{2}} link. */
+  get twilioWhatsAppFrom() { return process.env.TWILIO_WHATSAPP_FROM ?? ""; },
+  get twilioWhatsAppContentSid() { return process.env.TWILIO_WHATSAPP_CONTENT_SID ?? ""; },
   /** Hard ceiling on codes sent per UTC day across the platform (protects against SMS pumping). */
   get smsDailyCap() { const n = Number(process.env.SMS_DAILY_CAP ?? 1000); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1000; },
   /** Hashes codes and IP addresses. Falls back to the session secret. */

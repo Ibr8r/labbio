@@ -7059,4 +7059,45 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     // stopping the share hides it from the building
     await expect(c1.building.share({ id, requestId: tanks.id, shared: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+
+  it("text alerts: important events go by SMS to people who chose it, never at night, and only with a verified phone", async () => {
+    const { notify } = await import("./services/core");
+    const { deliverTextAlert, TEXT_EVENT } = await import("./services/textAlerts");
+    const texts: Array<{ to: string; body: string }> = [];
+    setSmsSenderForTests({ send: async (m) => { texts.push(m); return { id: "SMtext" }; } });
+    try {
+      const u = await mkUser("Text alert buyer");
+      const other = await mkUser("No channel buyer");
+      const cu = caller(u);
+      // no verified phone: the channel cannot be chosen
+      await expect(cu.notification.setTextChannel({ channel: "sms" })).rejects.toMatchObject({ message: "Add and verify your phone number first" });
+      const phone = `+9715${String(Date.now()).slice(-8)}`;
+      await db().update(s.users).set({ phone, phoneVerifiedAt: new Date() }).where(eq(s.users.id, u.id));
+      const cu2 = caller((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0]);
+      await cu2.notification.setTextChannel({ channel: "sms" });
+      expect(await cu2.notification.textPrefs()).toMatchObject({ channel: "sms", phone, ready: { sms: true } });
+      // an important event queues a text; an ordinary one, or a person without a channel, does not
+      await notify(db(), [u.id, other.id], { type: "quote.new", titleAr: "عرض جديد على طلبك", titleEn: "New offer on your request", link: "/app/requests/x" });
+      await notify(db(), [u.id], { type: "review.reply", titleAr: "رد على تقييم", titleEn: "Review reply" });
+      const queued = await db().select().from(s.outboxEvents).where(and(eq(s.outboxEvents.type, TEXT_EVENT), sql`JSON_EXTRACT(${s.outboxEvents.payload}, '$.userId') IN (${u.id}, ${other.id})`));
+      expect(queued).toHaveLength(1);
+      const payload = queued[0].payload as Record<string, unknown>;
+      expect(payload.userId).toBe(u.id);
+      // at 23:00 UAE time it waits until 08:00
+      const night = await deliverTextAlert(db(), payload, new Date("2026-12-24T19:00:00Z"));
+      expect(night).toMatchObject({ deferUntil: new Date("2026-12-25T04:00:00Z") });
+      expect(texts).toHaveLength(0);
+      // at noon UAE time it is sent, in Arabic, with the link
+      expect(await deliverTextAlert(db(), payload, new Date("2026-12-25T08:00:00Z"))).toEqual({ ok: true });
+      expect(texts).toHaveLength(1);
+      expect(texts[0].to).toBe(phone);
+      expect(texts[0].body).toMatch(/^لبيبد: عرض جديد على طلبك\n.*\/app\/requests\/x$/);
+      // turning it off stops sending
+      await cu2.notification.setTextChannel({ channel: null });
+      expect(await deliverTextAlert(db(), payload, new Date("2026-12-25T08:00:00Z"))).toMatchObject({ ok: true, note: expect.stringMatching(/turned text alerts off/) });
+      expect(texts).toHaveLength(1);
+    } finally {
+      setSmsSenderForTests(null);
+    }
+  });
 });

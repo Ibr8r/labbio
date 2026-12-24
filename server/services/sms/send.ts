@@ -87,3 +87,42 @@ export async function sendSms(m: SmsMessage): Promise<{ id?: string }> {
   if (missing.length) throw new SmsSendError(`sms_not_configured: missing ${missing.join(", ")}`, true);
   return (ENV.smsProvider === "twilio" ? twilioSender : logSender).send(m);
 }
+
+/* ------------------------------------------------------------ WhatsApp */
+/**
+ * WhatsApp alerts (Twilio): business-started messages must use a template Meta approved, so the message is the
+ * template TWILIO_WHATSAPP_CONTENT_SID filled with {{1}} = the alert text and {{2}} = the link.
+ */
+export type WhatsAppMessage = { to: string; text: string; link: string };
+export type WhatsAppSender = { send(m: WhatsAppMessage): Promise<{ id?: string }> };
+let testWhatsApp: WhatsAppSender | null = null;
+export function setWhatsAppSenderForTests(sender: WhatsAppSender | null) {
+  testWhatsApp = sender;
+}
+
+export function whatsAppSendingConfigured(): boolean {
+  if (testWhatsApp) return true;
+  return Boolean(ENV.twilioAccountSid && ENV.twilioAuthToken && ENV.twilioWhatsAppFrom && ENV.twilioWhatsAppContentSid);
+}
+
+export async function sendWhatsApp(m: WhatsAppMessage): Promise<{ id?: string }> {
+  if (testWhatsApp) return testWhatsApp.send(m);
+  if (!whatsAppSendingConfigured()) throw new SmsSendError("whatsapp_not_configured", true);
+  const from = ENV.twilioWhatsAppFrom.startsWith("whatsapp:") ? ENV.twilioWhatsAppFrom : `whatsapp:${ENV.twilioWhatsAppFrom}`;
+  const form = new URLSearchParams({ To: `whatsapp:${m.to}`, From: from, ContentSid: ENV.twilioWhatsAppContentSid, ContentVariables: JSON.stringify({ 1: m.text, 2: m.link }) });
+  const sid = encodeURIComponent(ENV.twilioAccountSid);
+  let res: Response;
+  try {
+    res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from(`${ENV.twilioAccountSid}:${ENV.twilioAuthToken}`).toString("base64")}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: form,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (e) {
+    throw new SmsSendError(`twilio_unreachable: ${(e as Error).name}`, false);
+  }
+  const json = (await res.json().catch(() => ({}))) as { sid?: string; code?: number };
+  if (!res.ok) throw new SmsSendError(`twilio_wa_${res.status}${json.code ? `_${json.code}` : ""}`, res.status >= 400 && res.status < 500 && res.status !== 429);
+  return { id: json.sid };
+}

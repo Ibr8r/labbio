@@ -1,4 +1,5 @@
 import { sweepWarrantyEnding } from "./warranty";
+import { deliverTextAlert, TEXT_EVENT } from "./textAlerts";
 import { sweepSiteVisitReminders } from "./siteVisits";
 import { withOwner } from "./projectOwner";
 import { creditedFor, invoiceBalance } from "./credits";
@@ -27,14 +28,15 @@ import { sweepGroupAutoPublish } from "./groupAutoPublish";
  * In-process worker: outbox dispatcher + deadline sweeper.
  * Single-instance limitation: the sweeper is idempotent (all updates are guarded by status predicates), but the
  * interval runner is not coordinated across replicas. Move to a queue/scheduler when running more than one instance
- * (see architecture.md). Email is delivered over SMTP (services/email); SMS/WhatsApp/push are not implemented.
+ * (see architecture.md). Email is delivered over SMTP (services/email); important events also go by SMS/WhatsApp to those who choose it (services/textAlerts); push is not implemented.
  */
 
 type OutboxRow = typeof s.outboxEvents.$inferSelect;
-type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean };
+type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean } | { deferUntil: Date; note: string };
 
 async function handleEvent(ev: OutboxRow): Promise<HandleResult> {
   if (ev.type === EMAIL_EVENT) return deliverNotificationEmail((ev.payload ?? {}) as Record<string, unknown>);
+  if (ev.type === TEXT_EVENT) return deliverTextAlert(db(), (ev.payload ?? {}) as Record<string, unknown>);
   // Pre-SMTP builds queued template-only events without a recipient; email now follows each in-app notification.
   if (ev.type === "notify.email") return { ok: true, note: "superseded: email is sent from the in-app notification (email.notification)" };
   return { ok: false, reason: `unknown_event_type:${ev.type}`, permanent: true };
@@ -56,6 +58,11 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
     if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
     try {
       const out = await handleEvent(ev);
+      if ("deferUntil" in out) {
+        // not a failure (e.g. no texts at night): back to the queue for later, without using up an attempt
+        await d.update(s.outboxEvents).set({ status: "pending", lockedUntil: null, attempts: ev.attempts, availableAt: out.deferUntil, lastError: out.note.slice(0, 500) }).where(eq(s.outboxEvents.id, ev.id));
+        continue;
+      }
       if (out.ok) {
         await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null, lastError: out.note?.slice(0, 500) ?? null }).where(eq(s.outboxEvents.id, ev.id));
         processed++;

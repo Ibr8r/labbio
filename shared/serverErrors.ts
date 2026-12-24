@@ -53,6 +53,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This group is closed: offers have closed": "أُغلق الانضمام: انتهت مدة استقبال العروض",
   "This location is outside the UAE": "هذا الموقع خارج دولة الإمارات",
   "Only the building manager can do this": "هذا الإجراء لمدير البناية فقط",
+  "Add and verify your phone number first": "أضف رقم هاتفك ووثّقه أولاً",
   "Choose the building's emirate": "اختر إمارة البناية",
   "The building manager removed you from this building": "أزالك مدير البناية من هذه البناية",
   "This building is full": "اكتمل عدد السكان في هذه البناية",
