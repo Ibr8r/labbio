@@ -172,9 +172,10 @@ const SYN = [
 const slugify = (s) => s.toLowerCase().replace(/&/g, " and ").replace(/['’()]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const pad = (n) => String(n).padStart(2, "0");
 const slugs = new Set();
-const uniqueSlug = (base, parentSlug) => {
+const uniqueSlug = (base, parentSlug, sectionSlug) => {
   let s = base || "item";
-  if (slugs.has(s)) s = `${parentSlug}-${base}`;
+  // taken: prefix the parent, or the section when the parent has the same name (never "it-support-it-support")
+  if (slugs.has(s)) s = parentSlug && !parentSlug.endsWith(base) && !base.endsWith(parentSlug) ? `${parentSlug}-${base}` : `${sectionSlug ?? parentSlug}-${base}`;
   let i = 2; const b = s;
   while (slugs.has(s)) s = `${b}-${i++}`;
   slugs.add(s);
@@ -225,7 +226,7 @@ const tree = sections.map((s) => {
         services: sb.items.map((it, ii) => {
           const iLic = licFor(s.no, si, ii) ?? sLic;
           return {
-            level: 3, path: `${pad(s.no)}.${pad(si + 1)}.${pad(ii + 1)}`, slug: uniqueSlug(slugify(it.en), subSlug), nameAr: it.ar, nameEn: it.en,
+            level: 3, path: `${pad(s.no)}.${pad(si + 1)}.${pad(ii + 1)}`, slug: uniqueSlug(slugify(it.en), subSlug, tSlug), nameAr: it.ar, nameEn: it.en,
             requiresLicense: Boolean(iLic), isRegulated: Boolean(iLic?.reg), licence: iLic ? LIC[iLic.key] : null,
             synonyms: synonymsFor(it.ar, it.en),
           };

@@ -212,10 +212,17 @@ beforeAll(async () => {
 
   const d = db();
   const cats = await d.select({ id: s.categories.id, slug: s.categories.slug, level: s.categories.level, isRegulated: s.categories.isRegulated }).from(s.categories);
-  for (const slug of ["air-conditioning-installation", "scaffolding-rental", "it-support-and-hardware-maintenance", "hvac-maintenance-cleaning"]) {
+  // the test keys are the first catalog's slugs; each is the specialty of the detailed taxonomy it was carried into
+  const SEED_CATS: Record<string, string> = {
+    "air-conditioning-installation": "split-ac-repair",
+    "scaffolding-rental": "facade-scaffolding",
+    "it-support-and-hardware-maintenance": "software-and-digital-services-it-support",
+    "hvac-maintenance-cleaning": "ac-cleaning",
+  };
+  for (const [key, slug] of Object.entries(SEED_CATS)) {
     const c = cats.find((x) => x.slug === slug);
     if (!c) throw new Error(`seed category missing: ${slug}`);
-    catIds[slug] = c.id;
+    catIds[key] = c.id;
   }
   const reg = cats.find((x) => x.isRegulated && x.level === 3);
   if (reg) catIds.__regulated = reg.id;
@@ -290,7 +297,8 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     const got = await buyerC.request.get({ id: reqId });
     expect(got?.status).toBe("published");
     if (catIds.__regulated) {
-      await expect(publish(buyerC, reqInput(catIds.__regulated))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/regulated/i) });
+      // its own buyer: publishing is limited per person and hour
+      await expect(publish(caller(await mkUser("Regulated buyer", "user", `reg-buyer-${Date.now()}@labbio.test`)), reqInput(catIds.__regulated))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/regulated/i) });
     }
   });
 
@@ -2794,19 +2802,20 @@ suite("scenario 20: admin category center (usage, order, enable, merge keeps spe
     await expect(buyerC.admin.saveMatchingRules({ ...rules })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("the new IT hardware & electronics categories exist and the classifier finds them", async () => {
-    const cats = await db().select().from(s.categories).where(sql`${s.categories.path} LIKE '15.10%'`);
-    expect(cats.length).toBe(11);
+  it("the IT hardware categories exist and the classifier finds them", async () => {
+    const cats = await db().select().from(s.categories).where(sql`${s.categories.path} LIKE '13.%'`);
+    expect(cats.length).toBeGreaterThanOrEqual(30);
     const bySlug = (slug: string) => cats.find((c) => c.slug === slug)!.id;
     const buy = await anon.catalog.classify({ text: "نحتاج توريد 25 لابتوب للموظفين في دبي" });
     expect(buy.requestType).toBe("supply");
     expect(buy.emirateCode).toBe("DXB");
-    expect(buy.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("laptops-desktops"));
+    expect(buy.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("laptops"));
+    // renting is a request type, not a separate category: the same laptops specialty
     const rent = await anon.catalog.classify({ text: "تأجير 40 لابتوب وشاشات لمعرض لمدة أسبوع" });
     expect(rent.requestType).toBe("rental");
-    expect(rent.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("it-equipment-rental"));
+    expect(rent.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("laptops"));
     const net = await anon.catalog.classify({ text: "need 10 network switches and wifi access points" });
-    expect(net.categories.slice(0, 3).map((c) => c.id)).toContain(bySlug("networking-equipment"));
+    expect(net.categories.slice(0, 3).map((c) => c.id).some((id) => [bySlug("network-switches"), bySlug("access-points")].includes(id))).toBe(true);
   });
 });
 
@@ -3018,14 +3027,15 @@ suite("scenario 23: offers board (coverage, comparison facts, revisions, private
 suite("scenario 24: catalog links (one service in two places), duplicate prevention, search", () => {
   it("routes requests and specialties on a link to the canonical service and refuses new duplicates", async () => {
     const bySlug = async (slug: string) => (await db().select().from(s.categories).where(eq(s.categories.slug, slug)))[0];
-    const canon = await bySlug("glass-facades");
-    const link = await bySlug("glass-facades-2");
+    // one service listed in a second place: Facade cladding (Construction) also under Aluminium & Glass (Materials)
+    const canon = await bySlug("facade-cladding");
+    const parent = await bySlug("aluminium-and-glass");
+    const made = (await adminC.admin.saveCategory({ canonicalId: canon.id, parentId: parent.id, slug: `facade-cladding-2-${Date.now()}`, nameAr: "كسوة واجهات", nameEn: "Facade Cladding", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)) as { id: string };
+    const link = (await db().select().from(s.categories).where(eq(s.categories.id, made.id)))[0];
     expect(link.canonicalId).toBe(canon.id);
-    expect((await bySlug("routine-maintenance")).nameEn).toBe("Elevator & Escalator Routine Maintenance");
-    expect((await bySlug("feasibility-studies")).nameEn).toBe("Economic & Market Feasibility Studies");
 
     // search shows the service once, with the second place as "also listed under"
-    const res = (await anon.catalog.search({ q: "واجهات زجاجيه", limit: 30 })) as Array<{ id: string; alsoIn: unknown[] }>;
+    const res = (await anon.catalog.search({ q: "كسوه واجهات", limit: 30 })) as Array<{ id: string; alsoIn: unknown[] }>;
     expect(res.filter((r) => r.id === canon.id)).toHaveLength(1);
     expect(res.some((r) => r.id === link.id)).toBe(false);
     expect(res.find((r) => r.id === canon.id)!.alsoIn).toHaveLength(1);
@@ -3039,18 +3049,17 @@ suite("scenario 24: catalog links (one service in two places), duplicate prevent
 
     // a request posted on the link is stored on the canonical service and reaches that provider
     const b = caller(await mkUser("Glass buyer", "user", `glass-buyer-${Date.now()}@labbio.test`));
-    const reqId = (await publish(b, reqInput(link.id, { title: "Glass facade for a two-storey office" }))).id;
+    const reqId = (await publish(b, reqInput(link.id, { title: "Facade cladding for a two-storey office" }))).id;
     expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].categoryId).toBe(canon.id);
     const opps = ((await p.c.request.opportunities({ page: 1, pageSize: 100 })) as { items: Array<{ id: string }> }).items.map((x) => x.id);
     expect(opps).toContain(reqId);
 
     // staff cannot add another "Glass Facades" by accident; they can link it, or confirm a different scope
-    const parent = await bySlug("aluminium-glass");
-    await expect(adminC.admin.saveCategory({ parentId: parent.id, slug: `glass-facades-dup-${Date.now()}`, nameAr: "واجهات زجاجيّة", nameEn: "Glass  Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/^DUPLICATE_SERVICE:/) });
-    const asLink = await adminC.admin.saveCategory({ canonicalId: canon.id, parentId: parent.id, slug: `glass-facades-link-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
+    await expect(adminC.admin.saveCategory({ parentId: parent.id, slug: `glass-facades-dup-${Date.now()}`, nameAr: "كسوة واجهات", nameEn: "Facade  Cladding", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/^DUPLICATE_SERVICE:/) });
+    const asLink = await adminC.admin.saveCategory({ canonicalId: canon.id, parentId: parent.id, slug: `glass-facades-link-${Date.now()}`, nameAr: "كسوة واجهات", nameEn: "Facade Cladding", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
     expect((await db().select().from(s.categories).where(eq(s.categories.id, (asLink as { id: string }).id)))[0].canonicalId).toBe(canon.id);
     await expect(adminC.admin.saveCategory({ canonicalId: link.id, parentId: parent.id, slug: `glass-link-of-link-${Date.now()}`, nameAr: "رابط", nameEn: "Link of link", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await adminC.admin.saveCategory({ allowSimilarName: true, parentId: parent.id, slug: `glass-facades-scope-${Date.now()}`, nameAr: "واجهات زجاجية", nameEn: "Glass Facades", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
+    await adminC.admin.saveCategory({ allowSimilarName: true, parentId: parent.id, slug: `glass-facades-scope-${Date.now()}`, nameAr: "كسوة واجهات", nameEn: "Facade Cladding", isActive: true, sortOrder: 9, requiresLicense: false, isRegulated: false } as never);
   });
 
   it("linking a service keeps a provider's details from the duplicate specialty and audits the removed row", async () => {
@@ -3240,7 +3249,7 @@ suite("scenario 27: smart request box (understand without AI, AI checked against
     // a list field of the category is asked as choices (its {ar, en} options), never as free text
     const scaffoldQ = (chosen.questions as Array<{ key: string; type: string; options?: Array<{ value: string }> }>).find((q) => q.key === "field:scaffold_type");
     expect(scaffoldQ).toMatchObject({ type: "chips" });
-    expect(scaffoldQ!.options!.map((o) => o.value)).toEqual(["Steel", "Timber", "Aluminium"]);
+    expect(scaffoldQ!.options!.map((o) => o.value)).toEqual(["Steel", "Aluminium", "Timber", "Cuplock", "Ringlock"]);
     // only one category detail is needed to publish; the other required details are recommended
     const fieldQs = (chosen.questions as Array<{ key: string; required: boolean; recommended?: boolean }>).filter((q) => q.key.startsWith("field:"));
     expect(fieldQs.filter((q) => q.required).map((q) => q.key)).toEqual(["field:scaffold_type"]);
@@ -3316,7 +3325,9 @@ suite("scenario 31: a category list field accepts its options in either language
   it("publishes with \"steel\" stored as Steel, refuses free text with a bilingual message", async () => {
     const cat = catIds["scaffolding-rental"];
     const bc = caller(await mkUser("Scaffold buyer", "user", `scaffold-${Date.now()}@labbio.test`));
-    const fields = await db().select().from(s.categoryFields).where(eq(s.categoryFields.categoryId, cat));
+    // the specialty uses the scaffolding fields of its subcategory
+    const { fieldsForCategory } = await import("./services/categoryFields");
+    const fields = await fieldsForCategory(db(), cat);
     const fv = (scaffold: string) => fields.filter((f) => f.required || f.key === "scaffold_type").map((f) => ({ fieldId: f.id, value: f.key === "scaffold_type" ? scaffold : f.type === "number" || f.type === "unit" ? 10 : f.type === "select" ? (f.options as Array<{ en: string }>)[0].en : "x" }));
     await expect(publish(bc, reqInput(cat, { title: "Scaffolding rental for a facade repair", fieldValues: fv("حديد") }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("اختر أحد الخيارات") });
     const r = await publish(bc, reqInput(cat, { title: "Scaffolding rental for a facade repair", fieldValues: fv(" steel ") }));
@@ -3345,7 +3356,7 @@ suite("scenario 32: the smart request uses the person's usual emirate when the t
 suite("scenario 33: public service pages per emirate show real figures and reach the smart request in that emirate", () => {
   it("counts verified providers serving the emirate, posted requests there, and lists the page in the sitemap", async () => {
     const cat = catIds["scaffolding-rental"];
-    const page = async (emirate?: string) => (await anon.catalog.get({ slugOrId: "scaffolding-rental", ...(emirate ? { emirate } : {}) }))!;
+    const page = async (emirate?: string) => (await anon.catalog.get({ slugOrId: "facade-scaffolding", ...(emirate ? { emirate } : {}) }))!;
     const before = await page("fujairah");
     expect(before.place).toMatchObject({ code: "FUJ", slug: "fujairah", ar: "الفجيرة" });
     const ajmBefore = before.emirates.find((e) => e.code === "AJM")!.providerCount;
@@ -3357,7 +3368,7 @@ suite("scenario 33: public service pages per emirate show real figures and reach
     expect(after.emirates.find((e) => e.code === "AJM")!.providerCount).toBe(ajmBefore);
     // the code works as the address too; an unknown emirate is no page
     expect((await page("FUJ")).place!.code).toBe("FUJ");
-    expect(await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "mars" })).toBeNull();
+    expect(await anon.catalog.get({ slugOrId: "facade-scaffolding", emirate: "mars" })).toBeNull();
     // the categories above the service count its providers (subtree), not only their own
     const parent = after.breadcrumb[after.breadcrumb.length - 2] as { slug: string };
     const parentPage = (await anon.catalog.get({ slugOrId: parent.slug, emirate: "fujairah" }))!;
@@ -3370,11 +3381,11 @@ suite("scenario 33: public service pages per emirate show real figures and reach
     await publish(bc, reqInput(cat, { title: "Scaffolding for a facade in Fujairah", emirateCode: "FUJ" }));
     expect((await page("fujairah")).place!.requestCount).toBe(before.place!.requestCount + 1);
     // nearby services in the same emirate
-    expect(after.nearby.every((n) => n.slug !== "scaffolding-rental")).toBe(true);
+    expect(after.nearby.every((n) => n.slug !== "facade-scaffolding")).toBe(true);
     // sitemap lists the service in Fujairah now that a verified provider serves it there
     const xml = await (await fetch(`${base}/sitemap.xml`)).text();
-    expect(xml).toContain("/categories/scaffolding-rental/fujairah</loc>");
-    expect(xml.split("/categories/scaffolding-rental/fujairah</loc>").length).toBe(2);
+    expect(xml).toContain("/categories/facade-scaffolding/fujairah</loc>");
+    expect(xml.split("/categories/facade-scaffolding/fujairah</loc>").length).toBe(2);
     void prov;
   });
 });
@@ -3385,7 +3396,7 @@ suite("scenario 35: opt-in public provider page — hidden by default, no contac
     const prov = await newProvider("PubPage", cat, ["RAK"]);
     // off by default: no page, not on the service page, not in the sitemap
     expect(await anon.providerPage.get({ id: prov.profileId })).toBeNull();
-    const before = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "ras-al-khaimah" }))!;
+    const before = (await anon.catalog.get({ slugOrId: "facade-scaffolding", emirate: "ras-al-khaimah" }))!;
     expect(before.publicProviders.some((x) => x.id === prov.profileId)).toBe(false);
     expect(await (await fetch(`${base}/sitemap.xml`)).text()).not.toContain(`/providers/${prov.profileId}<`);
     expect(await providerHead(`/providers/${prov.profileId}`, "https://labbio.example")).toBeNull();
@@ -3398,9 +3409,9 @@ suite("scenario 35: opt-in public provider page — hidden by default, no contac
     expect(page.emirates).toEqual(["RAK"]);
     const json = JSON.stringify(page).toLowerCase();
     for (const secret of ["licen", "phone", "email", "@labbio.test", "+971", "userid", "address", "website"]) expect(json).not.toContain(secret);
-    const listed = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "ras-al-khaimah" }))!;
+    const listed = (await anon.catalog.get({ slugOrId: "facade-scaffolding", emirate: "ras-al-khaimah" }))!;
     expect(listed.publicProviders.find((x) => x.id === prov.profileId)?.nameEn).toBe(prov.displayName);
-    const other = (await anon.catalog.get({ slugOrId: "scaffolding-rental", emirate: "fujairah" }))!;
+    const other = (await anon.catalog.get({ slugOrId: "facade-scaffolding", emirate: "fujairah" }))!;
     expect(other.publicProviders.some((x) => x.id === prov.profileId)).toBe(false);
     expect(await (await fetch(`${base}/sitemap.xml`)).text()).toContain(`/providers/${prov.profileId}</loc>`);
     // the HTML shell carries the page's own title and stays out of search engines (SEO_INDEX is off in tests)
@@ -5254,14 +5265,14 @@ suite("scenario 57: public pages describe themselves to search engines (JSON-LD)
     const cat = catIds["scaffolding-rental"];
     const prov = await newProvider("LdPage", cat, ["RAK"]);
 
-    const svc = ld(await serviceHead("/categories/scaffolding-rental", B));
-    expect(svc[0]).toMatchObject({ "@type": "Service", serviceType: expect.any(String), url: `${B}/categories/scaffolding-rental`, areaServed: { "@type": "Country" } });
+    const svc = ld(await serviceHead("/categories/facade-scaffolding", B));
+    expect(svc[0]).toMatchObject({ "@type": "Service", serviceType: expect.any(String), url: `${B}/categories/facade-scaffolding`, areaServed: { "@type": "Country" } });
     const crumbs = svc.find((x) => x["@type"] === "BreadcrumbList") as { itemListElement: Array<{ position: number; item: string }> };
     expect(crumbs.itemListElement[0]).toMatchObject({ position: 1, item: `${B}/` });
-    expect(crumbs.itemListElement.at(-1)!.item).toBe(`${B}/categories/scaffolding-rental`);
+    expect(crumbs.itemListElement.at(-1)!.item).toBe(`${B}/categories/facade-scaffolding`);
 
-    const place = ld(await serviceHead("/categories/scaffolding-rental/ras-al-khaimah", B));
-    expect(place[0]).toMatchObject({ "@type": "Service", areaServed: { "@type": "AdministrativeArea", name: "Ras Al Khaimah" }, url: `${B}/categories/scaffolding-rental/ras-al-khaimah` });
+    const place = ld(await serviceHead("/categories/facade-scaffolding/ras-al-khaimah", B));
+    expect(place[0]).toMatchObject({ "@type": "Service", areaServed: { "@type": "AdministrativeArea", name: "Ras Al Khaimah" }, url: `${B}/categories/facade-scaffolding/ras-al-khaimah` });
 
     await prov.c.provider.setPublicProfile({ on: true });
     const p1 = ld(await providerHead(`/providers/${prov.profileId}`, B));

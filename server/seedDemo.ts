@@ -15,9 +15,11 @@ import { seedDemoApprovals, seedDemoMarketplace, seedDemoValidityDocsTemplates, 
 const DAY = 86400_000;
 const log = (...a: unknown[]) => console.log("[seed:demo]", ...a);
 
+import { categoryIdsBySlug } from "./services/taxonomy";
+
 async function findCat(slugs: string[]) {
-  const rows = await db().select({ id: s.categories.id, slug: s.categories.slug }).from(s.categories).where(inArray(s.categories.slug, slugs));
-  const m = new Map(rows.map((r) => [r.slug, r.id]));
+  // slugs of the first catalog resolve to the category of the detailed taxonomy they were carried into
+  const m = await categoryIdsBySlug(db(), slugs);
   for (const sl of slugs) if (!m.get(sl)) throw new Error(`demo seed: missing category ${sl}`);
   return m;
 }

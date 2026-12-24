@@ -76,9 +76,10 @@ async function providerFor(staff: User, p: { person: string; email: string; name
   return { user, name: p.nameAr };
 }
 
+import { categoryIdsBySlug } from "./services/taxonomy";
+
 async function catIds(slugs: string[]) {
-  const rows = await db().select({ id: s.categories.id, slug: s.categories.slug }).from(s.categories);
-  const m = new Map(rows.map((r) => [r.slug, r.id]));
+  const m = await categoryIdsBySlug(db(), slugs);
   return Object.fromEntries(slugs.map((sl) => {
     const id = m.get(sl);
     if (!id) throw new Error(`demo market: missing category ${sl}`);

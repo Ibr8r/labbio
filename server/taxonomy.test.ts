@@ -34,3 +34,35 @@ describe("taxonomy v2 (the owner's detailed taxonomy)", () => {
     for (const n of all.filter((x) => x.requiresLicense)) { expect(n.licence?.ar, n.path).toBeTruthy(); expect(n.licence?.en, n.path).toBeTruthy(); }
   });
 });
+
+import { flatTaxonomy, loadOldToNew, planMigration } from "./services/taxonomy";
+import { FIELD_TEMPLATES } from "./services/categoryFields";
+
+describe("first catalog → detailed taxonomy mapping", () => {
+  const oldTree = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../seed/catalog.json"), "utf8")) as Array<{ path: string; slug: string; level: number; nameAr: string; nameEn: string; subs?: any[]; services?: any[] }>;
+  const oldRows: any[] = [];
+  const walkOld = (n: any, parentId: string | null) => { const id = `id-${n.path}`; oldRows.push({ id, parentId, level: n.level, path: n.path, slug: n.slug, nameAr: n.nameAr, nameEn: n.nameEn, canonicalId: null, aliases: null }); [...(n.subs ?? []), ...(n.services ?? [])].forEach((c) => walkOld(c, id)); };
+  oldTree.forEach((n) => walkOld(n, null));
+  const map = loadOldToNew();
+  const nodes = new Map(flatTaxonomy().map((n) => [n.path, n]));
+
+  it("every old category has a decision and every target exists", () => {
+    for (const r of oldRows) expect(map.has(r.path), r.path).toBe(true);
+    for (const [, t] of map) if (t) expect(nodes.has(t), String(t)).toBe(true);
+  });
+  it("one old category keeps its id per new node, of the same level; the rest merge or are archived", () => {
+    const plan = planMigration(oldRows, map, nodes);
+    const reusedTargets = [...plan.reuse.keys()];
+    expect(new Set(reusedTargets).size).toBe(reusedTargets.length);
+    for (const [p, id] of plan.reuse) expect(oldRows.find((r) => r.id === id)!.level).toBe(nodes.get(p)!.level);
+    const by = (m: string) => plan.rows.filter((r) => r.method === m).length;
+    expect(by("reused") + by("merged") + by("archived")).toBe(oldRows.length);
+    expect(by("archived")).toBe([...map.values()].filter((t) => t === null).length);
+    // a category added later by staff (not in the first catalog) is archived, never guessed
+    const extra = planMigration([...oldRows, { id: "x", parentId: null, level: 3, path: "01.01.99", slug: "x", nameAr: "س", nameEn: "X", canonicalId: null, aliases: null }], map, nodes);
+    expect(extra.rows.find((r) => r.old.id === "x")!.method).toBe("archived");
+  });
+  it("field families point at taxonomy nodes", () => {
+    for (const t of FIELD_TEMPLATES) for (const p of t.paths) expect(nodes.has(p), `${t.family} ${p}`).toBe(true);
+  });
+});

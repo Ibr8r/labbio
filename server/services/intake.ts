@@ -12,6 +12,7 @@ import * as s from "../../drizzle/schema";
 import { publicProcedure, router } from "../_core/trpc";
 import { ENV } from "../_core/env";
 import { db, flagEnabled, rateLimit } from "./core";
+import { fieldsForCategory } from "./categoryFields";
 import { allCategories, breadcrumb, categoryAliases, type CatLite } from "./catalog";
 import { clientIp } from "./auth/phoneOtp";
 import { intakeFacts, isUrgent, type IntakeFacts, type IntakeKind } from "../domain/intake";
@@ -237,8 +238,7 @@ export async function understand(input: z.infer<typeof understandInput>, opts: {
 
   const category = categoryId ? all.find((c) => c.id === categoryId) ?? null : null;
   const fields: FieldRow[] = category
-    ? await db().select({ id: s.categoryFields.id, key: s.categoryFields.key, type: s.categoryFields.type, labelAr: s.categoryFields.labelAr, labelEn: s.categoryFields.labelEn, required: s.categoryFields.required, options: s.categoryFields.options, sortOrder: s.categoryFields.sortOrder })
-        .from(s.categoryFields).where(and(eq(s.categoryFields.categoryId, category.id), eq(s.categoryFields.isActive, true))).orderBy(asc(s.categoryFields.sortOrder))
+    ? (await fieldsForCategory(db(), category.id)).map((f) => ({ id: f.id, key: f.key, type: f.type, labelAr: f.labelAr, labelEn: f.labelEn, required: f.required, options: f.options, sortOrder: f.sortOrder }))
     : [];
   const questions = questionsFor({ ...facts, urgent }, category, fields);
 

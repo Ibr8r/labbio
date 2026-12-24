@@ -62,6 +62,16 @@ export function resolveService(all: CatLite[], slugOrId: string): CatLite | null
   return cat;
 }
 
+/** Like resolveService; an address of the first catalog (old slug) opens the category it was carried into. */
+export async function resolveServiceOrOld(all: CatLite[], slugOrId: string): Promise<CatLite | null> {
+  const cat = resolveService(all, slugOrId);
+  if (cat || all.some((c) => c.id === slugOrId || c.slug === slugOrId)) return cat;
+  const { categoryIdsBySlug } = await import("./taxonomy");
+  const { db } = await import("./core");
+  const to = (await categoryIdsBySlug(db(), [slugOrId])).get(slugOrId);
+  return to ? resolveService(all, to) : null;
+}
+
 /* ------------------------------------------------------------------ head tags */
 
 export type PageHead = { title: string; description: string; canonical: string; index: boolean; jsonLd?: Array<Record<string, unknown>> };
@@ -92,7 +102,7 @@ export async function serviceHead(pathname: string, base: string): Promise<PageH
   const place = placeKey ? findPlace(placeKey) : null;
   if (placeKey && !place) return null;
   const all = await allCategories();
-  const cat = resolveService(all, slug);
+  const cat = await resolveServiceOrOld(all, slug);
   if (!cat) return null;
   const sec = await placeSection(all, cat, place);
   const canonical = `${base}${servicePagePath(cat.slug, place?.slug)}`;

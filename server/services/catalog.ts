@@ -6,7 +6,8 @@ import { db, flags, getSettings, optionalActorProcedure, pageInput, likeTerm } f
 import { FLAGS } from "../domain/constants";
 import { classifyText } from "../domain/classify";
 import { normalizeSearch } from "./catalogLinks";
-import { placeSection, resolveService, subtreeOf } from "./servicePages";
+import { fieldsForCategory } from "./categoryFields";
+import { placeSection, resolveService, resolveServiceOrOld, subtreeOf } from "./servicePages";
 import { publicProvidersFor } from "./providerPages";
 import { findPlace } from "../../shared/places";
 
@@ -92,7 +93,8 @@ export const catalogRouter = router({
   get: publicProcedure.input(z.object({ slugOrId: z.string().max(160), emirate: z.string().max(40).optional() })).query(async ({ input }) => {
     const all = await allCategories();
     // a link (same service listed under another parent) shows its canonical service
-    const cat = resolveService(all, input.slugOrId);
+    // an old address (first catalog slug) opens the category it was carried into
+    const cat = await resolveServiceOrOld(all, input.slugOrId);
     if (!cat) return null;
     // an emirate address that is not one of the seven is not a page
     const place = input.emirate ? findPlace(input.emirate) : null;
@@ -102,7 +104,7 @@ export const catalogRouter = router({
       all.filter((c) => c.parentId === parentId && c.isActive).map((child) => ({ ...child, children: nestedChildren(child.id) }));
     const children = nestedChildren(cat.id);
     const crumb = breadcrumb(all, cat.id);
-    const fieldRows = await db().select().from(s.categoryFields).where(and(eq(s.categoryFields.categoryId, cat.id), eq(s.categoryFields.isActive, true))).orderBy(asc(s.categoryFields.sortOrder));
+    const fieldRows = await fieldsForCategory(db(), cat.id);
     // verified providers specialized in this category and the ones under it (real numbers; 0 = not shown as a promise)
     const sec = await placeSection(all, cat, place);
     // providers who published a page, for this service (and emirate)

@@ -17,15 +17,11 @@ import { FLAGS, FLAGS_ON_BY_DEFAULT, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, U
 import { newId } from "./domain/ids";
 import { CMS_PAGES, CMS_TERMS_REVISIONS, CMS_TEXT_FIXES } from "./seedCmsContent";
 import { applyCatalogLinks } from "./services/catalogLinks";
+import { applyTaxonomyV2 } from "./services/taxonomy";
+import { seedFieldTemplates } from "./services/categoryFields";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
-function catalogFile(): string {
-  const candidates = [path.resolve(process.cwd(), "seed/catalog.json"), path.resolve(import.meta.dirname, "../seed/catalog.json"), path.resolve(import.meta.dirname, "seed/catalog.json")];
-  const f = candidates.find((c) => fs.existsSync(c));
-  if (!f) throw new Error("seed/catalog.json not found (run node scripts/gen-catalog-seed.mjs)");
-  return f;
-}
 
 async function upsertSetting(db: Db, key: string, value: unknown) {
   await db.execute(sql`INSERT INTO system_settings (\`key\`, \`value\`) VALUES (${key}, ${JSON.stringify(value)}) ON DUPLICATE KEY UPDATE \`key\` = \`key\``);
@@ -159,74 +155,23 @@ export async function seedCms(db: Db) {
 }
 
 export async function seedCatalog(db: Db) {
-  const tree = JSON.parse(fs.readFileSync(catalogFile(), "utf8")) as Array<Record<string, any>>;
-  const existing = (await db.select({ id: s.categories.id, path: s.categories.path }).from(s.categories)) as Array<{ id: string; path: string }>;
-  const byPath = new Map(existing.map((c) => [c.path, c.id]));
-  const rows: unknown[][] = [];
-  const walk = (node: any, parentId: string | null) => {
-    const id = byPath.get(node.path) ?? newId();
-    byPath.set(node.path, id);
-    rows.push([
-      id, parentId, node.level, node.path, node.slug, node.nameAr, node.nameEn,
-      node.descriptionAr ?? null, node.descriptionEn ?? null,
-      node.level === 1 ? node.icon : null,
-      Number(node.path.split(".").pop() ?? 0),
-      true,
-      Boolean(node.requiresLicense),
-      Boolean(node.isRegulated),
-      node.level === 1 && node.isRegulated ? "Regulated category — contracting disabled until market/licensing review" : null,
-    ]);
-    for (const sub of node.subs ?? []) walk(sub, id);
-    for (const svc of node.services ?? []) walk(svc, id);
-  };
-  for (const top of tree) walk(top, null);
-  await bulk(db, "categories", ["id", "parentId", "level", "path", "slug", "nameAr", "nameEn", "descriptionAr", "descriptionEn", "icon", "sortOrder", "isActive", "requiresLicense", "isRegulated", "regulatedReason"], rows,
-    [], 60);
-  console.log(`[seed] catalog: ${rows.length} categories/subcategories/services`);
-  // reviewed duplicates become links to one canonical service (idempotent, nothing deleted)
-  const links = await applyCatalogLinks(db as never);
-  if (links.linked || links.renamed) console.log(`[seed] catalog links: ${links.linked} linked, ${links.renamed} renamed`);
-
-  // custom fields for representative services + generic supply fields (single read, bulk write)
-  const catIds = (await db.select({ id: s.categories.id, path: s.categories.path }).from(s.categories)) as Array<{ id: string; path: string }>;
-  const fieldRows: unknown[][] = [];
-  const add = (catId: string | undefined, fields: Array<[string, string, string, string, boolean, any?, any?]>) => {
-    if (!catId) return;
-    fields.forEach(([key, type, ar, en, required, options, validation], i) => fieldRows.push([newId(), catId, key, type, ar, en, required, options ?? null, validation ?? null, null, i + 1, true]));
-  };
-  const scaffold = catIds.find((c) => c.path === "01.03.01");
-  add(scaffold?.id, [
-    ["scaffold_type", "select", "نوع السقالة", "Scaffold type", true, [{ ar: "معدنية", en: "Steel" }, { ar: "خشبية", en: "Timber" }, { ar: "ألمنيوم", en: "Aluminium" }]],
-    ["area_size", "unit", "المساحة / الحجم", "Area / size", true],
-    ["height", "number", "الارتفاع (م)", "Height (m)", false, null, { min: 0, max: 500 }],
-    ["rental_duration", "unit", "مدة الإيجار", "Rental duration", true],
-    ["include_installation", "boolean", "يشمل التركيب والفك", "Includes installation and dismantling", false],
-    ["include_transport", "boolean", "يشمل النقل", "Includes transport", false],
-    ["site_drawings", "file", "مخططات الموقع", "Site drawings", false],
-    ["site_location", "location", "الموقع", "Location", true],
-  ]);
-  const ac = catIds.find((c) => c.path === "03.03.01");
-  add(ac?.id, [
-    ["ac_units", "number", "عدد الأجهزة", "Number of units", true, null, { min: 1, max: 1000, integer: true }],
-    ["ac_type", "select", "النوع", "Type", true, [{ ar: "سبليت", en: "Split" }, { ar: "شباك", en: "Window" }, { ar: "مركزي", en: "Central" }, { ar: "VRF", en: "VRF" }, { ar: "مبرد", en: "Chiller" }]],
-    ["capacity", "select", "القدرة", "Capacity", false, [{ ar: "1 طن", en: "1 ton" }, { ar: "1.5 طن", en: "1.5 tons" }, { ar: "2 طن", en: "2 tons" }, { ar: "3 طن", en: "3 tons" }, { ar: "أخرى", en: "Other" }]],
-    ["visit_required", "boolean", "زيارة مطلوبة", "Site visit required", false],
-    ["location", "location", "الموقع", "Location", true],
-  ]);
-  for (const c of catIds.filter((c) => c.path.startsWith("15.") && c.path.split(".").length === 3)) {
-    add(c.id, [
-      ["quantity", "number", "الكمية", "Quantity", true, null, { min: 1 }],
-      ["specification", "text", "المواصفة", "Specification", true],
-      ["unit", "text", "وحدة القياس", "Unit of measure", false],
-      ["brand", "text", "العلامة التجارية", "Brand", false],
-      ["delivery_date", "date", "تاريخ التسليم", "Delivery date", false],
-    ]);
+  // The detailed taxonomy (seed/taxonomy-v2.json) replaced the first catalog (seed/catalog.json).
+  // A database still on the first catalog is carried over once (ids kept where the category is the same,
+  // the rest archived and recorded in category_migration_map); a new database gets the taxonomy directly.
+  const [v2] = (await db.execute(sql`SELECT COUNT(*) n FROM categories WHERE taxonomyVersion >= 2`)) as unknown as [Array<{ n: number }>];
+  if (!Number(v2[0]?.n)) {
+    const [old] = (await db.execute(sql`SELECT COUNT(*) n FROM categories`)) as unknown as [Array<{ n: number }>];
+    // reviewed duplicates of the first catalog become links first, so they are carried into one category
+    if (Number(old[0]?.n)) await applyCatalogLinks(db as never);
   }
-  const have = (await db.select({ categoryId: s.categoryFields.categoryId, key: s.categoryFields.key }).from(s.categoryFields)) as Array<{ categoryId: string; key: string }>;
-  const haveSet = new Set(have.map((h) => `${h.categoryId}:${h.key}`));
-  const toInsert = fieldRows.filter((r) => !haveSet.has(`${r[1]}:${r[2]}`));
-  await bulk(db, "category_fields", ["id", "categoryId", "key", "type", "labelAr", "labelEn", "required", "options", "validation", "conditional", "sortOrder", "isActive"], toInsert, [], 60);
-  console.log("[seed] category fields ready");
+  const r = await applyTaxonomyV2(db as never);
+  if (r.firstRun || r.inserted || r.groups) {
+    console.log(`[seed] taxonomy v2: ${r.inserted} added, ${r.reused} kept their id, ${r.merged} merged, ${r.archived} archived, ${r.groups} groups; moved ${JSON.stringify(r.moved)}`);
+  }
+
+  // request fields by family (vehicles, scaffolding, real estate, materials, maintenance, heavy equipment…), missing ones only
+  const added = await seedFieldTemplates(db as never);
+  if (added) console.log(`[seed] category fields: ${added} added`);
 }
 
 export async function seedTest(db: Db) {

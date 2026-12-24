@@ -622,10 +622,84 @@ export const categories = mysqlTable(
     isRegulated: boolean("isRegulated").default(false).notNull(),
     regulatedReason: varchar("regulatedReason", { length: 300 }),
     countryAvailability: json("countryAvailability"),
+    /** Display group of a section (category_groups.id); level 1 only. */
+    groupId: varchar("groupId", { length: 26 }),
+    /** Which licence the provider needs for this category, in both languages (with requiresLicense). */
+    licenceAr: varchar("licenceAr", { length: 400 }),
+    licenceEn: varchar("licenceEn", { length: 400 }),
+    /** Archived: kept for the records that use it (requests, contracts, history) and hidden from every new choice. */
+    archivedAt: timestamp("archivedAt"),
+    archivedReason: varchar("archivedReason", { length: 300 }),
+    /** 1 = the first catalog, 2 = the detailed taxonomy (seed/taxonomy-v2.json); categories added by staff keep the current version. */
+    taxonomyVersion: int("taxonomyVersion").default(1).notNull(),
     createdAt: created(),
     updatedAt: updated(),
   },
-  (t) => ({ slug: uniqueIndex("cat_slug").on(t.slug), path: uniqueIndex("cat_path").on(t.path), parent: index("cat_parent").on(t.parentId), level: index("cat_level").on(t.level) }),
+  (t) => ({ slug: uniqueIndex("cat_slug").on(t.slug), path: uniqueIndex("cat_path").on(t.path), parent: index("cat_parent").on(t.parentId), level: index("cat_level").on(t.level), group: index("cat_group").on(t.groupId), live: index("cat_live").on(t.archivedAt, t.isActive, t.level) }),
+);
+
+/** The 12 display groups the sections are shown in (a level above the three-level tree, for choosing only). */
+export const categoryGroups = mysqlTable(
+  "category_groups",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    key: varchar("key", { length: 40 }).notNull(),
+    nameAr: varchar("nameAr", { length: 200 }).notNull(),
+    nameEn: varchar("nameEn", { length: 200 }).notNull(),
+    icon: varchar("icon", { length: 60 }),
+    sortOrder: int("sortOrder").default(0).notNull(),
+    isActive: boolean("isActive").default(true).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ key: uniqueIndex("cg_key").on(t.key) }),
+);
+
+/**
+ * How each category of the old catalog was carried into the detailed taxonomy: reused (the same id now carries the
+ * new name and place, so every record keeps working), merged (records that can move were moved to newCategoryId; the
+ * old row is archived) or archived (no safe equivalent; kept for history). One row per old category, never deleted.
+ */
+export const categoryMigrationMap = mysqlTable(
+  "category_migration_map",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    oldCategoryId: varchar("oldCategoryId", { length: 26 }).notNull(),
+    oldPath: varchar("oldPath", { length: 40 }).notNull(),
+    oldSlug: varchar("oldSlug", { length: 160 }).notNull(),
+    oldLevel: int("oldLevel").notNull(),
+    oldNameAr: varchar("oldNameAr", { length: 200 }).notNull(),
+    oldNameEn: varchar("oldNameEn", { length: 200 }).notNull(),
+    newCategoryId: varchar("newCategoryId", { length: 26 }),
+    method: mysqlEnum("method", ["reused", "merged", "archived"]).notNull(),
+    /** what was moved: {providerSpecialties, alerts, packages, products, templates, campaigns, openRequests} */
+    moved: json("moved"),
+    createdAt: created(),
+  },
+  (t) => ({ old: uniqueIndex("cmm_old").on(t.oldCategoryId), oldSlug: index("cmm_old_slug").on(t.oldSlug), target: index("cmm_new").on(t.newCategoryId) }),
+);
+
+/** «Didn't find it?»: a person described their need, the platform suggested a category; staff review new ones here. */
+export const categorySuggestions = mysqlTable(
+  "category_suggestions",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId"),
+    text: varchar("text", { length: 1000 }).notNull(),
+    /** the existing category suggested (null when nothing fitted) */
+    suggestedCategoryId: varchar("suggestedCategoryId", { length: 26 }),
+    /** a new specialty proposed when nothing fitted */
+    proposedNameAr: varchar("proposedNameAr", { length: 200 }),
+    proposedNameEn: varchar("proposedNameEn", { length: 200 }),
+    proposedParentId: varchar("proposedParentId", { length: 26 }),
+    source: mysqlEnum("source", ["ai", "rules"]).default("rules").notNull(),
+    status: mysqlEnum("status", ["pending", "accepted", "added", "rejected"]).default("pending").notNull(),
+    resolvedCategoryId: varchar("resolvedCategoryId", { length: 26 }),
+    reviewedBy: int("reviewedBy"),
+    reviewedAt: timestamp("reviewedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ status: index("cs_status").on(t.status, t.createdAt) }),
 );
 
 export const categoryFields = mysqlTable("category_fields", {
@@ -660,6 +734,12 @@ export const serviceRequests = mysqlTable(
     description: text("description"),
     categoryId: varchar("categoryId", { length: 26 }),
     requestType: mysqlEnum("requestType", ["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"]).default("service").notNull(),
+    /**
+     * What the buyer chose, as one of the request kinds (shared/requestTypes.ts REQUEST_KINDS): purchase, supply, service,
+     * recurring (periodic maintenance contract), rental, purchase_install, rental_install, project, supply_agreement.
+     * requestType stays the engine type that matching, offers and contracts use (purchase_install → supply, …).
+     */
+    requestKind: varchar("requestKind", { length: 32 }),
     competitionMode: mysqlEnum("competitionMode", ["rfq", "auction", "sealed"]).default("rfq").notNull(),
     status: mysqlEnum("status", ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"]).default("draft").notNull(),
     version: int("version").default(1).notNull(),

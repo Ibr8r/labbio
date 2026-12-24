@@ -12752,7 +12752,7 @@
       {
        "level": 3,
        "path": "18.07.02",
-       "slug": "it-support-it-support",
+       "slug": "software-and-digital-services-it-support",
        "nameAr": "دعم IT",
        "nameEn": "IT Support",
        "requiresLicense": false,
@@ -13515,7 +13515,7 @@
       {
        "level": 3,
        "path": "20.02.04",
-       "slug": "management-project-management",
+       "slug": "business-and-corporate-services-project-management",
        "nameAr": "إدارة مشاريع",
        "nameEn": "Project Management",
        "requiresLicense": false,
@@ -19039,7 +19039,7 @@
       {
        "level": 3,
        "path": "31.04.04",
-       "slug": "travel-services-travel-services",
+       "slug": "travel-and-tourism-travel-services",
        "nameAr": "خدمات سفر",
        "nameEn": "Travel Services",
        "requiresLicense": false,
@@ -21253,7 +21253,7 @@
       {
        "level": 3,
        "path": "36.03.01",
-       "slug": "fire-pumps-fire-pumps",
+       "slug": "fire-protection-fire-pumps",
        "nameAr": "مضخات حريق",
        "nameEn": "Fire Pumps",
        "requiresLicense": false,

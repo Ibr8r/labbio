@@ -13,6 +13,7 @@ import { BOQ_MAX_ROWS, BoqParseError, readBoqFile } from "./boqParse";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
+import { fieldsForCategory } from "./categoryFields";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
 import { ownSite, siteInfoFor } from "./sites";
@@ -145,7 +146,7 @@ async function loadCategoryChain(tx: DbOrTx, categoryId: string) {
 }
 
 async function validateFieldValues(tx: DbOrTx, categoryId: string, values: Array<{ fieldId: string; value: unknown }>) {
-  const fields = await tx.select().from(s.categoryFields).where(eq(s.categoryFields.categoryId, categoryId));
+  const fields = await fieldsForCategory(tx, categoryId, { activeOnly: false });
   const byId = new Map(fields.map((f) => [f.id, f]));
   for (const v of values) {
     const f = byId.get(v.fieldId);

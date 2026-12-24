@@ -414,6 +414,13 @@
       "when": 1798147260478,
       "tag": "0058_platform_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "5",
+      "when": 1798149245115,
+      "tag": "0059_taxonomy_v2",
+      "breakpoints": true
     }
   ]
 }
