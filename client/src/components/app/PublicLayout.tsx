@@ -203,6 +203,7 @@ function Footer() {
           <p>
             © <span className="num">{new Date().getFullYear()}</span> {L("لبيبد", "LabiBid")}. {t("f.rights")}. {t("flags.free")}
           </p>
+          <Link href="/status" className="hover:text-white" data-testid="footer-status">{L("حالة المنصة", "Platform status")}</Link>
           <div className="flex items-center gap-2" role="group" aria-label={t("f.langs")}>
             <button type="button" onClick={() => setLocale("ar")} className={cn("rounded px-2 py-1 hover:text-white", locale === "ar" && "bg-white/10 text-white")} lang="ar">
               العربية

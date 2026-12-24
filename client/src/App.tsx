@@ -223,6 +223,7 @@ const DemoLoginPage = pub(DemoLogin);
 const DemoMailboxPage = pub(DemoMailbox);
 const InvitePage = pub(InviteAccept);
 const JoinPage = pub(lazy(() => import("./pages/public/JoinInvite")));
+const StatusPage = pub(lazy(() => import("./pages/public/Status")));
 const NotFoundPage = pub(NotFound);
 
 const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
@@ -493,6 +494,7 @@ export default function App() {
       <Route path="/dev/mailbox" component={DemoMailboxPage} />
       <Route path="/invite/:token" component={InvitePage} />
       <Route path="/join/:code" component={JoinPage} />
+      <Route path="/status" component={StatusPage} />
       <Route path="/account/*?" component={AccountArea} />
       <Route path="/start">{() => <Redirect to="/account/types" />}</Route>
       <Route path="/app" component={BuyerArea} />

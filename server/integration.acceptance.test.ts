@@ -7245,4 +7245,15 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect(JSON.stringify(board)).not.toContain("Seasoned");
     await expect(uc.satisfaction.board({ days: 30 })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  it("status page: live checks for anyone, no counts or internal details", async () => {
+    const { resetStatusCache } = await import("./services/status");
+    resetStatusCache();
+    const st = await caller(null).status.get();
+    expect(st.components.map((c) => c.key)).toEqual(["database", "files", "notifications", "signin", "changes"]);
+    expect(st.components.find((c) => c.key === "database")?.state).toBe("operational");
+    expect(st.components.find((c) => c.key === "files")?.state).toBe("operational");
+    expect(["operational", "degraded", "down"]).toContain(st.overall);
+    expect(JSON.stringify(st)).not.toMatch(/mysql|localhost|password|\d{3,} events/i);
+  });
 });
