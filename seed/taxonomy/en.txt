@@ -1,0 +1,300 @@
+## 1
+# General Contracting | Villa Construction; Residential Building Construction; Warehouse Construction; Commercial Building Construction; Factory Construction
+# Demolition | Full Demolition; Partial Demolition; Concrete Cutting; Debris Removal
+# Excavation & Backfilling | Foundation Excavation; Trench Excavation; Backfilling & Compaction; Site Levelling; Dewatering
+# Foundations & Concrete Works | Piling; Isolated Footings; Raft Foundations; Columns; Beams; Slabs
+# Scaffolding | Facade Scaffolding; Slab Support Scaffolding (Shoring); Mobile Scaffolding; Access Towers; Industrial Scaffolding; Cantilever Scaffolding
+# Steel Structures | Structural Steel Frames; Steel Canopies & Shades; Steel Bridges; Pre-engineered Steel Buildings
+# Infrastructure | Roads & Asphalt; Pavements & Sidewalks; Drainage Networks; Water Networks; Underground Utilities
+# Building & Finishing Works | Blockwork & Brickwork; Plastering; Gypsum Works; Tiling; Facade Cladding; Structural Repair & Restoration
+# MEP Works | Central Air-Conditioning Systems; Electrical Installations; Plumbing & Sanitary Networks; Mechanical Installations
+# Waterproofing & Insulation | Roof Waterproofing; Tank Waterproofing; Basement Waterproofing; Bathroom Waterproofing; Thermal Insulation; Acoustic Insulation
+## 2
+# Air Conditioning & Refrigeration | AC Cleaning; Split AC Repair; Central Unit Maintenance; Chiller Maintenance; Air Duct Cleaning
+# Electrical | Electrical Fault Repair; Electrical Panel Repair; Socket Replacement; Lighting Installation; Wiring Inspection
+# Plumbing | Leak Repair; Drain Unblocking; Mixer Tap Replacement; Water Heater Repair; Pipe Replacement
+# Carpentry | Door Repair; Lock Installation; Cabinet Repair; Furniture Repair
+# Painting | Interior Painting; Exterior Painting; Wood Painting & Varnishing; Epoxy Coating
+# Lifts & Escalators | Passenger Lifts; Goods Lifts; Escalators; Periodic Lift Inspection
+# Pools & Pumps | Water Pumps; Pool Pumps; Pool Filters; Pool Water Treatment
+# Home Appliance Repair | Refrigerator Repair; Washing Machine Repair; Oven Repair; Vacuum Cleaner Repair
+# Facility Management | Building Maintenance; Compound Maintenance; Commercial Facility Maintenance; Preventive Maintenance
+## 3
+# Iron & Steel | Rebar; Steel Mesh; H-Beams; I-Beams; Steel Pipes; Steel Sheets
+# Concrete & Cement | Ordinary Portland Cement; Sulphate-Resistant Cement; Ready-Mix Concrete; Mortar; Grout
+# Sand & Aggregates | Washed Sand; Fill Sand; Gravel; Approved Backfill Materials
+# Blocks & Bricks | Solid Concrete Blocks; Hollow Blocks; Thermal Blocks; Red Bricks
+# Timber | Plywood; Formwork Timber; MDF; Natural Wood
+# Scaffolding Components | Standards; Ledgers; Transoms; Base Jacks; U-Head Jacks; Platform Boards; Couplers & Clamps; Props
+# Insulation Materials | Bitumen Membrane Rolls; Waterproofing Membranes; Thermal Foam; Rock Wool; Cementitious Waterproofing
+# Plumbing Materials | PVC Pipes; PPR Pipes; HDPE Pipes; Fittings; Valves
+# Electrical Materials | Cables; Circuit Breakers; Distribution Boards; Electrical Conduits; Switches
+# Finishing Materials | Ceramic Tiles; Porcelain Tiles; Marble; Granite; Paints; Putty & Filler; Gypsum Boards
+# Aluminium & Glass | Aluminium Profiles; Tempered Glass; Double Glazing; Window Hardware & Accessories
+# Fasteners & Tools | Bolts & Screws; Nails; Anchor Bolts; Hand Tools; Industrial Adhesives
+## 4
+# Architectural Design | Villa Design; Residential Building Design; Commercial Building Design; Site Development Plans
+# Structural Design | Concrete Structure Design; Steel Structure Design; Foundation Design; Structural Assessment
+# Interior Design | Kitchen Design; Living Room Design; Office Design; Retail Shop Design; Restaurant Design
+# MEP Design | HVAC Design; Electrical Design; Public Health Design; Plumbing Design
+# Modelling & Visualisation | BIM; Revit Models; 3D Models; Architectural Renderings
+# Project Management | Quantity Surveying; Cost Estimation; Scheduling & Planning; Site Supervision; Land Surveying
+# Interior Fit-Out | Glass Partitions; Gypsum Partitions; False Ceilings; Raised Access Floors
+## 5
+# Residential Property | Studio; Apartment; Villa; Townhouse; Penthouse
+# Commercial Property | Office; Shop; Showroom; Commercial Building
+# Industrial Property | Warehouse; Factory; Workshop; Storage Yard
+# Land | Residential Land; Commercial Land; Industrial Land; Farm
+# Short-Term Accommodation | Room; Furnished Apartment; Holiday Home; Staff Accommodation
+# Real Estate Services | Property Management; Brokerage; Property Valuation; Property Snagging & Inspection
+## 6
+# Cars | Sedan; SUV; Hatchback; Coupe; Pickup; Electric Cars; Hybrid Cars
+# Commercial Vehicles | Van; Minibus; Large Bus; Light Truck; Heavy Truck
+# Motorcycles & Bikes | Motorcycle; Scooter; Electric Bike; ATV
+# Spare Parts | Engines; Transmissions; Brakes; Suspension; Filters; Electrical Parts
+# Tyres & Batteries | Car Tyres; Truck Tyres; Rims & Wheels; Starter Batteries; Hybrid Batteries
+# Vehicle Maintenance | Mechanical Repair; Auto Electrical; Car AC Repair; Oil Change; Computer Diagnostics
+# Car Care | Polishing; Paint Protection Film (PPF); Window Tinting; Car Wash; Interior Cleaning; Body Repair & Paint
+# Car Accessories | Dash Cameras; Car Screens; GPS Trackers; Parking Sensors; Seat Covers & Mats; Mounts & Holders
+# Vehicle Services | Pre-Purchase Inspection; Vehicle Towing; Vehicle Registration; Car Export
+## 7
+# Lifting Equipment | Mobile Crane; Tower Crane; Forklift; Telehandler; Winch; Scissor Lift; Boom Lift
+# Excavation Equipment | Crawler Excavator; Mini Excavator; Backhoe Loader; Wheel Loader; Bulldozer
+# Road Equipment | Road Roller; Motor Grader; Asphalt Paver; Asphalt Cutter
+# Concrete Equipment | Concrete Mixer; Concrete Pump; Concrete Vibrator; Shotcrete Machine
+# Power Equipment | Diesel Generator; Air Compressor; Dewatering Pump; Lighting Tower
+# Workshop Equipment | Welding Machine; Cutting Machine; Hydraulic Equipment; Measuring Instruments
+# Machinery Parts & Maintenance | Machinery Filters; Hydraulic Parts; Engine Parts; Machinery Tyres; On-Site Maintenance
+## 8
+# Road Haulage | Pickup Truck; Box Truck; Trailer; Flatbed Truck; Refrigerated Truck
+# Specialised Transport | Oversized Loads; Equipment Transport; Car Transport; Building Materials Transport
+# Passenger Transport | Staff Buses; Licensed School Transport; Tourist Transport; Professional Driver
+# International Freight | Container Shipping (FCL); Less-than-Container Sea Freight (LCL); Air Freight; International Road Freight
+# Warehousing | General Storage; Cold Storage; Goods Storage; Order Fulfilment
+# Home Moving | Furniture Moving; Furniture Dismantling & Assembly; Packing; Furniture Hoisting
+# Logistics Services | Parcel Delivery; Last-Mile Delivery; Customs Clearance; Fleet Management
+## 9
+# Watercraft | Yacht; Fishing Boat; Speedboat; Jet Ski
+# Marine Engines | Outboard Engine; Inboard Engine; Marine Propeller; Engine Parts
+# Marine Equipment | Anchors & Ropes; Navigation Equipment; Life-Saving Equipment; Marine Batteries
+# Marine Maintenance | Engine Servicing; Hull Cleaning; Marine Painting & Antifouling; Fibreglass Repair
+# Marine Activities | Fishing Gear; Diving Equipment; Snorkelling Gear; Boat Trip Organisation
+## 10
+# Bedroom Furniture | Beds; Mattresses; Wardrobes; Nightstands; Dressing Tables
+# Living Room Furniture | Sofas; Armchairs; Coffee Tables; TV Units
+# Dining Room Furniture | Dining Tables; Dining Chairs; Sideboards
+# Office Furniture | Office Desks; Office Chairs; Storage Units; Meeting Tables
+# Outdoor Furniture | Garden Seating Sets; Outdoor Umbrellas; Beach Chairs; Outdoor Tables
+# Commercial Furniture | Hotel Furniture; Restaurant Furniture; Reception Furniture; School Furniture
+# Home Furnishing | Kitchens; Custom-Made Wardrobes; Curtains & Blinds; Carpets & Rugs; Lighting; Mirrors
+## 11
+# Refrigeration Appliances | Refrigerator; Freezer; Water Cooler & Dispenser; Ice Maker
+# Laundry & Dishwashing | Washing Machine; Dryer; Dishwasher; Iron
+# Cooking Appliances | Oven; Cooktop; Microwave; Cooker Hood; Air Fryer
+# Small Appliances | Blender; Stand Mixer; Toaster; Coffee Machine; Kettle
+# Air & Water | Split Air Conditioner; Portable Air Conditioner; Air Purifier; Water Filter; Water Heater
+# Cleaning Appliances | Vacuum Cleaner; Robot Vacuum; Steam Cleaner; Carpet Washer
+## 12
+# Smart Devices | Mobile Phones; Tablets; Smartwatches; E-Readers
+# Display & Audio | Televisions; Projectors; Soundbars; Home Speakers; Headphones
+# Photography | Digital Cameras; Action Cameras; Lenses; Stabilisers & Gimbals; Lighting Equipment
+# Gaming | Game Consoles; Controllers; VR Headsets; Gaming Accessories
+# Telecommunications | 4G/5G Routers; Desk Phones; Two-Way Radios; Antennas
+# Accessories | Chargers; Power Banks; Cables; Adapters; Stands & Mounts
+## 13
+# Computers | Laptops; Desktop Computers; Gaming PCs; Workstations
+# Components | Processors (CPU); Motherboards; Memory (RAM); Graphics Cards; Power Supplies; PC Cases
+# Storage | SSD Drives; Hard Disk Drives (HDD); NAS Units; External Drives
+# Networking | Network Switches; Routers; Access Points; Network Cables; Server Racks
+# Servers | Rack Servers; Tower Servers; UPS Units; Server Storage Units
+# Office Equipment | Printers; Scanners; Computer Monitors; Keyboards; Mice
+# Retail Technology | POS Terminals; Barcode Scanners; Receipt Printers; Cash Drawers
+## 14
+# Menswear | Shirts; Trousers; Suits; Men's Sportswear; Traditional Menswear
+# Womenswear | Dresses; Abayas; Everyday Wear; Women's Sportswear
+# Children's Clothing | Baby Clothes; Kids' Clothes; School Uniforms
+# Shoes & Bags | Formal Shoes; Sports Shoes; Children's Shoes; Handbags; Travel Bags & Luggage
+# Fashion Accessories | Watches; Eyewear; Jewellery; Belts
+# Tailoring & Uniform Supply | Fabrics; Corporate Uniforms; Restaurant Uniforms; Embroidery; Custom Tailoring
+# Perfumes | Men's Perfumes; Women's Perfumes; Oud; Bakhoor & Incense
+## 15
+# Metal Fabrication | Laser Cutting; Sheet Metal Bending; CNC Turning; Metal Machining; Stainless Steel Fabrication
+# Plastics & Rubber | Plastic Injection Moulding; Extrusion; Moulds & Tooling; Rubber Manufacturing; Plastic Products
+# Wood Manufacturing | Wood Panels; Industrial Joinery; CNC Wood Cutting; Panel Pressing
+# Production Lines | Filling & Packaging Lines; Conveyor Belts; Sorting Machines; Mixing Equipment
+# Industrial Automation | PLC Systems; Industrial Sensors; Electric Motors & Drives; Control Panels
+# Industrial Maintenance | Production Line Maintenance; Motor Maintenance; Calibration; Hydraulic Repair
+# Raw Materials | Raw Metals; Plastic Granules; Industrial Oils & Lubricants; Packaging Materials
+## 16
+# Stationery | Pens; Notebooks; Files & Folders; Envelopes; Labels & Stickers
+# Printing Supplies | A4 Paper; Thermal Paper; Ink; Toner; Thermal Labels
+# Shop Fittings | Shelving; Display Stands; Shopping Trolleys; Cashier Counters
+# Packaging | Bags; Cartons & Boxes; Tapes; Containers; Stretch Wrap
+# Consumables | Tissues; Cups; Hospitality Supplies; Waste Bins
+## 17
+# Residential Cleaning | Regular Cleaning; Deep Cleaning; Move-In/Move-Out Cleaning; Kitchen Cleaning
+# Commercial Cleaning | Office Cleaning; School Cleaning; Warehouse Cleaning; Shop Cleaning; Hotel Cleaning
+# Surface Cleaning | Glass & Facade Cleaning; Carpet Cleaning; Sofa Cleaning; Mattress Cleaning; Floor Cleaning & Polishing
+# Specialised Cleaning | Water Tank Cleaning; Post-Construction Cleaning; Air Duct Cleaning; Pressure Washing
+# Pest Control | Insect Control; Rodent Control; Termite Control; Commercial Pest Control
+# Domestic Services | Laundry & Ironing; Home Organising; Household Help via a Licensed Provider
+## 18
+# Web Development | Landing Pages; Corporate Websites; E-commerce Stores; Service Portals
+# App Development | iOS Apps; Android Apps; Web Apps; Desktop Apps
+# Business Systems | ERP Systems; CRM Systems; HR Management Systems; Inventory Management; Online Accounting
+# IT Infrastructure | Web Hosting; Cloud Setup; Backup Solutions; Server Administration; API Integration
+# Artificial Intelligence | Chatbots; Document Analysis; Data Classification; Process Automation
+# Cybersecurity | Authorised Security Testing; Security Audits; Access Management; Security Awareness Training
+# IT Support | Application Maintenance; IT Support; Data Migration; Network Administration
+## 19
+# Digital Advertising | Search Engine Ads; Social Media Ads; Email Campaigns; Retargeting
+# Content | Copywriting; Articles & Blogs; Marketing Translation; Social Media Content
+# Brand Identity | Logo Design; Brand Guidelines; Print Design; Packaging Design
+# Photography & Production | Product Photography; Real Estate Photography; Event Photography; Video Editing
+# Online Presence | SEO; Social Media Account Management; Campaign Analytics; Content Strategy
+# Outdoor Advertising | Shop Signboards; Signage; Stickers & Decals; Banner Printing; Promotional Gifts
+## 20
+# Business Setup | Company Formation; Licence Amendment; Licence Renewal; PRO Services
+# Management | Management Consulting; Business Plans; Feasibility Studies; Project Management
+# Human Resources | Recruitment; Employee Appraisal; HR Policies; Licensed Manpower Supply
+# Quality Management | ISO 9001; ISO 14001; ISO 45001; Quality System Audits
+# Office Services | Data Entry; Archiving; Translation; Secretarial Services; Business Centres
+## 21
+# Accounting | Bookkeeping; Reconciliations; Accounts Receivable; Accounts Payable
+# Tax | VAT Registration Support; VAT Return Preparation; Corporate Tax; Tax Advisory
+# Audit & Reporting | Internal Audit; External Audit; Financial Statements; Management Reports
+# Payroll & Costing | Payroll Processing; Project Costing; Budgeting; Cash Flow Analysis
+# Finance Digitisation | Accounting System Setup; Financial Data Migration; Chart of Accounts Setup; Management Reporting Setup
+## 22
+# Contracts | Commercial Contracts; Supply Contracts; Service Contracts; Lease Contracts
+# Corporate Law | Company Formation Advisory; Shareholder Agreements; Corporate Governance; Compliance
+# Disputes | Mediation; Arbitration; Claims Review; Dispute Advisory
+# Intellectual Property | Trademarks; Copyright; Licensing; IP Protection
+# Legal Documents | Legal Translation; Document Review; Attestation; Notarisation with Competent Authorities
+## 23
+# Vehicle Insurance | Comprehensive Car Insurance; Third-Party Liability Insurance; Fleet Insurance; Motorcycle Insurance
+# Personal Insurance | Individual Health Insurance; Family Insurance; Travel Insurance; Home Insurance
+# Business Insurance | Property Insurance; Public Liability Insurance; Professional Indemnity Insurance; Employee Insurance
+# Project Insurance | Contractors' All Risks Insurance; Equipment Insurance; Erection All Risks Insurance; Building Insurance
+# Cargo Insurance | Land Cargo Insurance; Marine Cargo Insurance; Air Cargo Insurance; Goods-in-Transit Insurance
+## 24
+# Fresh Produce | Vegetables; Fruits; Meat; Poultry; Fish & Seafood
+# Staple Foods | Rice; Flour; Grains & Pulses; Sugar; Cooking Oils; Spices
+# Chilled & Frozen Foods | Dairy Products; Cheese; Frozen Vegetables; Frozen Foods
+# Beverages | Water; Juices; Coffee; Tea; Soft Drinks
+# Sweets & Snacks | Chocolate; Bakery Products; Cakes; Dates; Nuts
+# Catering | Staff Meals; Buffets; Site Catering; School Catering
+## 25
+# Cooking Equipment | Commercial Ovens; Grills; Commercial Fryers; Commercial Cooktops; Kitchen Exhaust Hoods
+# Refrigeration Equipment | Commercial Refrigerators; Commercial Freezers; Cold Rooms; Display Chillers
+# Café Equipment | Espresso Machines; Coffee Grinders; Preparation Equipment; Beverage Dispensers
+# Food Service | Tableware & Cutlery; Trays; Buffet Equipment; Service Trolleys
+# Hotel Supplies | Guest Room Amenities; Linen & Soft Furnishings; Hotel Laundry; Reception Fit-Out
+# Operational Services | Restaurant Setup; Kitchen Equipment Maintenance; Hospitality Training
+## 26
+# Private Occasions | Weddings; Birthday Parties; Graduation Parties; Family Occasions
+# Corporate Events | Conferences; Exhibitions; Product Launches; Staff Events
+# Event Equipment | Tents; Event Chairs; Event Tables; Stages; Exhibition Stands
+# Event Technology | Sound Systems; Event Lighting; LED Screens; Live Streaming
+# Event Services | Event Planner; Event Photography; Event Decoration; Floral Arrangements; Event Hospitality
+## 27
+# Clinic Fit-Out | Medical Furniture; Examination Beds; Dental Chairs; Examination Lights
+# Medical Consumables | Medical Gloves; Gauze & Bandages; Face Masks; Sterilisation Supplies
+# Laboratory Equipment | Microscopes; Incubators; Centrifuges; Sample Collection Supplies
+# Medical Devices | Blood Pressure Monitors; Thermometers; Rehabilitation Equipment; Patient Monitors
+# Licensed Health Services | Home Care; Physiotherapy; Medical Equipment Maintenance; Clinic Setup
+## 28
+# Skin Care | Cleansers; Moisturisers; Sunscreen; Skin Care Products
+# Hair Care | Shampoo; Conditioner; Styling Tools; Hair Care Products
+# Cosmetics | Makeup; Makeup Tools; Nail Products
+# Salon Equipment | Salon Chairs; Salon Mirrors; Hair Washing Basins; Hair Dryers; Barber Equipment
+# Beauty Services | Barbering; Hair Styling; Nail Care; Event Makeup
+## 29
+# Private Tutoring | Mathematics; Science; Physics; Chemistry; Arabic Tutoring; English Tutoring
+# Language Courses | English Language; Arabic Language; French Language; Other Languages
+# Technical Training | Programming; Design; Networking; Office Software Training
+# Professional Training | Accounting Training; Engineering Training; Project Management Training; Management Skills
+# Educational Supplies | Books; School Bags; School Supplies; Teaching Aids
+## 30
+# Fitness Equipment | Treadmills; Exercise Bikes; Weights; Resistance Machines
+# Team Sports | Football; Basketball; Volleyball; Pitch & Court Equipment
+# Racket Sports | Tennis; Padel; Table Tennis; Badminton
+# Outdoor Sports | Bicycles; Running Gear; Swimming Gear
+# Sports Services | Personal Training; Kids' Sports Coaching; Gym Fit-Out; Fitness Equipment Maintenance
+## 31
+# Bookings | Hotels; Holiday Apartments; Resorts; Flight Tickets
+# Tours & Trips | Desert Trips; Mountain Trips; Sea Trips; City Tours
+# Tourist Transport | Airport Transfers; Tour Buses; Cars with Driver
+# Travel Services | Tour Packages; Tour Guides; Group Travel Organisation; Travel Services
+## 32
+# Shelter | Camping Tents; Shades & Canopies; Ground Sheets; Windbreaks
+# Sleeping Gear | Sleeping Bags; Camping Mats; Camp Beds; Camping Pillows
+# Camp Cooking | Barbecue Grills; Camping Stoves; Cookware; Cool Boxes
+# Power & Lighting | Headlamps; Tent Lanterns; Portable Power Stations; Portable Solar Panels
+# Camp Furniture & Storage | Camping Chairs; Camping Tables; Portable Fridges; Storage Boxes
+## 33
+# Plants | Shade Trees; Fruit Trees; Ornamental Plants; Seedlings; Seeds
+# Irrigation | Drip Irrigation; Sprinklers; Irrigation Pipes; Irrigation Controllers; Irrigation Pumps
+# Landscaping | Natural Grass; Artificial Grass; Garden Pathways; Planters
+# Garden Equipment | Lawn Mowers; Pruning Tools; Tilling Equipment; Sprayers
+# Greenhouses | Greenhouse Structures; Greenhouse Covers; Greenhouse Ventilation; Hydroponic Systems
+# Soil & Fertilisers | Agricultural Soil; Compost; Soil Conditioners; Plant Nutrition
+## 34
+# Livestock | Sheep; Goats; Cattle; Camels
+# Horses & Equestrian | Horses; Riding Equipment; Saddles; Stable Supplies
+# Poultry | Chickens; Permitted Breeding Birds; Incubators & Brooders; Drinkers
+# Animal Supplies | Animal Feed; Barn Bedding; Feeders; Cages
+# Pets | Cat Supplies; Dog Supplies; Aquarium Supplies
+# Animal Services | Animal Care; Animal Training; Boarding; Licensed Veterinary Services
+## 35
+# Surveillance | IP Cameras; Analogue Cameras; NVR Recorders; DVR Recorders
+# Access Control | Access Cards; Electronic Locks; Biometric Access; Intercom Systems
+# Alarm Systems | Motion Sensors; Door Sensors; Intrusion Alarms; Alert Systems
+# Personal Protective Equipment | Safety Helmets; Safety Shoes; Work Gloves; Safety Glasses; Reflective Vests; Safety Harnesses
+# Site Safety | Barriers; Safety Signs; Traffic Cones; Safety Nets
+# Security Services | Licensed Guarding; Safety Assessment; Security System Installation; Security System Maintenance
+## 36
+# Fire Detection | Smoke Detectors; Heat Detectors; Fire Alarm Panels; Manual Call Points
+# Fire Suppression | Fire Extinguishers; Fire Sprinklers; Fire Hoses; Fire Hose Cabinets
+# Fire Pumps | Fire Pumps; Jockey Pumps; Fire Pump Control Panels
+# Passive Fire Protection | Fire-Rated Doors; Firestopping; Fire-Resistant Coatings
+# Fire Protection Services | Fire System Design; Fire System Inspection; Fire System Maintenance; Licensed Fire Protection Projects
+## 37
+# Solar Energy | Solar Panels; Solar Inverters; Solar Mounting Structures; Charge Controllers
+# Backup Power | Generators; UPS Systems; Batteries; Transfer Switches
+# EV Charging | Home EV Chargers; Commercial EV Chargers; EV Charging Stations
+# Water Systems | Water Filters; Reverse Osmosis Units; Water Tanks; Water Pumps; Water Treatment
+# Energy & Water Services | Energy Audits; Solar Installation; Power System Maintenance; Water Treatment Maintenance
+## 38
+# Waste | General Waste; Construction Waste; Scrap Metal; E-Waste
+# Recycling | Paper & Cardboard Recycling; Plastic Recycling; Metal Recycling; Glass Recycling
+# Waste Equipment | Waste Containers & Skips; Compactors; Sorting Equipment; Collection Carts
+# Environmental Services | Waste Removal; Licensed Waste Transport; Site Clean-Up; Environmental Consulting
+## 39
+# Field Equipment | Oilfield Pumps; Compressors; Oilfield Generators; Processing Units
+# Piping | Industrial Pipes; Pipe Fittings; Industrial Valves; Flanges
+# Instrumentation | Pressure Gauges; Flow Meters; Process Sensors; Instrument Calibration
+# Industrial Safety | Gas Detection; Protective Equipment; Safety Signage; Ventilation Systems
+# Technical Services | Non-Destructive Testing (NDT); Mechanical Maintenance; Electrical Maintenance; Industrial Insulation
+## 40
+# Baby Gear | Strollers; Car Seats; Cribs; Feeding Supplies
+# Toys | Educational Toys; Building Blocks; Dolls; Toy Cars; Puzzles
+# Kids' Furniture | Children's Beds; Children's Tables; Kids' Storage Units; Nursery Furniture
+# School | Kids' School Bags; Children's Stationery; Early Learning Tools
+## 41
+# Retail Businesses | Shop; Supermarket; Salon; Laundry
+# Hospitality Businesses | Restaurant; Café; Central Kitchen; Hotel Property
+# Industrial Businesses | Factory; Workshop; Running Production Line; Operating Warehouse
+# Service Businesses | Technology Company; Cleaning Company; Contracting Company; Transport Company
+# Partnerships | Franchise; Business Asset Purchase; Business Ownership Transfer; Business Partnership
+## 42
+# Company Clearance | Surplus Stock; Used Office Equipment; Shop Fixtures; Surplus Materials
+# Project Clearance | Surplus Building Materials; Used Scaffolding; Site Equipment; Project Assets
+# Clearance Goods | Returned Goods; Refurbished Products; Used Furniture; Used Appliances
+## 43
+# Fine Arts | Paintings; Sculptures; Art Supplies; Handicrafts
+# Collectibles | Stamps; Commemorative Coins; Antiques; Licensed Collectibles
+# Music | String Instruments; Percussion Instruments; Keyboard Instruments; Music Accessories
+# Hobbies | Scale Models; Board Games; Craft Supplies; Amateur Photography Gear
+## 44
+# Unclassified Requests | Unclassified Product; Unclassified Service; Suggested New Specialty
