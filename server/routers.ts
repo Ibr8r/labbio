@@ -30,6 +30,7 @@ import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
 import { askRouter } from "./services/ask";
 import { companyApiRouter } from "./services/companyApi";
+import { inviteRouter } from "./services/invites";
 import { requestTemplateRouter } from "./services/requestTemplates";
 import { warrantyRouter } from "./services/warranty";
 import { providerExclusionRouter } from "./services/exclusions";
@@ -104,6 +105,7 @@ export const appRouter = router({
   pending: pendingRouter,
   ask: askRouter,
   companyApi: companyApiRouter,
+  invite: inviteRouter,
   requestTemplate: requestTemplateRouter,
   warranty: warrantyRouter,
   providerExclusion: providerExclusionRouter,

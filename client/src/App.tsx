@@ -222,6 +222,7 @@ const SmartRequestPage = pub(SmartRequest);
 const DemoLoginPage = pub(DemoLogin);
 const DemoMailboxPage = pub(DemoMailbox);
 const InvitePage = pub(InviteAccept);
+const JoinPage = pub(lazy(() => import("./pages/public/JoinInvite")));
 const NotFoundPage = pub(NotFound);
 
 const NotificationSettings = lazy(() => import("./pages/shared/NotificationSettings"));
@@ -229,6 +230,7 @@ const PhoneSettings = lazy(() => import("./pages/shared/PhoneSettings"));
 const PhotoSettings = lazy(() => import("./pages/shared/PhotoSettings"));
 const DeviceSettings = lazy(() => import("./pages/shared/DeviceSettings"));
 const PrivacySettings = lazy(() => import("./pages/shared/PrivacySettings"));
+const InviteSettings = lazy(() => import("./pages/shared/InviteSettings"));
 const AccountArea = area(function AccountRoutes() {
   return (
     <Switch>
@@ -237,6 +239,7 @@ const AccountArea = area(function AccountRoutes() {
       <Route path="/account/phone" component={PhoneSettings} />
       <Route path="/account/devices" component={DeviceSettings} />
       <Route path="/account/privacy" component={PrivacySettings} />
+      <Route path="/account/invite" component={InviteSettings} />
       <Route path="/account/types" component={AccountTypes} />
       <Route>
         <Redirect to="/account/notifications" />
@@ -489,6 +492,7 @@ export default function App() {
       <Route path="/dev/demo" component={DemoLoginPage} />
       <Route path="/dev/mailbox" component={DemoMailboxPage} />
       <Route path="/invite/:token" component={InvitePage} />
+      <Route path="/join/:code" component={JoinPage} />
       <Route path="/account/*?" component={AccountArea} />
       <Route path="/start">{() => <Redirect to="/account/types" />}</Route>
       <Route path="/app" component={BuyerArea} />

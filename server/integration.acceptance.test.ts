@@ -7195,4 +7195,28 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
       setWebhookNetForTests(null);
     }
   });
+
+  it("invite link: counts a new account once, never an old one or yourself, and shows no names", async () => {
+    const inviter = await mkUser("Invita Person");
+    const ic = caller(inviter);
+    const mine = await ic.invite.mine();
+    expect(mine).toMatchObject({ code: expect.stringMatching(/^[A-Z0-9]{8}$/), path: `/join/${mine.code}`, joined: 0, active: 0 });
+    expect((await ic.invite.mine()).code).toBe(mine.code);
+    expect(await caller(null).invite.preview({ code: mine.code })).toEqual({ valid: true, inviter: "Invita" });
+    expect(await caller(null).invite.preview({ code: "ZZZZZZZZ" })).toEqual({ valid: false, inviter: null });
+    // yourself: not counted
+    expect(await ic.invite.claim({ code: mine.code })).toEqual({ counted: false });
+    // a new account: counted once, the inviter is told without the name
+    const fresh = await mkUser("Newcomer Secretname");
+    expect(await caller(fresh).invite.claim({ code: mine.code })).toEqual({ counted: true });
+    expect(await caller(fresh).invite.claim({ code: mine.code })).toEqual({ counted: false });
+    const note = (await db().select().from(s.notifications).where(and(eq(s.notifications.userId, inviter.id), eq(s.notifications.type, "invite.joined"))));
+    expect(note).toHaveLength(1);
+    expect(JSON.stringify(note[0])).not.toContain("Secretname");
+    // an account older than 7 days: not counted
+    const old = await mkUser("Old member");
+    await db().update(s.users).set({ createdAt: new Date(Date.now() - 10 * 86_400_000) }).where(eq(s.users.id, old.id));
+    expect(await caller(old).invite.claim({ code: mine.code })).toEqual({ counted: false });
+    expect(await ic.invite.mine()).toMatchObject({ joined: 1, active: 0 });
+  });
 });

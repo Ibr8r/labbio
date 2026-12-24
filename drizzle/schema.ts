@@ -34,6 +34,10 @@ export const users = mysqlTable("users", {
   /** Verified mobile number in E.164 (e.g. +971501234567); a sign-in identifier once set. */
   phone: varchar("phone", { length: 20 }).unique(),
   phoneVerifiedAt: timestamp("phoneVerifiedAt"),
+  /** «ادعُ غيرك»: the person's own invite code (made the first time they open the page), and who invited them, if anyone. No rewards or money. */
+  inviteCode: varchar("inviteCode", { length: 12 }).unique(),
+  invitedByUserId: int("invitedByUserId"),
+  invitedAt: timestamp("invitedAt"),
   createdAt: created(),
   updatedAt: updated(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
-  BellRing, Building2, Camera, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
+  BellRing, Building2, Gift, Camera, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -45,6 +45,7 @@ export const MY_SETTINGS: Tab[] = [
   { to: "/account/devices", ar: "الأجهزة المسجّلة", en: "Signed-in devices", icon: Laptop, hintAr: "أين أنت مسجّل الدخول", hintEn: "Where you are signed in" },
   { to: "/account/privacy", ar: "بياناتي وحذف الحساب", en: "My data & deletion", icon: UserCog, hintAr: "تنزيل نسخة أو طلب حذف", hintEn: "Download a copy or ask to delete" },
   { to: "/account/types", ar: "حساباتي", en: "My accounts", icon: UserPlus, hintAr: "إضافة حساب جديد", hintEn: "Add a new account" },
+  { to: "/account/invite", ar: "ادعُ غيرك", en: "Invite others", icon: Gift, hintAr: "رابطك ومن انضم عبره", hintEn: "Your link and who joined" },
 ];
 
 type Ws = Exclude<Workspace, "admin">;

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { clearInvite, pendingInvite } from "@/lib/invite";
 import { signInMethodsText, useSignInMethods } from "@/lib/signInMethods";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { TermsGate } from "./TermsGate";
@@ -391,6 +392,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // /account pages (the person's own settings) stay inside the account they were opened from
   const ws: Workspace = path.startsWith("/account") ? accountPageWs(search) : workspaceOf(path);
   const curAccount = useCurrentAccount(ws);
+  useClaimInvite(Boolean(me.data));
   // the pages quick search offers: the menu, settings and help of the account in use
   const searchPages = useMemo<SearchPage[]>(() => {
     if (ws === "admin") return [];
@@ -553,4 +555,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Sheet>
     </div>
   );
+}
+
+/** After a first sign-in, count the invite link the visitor came from (the server checks it is a new account). */
+function useClaimInvite(signedIn: boolean) {
+  const claim = trpc.invite.claim.useMutation({ onSettled: () => clearInvite() });
+  const { mutate } = claim;
+  useEffect(() => {
+    if (!signedIn) return;
+    const code = pendingInvite();
+    if (code) mutate({ code });
+  }, [signedIn, mutate]);
 }
