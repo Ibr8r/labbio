@@ -52,6 +52,7 @@ const Quotes = lazy(() => import("./pages/provider/Quotes"));
 const Sourcing = lazy(() => import("./pages/provider/Sourcing"));
 const Pending = lazy(() => import("./pages/shared/Pending"));
 const Notifications = lazy(() => import("./pages/shared/Notifications"));
+const Neighbourhood = lazy(() => import("./pages/buyer/Neighbourhood"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
 const Verification = lazy(() => import("./pages/provider/Verification"));
 const Profile = lazy(() => import("./pages/provider/Profile"));
@@ -249,6 +250,7 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app/ai">{() => <Redirect to="/app" replace />}</Route>
       <Route path="/app/pending" component={Pending} />
       <Route path="/app/notifications" component={Notifications} />
+      <Route path="/app/neighbourhood" component={Neighbourhood} />
       <Route path="/app/requests" component={RequestsList} />
       {/* one way to create a request: the smart request (the full form edits a saved request) */}
       <Route path="/app/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>

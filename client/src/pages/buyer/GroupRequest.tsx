@@ -43,6 +43,39 @@ export function AutoPublishNote({ at }: { at: Date | string | null | undefined }
 }
 
 /**
+ * «اعرضه للجيران القريبين»: the organizer shows the open group in «حارتي». Only an approximate point (~100 m, from the
+ * browser when they press the button) and the building or compound name are kept; never the address or their name.
+ */
+function NearbyListing({ requestId, listing }: { requestId: string; listing: { listed: boolean; hasPoint: boolean; community: string | null; area: string | null } }) {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const [community, setCommunity] = useState(listing.community ?? "");
+  const [locating, setLocating] = useState(false);
+  const set = trpc.groupRequest.setListing.useMutation({
+    onSuccess: (_x, v) => { toast.success(v.listed ? L("طلبك ظاهر الآن للجيران القريبين في «حارتي»", "Your request now shows to nearby neighbours in «My neighbourhood»") : L("أُخفي الطلب عن قائمة الجيران؛ يبقى الرابط يعمل", "Hidden from the neighbours list; the link still works")); void utils.groupRequest.invalidate(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  const withPoint = () => {
+    if (!navigator.geolocation) { set.mutate({ requestId, listed: true, community }); return; }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setLocating(false); set.mutate({ requestId, listed: true, community, near: { lat: pos.coords.latitude, lng: pos.coords.longitude } }); },
+      () => { setLocating(false); set.mutate({ requestId, listed: true, community }); },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 600_000 },
+    );
+  };
+  return <div className="space-y-2 rounded-lg border border-dashed border-border p-3" data-testid="group-listing">
+    <p className="flex items-center gap-2 text-sm font-medium"><MapPin className="size-4 text-teal" aria-hidden />{L("اعرضه للجيران القريبين", "Show to nearby neighbours")}{listing.listed && <Tag tone="green">{L("ظاهر", "Showing")}</Tag>}</p>
+    <p className="text-xs text-muted-foreground">{L("يظهر طلبك في «حارتي» لمن يسكن قريباً منك بمسافة تقريبية فقط، دون عنوانك أو اسمك.", "Your request shows in «My neighbourhood» to people living near you, with an approximate distance only, never your address or name.")}</p>
+    <div className="flex flex-wrap items-end gap-2">
+      <Field label={L("اسم البناية أو المجمّع (اختياري)", "Building or compound (optional)")} htmlFor={`gl-${requestId}`}><Input id={`gl-${requestId}`} value={community} onChange={(e) => setCommunity(e.target.value)} className="w-56" /></Field>
+      <Button size="sm" onClick={withPoint} disabled={set.isPending || locating} data-testid="group-list">{set.isPending || locating ? <Spinner /> : <MapPin className="size-4" aria-hidden />}{listing.listed ? L("حدّث الموقع والاسم", "Update location and name") : L("اعرضه بموقعي التقريبي", "Show with my approximate location")}</Button>
+      {listing.listed && <Button size="sm" variant="ghost" onClick={() => set.mutate({ requestId, listed: false })} disabled={set.isPending}>{L("إخفاء من القائمة", "Hide from the list")}</Button>}
+    </div>
+  </div>;
+}
+
+/**
  * On my personal draft: invite neighbours (same building or compound) to join one request. Their units add up;
  * after award each one gets their own contract and project, pays their share and rates the provider.
  */
@@ -86,6 +119,7 @@ export function GroupPanel({ request }: { request: { id: string; title: string; 
         </li>)}
       </ul>
       {m.open && showQr && <JoinQr code={m.code!} />}
+      {m.open && <NearbyListing requestId={request.id} listing={m.listing} />}
       {m.open && <AutoPublishNote at={m.autoPublishAt} />}
       {m.open && m.status === "draft" && <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" asChild data-testid="group-publish-now"><Link href={`/app/requests/${request.id}/edit?publish=1`}>{L("انشر الطلب الآن", "Publish the request now")}</Link></Button>

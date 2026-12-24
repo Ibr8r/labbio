@@ -118,3 +118,18 @@ describe("ask: more answers without an AI model", () => {
   });
 });
 
+describe("حارتي: distance without addresses", () => {
+  it("rounds, measures, buckets and matches compounds", async () => {
+    const { roundCoord, distanceKm, distanceBucket, sameCommunity, inUae } = await import("../../shared/nearby");
+    expect(roundCoord(25.08049)).toBe(25.08);
+    expect(distanceKm({ lat: 25.08, lng: 55.14 }, { lat: 25.0935, lng: 55.14 })).toBeCloseTo(1.5, 1);
+    expect(distanceBucket(0.4, false)).toBe("lt1");
+    expect(distanceBucket(3, true)).toBe("same");
+    expect(distanceBucket(null, false)).toBe("area");
+    expect(sameCommunity("Marina Gate 2", "marina gate")).toBe(true);
+    expect(sameCommunity("Marina", "Marina Gate")).toBe(true);
+    expect(sameCommunity("Gate", "Marina Gate")).toBe(false);
+    expect(inUae(25.2, 55.3)).toBe(true);
+    expect(inUae(40.7, -74)).toBe(false);
+  });
+});

@@ -6871,4 +6871,37 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await c.ask.send({ account: "buyer", text: "بدي اطلب تنظيف مكيفات سبليت" });
     expect((await c.ask.send({ account: "buyer", text: "ما الذي بانتظاري؟" })).intent).toBe("pending");
   });
+  it("حارتي: an organizer shows an open group to nearby neighbours; others see an approximate distance or «in your compound», never an address or a name", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const one = (title: string) => reqInput(cat, { title, description: "Deep cleaning of split AC units for flats in the same building in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] });
+    const org = await mkUser("Nearby organizer");
+    const oc = caller(org);
+    const draft = (await oc.request.saveDraft(one("Nearby AC group") as never)) as { id: string };
+    const { code } = await oc.groupRequest.open({ requestId: draft.id, units: 2 });
+    const marina = { lat: 25.0805, lng: 55.1403 };
+    const neighbour = caller(await mkUser("Nearby neighbour"));
+    // not shown until the organizer chooses to
+    expect((await neighbour.groupRequest.nearby({ near: marina, radiusKm: 2 })).some((g) => g.code === code)).toBe(false);
+    await expect(oc.groupRequest.setListing({ requestId: draft.id, listed: true, near: { lat: 40.7, lng: -74 } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(neighbour.groupRequest.setListing({ requestId: draft.id, listed: true, near: marina })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await oc.groupRequest.setListing({ requestId: draft.id, listed: true, near: { lat: 25.08049, lng: 55.14031 }, community: "Marina Gate 2" });
+    // only ~100 m is kept
+    const row = (await db().select({ lat: s.serviceRequests.nearLat, lng: s.serviceRequests.nearLng }).from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0];
+    expect([Number(row.lat), Number(row.lng)]).toEqual([25.08, 55.14]);
+    // a neighbour ~1.5 km away sees it within 2 km, not within 1 km
+    const near = { lat: 25.0935, lng: 55.1403 };
+    const within2 = await neighbour.groupRequest.nearby({ near, radiusKm: 2 });
+    const g = within2.find((x) => x.code === code)!;
+    expect(g).toMatchObject({ distance: "lt2", members: 1, totalUnits: 2, communityName: null });
+    expect(JSON.stringify(g)).not.toMatch(/Nearby organizer|addressLine|privateAddress/);
+    expect((await neighbour.groupRequest.nearby({ near, radiusKm: 1 })).some((x) => x.code === code)).toBe(false);
+    // the same compound comes first, by name
+    const same = (await neighbour.groupRequest.nearby({ near, radiusKm: 1, community: "marina gate" })).find((x) => x.code === code);
+    expect(same).toMatchObject({ distance: "same", communityName: "Marina Gate 2" });
+    // the organizer does not see their own; hiding removes it from the list and the link still works
+    expect((await oc.groupRequest.nearby({ near: marina, radiusKm: 2 })).some((x) => x.code === code)).toBe(false);
+    await oc.groupRequest.setListing({ requestId: draft.id, listed: false });
+    expect((await neighbour.groupRequest.nearby({ near, radiusKm: 5 })).some((x) => x.code === code)).toBe(false);
+    expect((await neighbour.groupRequest.preview({ code }))?.open).toBe(true);
+  });
 });

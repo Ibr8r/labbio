@@ -9,13 +9,15 @@
  * The organizer compares and chooses the offer for the group.
  */
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, between, eq, inArray, isNotNull, like, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, actorLabel, audit, badRequest, db, forbidden, newId, notFound, notify, optionalActorProcedure, rateLimit, type Actor, type DbOrTx } from "./core";
 import { D, round2, round4 } from "../domain/money";
 import { assertPersonalRunning } from "./accountStatus";
+import { distanceBucket, distanceKm, inUae, roundCoord, sameCommunity } from "../../shared/nearby";
+import { UAE_EMIRATES } from "../domain/constants";
 
 const MAX_MEMBERS = 50;
 const MAX_UNITS = 200;
@@ -113,7 +115,91 @@ function publicGroupView(r: Req, members: Array<{ userId: number; units: number 
   };
 }
 
+const pointInput = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullable().optional();
+const point = (p: { lat: number; lng: number } | null | undefined) => {
+  if (!p) return null;
+  if (!inUae(p.lat, p.lng)) throw badRequest("This location is outside the UAE");
+  return { lat: roundCoord(p.lat), lng: roundCoord(p.lng) };
+};
+
 export const groupRequestRouter = router({
+  /**
+   * Organizer: show (or hide) my open group to nearby neighbours. Only an approximate point (~100 m) and the
+   * building or compound name are kept; neighbours never see the address or my name.
+   */
+  setListing: actorProcedure.input(z.object({ requestId: z.string().max(26), listed: z.boolean(), near: pointInput, community: z.string().trim().max(120).optional() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const r = await loadRequest(d, input.requestId);
+    if (r.buyerUserId !== a.user.id) throw notFound("Request");
+    if (!r.groupCode) throw badRequest("This request is not an open group");
+    const p = input.near === undefined ? undefined : point(input.near);
+    const community = input.community === undefined ? undefined : input.community || null;
+    const hasPlace = (p !== undefined ? p : r.nearLat != null ? { lat: 0, lng: 0 } : null) || (community !== undefined ? community : r.communityName) || r.area;
+    if (input.listed && !hasPlace) throw badRequest("Add your approximate location or your building name so neighbours can find the group");
+    await d.update(s.serviceRequests).set({
+      groupListed: input.listed,
+      ...(p !== undefined ? { nearLat: p ? String(p.lat) : null, nearLng: p ? String(p.lng) : null } : {}),
+      ...(community !== undefined ? { communityName: community } : {}),
+    }).where(eq(s.serviceRequests.id, r.id));
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.listed ? "group.list" : "group.unlist", entityType: "service_request", entityId: r.id, requestId: r.id, after: { hasPoint: Boolean(p ?? r.nearLat), community: community ?? r.communityName } });
+    return { ok: true };
+  }),
+
+  /**
+   * «طلبات جماعية قريبة منك»: open groups their organizers chose to show, near a point (within 1, 2 or 5 km) or in an
+   * emirate and area, newest first. Each shows an approximate distance (or «in your compound»), never an address or a name.
+   */
+  nearby: actorProcedure.input(z.object({
+    near: pointInput, radiusKm: z.union([z.literal(1), z.literal(2), z.literal(5)]).default(2),
+    emirateCode: z.string().max(8).optional(), area: z.string().trim().max(120).optional(), community: z.string().trim().max(120).optional(), categoryId: z.string().max(26).optional(),
+  })).query(async ({ ctx, input }) => {
+    rateLimit(`group-nearby:${ctx.actor.user.id}`, 120, 600_000);
+    const d = db();
+    const p = point(input.near);
+    if (!p && !input.emirateCode && !input.community) return [];
+    const now = new Date();
+    const conds = [eq(s.serviceRequests.groupListed, true), isNotNull(s.serviceRequests.groupCode), inArray(s.serviceRequests.status, ["draft", "published"]), ne(s.serviceRequests.buyerUserId, ctx.actor.user.id)];
+    if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));
+    if (p) {
+      // a box around the point first (1° lat ≈ 111 km), the exact distance after
+      const dLat = input.radiusKm / 111, dLng = input.radiusKm / (111 * Math.cos((p.lat * Math.PI) / 180));
+      const box = and(between(s.serviceRequests.nearLat, String(roundCoord(p.lat - dLat - 0.001)), String(roundCoord(p.lat + dLat + 0.001))), between(s.serviceRequests.nearLng, String(roundCoord(p.lng - dLng - 0.001)), String(roundCoord(p.lng + dLng + 0.001))))!;
+      // my compound counts whatever the distance (the exact name match is checked below)
+      const word = (input.community ?? "").trim().split(/\s+/)[0]?.replace(/[%_]/g, "") ?? "";
+      conds.push(word.length >= 4 ? or(box, like(s.serviceRequests.communityName, `%${word}%`))! : box);
+    } else if (input.emirateCode) {
+      if (!UAE_EMIRATES.some((e) => e.code === input.emirateCode)) return [];
+      conds.push(eq(s.serviceRequests.emirateCode, input.emirateCode));
+      if (input.area) conds.push(like(s.serviceRequests.area, `%${input.area.replace(/[%_]/g, "")}%`));
+    }
+    const rows = await d.select().from(s.serviceRequests).where(and(...conds)).limit(200);
+    const open = rows.filter((r) => groupJoinable(r, now));
+    if (!open.length) return [];
+    const ids = open.map((r) => r.id);
+    const [members, items, cats] = await Promise.all([
+      d.select({ requestId: s.requestGroupMembers.requestId, units: s.requestGroupMembers.units, userId: s.requestGroupMembers.userId }).from(s.requestGroupMembers).where(and(inArray(s.requestGroupMembers.requestId, ids), eq(s.requestGroupMembers.status, "joined"))),
+      d.select({ requestId: s.requestItems.requestId, unit: s.requestItems.unit, description: s.requestItems.description }).from(s.requestItems).where(inArray(s.requestItems.requestId, ids)),
+      d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn }).from(s.categories).where(inArray(s.categories.id, open.map((r) => r.categoryId).filter((x): x is string => Boolean(x)))),
+    ]);
+    const list = open.map((r) => {
+      const km = p && r.nearLat != null && r.nearLng != null ? distanceKm(p, { lat: Number(r.nearLat), lng: Number(r.nearLng) }) : null;
+      const same = sameCommunity(input.community, r.communityName);
+      const ms = members.filter((m) => m.requestId === r.id);
+      const it = items.find((x) => x.requestId === r.id);
+      return {
+        code: r.groupCode!, title: r.title, category: cats.find((c) => c.id === r.categoryId) ?? null,
+        emirateCode: r.emirateCode, area: r.area, communityName: same ? r.communityName : null,
+        distance: distanceBucket(km, same), km: km == null ? null : Math.round(km * 10) / 10,
+        members: ms.length, totalUnits: ms.reduce((acc, m) => acc + m.units, 0), unit: it?.unit ?? it?.description ?? null,
+        status: r.status, closesAt: r.status === "draft" ? r.groupAutoPublishAt : r.quotesDeadline,
+        joined: ms.some((m) => m.userId === ctx.actor.user.id),
+      };
+    }).filter((x) => x.km == null || x.km <= input.radiusKm || x.distance === "same");
+    const rank = { same: 0, lt1: 1, lt2: 2, lt5: 3, area: 4 } as const;
+    return list.sort((a, b) => rank[a.distance] - rank[b.distance] || (a.km ?? 99) - (b.km ?? 99) || b.members - a.members).slice(0, 50);
+  }),
+
   /** Organizer: open my draft to neighbours (one line; my own units count too). Returns the join code. */
   open: actorProcedure.input(z.object({ requestId: z.string().max(26), units: z.number().int().min(1).max(MAX_UNITS), waitHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
@@ -169,6 +255,7 @@ export const groupRequestRouter = router({
     return {
       code: r.groupCode, open: groupJoinable(r), status: r.status,
       autoPublishAt: r.status === "draft" && r.groupCode ? r.groupAutoPublishAt : null,
+      listing: { listed: r.groupListed, hasPoint: r.nearLat != null, community: r.communityName, area: r.area },
       totalUnits: rows.reduce((acc, m) => acc + m.units, 0),
       members: rows.map((m) => ({ id: m.id, name: users.find((u) => u.id === m.userId)?.name ?? null, units: m.units, note: m.note, joinedAt: m.joinedAt, isOrganizer: m.userId === r.buyerUserId, projectId: m.projectId })),
     };

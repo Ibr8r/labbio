@@ -699,6 +699,15 @@ export const serviceRequests = mysqlTable(
     groupCode: varchar("groupCode", { length: 16 }),
     /** group request: when the wait for neighbours ends and the request publishes by itself (null = the organizer publishes) */
     groupAutoPublishAt: timestamp("groupAutoPublishAt"),
+    /**
+     * group request listed for nearby neighbours («طلبات جماعية قريبة منك»): the organizer chose to show it.
+     * Only an approximate point (rounded to ~100 m) is kept; never an address or a name.
+     */
+    groupListed: boolean("groupListed").default(false).notNull(),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    /** the building or compound name as the organizer wrote it, so neighbours there see «in your compound» */
+    communityName: varchar("communityName", { length: 120 }),
     /** ordered from a provider's fixed-price package (no competition) */
     packageId: varchar("packageId", { length: 26 }),
     createdAt: created(),
@@ -707,6 +716,7 @@ export const serviceRequests = mysqlTable(
   (t) => ({
     buyer: index("sr_buyer").on(t.buyerUserId, t.status),
     groupCode: uniqueIndex("sr_group_code").on(t.groupCode),
+    nearby: index("sr_group_nearby").on(t.groupListed, t.nearLat, t.nearLng),
     site: index("sr_site").on(t.siteId),
     sourcing: index("sr_sourcing").on(t.sourcingProjectId),
     org: index("sr_org").on(t.buyerOrgId, t.status),
