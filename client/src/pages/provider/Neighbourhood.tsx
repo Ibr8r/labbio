@@ -55,7 +55,7 @@ export default function ProviderNeighbourhood() {
                     </div>
                     <p className="font-semibold">{o.packageTitle}</p>
                     <p className="flex items-center gap-1 text-xs text-muted-foreground"><MapPin className="size-3.5" aria-hidden />{[emirateLabel(o.emirateCode, L), o.area, o.communityName].filter(Boolean).join(" · ") || L("موقع تقريبي", "Approximate location")}</p>
-                    <p className="text-sm"><span className="font-semibold text-teal">{fmtMoney(o.unitPrice)}</span> <span className="text-muted-foreground line-through">{fmtMoney(o.price)}</span> <span className="text-xs text-muted-foreground">/ {o.unitLabel ?? L("وحدة", "unit")}</span></p>
+                    <p className="flex flex-wrap items-baseline gap-x-2 text-sm"><span className="font-semibold text-teal" dir="ltr">{fmtMoney(o.unitPrice)}</span><span className="text-muted-foreground line-through" dir="ltr">{fmtMoney(o.price)}</span> <span className="text-xs text-muted-foreground">/ {o.unitLabel ?? L("وحدة", "unit")}</span></p>
                     <p className="flex flex-wrap items-center gap-3 text-sm">
                       <span className="flex items-center gap-1"><CalendarDays className="size-4 text-teal" aria-hidden />{fmtDate(o.visitDate, locale)}</span>
                       {o.bookingOpen && <span className="text-xs text-muted-foreground">{L("يغلق الحجز", "Booking closes")} {fmtRel(o.bookBy, locale)}</span>}

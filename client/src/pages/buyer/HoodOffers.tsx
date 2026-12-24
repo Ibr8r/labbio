@@ -84,10 +84,10 @@ export function HoodOffers({ where, ready, dist }: { where: Where; ready: boolea
                   {o.provider.rating != null && <span className="flex items-center gap-0.5"><Star className="size-3.5 fill-amber-400 text-amber-400" aria-hidden />{o.provider.rating} ({o.provider.reviewCount})</span>}
                   <span>{[emirateLabel(o.emirateCode, L), o.area, o.communityName].filter(Boolean).join(" · ")}</span>
                 </p>
-                <p className="text-sm">
-                  <span className="font-semibold text-teal">{fmtMoney(o.unitPrice)}</span>
-                  <span className="ms-2 text-muted-foreground line-through">{fmtMoney(o.package.price)}</span>
-                  <span className="ms-1 text-xs text-muted-foreground">/ {o.package.unitLabel ?? L("وحدة", "unit")} · {L("قبل الضريبة", "before VAT")}</span>
+                <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                  <span className="font-semibold text-teal" dir="ltr">{fmtMoney(o.unitPrice)}</span>
+                  <span className="text-muted-foreground line-through" dir="ltr">{fmtMoney(o.package.price)}</span>
+                  <span className="text-xs text-muted-foreground">/ {o.package.unitLabel ?? L("وحدة", "unit")} · {L("قبل الضريبة", "before VAT")}</span>
                 </p>
                 <p className="flex flex-wrap items-center gap-3 text-sm">
                   <span className="flex items-center gap-1"><CalendarDays className="size-4 text-teal" aria-hidden />{L("يوم الزيارة", "Visit day")} {fmtDate(o.visitDate, locale)}</span>
@@ -102,7 +102,7 @@ export function HoodOffers({ where, ready, dist }: { where: Where; ready: boolea
                 <div className="mt-auto flex flex-wrap items-end gap-2 pt-1">
                   {!o.myBooking ? (
                     o.full ? <Tag>{L("اكتمل العدد", "Full")}</Tag> : <>
-                      <Field label={L(`عدد ${o.package.unitLabel ?? "الوحدات"}`, `Number of ${o.package.unitLabel ?? "units"}`)} htmlFor={`hu-${o.id}`}>
+                      <Field label={L("عدد الوحدات", "Number of units")} htmlFor={`hu-${o.id}`}>
                         <Input id={`hu-${o.id}`} type="number" min={1} max={o.package.maxUnits} value={n} onChange={(e) => setUnits({ ...units, [o.id]: Math.max(1, Math.min(o.package.maxUnits, Number(e.target.value) || 1)) })} className="w-20" />
                       </Field>
                       <Button size="sm" onClick={() => book.mutate({ offerId: o.id, units: n })} disabled={book.isPending} data-testid="hood-book">{book.isPending ? <Spinner /> : <Users className="size-4" aria-hidden />}{L("احجز منزلي", "Book my home")}</Button>
