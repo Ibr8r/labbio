@@ -708,6 +708,8 @@ export const serviceRequests = mysqlTable(
     nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
     /** the building or compound name as the organizer wrote it, so neighbours there see «in your compound» */
     communityName: varchar("communityName", { length: 120 }),
+    /** «حارتي» building account: a request its manager shared with the building's residents */
+    buildingId: varchar("buildingId", { length: 26 }),
     /** ordered from a provider's fixed-price package (no competition) */
     packageId: varchar("packageId", { length: 26 }),
     createdAt: created(),
@@ -717,6 +719,7 @@ export const serviceRequests = mysqlTable(
     buyer: index("sr_buyer").on(t.buyerUserId, t.status),
     groupCode: uniqueIndex("sr_group_code").on(t.groupCode),
     nearby: index("sr_group_nearby").on(t.groupListed, t.nearLat, t.nearLng),
+    byBuilding: index("sr_building").on(t.buildingId),
     site: index("sr_site").on(t.siteId),
     sourcing: index("sr_sourcing").on(t.sourcingProjectId),
     org: index("sr_org").on(t.buyerOrgId, t.status),
@@ -2156,4 +2159,56 @@ export const neighbourhoodOfferBookings = mysqlTable(
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
   (t) => ({ one: uniqueIndex("nob_one").on(t.offerId, t.userId), byUser: index("nob_user").on(t.userId, t.status) }),
+);
+
+/**
+ * «حارتي» building account: the owners' committee or the building manager opens requests for the whole building (tanks,
+ * lifts, façade) and residents follow them, join the group ones with their own units, and write notes under them.
+ * Residents join with a link (code); only the manager sees who joined and their unit label.
+ */
+export const buildings = mysqlTable(
+  "buildings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    code: varchar("code", { length: 16 }).notNull().unique(),
+    name: varchar("name", { length: 160 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    managerUserId: int("managerUserId").notNull(),
+    status: mysqlEnum("status", ["active", "closed"]).default("active").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ byManager: index("bld_manager").on(t.managerUserId) }),
+);
+
+export const buildingMembers = mysqlTable(
+  "building_members",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    buildingId: varchar("buildingId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    role: mysqlEnum("role", ["manager", "resident"]).default("resident").notNull(),
+    /** e.g. «شقة 1204» — seen by the manager only */
+    unitLabel: varchar("unitLabel", { length: 60 }),
+    status: mysqlEnum("status", ["active", "left", "removed"]).default("active").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ one: uniqueIndex("bm_one").on(t.buildingId, t.userId), byUser: index("bm_user").on(t.userId, t.status) }),
+);
+
+/** Notes and questions of a building's members under one of its requests. */
+export const buildingRequestNotes = mysqlTable(
+  "building_request_notes",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    buildingId: varchar("buildingId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 1000 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byRequest: index("brn_request").on(t.buildingId, t.requestId, t.createdAt) }),
 );

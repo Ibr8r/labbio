@@ -6987,4 +6987,76 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await c2.hoodOffer.nearby({ community: "Barsha Heights" })).some((x) => x.id === id)).toBe(false);
     await expect(c2.hoodOffer.confirm({ offerId: id, addressLine: "Villa 3" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
+
+  it("حارتي building account: the manager shares requests with the residents, who follow them, join group ones and write notes", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const mgr = await mkUser("Building Manager Salem"), r1 = await mkUser("Resident Noura Ali"), r2 = await mkUser("Resident Omar"), out = await mkUser("Not a resident");
+    const mc = caller(mgr), c1 = caller(r1), c2 = caller(r2), co = caller(out);
+    await expect(mc.building.create({ name: "Marina Tower", emirateCode: "XXX" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const { id } = await mc.building.create({ name: "Marina Tower", emirateCode: "DXB", area: "Dubai Marina", community: "Marina Tower", unitLabel: "Management office" });
+    const mine = (await mc.building.mine())[0];
+    expect(mine).toMatchObject({ id, role: "manager", members: 1 });
+    const code = mine.code!;
+    expect(code).toMatch(/^[A-Z0-9]{8}$/);
+    // the link shows the name and place only; joining tells the manager
+    expect(await co.building.byCode({ code })).toMatchObject({ name: "Marina Tower", members: 1, joined: false });
+    await c1.building.join({ code, unitLabel: "Apt 1204" });
+    await c2.building.join({ code: code.toLowerCase() });
+    expect(await notifsOf(mgr.id, "building.joined")).toHaveLength(2);
+    expect((await c1.building.mine())[0]).toMatchObject({ id, role: "resident", members: 3, code: null });
+    // only the manager sees residents and units
+    const ms = await mc.building.members({ id });
+    expect(ms.map((m) => m.unitLabel)).toEqual(["Management office", "Apt 1204", null]);
+    await expect(c1.building.members({ id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(co.building.requests({ id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the manager shares a building request and a group request; residents are told
+    const tanks = await publish(mc, reqInput(cat, { title: "Water tank cleaning for the whole building", description: "Cleaning and disinfection of the two roof water tanks of a residential tower in Dubai Marina." }));
+    const draft = (await mc.request.saveDraft(reqInput(cat, { title: "AC cleaning for apartments in the tower", description: "Deep cleaning of split AC units in several apartments of the same tower in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] }) as never)) as { id: string };
+    const { code: gcode } = await mc.groupRequest.open({ requestId: draft.id, units: 2 });
+    expect((await mc.building.shareable({ id })).map((r) => r.id)).toEqual(expect.arrayContaining([tanks.id, draft.id]));
+    await expect(c1.building.share({ id, requestId: tanks.id, shared: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const otherReq = await publish(c1, reqInput(cat));
+    await expect(mc.building.share({ id, requestId: otherReq.id, shared: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await mc.building.share({ id, requestId: tanks.id, shared: true });
+    await mc.building.share({ id, requestId: draft.id, shared: true });
+    expect(await notifsOf(r1.id, "building.request")).toHaveLength(2);
+    expect(await notifsOf(mgr.id, "building.request")).toHaveLength(0);
+    // a request in one building cannot go to a second one
+    const { id: id2 } = await mc.building.create({ name: "Second building", emirateCode: "DXB" });
+    await expect(mc.building.share({ id: id2, requestId: tanks.id, shared: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/another building/) });
+    // residents follow: offers, then the chosen provider after award; the group link while it is open
+    const pv = await newProvider("bld", cat);
+    const items = await reqItems(tanks.id);
+    const qId = await quoteFor(pv.c, tanks.id, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "900", requestItemId: it.id })));
+    let list = await c1.building.requests({ id });
+    expect(list.find((r) => r.id === tanks.id)).toMatchObject({ offers: 1, provider: null, mine: false });
+    expect(list.find((r) => r.id === draft.id)).toMatchObject({ groupCode: gcode, groupMembers: 1, joined: false });
+    await c1.groupRequest.join({ code: gcode, units: 1, addressLine: "Apt 1204, Marina Tower" });
+    await mc.award.accept({ quotationId: qId, confirm: true });
+    list = await c1.building.requests({ id });
+    expect(list.find((r) => r.id === tanks.id)).toMatchObject({ status: "awarded", provider: { name: pv.displayName }, projectStatus: "awaiting_confirmation" });
+    expect(list.find((r) => r.id === draft.id)).toMatchObject({ groupMembers: 2, joined: true });
+    // notes: a resident asks (the manager is told), the manager answers (residents are told); first names only
+    await c1.building.addNote({ id, requestId: tanks.id, body: "When will they come? I work mornings." });
+    expect(await notifsOf(mgr.id, "building.note")).toHaveLength(1);
+    await mc.building.addNote({ id, requestId: tanks.id, body: "Saturday 9 am; water is off for two hours." });
+    expect(await notifsOf(r2.id, "building.note")).toHaveLength(1);
+    const notes = await c2.building.notes({ id, requestId: tanks.id });
+    expect(notes.map((n) => [n.name, n.manager])).toEqual([["Resident", false], ["Building", true]]);
+    expect(JSON.stringify(notes)).not.toContain("Noura Ali");
+    await expect(co.building.addNote({ id, requestId: tanks.id, body: "hello" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(c1.building.addNote({ id, requestId: otherReq.id, body: "not shared" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the manager cannot leave while residents remain; hand over, then leave; removed residents cannot rejoin
+    await expect(mc.building.leave({ id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Hand the building over/) });
+    const omar = (await mc.building.members({ id })).find((m) => m.unitLabel === null)!;
+    await mc.building.removeMember({ id, memberId: omar.id });
+    await expect(c2.building.join({ code })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/removed you/) });
+    const noura = (await mc.building.members({ id })).find((m) => m.unitLabel === "Apt 1204")!;
+    await mc.building.handOver({ id, memberId: noura.id });
+    expect((await c1.building.mine()).find((b) => b.id === id)).toMatchObject({ role: "manager", code: expect.any(String) });
+    await mc.building.leave({ id });
+    expect((await mc.building.mine()).some((b) => b.id === id)).toBe(false);
+    // stopping the share hides it from the building
+    await expect(c1.building.share({ id, requestId: tanks.id, shared: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
 });

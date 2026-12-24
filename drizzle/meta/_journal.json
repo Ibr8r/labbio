@@ -379,6 +379,13 @@
       "when": 1798132001740,
       "tag": "0053_neighbourhood_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "5",
+      "when": 1798139854479,
+      "tag": "0054_building_account",
+      "breakpoints": true
     }
   ]
 }
