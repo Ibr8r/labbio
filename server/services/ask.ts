@@ -14,7 +14,7 @@ import { accountInput, accountSide, parseAccount, partyFilter, type AccountScope
 import { approvalsFor, pendingFor, withAccounts, type PendingItem } from "./pending";
 import { FLAGS } from "../domain/constants";
 import { scrubPii } from "../domain/privacy";
-import { detectIntent, isHowQuestion, rankHelp, sameQuestion, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
+import { detectIntent, findReference, isHowQuestion, isWhereQuestion, rankHelp, sameQuestion, vatAmount, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
 
 export const ASK_PROMPT_VERSION = "ask.rules.v1";
 const LIST = 5;
@@ -167,6 +167,173 @@ async function opportunitiesAnswer(scope: AccountScope): Promise<AskAnswer> {
   return answer("الفرص المناسبة لتخصصاتك تجدها في صفحة الفرص، مرتبة حسب الأنسب. ويمكنك حفظ بحث لتصلك فرص جديدة.", "Opportunities that fit your specialties are on the opportunities page, best fit first. You can save a search to be told about new ones.", [], [link("افتح الفرص", "Open opportunities", `${root}/opportunities${q}`)]);
 }
 
+const VERIFY_STATUS: Record<string, [string, string]> = {
+  not_submitted: ["لم تُرسل وثائق التوثيق بعد", "Verification documents not sent yet"], pending: ["قيد المراجعة لدى فريق لبيبد", "Being reviewed by the LabiBid team"],
+  needs_information: ["مطلوب منك معلومات إضافية", "More information is needed from you"], verified: ["موثَّق", "Verified"], rejected: ["رُفض التوثيق", "Verification rejected"],
+  suspended: ["موقوف", "Suspended"], expired: ["انتهت صلاحية التوثيق — جدّد الرخصة", "Verification expired — renew the licence"],
+};
+const fmtDay = (d: Date | string, loc: string) => new Intl.DateTimeFormat(loc, { timeZone: "Asia/Dubai", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(d));
+
+async function notificationsAnswer(a: Actor, key: string, scope: AccountScope): Promise<AskAnswer> {
+  const { root, q } = bases(scope);
+  const where = and(eq(s.notifications.userId, a.user.id), isNull(s.notifications.readAt), sql`(${s.notifications.scope} = ${key} OR ${s.notifications.scope} = 'all')`);
+  const [c] = await db().select({ n: sql<number>`COUNT(*)` }).from(s.notifications).where(where);
+  const rows = await db().select({ id: s.notifications.id, titleAr: s.notifications.titleAr, titleEn: s.notifications.titleEn, at: s.notifications.createdAt }).from(s.notifications).where(where).orderBy(desc(s.notifications.createdAt)).limit(LIST);
+  const page = link("كل الإشعارات", "All notifications", `${root}/notifications${q}`);
+  const n = Number(c?.n ?? 0);
+  if (!n) return answer("لا إشعارات جديدة غير مقروءة في هذا الحساب.", "No new unread notifications in this account.", [], [page]);
+  const items = rows.map((r) => ({ title: r.titleAr, ref: "", subAr: fmtDay(r.at, "ar-AE-u-nu-latn"), subEn: `${r.titleEn} · ${fmtDay(r.at, "en-GB")}`, href: `${root}/notifications${q}` }));
+  return answer(`لديك ${n} إشعاراً غير مقروء. هذه أحدثها:`, `You have ${n} unread notifications. The latest:`, items, [page]);
+}
+
+async function auctionsAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer> {
+  const { root, q, side } = bases(scope);
+  if (side === "provider") {
+    const rows = await db().select({ id: s.quotations.id, no: s.quotations.quoteNo, status: s.quotations.status, requestId: s.quotations.requestId, title: s.serviceRequests.title, mode: s.serviceRequests.competitionMode })
+      .from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
+      .where(and(partyFilter(a, scope, { buyerUserId: sql`NULL`, buyerOrgId: sql`NULL`, providerUserId: s.quotations.providerUserId, providerOrgId: s.quotations.providerOrgId } as never), sql`(${s.serviceRequests.competitionMode} = 'auction' OR ${s.serviceRequests.requestType} = 'tender')`))
+      .orderBy(desc(s.quotations.updatedAt)).limit(LIST);
+    const page = link("المزادات المفتوحة", "Open auctions", `${root}/auctions${q}`);
+    if (!rows.length) return answer("لم تشارك في مزاد أو مناقصة من هذا الحساب بعد. المزادات المفتوحة المناسبة لك في صفحة المزادات.", "You have not joined an auction or tender from this account yet. Open auctions that fit you are on the auctions page.", [], [page]);
+    return answer("هذه مشاركاتك في المزادات والمناقصات:", "Your auction and tender entries:", rows.map((r) => { const [ar, en] = st(QUOTE_STATUS, r.status); return { title: r.title, ref: r.no, subAr: ar, subEn: en, href: `${root}/opportunities/${r.requestId}${q}` }; }), [page]);
+  }
+  const rows = await db().select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, status: s.serviceRequests.status, deadline: s.serviceRequests.quotesDeadline, type: s.serviceRequests.requestType })
+    .from(s.serviceRequests).where(and(partyFilter(a, scope, s.serviceRequests as never), sql`(${s.serviceRequests.competitionMode} = 'auction' OR ${s.serviceRequests.requestType} = 'tender')`))
+    .orderBy(desc(s.serviceRequests.updatedAt)).limit(LIST);
+  const actions = [link("كل الطلبات", "All requests", `${root}/requests${q}`), ...(scope.kind === "company" ? [link("المناقصات", "Tenders", `/company/tenders${q}`)] : [])];
+  if (!rows.length) return answer("لا مزادات أو مناقصات في هذا الحساب بعد. عند إنشاء طلب اختر «مزاد عكسي» ليتنافس المزودون على السعر.", "No auctions or tenders in this account yet. When you create a request, choose «reverse auction» so providers compete on price.", [], actions);
+  const items = rows.map((r) => {
+    const [ar, en] = st(REQUEST_STATUS, r.status);
+    const live = r.status === "published";
+    return { title: r.title, ref: r.no, subAr: live ? `${ar} · يغلق ${fmtDay(r.deadline, "ar-AE-u-nu-latn")}` : ar, subEn: live ? `${en} · closes ${fmtDay(r.deadline, "en-GB")}` : en, href: `${root}/requests/${r.id}${q}` };
+  });
+  return answer("هذه مزاداتك ومناقصاتك وحالتها:", "Your auctions and tenders and where they stand:", items, actions);
+}
+
+async function visitsAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer> {
+  const { root, q, side } = bases(scope);
+  const where = side === "provider" ? eq(s.siteVisits.providerUserId, a.user.id) : partyFilter(a, scope, s.serviceRequests as never);
+  const rows = await db().select({ id: s.siteVisits.id, at: s.siteVisits.proposedAt, status: s.siteVisits.status, requestId: s.siteVisits.requestId, title: s.serviceRequests.title, no: s.serviceRequests.requestNo })
+    .from(s.siteVisits).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.siteVisits.requestId)).where(where).orderBy(desc(s.siteVisits.proposedAt)).limit(LIST);
+  if (!rows.length) return answer("لا توجد زيارات معاينة في هذا الحساب. يمكن للمزود طلب زيارة للموقع من صفحة الطلب قبل تقديم عرضه.", "No site visits in this account. A provider can ask to visit the site from the request page before giving an offer.");
+  const VS: Record<string, [string, string]> = { requested: ["بانتظار الموافقة", "Awaiting approval"], approved: ["مؤكدة", "Confirmed"], declined: ["مرفوضة", "Declined"], completed: ["تمت", "Done"], cancelled: ["ملغاة", "Cancelled"] };
+  const items = rows.map((r) => { const [ar, en] = st(VS, r.status); return { title: r.title, ref: r.no, subAr: `${fmtDay(r.at, "ar-AE-u-nu-latn")} · ${ar}`, subEn: `${fmtDay(r.at, "en-GB")} · ${en}`, href: side === "provider" ? `${root}/opportunities/${r.requestId}${q}` : `${root}/requests/${r.requestId}${q}` }; });
+  return answer("هذه زيارات المعاينة ومواعيدها (بتوقيت الإمارات):", "Site visits and their times (UAE time):", items);
+}
+
+async function maintenanceAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer> {
+  const { root, q } = bases(scope);
+  const rows = await db().select({ id: s.maintenanceVisits.id, due: s.maintenanceVisits.dueDate, seq: s.maintenanceVisits.seq, projectId: s.projects.id, title: s.projects.title, no: s.projects.projectNo })
+    .from(s.maintenanceVisits).innerJoin(s.maintenancePlans, eq(s.maintenancePlans.id, s.maintenanceVisits.planId)).innerJoin(s.projects, eq(s.projects.id, s.maintenancePlans.projectId))
+    .where(and(partyFilter(a, scope, s.projects as never), eq(s.maintenanceVisits.status, "scheduled"), eq(s.maintenancePlans.status, "active")))
+    .orderBy(s.maintenanceVisits.dueDate).limit(LIST);
+  if (!rows.length) return answer("لا توجد زيارات صيانة مجدولة في هذا الحساب. يمكن إضافة عقد صيانة سنوي من صفحة المشروع بعد اكتماله.", "No scheduled maintenance visits in this account. An annual maintenance contract can be added from the project page once it is complete.", [], [link("المشاريع", "Projects", `${root}/projects${q}`)]);
+  const items = rows.map((r) => ({ title: r.title, ref: r.no, subAr: `الزيارة ${r.seq} · ${fmtDay(r.due, "ar-AE-u-nu-latn")}`, subEn: `Visit ${r.seq} · ${fmtDay(r.due, "en-GB")}`, href: `${root}/projects/${r.projectId}${q}` }));
+  return answer("زيارات الصيانة القادمة، الأقرب أولاً:", "Upcoming maintenance visits, soonest first:", items);
+}
+
+async function verificationAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer> {
+  const { root, q } = bases(scope);
+  if (scope.kind === "buyer") return answer("الحساب الشخصي لا يحتاج إلى توثيق. التوثيق مطلوب لحسابات الشركات والمزودين والتجار، ويكفي مرة واحدة عند فتح الشركة.", "A personal account needs no verification. Verification is for company, provider and merchant accounts, once, when the company is opened.");
+  let status: string | undefined;
+  if (scope.kind === "company" || scope.kind === "supplier") status = a.memberships.find((m) => m.orgId === scope.orgId)?.org.verificationStatus;
+  else status = a.serviceProvider?.verificationStatus;
+  const [ar, en] = st(VERIFY_STATUS, status ?? "not_submitted");
+  const page = link("صفحة التوثيق", "Verification page", scope.kind === "company" ? `/company/verification${q}` : `${root}/verification${q}`);
+  return answer(`حالة توثيق هذا الحساب: ${ar}.`, `This account's verification: ${en}.`, [], [page]);
+}
+
+function feesAnswer(): AskAnswer {
+  return answer("المنصة مجانية عند الإطلاق: لا عمولة إلزامية ولا رسوم خفية. ولا تحتفظ لبيبد بالأموال ولا تعالج المدفوعات؛ تدفع للمزود مباشرة. والفاتورة الضريبية الرسمية يصدرها الطرف المسؤول عنها وليس لبيبد.", "The platform is free at launch: no mandatory commission and no hidden fees. LabiBid does not hold money or process payments; you pay the provider directly. The official tax invoice comes from the party responsible for it, not from LabiBid.", [], [link("كيف تعمل المنصة", "How it works", "/how-it-works")]);
+}
+
+function aboutAnswer(scope: AccountScope): AskAnswer {
+  const side = accountSide(scope);
+  const ar = side === "buyer"
+    ? "أنا «اسأل لبيبد»، أجيب من بيانات هذا الحساب فقط: طلباتك وعروضها، والمزادات والمناقصات، والعقود والفواتير، والمشاريع والضمان والصيانة وزيارات المعاينة، وما ينتظرك، وإشعاراتك، وحالة التوثيق. وأحسب الضريبة 5%، وأبحث برقم المرجع مثل LAB-REQ-…، وأدلّك على أي صفحة («أين أجد الفواتير؟»)، وأجيب عن الوقت وعن طريقة استخدام المنصة. لا أنفّذ أي إجراء بنفسي."
+    : "أنا «اسأل لبيبد»، أجيب من بيانات هذا الحساب فقط: الفرص، وعروضك وحالتها، والمزادات، والعقود والفواتير، والمشاريع والصيانة وزيارات المعاينة، وما ينتظرك، وإشعاراتك، وحالة التوثيق. وأحسب الضريبة 5%، وأبحث برقم المرجع، وأدلّك على أي صفحة، وأجيب عن الوقت وعن طريقة استخدام المنصة. لا أنفّذ أي إجراء بنفسي.";
+  const en = "I am «Ask LabiBid». I answer from this account's own records only: requests and offers, auctions and tenders, contracts and invoices, projects, warranty, maintenance and site visits, what is waiting for you, your notifications and verification. I also work out 5% VAT, look up a reference number (LAB-REQ-…), point you to any page («where are my invoices?»), and answer the time and how to use the platform. I never act on anything myself.";
+  return answer(ar, en);
+}
+
+/** «How much VAT on 1,000?»: UAE VAT is 5%; both readings (before and including VAT) are given. */
+export function vatAnswer(amount: number): AskAnswer {
+  const r = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const tax = amount * 0.05, gross = amount + tax, net = amount / 1.05;
+  return answer(
+    `ضريبة القيمة المضافة في الإمارات 5%.\n• إذا كان ${r(amount)} درهم قبل الضريبة: الضريبة ${r(tax)} والمجموع ${r(gross)} درهم.\n• وإذا كان ${r(amount)} شاملاً للضريبة: المبلغ قبل الضريبة ${r(net)} والضريبة ${r(amount - net)} درهم.`,
+    `UAE VAT is 5%.\n• If AED ${r(amount)} is before VAT: VAT ${r(tax)}, total AED ${r(gross)}.\n• If AED ${r(amount)} includes VAT: before VAT ${r(net)}, VAT ${r(amount - net)}.`,
+  );
+}
+
+/** A reference number: found only among this account's own records (another account's number reads as not found). */
+async function referenceAnswer(a: Actor, scope: AccountScope, ref: string): Promise<AskAnswer> {
+  const { root, q, side } = bases(scope);
+  const d = db();
+  const one = async <T,>(p: Promise<T[]>) => (await p)[0];
+  const req = await one(d.select({ id: s.serviceRequests.id, title: s.serviceRequests.title, status: s.serviceRequests.status }).from(s.serviceRequests).where(and(eq(s.serviceRequests.requestNo, ref), partyFilter(a, scope, s.serviceRequests as never))).limit(1));
+  if (req) { const [ar, en] = st(REQUEST_STATUS, req.status); return answer(`وجدت الطلب ${ref}: ${ar}.`, `Found request ${ref}: ${en}.`, [{ title: req.title, ref, subAr: ar, subEn: en, href: `${root}/requests/${req.id}${q}` }]); }
+  const prj = await one(d.select({ id: s.projects.id, title: s.projects.title, status: s.projects.status, progress: s.projects.progress }).from(s.projects).where(and(eq(s.projects.projectNo, ref), partyFilter(a, scope, s.projects as never))).limit(1));
+  if (prj) { const [ar, en] = st(PROJECT_STATUS, prj.status); return answer(`وجدت المشروع ${ref}: ${ar}.`, `Found project ${ref}: ${en}.`, [{ title: prj.title, ref, subAr: ar, subEn: en, href: `${root}/projects/${prj.id}${q}` }]); }
+  const ctr = await one(d.select({ id: s.contracts.id, status: s.contracts.status }).from(s.contracts).where(and(eq(s.contracts.contractNo, ref), partyFilter(a, scope, s.contracts as never))).limit(1));
+  if (ctr) return answer(`وجدت العقد ${ref}.`, `Found contract ${ref}.`, [{ title: ref, ref, subAr: ctr.status, subEn: ctr.status, href: `${root}/contracts/${ctr.id}${q}` }]);
+  const inv = await one(d.select({ id: s.invoices.id, status: s.invoices.status, total: s.invoices.total }).from(s.invoices).where(and(eq(s.invoices.invoiceNo, ref), partyFilter(a, scope, s.invoices as never))).limit(1));
+  if (inv) { const [ar, en] = st(INVOICE_STATUS, inv.status); return answer(`وجدت الفاتورة ${ref}: ${inv.status === "paid" ? "مدفوعة" : ar} · ${inv.total} درهم.`, `Found invoice ${ref}: ${inv.status === "paid" ? "paid" : en} · AED ${inv.total}.`, [], [link("الفواتير", "Invoices", `${root}/invoices${q}`)]); }
+  if (side === "provider") {
+    const quo = await one(d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(and(eq(s.quotations.quoteNo, ref), partyFilter(a, scope, { buyerUserId: sql`NULL`, buyerOrgId: sql`NULL`, providerUserId: s.quotations.providerUserId, providerOrgId: s.quotations.providerOrgId } as never))).limit(1));
+    if (quo) { const [ar, en] = st(QUOTE_STATUS, quo.status); return answer(`وجدت عرضك ${ref}: ${ar}.`, `Found your offer ${ref}: ${en}.`, [], [link("افتح الطلب", "Open the request", `${root}/opportunities/${quo.requestId}${q}`)]); }
+  }
+  return answer(`لم أجد الرقم ${ref} في هذا الحساب. تأكد من الرقم، أو بدّل إلى الحساب الذي يخصه.`, `I could not find ${ref} in this account. Check the number, or switch to the account it belongs to.`);
+}
+
+/** «Where do I find …?»: the pages of this account by the words people use for them. */
+function whereAnswer(question: string, scope: AccountScope): AskAnswer | null {
+  const { root, q, side } = bases(scope);
+  const t = question.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
+  const org = scope.kind === "company" || scope.kind === "supplier";
+  const PAGES: Array<[RegExp, string, string, string | null]> = [
+    [/(فاتور|فواتير|invoice)/, "الفواتير", "Invoices", `${root}/invoices${q}`],
+    [/(عقد|عقود|contract)/, "العقود", "Contracts", `${root}/contracts${q}`],
+    [/(مشروع|مشاريع|project)/, "المشاريع", "Projects", `${root}/projects${q}`],
+    [/(ضمان|warrant)/, "الضمانات", "Warranties", side === "buyer" ? `${root}/warranties${q}` : null],
+    [/(نزاع|نزاعات|شكوي|dispute)/, "النزاعات", "Disputes", `${root}/disputes${q}`],
+    [/(رسائل|رساله|محادث|message)/, "الرسائل", "Messages", `${root}/messages${q}`],
+    [/(دعم|تذكر|support|ticket)/, "الدعم", "Support", `${root}/support${q}`],
+    [/(اعدادات الاشعار|notification settings)/, "إعدادات الإشعارات", "Notification settings", "/account/notifications"],
+    [/(اشعار|notification)/, "الإشعارات", "Notifications", `${root}/notifications${q}`],
+    [/(بانتظار|pending|waiting)/, "بانتظارك", "Waiting for you", `${root}/pending${q}`],
+    [/(اجهز|جلس|device|session)/, "الأجهزة المسجّل دخولها", "Signed-in devices", "/account/devices"],
+    [/(حذف الحساب|بياناتي|خصوصي|privacy|delete my account|my data)/, "الخصوصية وبياناتي", "Privacy and my data", "/account/privacy"],
+    [/(صوره|صورتي|photo|avatar)/, "الصورة الشخصية", "Profile photo", "/account/photo"],
+    [/(هاتف|جوال|رقمي|phone)/, "رقم الهاتف", "Phone number", "/account/phone"],
+    [/(نوع الحساب|انواع الحساب|حساب جديد|account type)/, "أنواع الحسابات", "Account types", "/account/types"],
+    [/(توثيق|رخص|verification|licen)/, "التوثيق", "Verification", side === "buyer" && !org ? null : `${root}/verification${q}`],
+    [/(موظف|اعضاء|الفريق|فريقي|member|team|staff)/, "الفريق", "Team", scope.kind === "company" ? `/company/members${q}` : scope.kind === "supplier" ? `/supplier/staff${q}` : null],
+    [/(موافق|approval)/, "الموافقات", "Approvals", scope.kind === "company" ? `/company/approvals${q}` : null],
+    [/(فرع|فروع|branch)/, "الفروع", "Branches", org ? `${root}/branches${q}` : null],
+    [/(تقرير|تقارير|report)/, "التقارير", "Reports", org ? `${root}/reports${q}` : null],
+    [/(مناقص|tender)/, "المناقصات", "Tenders", scope.kind === "company" ? `/company/tenders${q}` : side === "provider" ? `${root}/auctions${q}` : null],
+    [/(مزاد|auction)/, "المزادات", "Auctions", side === "provider" ? `${root}/auctions${q}` : `${root}/requests${q}`],
+    [/(فرص|فرصه|opportunit)/, "الفرص", "Opportunities", side === "provider" ? `${root}/opportunities${q}` : null],
+    [/(عروضي|my offers|my quotes)/, "عروضي", "My offers", side === "provider" ? `${root}/quotes${q}` : null],
+    [/(مخزون|inventory|stock)/, "المخزون", "Inventory", scope.kind === "supplier" ? `/supplier/inventory${q}` : null],
+    [/(كتالوج|منتجات|catalog|products)/, "الكتالوج", "Catalog", scope.kind === "supplier" ? `/supplier/catalog${q}` : null],
+    [/(باق|package)/, "الباقات", "Packages", scope.kind === "provider" ? "/provider/packages" : null],
+    [/(تخصص|specialt)/, "التخصصات", "Specialties", side === "provider" ? `${root}/specialties${q}` : null],
+    [/(مواقعي|عقاراتي|موقع|عقار|site|propert)/, "مواقعي وعقاراتي", "My sites", scope.kind === "buyer" ? "/app/sites" : null],
+    [/(ملف|بروفايل|profile)/, "الملف التعريفي", "Profile", side === "provider" ? `${root}/profile${q}` : scope.kind === "company" ? `/company/settings${q}` : "/account/photo"],
+    [/(اعدادات|settings)/, "الإعدادات", "Settings", scope.kind === "company" ? `/company/settings${q}` : "/account/notifications"],
+    [/(طلب|طلبات|request)/, "الطلبات", "Requests", side === "buyer" ? `${root}/requests${q}` : `${root}/opportunities${q}`],
+    [/(مساعد|help|faq|اسئله)/, "مركز المساعدة", "Help center", "/help"],
+  ];
+  for (const [re, ar, en, href] of PAGES) {
+    if (!re.test(t)) continue;
+    if (!href) return answer(`صفحة «${ar}» ليست في هذا النوع من الحسابات. بدّل إلى الحساب المناسب من قائمة الحسابات أعلى الصفحة.`, `The «${en}» page is not in this kind of account. Switch to the right account from the accounts menu at the top.`);
+    return answer(`تجد «${ar}» هنا:`, `You will find «${en}» here:`, [], [link(ar, en, href)]);
+  }
+  return null;
+}
+
 async function helpEntries(): Promise<HelpEntry[]> {
   return db().select({ id: s.faqEntries.id, questionAr: s.faqEntries.questionAr, questionEn: s.faqEntries.questionEn, answerAr: s.faqEntries.answerAr, answerEn: s.faqEntries.answerEn })
     .from(s.faqEntries).where(eq(s.faqEntries.isPublished, true));
@@ -190,10 +357,23 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
   const help = rankHelp(question, await helpEntries(), 2);
   let intent = detectIntent(question, side);
   const helpAnswer = (): AskAnswer => answer(help[0].answerAr, help[0].answerEn, [], help[1] ? [link(help[1].questionAr, help[1].questionEn, "/help")] : []);
+  // exact asks first: a reference number, a VAT sum, «where is the … page»
+  const ref = findReference(question);
+  if (ref) return { intent: "requests", answered: true, answer: await referenceAnswer(a, scope, ref) };
+  const vat = vatAmount(question);
+  if (vat != null) return { intent: "help", answered: true, answer: vatAnswer(vat) };
+  if (isWhereQuestion(question)) { const w = whereAnswer(question, scope); if (w) return { intent: "help", answered: true, answer: w }; }
   if (help.length && isHowQuestion(question) && intent !== "human") return { intent: "help", answered: true, answer: helpAnswer() };
   switch (intent) {
     case "greeting": return { intent, answered: true, answer: answer("أهلاً بك! أنا «اسأل لبيبد». اسألني عن طلباتك أو عروضك أو عقودك أو ما ينتظرك، أو عن طريقة استخدام المنصة.", "Hello! I am «Ask LabiBid». Ask me about your requests, offers, contracts or what is waiting for you, or how to use the platform.") };
     case "time": return { intent, answered: true, answer: timeAnswer() };
+    case "about": return { intent, answered: true, answer: aboutAnswer(scope) };
+    case "fees": return { intent, answered: true, answer: feesAnswer() };
+    case "notifications": return { intent, answered: true, answer: await notificationsAnswer(a, key, scope) };
+    case "auctions": return { intent, answered: true, answer: await auctionsAnswer(a, scope) };
+    case "visits": return { intent, answered: true, answer: await visitsAnswer(a, scope) };
+    case "maintenance": return { intent, answered: true, answer: await maintenanceAnswer(a, scope) };
+    case "verification": return { intent, answered: true, answer: await verificationAnswer(a, scope) };
     case "thanks": return { intent, answered: true, answer: answer("على الرحب والسعة. أنا هنا متى احتجتني.", "You are welcome. I am here whenever you need me.") };
     case "human": return { intent, answered: true, answer: answer("سأحوّلك إلى فريق الدعم. اضغط الزر وسنرسل لهم المحادثة ليكملوا معك.", "I will pass you to the support team. Press the button and we will send them this conversation.", [], [{ kind: "support" }]) };
     case "new_request": return { intent, answered: true, answer: answer("ابدأ طلباً جديداً واختر نوعه، ثم صِف ما تحتاجه وتصلك العروض من المزودين.", "Start a new request, choose its type, describe what you need and offers come to you.", [], [link("طلب جديد", "New request", `/request${q}`)]) };

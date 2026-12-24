@@ -6812,4 +6812,30 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await c.notification.list({ scopes: ["buyer"], group: "deals" })).items.map((n) => n.type)).toEqual(["invoice.issued"]);
     expect((await c.notification.list({ scopes: ["buyer"], group: "messages" })).items.map((n) => n.type)).toEqual(["message.new"]);
   });
+  it("Ask LabiBid without an AI model: reference lookup in the account only, VAT, where-is pages, verification, notifications, about", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const me = await mkUser("Ask more");
+    const c = caller(me);
+    const draft = await c.request.saveDraft(reqInput(cat, { title: "Ref lookup request" }));
+    const no = (await db().select({ no: s.serviceRequests.requestNo }).from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0].no;
+    const found = await c.ask.send({ account: "buyer", text: `شو صار بالطلب ${no.toLowerCase()}؟` });
+    expect(found.answer.items[0]).toMatchObject({ title: "Ref lookup request", ref: no });
+    // another person's number reads as not found
+    const stranger = caller(await mkUser("Ask more stranger"));
+    const nf = await stranger.ask.send({ account: "buyer", text: `ما حالة ${no}` });
+    expect(nf.answer.items).toHaveLength(0);
+    expect(nf.answer.ar).toContain("لم أجد");
+    const vat = await c.ask.send({ account: "buyer", text: "كم الضريبة على 1000 درهم؟" });
+    expect(vat.answer.ar).toContain("1,050");
+    const where = await c.ask.send({ account: "buyer", text: "وين الاقي الفواتير؟" });
+    expect(where.answer.actions[0]).toMatchObject({ kind: "link", href: "/app/invoices" });
+    const notHere = await c.ask.send({ account: "buyer", text: "where is the inventory page" });
+    expect(notHere.answer.ar).toContain("ليست في هذا النوع");
+    expect((await c.ask.send({ account: "buyer", text: "هل حسابي موثق؟" })).answer.ar).toContain("لا يحتاج إلى توثيق");
+    await db().insert(s.notifications).values({ id: newId(), userId: me.id, type: "quote.received", titleAr: "وصل عرض", titleEn: "Offer in", scope: "buyer" } as never);
+    const n = await c.ask.send({ account: "buyer", text: "شو الجديد؟" });
+    expect(n.answer.ar).toContain("1 إشعاراً");
+    expect((await c.ask.send({ account: "buyer", text: "ماذا تستطيع أن تفعل؟" })).intent).toBe("about");
+    expect((await c.ask.send({ account: "buyer", text: "كم العمولة؟" })).answer.ar).toContain("مجانية");
+  });
 });

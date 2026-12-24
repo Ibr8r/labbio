@@ -83,3 +83,38 @@ describe("ask: time and date", () => {
     expect(a.en).toContain("24 December 2026");
   });
 });
+
+describe("ask: more answers without an AI model", () => {
+  it("new intents, Arabic dialects and English", async () => {
+    const cases: Array<[string, string]> = [
+      ["ماذا تستطيع أن تفعل؟", "about"], ["What can you do?", "about"], ["شو بتقدر تعمل", "about"],
+      ["شو الجديد؟", "notifications"], ["عندي إشعارات؟", "notifications"], ["any new notifications", "notifications"],
+      ["وين وصل المزاد تبعي؟", "auctions"], ["ما حالة مناقصتي؟", "auctions"], ["my auctions", "auctions"],
+      ["متى زيارة المعاينة؟", "visits"], ["موعد الصيانة القادمة", "maintenance"], ["next maintenance visit", "maintenance"],
+      ["هل حسابي موثق؟", "verification"], ["verification status", "verification"],
+      ["كم العمولة؟", "fees"], ["هل المنصة مجانية؟", "fees"], ["is it free", "fees"],
+    ];
+    for (const [q, want] of cases) expect([q, detectIntent(q, "buyer")]).toEqual([q, want]);
+  });
+  it("reference numbers, VAT sums and «where is» questions", async () => {
+    const { findReference, vatAmount, isWhereQuestion } = await import("../../shared/ask");
+    expect(findReference("شو صار بالطلب lab-req-2026-000083؟")).toBe("LAB-REQ-2026-000083");
+    expect(findReference("ما حالة طلبي")).toBeNull();
+    expect(vatAmount("كم الضريبة على ١٬٠٠٠ درهم")).toBe(1000);
+    expect(vatAmount("VAT on 2,500.50")).toBe(2500.5);
+    expect(vatAmount("كم الضريبة؟")).toBeNull();
+    expect(vatAmount("1000 درهم")).toBeNull();
+    expect(isWhereQuestion("وين الاقي الفواتير؟")).toBe(true);
+    expect(isWhereQuestion("Where are my invoices?")).toBe(true);
+    expect(isWhereQuestion("وين وصل طلبي؟")).toBe(false);
+    expect(isWhereQuestion("أين وصل تنفيذ مشروعي؟")).toBe(false);
+  });
+  it("VAT is 5% both ways", async () => {
+    const { vatAnswer } = await import("../services/ask");
+    const a = vatAnswer(1000);
+    expect(a.ar).toContain("الضريبة 50");
+    expect(a.ar).toContain("1,050");
+    expect(a.ar).toContain("952.38");
+  });
+});
+

@@ -18,8 +18,8 @@ const BASE: Record<Exclude<Workspace, "admin">, string> = { buyer: "/app", compa
 /** Quick questions per side of the account. */
 function suggestions(L: (ar: string, en: string) => string, provider: boolean) {
   return provider
-    ? [L("ما الذي بانتظاري؟", "What is waiting for me?"), L("ما حالة عروضي؟", "How are my offers doing?"), L("هل توجد فرص جديدة؟", "Any new opportunities?"), L("ما الفواتير غير المدفوعة؟", "Which invoices are unpaid?")]
-    : [L("ما الذي حدث لطلبي؟", "What happened to my request?"), L("ما الذي بانتظاري؟", "What is waiting for me?"), L("هل وصلتني عروض؟", "Have I got offers?"), L("أين وصل تنفيذ مشروعي؟", "How is my project going?")];
+    ? [L("ما الذي بانتظاري؟", "What is waiting for me?"), L("ما حالة عروضي؟", "How are my offers doing?"), L("هل توجد فرص جديدة؟", "Any new opportunities?"), L("ما الفواتير غير المدفوعة؟", "Which invoices are unpaid?"), L("ماذا تستطيع أن تفعل؟", "What can you do?")]
+    : [L("ما الذي حدث لطلبي؟", "What happened to my request?"), L("ما الذي بانتظاري؟", "What is waiting for me?"), L("هل وصلتني عروض؟", "Have I got offers?"), L("أين وصل تنفيذ مشروعي؟", "How is my project going?"), L("ماذا تستطيع أن تفعل؟", "What can you do?")];
 }
 
 /**

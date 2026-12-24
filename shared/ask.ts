@@ -3,14 +3,22 @@ import { normalizeSearch } from "./search";
 
 export type AskIntent =
   | "greeting" | "thanks" | "pending" | "requests" | "offers" | "projects" | "contracts" | "invoices" | "warranty"
-  | "opportunities" | "my_quotes" | "human" | "new_request" | "time" | "help";
+  | "opportunities" | "my_quotes" | "human" | "new_request" | "time"
+  | "about" | "notifications" | "auctions" | "visits" | "maintenance" | "verification" | "fees" | "help";
 
 /** Keywords per intent, written as normalizeSearch leaves them (no hamza forms, ة → ه, ى → ي). Gulf and Levantine wording included. */
 const WORDS: Array<[AskIntent, string[]]> = [
+  ["about", ["من انت", "مين انت", "ماذا تستطيع", "ماذا تفعل", "شو بتعرف", "شو بتقدر", "شو تقدر", "وش تقدر", "ايش تقدر", "بماذا تساعد", "كيف تساعدني", "who are you", "what can you do", "how can you help"]],
   ["time", ["كم الساعه", "الساعه كم", "قديش الساعه", "الوقت الان", "كم الوقت", "الوقت كم", "تاريخ اليوم", "اليوم كم", "اي يوم", "اي تاريخ", "ما اليوم", "شو اليوم", "وش اليوم", "التاريخ اليوم", "what time", "the time", "today's date", "todays date", "what date", "what day"]],
   ["human", ["موظف", "خدمه العملاء", "كلم احد", "اكلم", "انسان", "شكوي", "تذكره دعم", "agent", "human", "support ticket", "complaint", "talk to someone"]],
   ["new_request", ["طلب جديد", "اطلب خدمه", "انشي طلب", "انشاء طلب", "ابي اطلب", "بدي اطلب", "ابغي اطلب", "كيف اطلب", "new request", "create a request", "post a request"]],
   ["pending", ["بانتظاري", "بانتظارك", "مطلوب مني", "شو لازم", "وش لازم", "ايش لازم", "ماذا علي", "شو علي", "المطلوب", "مهامي", "waiting for me", "to do", "todo", "pending", "what should i do", "what do i need"]],
+  ["notifications", ["اشعار", "اشعارات", "تنبيه", "تنبيهات", "شو الجديد", "وش الجديد", "ايش الجديد", "ما الجديد", "اي جديد", "notification", "notifications", "what's new", "whats new", "anything new"]],
+  ["maintenance", ["عقد صيانه", "عقد الصيانه", "زياره الصيانه", "زيارات الصيانه", "موعد الصيانه", "الصيانه الدوريه", "صيانه دوريه", "الصيانه القادمه", "maintenance visit", "maintenance plan", "next maintenance", "maintenance contract"]],
+  ["visits", ["زياره", "زيارات", "معاينه", "المعاينه", "site visit", "inspection visit"]],
+  ["verification", ["توثيق", "موثق", "التوثيق", "تحقق الحساب", "التحقق من الحساب", "رخصه", "الرخصه", "verification", "verified", "licence", "license"]],
+  ["auctions", ["مزاد", "مزادات", "مزادي", "مناقصه", "مناقصات", "مناقصتي", "auction", "auctions", "tender", "tenders"]],
+  ["fees", ["عموله", "العموله", "رسوم المنصه", "رسوم لبيبد", "كم تاخذ", "هل المنصه مجانيه", "مجانيه", "commission", "platform fee", "is it free"]],
   ["warranty", ["ضمان", "كفاله", "warranty", "guarantee"]],
   ["invoices", ["فاتوره", "فواتير", "دفعه", "دفعات", "ادفع", "مستحق", "invoice", "payment", "pay", "due"]],
   ["contracts", ["عقد", "عقود", "توقيع", "اوقع", "contract", "sign"]],
@@ -72,4 +80,30 @@ export type AskAnswer = { ar: string; en: string; items: AskItem[]; actions: Ask
 /** «How do I…», «why…», «can I…»: a question about using the platform, which a help answer serves better than a list of records. */
 export function isHowQuestion(question: string): boolean {
   return /(^|\s)(كيف|كيفيه|ليش|لماذا|هل يمكن|هل استطيع|اقدر|بقدر|يمكنني|طريقه|شلون|how do|how can|how to|why|can i|is it possible)(\s|$)/.test(normalizeSearch(question));
+}
+
+
+/** A reference number in the question (LAB-REQ-2026-000083 and the like), upper-cased. */
+export function findReference(question: string): string | null {
+  const m = question.toUpperCase().match(/LAB-[A-Z]{3}-\d{4}-\d{3,8}/);
+  return m ? m[0] : null;
+}
+
+const DIGITS: Record<string, string> = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "٫": ".", "٬": "" };
+/** «How much VAT on 1,000?»: the amount, when the question is about VAT and holds a number. */
+export function vatAmount(question: string): number | null {
+  const t = question.replace(/[٠-٩٫٬]/g, (c) => DIGITS[c]);
+  if (!/(ضريب|VAT|vat|Vat|tax|Tax)/.test(t)) return null;
+  const m = t.replace(/(\d),(\d{3})/g, "$1$2").match(/\d+(\.\d+)?/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return n > 0 && n < 1e12 ? n : null;
+}
+
+/** «Where do I find …?»: a question asking for a page. */
+export function isWhereQuestion(question: string): boolean {
+  const t = normalizeSearch(question);
+  // «وين وصل طلبي / where is my request at» asks for a status, not a page
+  if (/(وصل|صار|حال|status|stand|progress)/.test(t)) return false;
+  return /(^|\s)(وين|اين|فين|اجد|القي|الاقي|القا|صفحه|افتح|اروح|where|open|find|page)(\s|$)/.test(t);
 }
