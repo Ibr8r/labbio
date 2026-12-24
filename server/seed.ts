@@ -13,7 +13,7 @@ import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import * as s from "../drizzle/schema";
-import { FLAGS, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, UAE_CITIES, GCC_COUNTRIES, brandDefaults } from "./domain/constants";
+import { FLAGS, FLAGS_ON_BY_DEFAULT, FLAG_EXTERNAL_REQUIREMENTS, UAE_EMIRATES, UAE_CITIES, GCC_COUNTRIES, brandDefaults } from "./domain/constants";
 import { newId } from "./domain/ids";
 import { CMS_PAGES, CMS_TERMS_REVISIONS, CMS_TEXT_FIXES } from "./seedCmsContent";
 import { applyCatalogLinks } from "./services/catalogLinks";
@@ -67,9 +67,9 @@ export async function seedBase(db: Db) {
     await db.insert(s.taxRules).values({ id: newId(), countryCode: "AE", nameAr: "ضريبة القيمة المضافة القياسية (5%)", nameEn: "Standard VAT (5%)", rate: "5", effectiveFrom: new Date("2018-01-01T00:00:00Z"), isActive: true });
   }
 
-  // feature flags — every growth/billing flag OFF by default
+  // feature flags — every growth/billing flag OFF by default; only free in-app helpers (FLAGS_ON_BY_DEFAULT) start ON
   await bulk(db, "feature_flags", ["key", "enabled", "descriptionAr", "descriptionEn"],
-    Object.values(FLAGS).map((k) => [k, false, FLAG_EXTERNAL_REQUIREMENTS[k]?.ar ?? null, FLAG_EXTERNAL_REQUIREMENTS[k]?.en ?? null]), [], 60);
+    Object.values(FLAGS).map((k) => [k, FLAGS_ON_BY_DEFAULT.includes(k), FLAG_EXTERNAL_REQUIREMENTS[k]?.ar ?? null, FLAG_EXTERNAL_REQUIREMENTS[k]?.en ?? null]), [], 60);
 
   // system settings
   const b = brandDefaults();

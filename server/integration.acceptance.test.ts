@@ -1177,7 +1177,8 @@ suite("scenario 6: seeding, flags and money rules", () => {
   it("all growth/billing flags are OFF at launch", async () => {
     const rows = await db().select().from(s.featureFlags);
     expect(rows.length).toBeGreaterThan(5);
-    expect(rows.filter((r) => r.enabled)).toEqual([]);
+    // only the free «Ask LabiBid» assistant starts ON (no paid service, no outside key)
+    expect(rows.filter((r) => r.enabled).map((r) => r.key)).toEqual(["assistant.ask"]);
     const keys = new Set(rows.map((r) => r.key));
     for (const k of Object.values(FLAGS)) expect(keys.has(k)).toBe(true);
   });

@@ -68,6 +68,9 @@ export const FLAGS = {
 } as const;
 
 /** Feature flags and why they are disabled (surfaced in the admin console instead of fake buttons). */
+/** The only flags ON from the start: free in-app helpers that need no paid service or outside key. Every growth/billing flag stays OFF. */
+export const FLAGS_ON_BY_DEFAULT: readonly string[] = [FLAGS.askAssistant];
+
 export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string }> = {
   "ai.assistant": { ar: "يتطلب مزود نموذج لغوي مهيأ (يعمل تلقائياً مع نموذج المنصة المدمج عند التفعيل)", en: "Uses the built-in LLM adapter once enabled" },
   "payments.online_provider": { ar: "يتطلب عقد مزود دفع مرخص ومفاتيح بيئة اختبار ثم إنتاج ومراجعة قانونية", en: "Requires a licensed payment provider agreement, sandbox then production keys and legal review" },
