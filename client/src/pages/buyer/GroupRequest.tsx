@@ -68,7 +68,7 @@ export function GroupPanel({ request }: { request: { id: string; title: string; 
       <Button type="submit" disabled={open.isPending} data-testid="group-open">{open.isPending ? <Spinner /> : <Share2 className="size-4" />}{L("افتح للجيران", "Open to neighbours")}</Button>
     </form> : <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag tone={m.open ? "green" : "neutral"}>{m.open ? L("مفتوح للانضمام", "Open to join") : L("مغلق — نُشر الطلب", "Closed — request published")}</Tag>
+        <Tag tone={m.open ? "green" : "neutral"}>{m.open ? L("مفتوح للانضمام", "Open to join") : L("مغلق — انتهت مدة العروض", "Closed — offers period ended")}</Tag>
         <Tag tone="blue">{L(`${m.members.length} مشاركين · ${m.totalUnits} وحدة`, `${m.members.length} members · ${m.totalUnits} units`)}</Tag>
         <code className="rounded bg-muted px-2 py-0.5 text-xs" dir="ltr" data-testid="group-code">{m.code}</code>
       </div>
@@ -87,9 +87,15 @@ export function GroupPanel({ request }: { request: { id: string; title: string; 
       </ul>
       {m.open && showQr && <JoinQr code={m.code!} />}
       {m.open && <AutoPublishNote at={m.autoPublishAt} />}
-      {m.open && (m.members.length < 2
-        ? <Note tone="warn">{L("انتظر انضمام جار واحد على الأقل، ثم انشر الطلب. يُغلق الانضمام عند النشر.", "Wait for at least one neighbour to join, then publish. Joining closes when you publish.")}</Note>
-        : <Note tone="info">{L("عند النشر تُجمع الوحدات في بند واحد ويُغلق الانضمام. يرى المزوّد العدد الكلي فقط، وتصل عناوين المشاركين لمن يُرسى عليه.", "On publishing, units add up in one line and joining closes. Providers see only the total; addresses go to the awarded provider.")}</Note>)}
+      {m.open && m.status === "draft" && <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" asChild data-testid="group-publish-now"><Link href={`/app/requests/${request.id}/edit?publish=1`}>{L("انشر الطلب الآن", "Publish the request now")}</Link></Button>
+        <span className="text-xs text-muted-foreground">{L("أو اتركه يُنشر تلقائياً عند انتهاء مدة الانتظار.", "Or let it publish by itself when the wait ends.")}</span>
+      </div>}
+      {m.open && (m.status !== "draft"
+        ? <Note tone="info">{L("الطلب منشور والانضمام مفتوح حتى إغلاق العروض. كل جار ينضم يزيد عدد الوحدات، ويُحسب الإجمالي من سعر الوحدة عند الترسية.", "The request is published and joining stays open until offers close. Each neighbour adds units; the total follows the unit price at award.")}</Note>
+        : m.members.length < 2
+        ? <Note tone="info">{L("لم ينضم أحد بعد. يمكنك النشر الآن، ويبقى الانضمام مفتوحاً حتى إغلاق العروض.", "Nobody has joined yet. You can publish now; joining stays open until offers close.")}</Note>
+        : <Note tone="info">{L("عند النشر تُجمع الوحدات في بند واحد، ويبقى الانضمام مفتوحاً حتى إغلاق العروض. يرى المزوّد العدد الكلي فقط، وتصل عناوين المشاركين لمن يُرسى عليه.", "On publishing, units add up in one line and joining stays open until offers close. Providers see only the total; addresses go to the awarded provider.")}</Note>)}
     </div>}
   </Section></div>;
 }
@@ -120,10 +126,10 @@ export default function GroupJoinPage() {
       <div className="mt-4">
         {g.isOrganizer ? <Note tone="info">{L("أنت منظّم هذا الطلب.", "You organize this request.")} <Link href={`/app/requests/${g.requestId}`} className="font-medium underline">{L("افتح الطلب", "Open the request")}</Link></Note>
           : g.myUnits != null ? <Note tone="success" title={L("أنت مشارك في هذا الطلب", "You are part of this request")}>
-            <p>{L(`وحداتك: ${g.myUnits}`, `Your units: ${g.myUnits}`)} · {g.open ? L("يمكنك المغادرة قبل النشر.", "You can leave before it is published.") : <StatusBadge kind="request" status={g.status} />}</p>
+            <p>{L(`وحداتك: ${g.myUnits}`, `Your units: ${g.myUnits}`)} · {g.open ? L("يمكنك تعديل وحداتك أو المغادرة حتى إغلاق العروض.", "You can change your units or leave until offers close.") : <StatusBadge kind="request" status={g.status} />}</p>
             {g.open && <Button size="sm" variant="ghost" className="mt-2" disabled={leave.isPending} onClick={() => leave.mutate({ requestId: g.requestId })}>{L("مغادرة", "Leave")}</Button>}
           </Note>
-          : !g.open ? <Note tone="warn">{L("أُغلق الانضمام: نشر المنظّم الطلب.", "Joining is closed: the organizer published the request.")}</Note>
+          : !g.open ? <Note tone="warn">{L("أُغلق الانضمام: انتهت مدة استقبال العروض.", "Joining is closed: the offers period has ended.")}</Note>
           : !me.data ? <Section><p className="text-sm">{L("سجّل الدخول للانضمام بوحداتك وعنوانك.", "Sign in to join with your units and address.")}</p><Button className="mt-3" onClick={() => navigate(`/login?next=${encodeURIComponent(`/group/${code}`)}`)}><LogIn className="size-4" />{t("nav.login")}</Button></Section>
           : <Section title={L("انضم للطلب", "Join the request")}>
             <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); join.mutate({ code, units, addressLine: address, notes: notes || undefined }); }}>

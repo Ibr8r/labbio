@@ -6518,8 +6518,6 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     const pv0 = await anon.groupRequest.preview({ code });
     expect(pv0).toMatchObject({ title: "AC cleaning for our building", members: 1, totalUnits: 2, open: true });
     expect(JSON.stringify(pv0)).not.toContain("Al Wasl");
-    // publishing alone is refused: the group needs a neighbour
-    await expect(oc.request.publish({ ...one(), id: draft.id } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/neighbour/) });
     await nc.groupRequest.join({ code, units: 3, addressLine: "Flat 1204, Marina Tower" });
     expect(await notifsOf(org.id, "group.joined", draft.id)).toHaveLength(1);
     expect((await oc.groupRequest.members({ requestId: draft.id })).totalUnits).toBe(5);
@@ -6529,23 +6527,31 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     const items = await reqItems(draft.id);
     expect(items).toHaveLength(1);
     expect(money(items[0].quantity)).toBe("5.00");
-    // joining is closed once published
-    await expect(caller(await mkUser("Late neighbour")).groupRequest.join({ code, units: 1, addressLine: "Flat 99" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/closed/) });
-    await expect(nc.groupRequest.leave({ requestId: draft.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const pv = await newProvider("group", cat);
     const qId = await quoteFor(pv.c, draft.id, [{ description: "AC unit deep cleaning", quantity: "5", unitPrice: "100", requestItemId: items[0].id }]);
+    // joining stays open after publishing, until offers close: the line follows everyone's units, the provider hears of it
+    const late = await mkUser("Late neighbour");
+    await caller(late).groupRequest.join({ code, units: 1, addressLine: "Flat 99, Marina Tower" });
+    expect(money((await reqItems(draft.id))[0].quantity)).toBe("6.00");
+    expect(await notifsOf(pv.u.id, "group.unitsChanged", draft.id)).toHaveLength(1);
+    // priced per unit: the award takes the 6 units at the offered unit price
     const award = (await oc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string; amount: string };
-    expect(money(award.amount)).toBe("525.00");
+    expect(money(award.amount)).toBe("630.00");
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, draft.id)))[0].status).toBe("awarded");
     const projects = await db().select().from(s.projects).where(eq(s.projects.requestId, draft.id));
-    expect(projects).toHaveLength(2);
+    expect(projects).toHaveLength(3);
     const contracts = await db().select().from(s.contracts).where(eq(s.contracts.requestId, draft.id));
     const byBuyer = (u: number) => contracts.find((c) => c.buyerUserId === u)!;
     expect(money(byBuyer(org.id).total)).toBe("210.00");
     expect(money(byBuyer(n1.id).total)).toBe("315.00");
+    expect(money(byBuyer(late.id).total)).toBe("105.00");
+    // after award joining and leaving are closed
+    await expect(caller(await mkUser("Too late neighbour")).groupRequest.join({ code, units: 1, addressLine: "Flat 100" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/closed/) });
+    await expect(nc.groupRequest.leave({ requestId: draft.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect((byBuyer(n1.id).snapshot as { request: { buyerPrivateAddress: unknown } }).request.buyerPrivateAddress).toEqual({ line1: "Flat 1204, Marina Tower" });
     const mine = await nc.groupRequest.joined();
     const nProject = projects.find((p) => p.buyerUserId === n1.id)!;
-    expect(mine.find((x) => x.requestId === draft.id)).toMatchObject({ myUnits: 3, totalUnits: 5, projectId: nProject.id });
+    expect(mine.find((x) => x.requestId === draft.id)).toMatchObject({ myUnits: 3, totalUnits: 6, projectId: nProject.id });
     // each sees their own project; the provider sees both
     expect(((await nc.project.get({ id: nProject.id })) as unknown as { id: string }).id).toBe(nProject.id);
     await expect(oc.project.get({ id: nProject.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -6587,9 +6593,21 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await sc.groupRequest.open({ requestId: d2.id, units: 3, waitHours: 48 });
     expect(await sweepGroupAutoPublish(new Date(Date.now() + 49 * 3_600_000))).toBeGreaterThanOrEqual(1);
     const r2 = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, d2.id)))[0];
-    expect(r2).toMatchObject({ status: "published", groupCode: null, groupAutoPublishAt: null });
-    expect(money((await reqItems(d2.id))[0].quantity)).toBe("2.00");
+    expect(r2).toMatchObject({ status: "published", groupAutoPublishAt: null });
+    expect(r2.groupCode).toBeTruthy();
+    expect(money((await reqItems(d2.id))[0].quantity)).toBe("3.00");
     expect(await notifsOf(solo.id, "group.autoPublished", d2.id)).toHaveLength(1);
+    // the organizer may publish at once, before anyone joins; neighbours then join the published request
+    const d4 = (await sc.request.saveDraft(one() as never)) as { id: string };
+    const g4 = await sc.groupRequest.open({ requestId: d4.id, units: 2 });
+    expect((await publish(sc, { ...one(), id: d4.id } as never)).status).toBe("published");
+    expect(money((await reqItems(d4.id))[0].quantity)).toBe("2.00");
+    const nb = await mkUser("Joins after publishing");
+    await caller(nb).groupRequest.join({ code: g4.code, units: 5, addressLine: "Flat 12, Marina Tower" });
+    expect(money((await reqItems(d4.id))[0].quantity)).toBe("7.00");
+    expect(((await anon.groupRequest.preview({ code: g4.code })) as { open: boolean }).open).toBe(true);
+    await caller(nb).groupRequest.leave({ requestId: d4.id });
+    expect(money((await reqItems(d4.id))[0].quantity)).toBe("2.00");
     // stopping the group also stops the automatic publish
     const d3 = (await sc.request.saveDraft(one() as never)) as { id: string };
     await sc.groupRequest.open({ requestId: d3.id, units: 1, waitHours: 72 });

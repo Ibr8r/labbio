@@ -34,6 +34,23 @@ export async function joinedMembers(d: DbOrTx, requestId: string) {
   return d.select().from(s.requestGroupMembers).where(and(eq(s.requestGroupMembers.requestId, requestId), eq(s.requestGroupMembers.status, "joined"))).orderBy(asc(s.requestGroupMembers.joinedAt));
 }
 
+/** Neighbours may join (or change their units, or leave) while it is a draft, and after publishing until offers close. */
+export function groupJoinable(r: Pick<Req, "groupCode" | "status" | "quotesDeadline">, now = new Date()) {
+  return Boolean(r.groupCode) && (r.status === "draft" || (r.status === "published" && r.quotesDeadline > now));
+}
+
+/**
+ * After publishing, the one line counts everyone's units at every change: providers price per unit and see the
+ * current total; the award takes the total at that moment. Providers who already sent an offer hear of the change.
+ */
+async function syncPublishedUnits(tx: DbOrTx, r: Req) {
+  if (r.status !== "published") return;
+  const total = (await joinedMembers(tx, r.id)).reduce((acc, m) => acc + m.units, 0);
+  await tx.update(s.requestItems).set({ quantity: String(total) }).where(eq(s.requestItems.requestId, r.id));
+  const quoted = await tx.selectDistinct({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), inArray(s.quotations.status, ["submitted", "revised", "shortlisted"])));
+  if (quoted.length) await notify(tx, quoted.map((x) => x.u), { type: "group.unitsChanged", titleAr: "تغيّر عدد الوحدات في طلب جماعي", titleEn: "The units of a group request changed", bodyAr: `أصبح العدد ${total} وحدة في «${r.title.slice(0, 80)}». سعرك للوحدة يُطبَّق على العدد النهائي، ويمكنك تعديل عرضك قبل الإغلاق.`, bodyEn: `Now ${total} units in «${r.title.slice(0, 80)}». Your unit price applies to the final number; you may revise your offer before closing.`, link: `/provider/opportunities/${r.id}`, dedupeKey: `group-units:${r.id}:${total}` });
+}
+
 /** What a group request must be: a personal RFQ with one line, prepared by its organizer. */
 function assertGroupable(r: Req) {
   if (r.buyerOrgId) throw badRequest("A group request is made from a personal account");
@@ -48,7 +65,7 @@ function assertGroupable(r: Req) {
  */
 export async function groupItemsAtPublish<T extends { quantity: string }>(tx: DbOrTx, r: Req, items: T[], allowPartialAward: boolean): Promise<T[]> {
   const members = await joinedMembers(tx, r.id);
-  if (members.length < 2) throw badRequest("A group request needs at least one neighbour who joined. Share the join link first.");
+  if (!members.length) throw badRequest("Open the group before publishing the request");
   if (items.length !== 1) throw badRequest("A group request has one line (for example «AC cleaning — units»)");
   if (allowPartialAward) throw badRequest("A group request is awarded as a whole");
   const total = members.reduce((acc, m) => acc + m.units, 0);
@@ -88,7 +105,7 @@ function publicGroupView(r: Req, members: Array<{ userId: number; units: number 
     requestId: r.id, requestNo: r.requestNo, title: r.title, description: r.description, category: cat,
     emirateCode: r.emirateCode, city: r.city, area: r.area, unit, quotesDeadline: r.quotesDeadline, startDate: r.startDate,
     members: members.length, totalUnits: members.reduce((acc, m) => acc + m.units, 0),
-    open: r.status === "draft" && Boolean(r.groupCode),
+    open: groupJoinable(r),
     status: r.status,
     autoPublishAt: r.status === "draft" && r.groupCode ? r.groupAutoPublishAt : null,
     isOrganizer: me === r.buyerUserId,
@@ -150,7 +167,7 @@ export const groupRequestRouter = router({
     const rows = await joinedMembers(d, r.id);
     const users = rows.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, rows.map((m) => m.userId))) : [];
     return {
-      code: r.groupCode, open: r.status === "draft" && Boolean(r.groupCode), status: r.status,
+      code: r.groupCode, open: groupJoinable(r), status: r.status,
       autoPublishAt: r.status === "draft" && r.groupCode ? r.groupAutoPublishAt : null,
       totalUnits: rows.reduce((acc, m) => acc + m.units, 0),
       members: rows.map((m) => ({ id: m.id, name: users.find((u) => u.id === m.userId)?.name ?? null, units: m.units, note: m.note, joinedAt: m.joinedAt, isOrganizer: m.userId === r.buyerUserId, projectId: m.projectId })),
@@ -180,7 +197,7 @@ export const groupRequestRouter = router({
     return d.transaction(async (tx) => {
       const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.groupCode, input.code.toUpperCase())).for("update"))[0];
       if (!r) throw notFound("Group");
-      if (r.status !== "draft") throw badRequest("This group is closed: the organizer already published the request");
+      if (!groupJoinable(r)) throw badRequest("This group is closed: offers have closed");
       if (r.buyerUserId === a.user.id) throw badRequest("You organize this group: change your units from the request");
       const all = await joinedMembers(tx, r.id);
       const mine = (await tx.select().from(s.requestGroupMembers).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, a.user.id))).limit(1))[0];
@@ -191,6 +208,7 @@ export const groupRequestRouter = router({
       if (!mine || mine.status !== "joined") {
         await notify(tx, [r.buyerUserId], { type: "group.joined", titleAr: "انضم جار إلى طلبك الجماعي", titleEn: "A neighbour joined your group request", bodyAr: `${a.user.name ?? "جار"} انضم بـ ${input.units} وحدة إلى ${r.title.slice(0, 80)}.`, bodyEn: `${a.user.name ?? "A neighbour"} joined with ${input.units} units: ${r.title.slice(0, 80)}.`, link: `/app/requests/${r.id}` });
       }
+      await syncPublishedUnits(tx, r);
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: mine?.status === "joined" ? "group.update" : "group.join", entityType: "service_request", entityId: r.id, requestId: r.id, after: { units: input.units } });
       return { requestId: r.id };
     });
@@ -204,10 +222,11 @@ export const groupRequestRouter = router({
       const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).for("update"))[0];
       if (!r) throw notFound("Request");
       if (r.buyerUserId === a.user.id) throw forbidden("The organizer stops the group instead");
-      if (r.status !== "draft") throw badRequest("The request is published: you are part of this group until award");
+      if (!groupJoinable(r)) throw badRequest("Offers have closed: you are part of this group until award");
       const mine = (await tx.select().from(s.requestGroupMembers).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, a.user.id), eq(s.requestGroupMembers.status, "joined"))).limit(1))[0];
       if (!mine) throw notFound("Group");
       await tx.update(s.requestGroupMembers).set({ status: "left", leftAt: new Date() }).where(eq(s.requestGroupMembers.id, mine.id));
+      await syncPublishedUnits(tx, r);
       await notify(tx, [r.buyerUserId], { type: "group.left", titleAr: "غادر جار طلبك الجماعي", titleEn: "A neighbour left your group request", bodyAr: r.title.slice(0, 120), bodyEn: r.title.slice(0, 120), link: `/app/requests/${r.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "group.leave", entityType: "service_request", entityId: r.id, requestId: r.id });
       return { ok: true };
@@ -224,7 +243,7 @@ export const groupRequestRouter = router({
     return reqs.filter((r) => r.buyerUserId !== ctx.actor.user.id).map((r) => {
       const m = mine.find((x) => x.requestId === r.id)!;
       const ms = all.filter((x) => x.requestId === r.id);
-      return { requestId: r.id, requestNo: r.requestNo, title: r.title, status: r.status, code: r.status === "draft" ? r.groupCode : null, quotesDeadline: r.quotesDeadline, myUnits: m.units, members: ms.length, totalUnits: ms.reduce((acc, x) => acc + x.units, 0), projectId: m.projectId, joinedAt: m.joinedAt };
+      return { requestId: r.id, requestNo: r.requestNo, title: r.title, status: r.status, code: groupJoinable(r) ? r.groupCode : null, open: groupJoinable(r), quotesDeadline: r.quotesDeadline, myUnits: m.units, members: ms.length, totalUnits: ms.reduce((acc, x) => acc + x.units, 0), projectId: m.projectId, joinedAt: m.joinedAt };
     });
   }),
 });

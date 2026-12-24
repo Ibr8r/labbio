@@ -126,7 +126,7 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     urgency: d.urgent || emergency ? ("high" as const) : ("normal" as const),
     emergency,
     startDate: d.startDate ? new Date(`${d.startDate}T09:00:00+04:00`) : undefined,
-    quotesDeadline: new Date(Date.now() + (emergency ? d.emergencyHours! * 3_600_000 : deadlineDays * 86_400_000 + (groupOf(d) ? groupOf(d)!.waitHours * 3_600_000 : 0))),
+    quotesDeadline: new Date(Date.now() + (emergency ? d.emergencyHours! * 3_600_000 : deadlineDays * 86_400_000)),
     // a saved site (personal requests only): the server fills the place and the private address from it
     siteId: !d.buyerOrgId && d.siteId ? d.siteId : null,
     warrantyMonths: d.warrantyMonths !== "" && Number.isFinite(Number(d.warrantyMonths)) ? Number(d.warrantyMonths) : undefined,
@@ -402,11 +402,14 @@ export default function SmartRequest() {
         setD(draft);
       }
       const attachmentIds = Object.values(draft.uploadedIds);
-      if (action === "publish") {
+      // with neighbours: the group opens on the draft, then the request is published at once; neighbours keep joining until offers close
+      if (action === "group" && draft.group) await groupOpen.mutateAsync({ requestId: first.id, units: draft.group.units });
+      if (action === "publish" || action === "group") {
         const r = await publishM.mutateAsync(buildPayload(draft, L, attachmentIds, true) as never) as { id: string; status: string; needsApproval?: boolean };
         await clearDraft(draft);
         setD(null);
         void utils.request.invalidate();
+        if (action === "group") { toast.success(L("نُشر طلبك الجماعي. شارك الرابط مع جيرانك؛ يمكنهم الانضمام حتى إغلاق العروض.", "Your group request is published. Share the link with your neighbours; they can join until offers close.")); navigate(`/app/requests/${r.id}?group=1`); return; }
         toast.success(r.status === "pending_approval" ? L("أُرسل الطلب لموافقة شركتك قبل النشر.", "Sent to your company for approval before publishing.") : L("نُشر طلبك. سنخبرك عند وصول العروض.", "Your request is published. We'll let you know when offers arrive."));
         navigate(`/app/requests/${r.id}`);
         return;
@@ -415,11 +418,7 @@ export default function SmartRequest() {
       await clearDraft(draft);
       setD(null);
       void utils.request.invalidate();
-      if (action === "group" && draft.group) {
-        await groupOpen.mutateAsync({ requestId: first.id, units: draft.group.units, waitHours: draft.group.waitHours });
-        toast.success(L("جُهّز الطلب الجماعي. شارك الرابط مع جيرانك، وسيُنشر تلقائياً عند انتهاء مدة الانتظار.", "The group request is ready. Share the link with your neighbours; it publishes by itself when the wait ends."));
-        navigate(`/app/requests/${first.id}?group=1`);
-      } else if (action === "professional") navigate(`/app/requests/${first.id}/edit?flow=professional${draft.how === "auction" ? "&mode=auction" : ""}`);
+      if (action === "professional") navigate(`/app/requests/${first.id}/edit?flow=professional${draft.how === "auction" ? "&mode=auction" : ""}`);
       else if (action === "tender") { toast.success(L("حُفظ المشروع كمسودة. اختر الآن إعدادات المناقصة.", "The project is saved as a draft. Now choose the tender settings.")); navigate(`/app/requests/${first.id}?tab=tender`); }
       else { toast.success(L("حُفظت المسودة في طلباتك.", "Saved as a draft in your requests.")); navigate(`/app/requests/${first.id}`); }
     } catch (e) {
@@ -857,7 +856,7 @@ export default function SmartRequest() {
       <ReviewRow icon={CalendarDays} title={L("التوقيت", "Timing")}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label className="flex items-center gap-2">{L("البدء", "Start")}<Input type="date" value={d.startDate} min={todayPlus(0)} onChange={(e) => update({ startDate: e.target.value })} className="h-10 w-40" /></label>
-          <label className="flex items-center gap-2">{L("استقبال العروض لمدة", "Receive offers for")}<select value={d.answers.deadlineDays || "7"} onChange={(e) => update({ answers: { ...d.answers, deadlineDays: e.target.value } })} className="h-10 rounded-lg border border-input bg-card px-2">{["3", "7", "14"].map((n) => <option key={n} value={n}>{L(`${n} أيام`, `${n} days`)}</option>)}</select></label>
+          <label className="flex items-center gap-2">{L("استقبال العروض لمدة", "Receive offers for")}<select value={d.answers.deadlineDays || "7"} onChange={(e) => update({ answers: { ...d.answers, deadlineDays: e.target.value } })} className="h-10 rounded-lg border border-input bg-card px-2">{["3", "7", "14", "21", "30"].map((n) => <option key={n} value={n}>{L(Number(n) > 10 ? `${n} يوماً` : `${n} أيام`, `${n} days`)}</option>)}</select></label>
         </div>
       </ReviewRow>
       {!companyFlow ? <HowChoice d={d} update={update} /> : canBeUrgent(d) && <UrgentRow hours={d.emergencyHours ?? 0} emirate={!!d.emirateCode} onChange={(h) => update({ emergencyHours: h })} />}
@@ -895,9 +894,9 @@ export default function SmartRequest() {
       {inviteEmpty && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("اختر مزوداً مفضلاً واحداً على الأقل لطلب بالدعوة، أو اجعله مفتوحاً للمزودين المطابقين.", "Pick at least one favourite provider for an invite-only request, or open it to matching providers.")}</p>}
       {draftOnly && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400">{L("دورك في الشركة يسمح بالحفظ كمسودة فقط؛ ينشره المالك أو المدير أو مسؤول المشتريات.", "Your company role can save a draft only; the owner, a manager or procurement publishes it.")}</p>}
       {requiredOpen.length > 0 && <p className="w-full text-xs text-amber-700 sm:order-last dark:text-amber-400" data-testid="answer-before-publish">{L("بقي سؤال لم تُجب عنه:", "A question is still unanswered:")} {requiredOpen.map((q) => bi(q)).join("، ")}. <button type="button" className="font-medium underline" onClick={() => update({ step: "understand" })}>{L("أجب عنه", "Answer it")}</button></p>}
-      {me.data && !isTender && !nextInEditor && <p className="w-full text-xs text-muted-foreground sm:order-last" data-testid="publish-explainer">{groupOf(d) ? L("يُحفظ الطلب ويُفتح لجيرانك. يُنشر تلقائياً عند انتهاء مدة الانتظار: مع من انضم، أو باسمك وحدك إن لم ينضم أحد.", "The request is saved and opened to your neighbours. It publishes by itself when the wait ends: with whoever joined, or for you alone if nobody did.") : needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("بالضغط على النشر يصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Publishing sends your request to matching providers and offers start arriving. You can cancel it later, before award.")}</p>}
+      {me.data && !isTender && !nextInEditor && <p className="w-full text-xs text-muted-foreground sm:order-last" data-testid="publish-explainer">{groupOf(d) ? L("يُنشر الطلب فوراً ويصل للمزودين، ويبقى الانضمام مفتوحاً لجيرانك حتى إغلاق العروض. يقدّم المزودون سعراً للوحدة، ويُحسب الإجمالي من العدد النهائي.", "The request is published at once and reaches providers; neighbours can join until offers close. Providers price per unit, and the total follows the final number.") : needsApproval ? L("يصل الطلب لمن يوافق في شركتك أولاً، ويُنشر للمزودين بعد الموافقة.", "The request goes to your company's approvers first and reaches providers once approved.") : L("بالضغط على النشر يصل طلبك إلى المزودين المطابقين وتبدأ العروض بالوصول. يمكنك إلغاؤه لاحقاً قبل الترسية.", "Publishing sends your request to matching providers and offers start arriving. You can cancel it later, before award.")}</p>}
       {nextInEditor && !isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="editor-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("professional")}>{busy === "professional" && <Spinner />}{nextInEditor}</Button> :
-      groupOf(d) ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="group-start" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("group")}>{busy === "group" && <Spinner />}{L("جهّز الطلب وشارك الرابط مع الجيران", "Prepare the request and share the link")}</Button> :
+      groupOf(d) ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="group-start" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("group")}>{busy === "group" && <Spinner />}{L("انشر الطلب وشارك الرابط مع الجيران", "Publish and share the link with neighbours")}</Button> :
       isTender ? <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" data-testid="tender-continue" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0} onClick={() => void persist("tender")}>{busy === "tender" && <Spinner />}{L("حفظ ومتابعة لإعدادات المناقصة", "Save and continue to tender settings")}</Button> :
       <Button className="h-11 w-full bg-teal px-5 text-white hover:bg-teal-600 sm:ms-auto sm:w-auto" disabled={!!busy || missing.length > 0 || requiredOpen.length > 0 || draftOnly || inviteEmpty} title={draftOnly ? L("النشر باسم هذه الشركة يحتاج المالك أو المدير أو مسؤول المشتريات", "Publishing for this company needs the owner, a manager or procurement") : undefined} onClick={() => void persist("publish")}>{busy === "publish" && <Spinner />}{needsApproval ? L("إرسال للموافقة", "Send for approval") : companyFlow ? L("نشر باسم الشركة", "Publish for the company") : me.data ? L("نشر طلبي", "Publish my request") : L("تأكيد ونشر الطلب", "Confirm and publish")}</Button>}
       <div className={cn("grid gap-1.5", companyFlow ? "grid-cols-3" : "grid-cols-2", " sm:flex sm:flex-1 sm:flex-wrap sm:gap-2")}>
@@ -995,7 +994,7 @@ function HowChoice({ d, update }: { d: SmartDraft; update: (p: Partial<SmartDraf
       <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" data-testid="how-choice">
         {opts.map(([v, Icon, t, b, ok]) => (
           <button key={v} type="button" role="radio" aria-checked={how === v} disabled={!ok} data-testid={`how-${v}`}
-            onClick={() => update(v === "best" ? { how: "best", emergencyHours: 0, group: null } : v === "urgent" ? { how: "urgent", emergencyHours: d.emergencyHours || 4, group: null } : { how: "group", emergencyHours: 0, group: d.group ?? { units, waitHours: 48 } })}
+            onClick={() => update(v === "best" ? { how: "best", emergencyHours: 0, group: null } : v === "urgent" ? { how: "urgent", emergencyHours: d.emergencyHours || 4, group: null } : { how: "group", emergencyHours: 0, group: d.group ?? { units, waitHours: 48 }, answers: { ...d.answers, deadlineDays: Number(d.answers.deadlineDays || 0) >= 14 ? d.answers.deadlineDays : "14" } })}
             className={cn("rounded-xl border p-3 text-start disabled:cursor-not-allowed disabled:opacity-50", how === v ? (v === "urgent" ? "border-red-400 bg-red-50/60 dark:bg-red-400/10" : "border-teal bg-accent") : "border-border hover:border-teal/50")}>
             <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">{how === v ? <Check className="size-4 text-teal" aria-hidden /> : <Icon className="size-4 text-teal" aria-hidden />}{t}</span>
             <span className="mt-1 block text-xs text-muted-foreground">{b}</span>
@@ -1010,13 +1009,15 @@ function HowChoice({ d, update }: { d: SmartDraft; update: (p: Partial<SmartDraf
             <Input type="number" min={1} max={200} value={d.group.units} onChange={(e) => update({ group: { ...d.group!, units: Math.min(200, Math.max(1, Number(e.target.value) || 1)) } })} className="h-9 w-24" dir="ltr" data-testid="group-units-input" />
             <span className="text-xs text-muted-foreground">{L("مثل عدد المكيفات في شقتك", "e.g. the AC units in your flat")}</span>
           </label>
-          <div className="text-sm"><p className="font-medium">{L("انتظر انضمام الجيران مدة", "Wait for neighbours for")}</p>
-            <div className="mt-1.5 flex flex-wrap gap-2">{([24, 48, 72] as const).map((h) => <button key={h} type="button" data-testid={`group-wait-${h}`} onClick={() => update({ group: { ...d.group!, waitHours: h } })} className={cn("h-9 rounded-full border px-3 text-sm", d.group!.waitHours === h ? "border-teal bg-teal text-white" : "border-input bg-card")}>{h === 72 ? L("3 أيام", "3 days") : L(`${h} ساعة`, `${h} hours`)}</button>)}</div>
-          </div>
+          <label className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">{L("مدة الانضمام واستقبال العروض", "Joining and offers period")}</span>
+            <select value={d.answers.deadlineDays || "14"} onChange={(e) => update({ answers: { ...d.answers, deadlineDays: e.target.value } })} className="h-9 rounded-lg border border-input bg-card px-2" data-testid="group-days">{["7", "14", "21", "30"].map((n) => <option key={n} value={n}>{L(Number(n) > 10 ? `${n} يوماً` : `${n} أيام`, `${n} days`)}</option>)}</select>
+            <span className="text-xs text-muted-foreground">{L("مدة أطول تعطي جيرانك وقتاً أكبر للانضمام", "A longer period gives neighbours more time to join")}</span>
+          </label>
           <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
             <li>• {L("بعد الحفظ تحصل على رابط ورمز QR لمشاركتهما عبر واتساب أو مجموعة البناية.", "After saving you get a link and a QR code to share on WhatsApp or the building group.")}</li>
             <li>• {L("يضيف كل جار وحداته وعنوانه الخاص، ولا يرى أحد عنوان غيره.", "Each neighbour adds their units and own address; nobody sees another's address.")}</li>
-            <li>• {L("عند انتهاء المدة يُنشر الطلب تلقائياً، وإن لم ينضم أحد يُنشر باسمك وحدك.", "When the wait ends the request publishes by itself; if nobody joined, it publishes for you alone.")}</li>
+            <li>• {L("يُنشر الطلب فوراً، ويستطيع الجيران الانضمام قبل الترسية حتى إغلاق العروض.", "The request is published at once; neighbours can join until offers close.")}</li>
+            <li>• {L("يقدّم المزودون سعراً للوحدة، ويُحسب الإجمالي من العدد النهائي للوحدات.", "Providers quote a unit price; the total follows the final number of units.")}</li>
             <li>• {L("بعد الترسية يحصل كل مشارك على عقده ومشروعه، ويدفع حصته ويقيّم بنفسه.", "After award each member gets their own contract and project, pays their share and rates on their own.")}</li>
           </ul>
         </div>

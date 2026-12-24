@@ -452,9 +452,10 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
     internalRef: null,
     // which project the materials are for is the provider's business, not the supplier's
     sourcingProjectId: null,
-    // which of the client's saved sites, and the neighbours' join code, stay with the client
+    // which of the client's saved sites stays with the client; of a group request providers know only that it is one
+    // (priced per unit), never its join code
     siteId: null,
-    groupCode: null,
+    groupCode: r.groupCode ? "group" : null,
   };
 }
 
@@ -596,8 +597,10 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     if (existing.groupCode && status !== "draft") {
       if (input.buyerOrgId) throw badRequest("A group request is made from a personal account");
       if (input.competitionMode !== "rfq" || input.emergency) throw badRequest("A group request takes ordinary offers");
+      // the line counts everyone who joined so far (the organizer alone is fine); joining stays open until offers close
       input = { ...input, items: await groupItemsAtPublish(tx, existing, input.items, input.allowPartialAward) };
       await tx.update(s.requestGroupMembers).set({ privateAddress: (input.privateAddress ?? null) as object | null }).where(and(eq(s.requestGroupMembers.requestId, existing.id), eq(s.requestGroupMembers.userId, existing.buyerUserId)));
+      await tx.update(s.serviceRequests).set({ groupAutoPublishAt: null }).where(eq(s.serviceRequests.id, existing.id));
     }
     if (tender && existing.status === "published") throw badRequest("A published tender is changed through official addenda, not by editing it");
     // an older request may keep the label it was created with; switching to one of those labels is not offered any more

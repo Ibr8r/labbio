@@ -212,7 +212,8 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
       if (!ri) continue;
       if (!chosen.has(ri.id)) continue;
       const remaining = D(ri.quantity).minus(D(ri.awardedQuantity));
-      const qty = D(it.quantity).lt(remaining) ? D(it.quantity) : remaining;
+      // a group request is priced per unit: the award takes everyone's units at this moment
+      const qty = r.groupCode ? remaining : D(it.quantity).lt(remaining) ? D(it.quantity) : remaining;
       if (qty.lte(0)) continue;
       const rate = D(it.taxRatePct).div(100);
       const netLine = qty.mul(it.unitPrice).mul(D(1).minus(D(it.discountPct).div(100)));

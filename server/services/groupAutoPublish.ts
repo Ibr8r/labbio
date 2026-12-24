@@ -1,7 +1,7 @@
 /**
  * Group requests that publish by themselves: the organizer chose how long to wait for neighbours (24h, 48h or
- * 3 days). When the wait ends the request is published as the organizer prepared it: as a group when at least one
- * neighbour joined, otherwise as the organizer's own ordinary request. A failure never loses the draft: the
+ * 3 days). When the wait ends the request is published as the organizer prepared it, with whoever joined so far;
+ * joining stays open until offers close. A failure never loses the draft: the
  * automatic publish is switched off and the organizer is told to publish it by hand.
  */
 import { and, eq, isNotNull, lte } from "drizzle-orm";
@@ -28,11 +28,6 @@ export async function autoPublishGroup(requestId: string, now = new Date()): Pro
     if (!r || r.status !== "draft" || !r.groupCode || !r.groupAutoPublishAt || r.groupAutoPublishAt > now) return false;
     const others = (await joinedMembers(tx, r.id)).filter((m) => m.userId !== r.buyerUserId);
     const alone = others.length === 0;
-    if (alone) {
-      // nobody joined: the organizer's own request, as an ordinary one
-      await tx.update(s.serviceRequests).set({ groupCode: null }).where(eq(s.serviceRequests.id, r.id));
-      await tx.update(s.requestGroupMembers).set({ status: "left", leftAt: now }).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, r.buyerUserId)));
-    }
     const fresh = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r.id)))[0];
     const copy = await requestCopyInput(tx, fresh);
     const invites = await tx.select({ u: s.requestInvitations.providerUserId }).from(s.requestInvitations).where(eq(s.requestInvitations.requestId, r.id));
@@ -44,7 +39,7 @@ export async function autoPublishGroup(requestId: string, now = new Date()): Pro
     await finalizePublish(tx, actor, r.id, after.visibility);
     await tx.update(s.serviceRequests).set({ groupAutoPublishAt: null }).where(eq(s.serviceRequests.id, r.id));
     await notify(tx, [r.buyerUserId], alone
-      ? { type: "group.autoPublished", titleAr: "نُشر طلبك بعد انتهاء مدة الانتظار", titleEn: "Your request was published after the wait", bodyAr: `لم ينضم أحد من الجيران، فنُشر «${r.title.slice(0, 80)}» طلباً خاصاً بك.`, bodyEn: `No neighbour joined, so «${r.title.slice(0, 80)}» was published as your own request.`, link: `/app/requests/${r.id}`, dedupeKey: `group-auto:${r.id}` }
+      ? { type: "group.autoPublished", titleAr: "نُشر طلبك بعد انتهاء مدة الانتظار", titleEn: "Your request was published after the wait", bodyAr: `لم ينضم أحد بعد، فنُشر «${r.title.slice(0, 80)}» بوحداتك. يبقى الانضمام مفتوحاً حتى إغلاق العروض.`, bodyEn: `Nobody joined yet, so «${r.title.slice(0, 80)}» was published with your units. Joining stays open until offers close.`, link: `/app/requests/${r.id}`, dedupeKey: `group-auto:${r.id}` }
       : { type: "group.autoPublished", titleAr: "نُشر الطلب الجماعي", titleEn: "The group request was published", bodyAr: `انتهت مدة الانتظار ونُشر «${r.title.slice(0, 80)}» باسم ${others.length + 1} مشاركين.`, bodyEn: `The wait ended and «${r.title.slice(0, 80)}» was published for ${others.length + 1} members.`, link: `/app/requests/${r.id}`, dedupeKey: `group-auto:${r.id}` });
     if (!alone) await notify(tx, others.map((m) => m.userId), { type: "group.published", titleAr: "نُشر الطلب الجماعي الذي انضممت إليه", titleEn: "The group request you joined was published", bodyAr: r.title.slice(0, 120), bodyEn: r.title.slice(0, 120), link: `/app/requests`, dedupeKey: `group-pub:${r.id}` });
     await audit(tx, { actorUserId: r.buyerUserId, actorRole: "system", action: "group.autoPublish", entityType: "service_request", entityId: r.id, requestId: r.id, after: { members: others.length + 1, alone } });
