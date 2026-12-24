@@ -407,11 +407,11 @@ export const adminRouter = router({
       grab(sql`SELECT c.path, COUNT(*) c FROM service_requests x JOIN categories c ON c.id = x.categoryId WHERE x.status IN ('pending_approval','published','closed','in_progress') GROUP BY c.path`),
       grab(sql`SELECT c.path, COUNT(*) c FROM supplier_products x JOIN categories c ON c.id = x.categoryId GROUP BY c.path`),
     ]) : [[], [], [], []];
-    const under = (list: Array<{ path: string; c: number }>, path: string) => list.reduce((n, r) => (r.path === path || r.path.startsWith(`${path}/`) ? n + Number(r.c) : n), 0);
+    const under = (list: Array<{ path: string; c: number }>, path: string) => list.reduce((n, r) => (r.path === path || r.path.startsWith(`${path}/`) || r.path.startsWith(`${path}.`) ? n + Number(r.c) : n), 0);
     return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0, providerCount: under(prov, c.path), requestCount: under(reqAll, c.path), openRequestCount: under(reqOpen, c.path), productCount: under(prod, c.path) }));
   }),
 
-  saveCategory: staffProcedure("catalog.manage").input(z.object({ canonicalId: z.string().max(26).nullable().optional(), allowSimilarName: z.boolean().default(false), id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
+  saveCategory: staffProcedure("catalog.manage").input(z.object({ canonicalId: z.string().max(26).nullable().optional(), allowSimilarName: z.boolean().default(false), id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0), licenceAr: z.string().max(400).nullable().optional(), licenceEn: z.string().max(400).nullable().optional(), groupId: z.string().max(26).nullable().optional(), aliases: z.array(z.string().trim().min(1).max(80)).max(40).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -424,11 +424,17 @@ export const adminRouter = router({
         if (input.id) {
           const current = (await tx.select({ path: s.categories.path }).from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
           if (!current) throw notFound("Category");
-          if (parent.id === input.id || parent.path === current.path || parent.path.startsWith(`${current.path}/`)) throw badRequest("A category cannot be moved below itself or its descendant");
+          if (parent.id === input.id || parent.path === current.path || parent.path.startsWith(`${current.path}/`) || parent.path.startsWith(`${current.path}.`)) throw badRequest("A category cannot be moved below itself or its descendant");
         }
         level = parent.level + 1;
         path = `${parent.path}/${input.slug}`;
       }
+      // editing in place (same parent): the category keeps its path (taxonomy paths such as 01.05.01 stay stable)
+      if (input.id) {
+        const current = (await tx.select({ path: s.categories.path, parentId: s.categories.parentId }).from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+        if (current && (current.parentId ?? null) === (input.parentId ?? null)) path = current.path;
+      }
+      if (input.requiresLicense && !(input.licenceAr?.trim() && input.licenceEn?.trim())) throw badRequest("Say which licence is needed, in Arabic and English");
       // duplicates: the same service name twice is refused unless it is saved as a link to the existing service,
       // or staff confirm the scope is different
       if (input.canonicalId) {
@@ -442,7 +448,9 @@ export const adminRouter = router({
         const dup = others.find((o) => o.id !== input.id && !o.canonicalId && (catalogNameKey(o.nameAr) === keyAr || catalogNameKey(o.nameEn) === keyEn));
         if (dup) throw badRequest(`DUPLICATE_SERVICE:${dup.id}: "${dup.nameEn}" already exists (${dup.path}). Link to it, or confirm that the scope is different.`);
       }
-      const vals = { ...(input.canonicalId !== undefined ? { canonicalId: input.canonicalId } : {}), parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder };
+      const vals = { ...(input.canonicalId !== undefined ? { canonicalId: input.canonicalId } : {}), parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder,
+        ...(input.licenceAr !== undefined ? { licenceAr: input.requiresLicense ? input.licenceAr : null } : {}), ...(input.licenceEn !== undefined ? { licenceEn: input.requiresLicense ? input.licenceEn : null } : {}),
+        ...(input.groupId !== undefined ? { groupId: level === 1 ? input.groupId : null } : {}), ...(input.aliases !== undefined ? { aliases: input.aliases.length ? [...new Set(input.aliases)] : null } : {}) };
       let id = input.id;
       if (id) {
         const before = (await tx.select().from(s.categories).where(eq(s.categories.id, id)).limit(1))[0];
@@ -491,6 +499,85 @@ export const adminRouter = router({
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.isActive ? "catalog.enable" : "catalog.disable", entityType: "category", entityId: cat.id, before: { isActive: cat.isActive }, after: { isActive: input.isActive } });
     invalidateCatalog();
     invalidateMatchCache();
+    return { ok: true };
+  }),
+
+  /**
+   * Archive a category: hidden from every new choice (requests, specialties, search) and kept, with the records that
+   * use it, for history. Never deleted. Restoring brings it back as it was.
+   */
+  archiveCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), archived: z.boolean(), reason: z.string().trim().max(300).optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const cat = (await d.select().from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+    if (!cat) throw notFound("Category");
+    if (input.archived && (!input.reason || input.reason.length < 3)) throw badRequest("Say why the category is archived");
+    const after = input.archived ? { isActive: false, archivedAt: new Date(), archivedReason: input.reason ?? null } : { isActive: true, archivedAt: null, archivedReason: null };
+    await d.update(s.categories).set(after).where(eq(s.categories.id, cat.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.archived ? "catalog.archive" : "catalog.unarchive", entityType: "category", entityId: cat.id, before: { isActive: cat.isActive, archivedAt: cat.archivedAt }, after });
+    invalidateCatalog();
+    invalidateMatchCache();
+    return { ok: true };
+  }),
+
+  /** The 12 display groups (names, icon, order, on/off) and the sections in each. */
+  categoryGroups: staffProcedure("catalog.manage").query(async () => {
+    const d = db();
+    const groups = await d.select().from(s.categoryGroups).orderBy(asc(s.categoryGroups.sortOrder));
+    const sections = await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, groupId: s.categories.groupId, isActive: s.categories.isActive }).from(s.categories).where(eq(s.categories.level, 1));
+    return groups.map((g) => ({ ...g, sections: sections.filter((c) => c.groupId === g.id) })).concat(
+      [{ id: "", key: "", nameAr: "بلا مجموعة", nameEn: "No group", icon: null, sortOrder: 999, isActive: true, createdAt: new Date(0), updatedAt: new Date(0), sections: sections.filter((c) => !c.groupId || !groups.some((g) => g.id === c.groupId)) }].filter((x) => x.sections.length),
+    );
+  }),
+  saveCategoryGroup: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26).optional(), key: z.string().trim().min(2).max(40).regex(/^[a-z0-9_-]+$/).optional(), nameAr: z.string().trim().min(2).max(200), nameEn: z.string().trim().min(2).max(200), icon: z.string().max(60).nullable().optional(), sortOrder: z.number().int().min(0).max(999).default(0), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    let id = input.id;
+    const vals = { nameAr: input.nameAr, nameEn: input.nameEn, icon: input.icon ?? null, sortOrder: input.sortOrder, isActive: input.isActive };
+    if (id) {
+      const before = (await d.select().from(s.categoryGroups).where(eq(s.categoryGroups.id, id)).limit(1))[0];
+      if (!before) throw notFound("Group");
+      await d.update(s.categoryGroups).set(vals).where(eq(s.categoryGroups.id, id));
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.group_update", entityType: "category_group", entityId: id, before, after: vals });
+    } else {
+      if (!input.key) throw badRequest("Give the group a short key");
+      id = newId();
+      await d.insert(s.categoryGroups).values({ id, key: input.key, ...vals });
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.group_create", entityType: "category_group", entityId: id, after: vals });
+    }
+    invalidateCatalog();
+    return { id };
+  }),
+  /** Put a section in a display group. */
+  setSectionGroup: staffProcedure("catalog.manage").input(z.object({ categoryId: z.string().max(26), groupId: z.string().max(26).nullable() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const cat = (await d.select().from(s.categories).where(eq(s.categories.id, input.categoryId)).limit(1))[0];
+    if (!cat) throw notFound("Category");
+    if (cat.level !== 1) throw badRequest("Only a main section belongs to a group");
+    if (input.groupId && !(await d.select({ id: s.categoryGroups.id }).from(s.categoryGroups).where(eq(s.categoryGroups.id, input.groupId)).limit(1)).length) throw notFound("Group");
+    await d.update(s.categories).set({ groupId: input.groupId }).where(eq(s.categories.id, cat.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.section_group", entityType: "category", entityId: cat.id, before: { groupId: cat.groupId }, after: { groupId: input.groupId } });
+    invalidateCatalog();
+    return { ok: true };
+  }),
+
+  /** «Didn't find it?» descriptions and the category the platform suggested, for staff to review. */
+  categorySuggestions: staffProcedure("catalog.manage").input(z.object({ status: z.enum(["pending", "accepted", "added", "rejected"]).default("pending") })).query(async ({ input }) => {
+    const d = db();
+    const rows = await d.select().from(s.categorySuggestions).where(eq(s.categorySuggestions.status, input.status)).orderBy(desc(s.categorySuggestions.createdAt)).limit(200);
+    const ids = [...new Set(rows.flatMap((r) => [r.suggestedCategoryId, r.resolvedCategoryId]).filter((x): x is string => Boolean(x)))];
+    const cats = ids.length ? await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, path: s.categories.path }).from(s.categories).where(inArray(s.categories.id, ids)) : [];
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const [counts] = (await d.execute(sql`SELECT status, COUNT(*) c FROM category_suggestions GROUP BY status`)) as unknown as [Array<{ status: string; c: number }>];
+    return { counts: Object.fromEntries(counts.map((r) => [r.status, Number(r.c)])), items: rows.map((r) => ({ ...r, suggested: r.suggestedCategoryId ? byId.get(r.suggestedCategoryId) ?? null : null, resolved: r.resolvedCategoryId ? byId.get(r.resolvedCategoryId) ?? null : null })) };
+  }),
+  /** accepted: the suggested (or another existing) category fits; added: staff added a specialty for it; rejected: not a need for the platform. */
+  resolveCategorySuggestion: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), status: z.enum(["accepted", "added", "rejected"]), categoryId: z.string().max(26).nullable().optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const row = (await d.select().from(s.categorySuggestions).where(eq(s.categorySuggestions.id, input.id)).limit(1))[0];
+    if (!row) throw notFound("Suggestion");
+    const categoryId = input.status === "rejected" ? null : input.categoryId ?? row.suggestedCategoryId;
+    if (input.status !== "rejected" && !categoryId) throw badRequest("Choose the category that fits");
+    await d.update(s.categorySuggestions).set({ status: input.status, resolvedCategoryId: categoryId, reviewedBy: ctx.actor.user.id, reviewedAt: new Date() }).where(eq(s.categorySuggestions.id, row.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.suggestion_" + input.status, entityType: "category_suggestion", entityId: row.id, after: { categoryId } });
     return { ok: true };
   }),
 

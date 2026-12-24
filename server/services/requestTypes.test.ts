@@ -6,10 +6,10 @@ import { intakeFacts } from "../domain/intake";
 import { questionsFor } from "./intake";
 
 const cats = [
-  { id: "hvac", parentId: null, level: 1, path: "03", nameAr: "التكييف والتبريد", nameEn: "Air conditioning", isActive: true },
-  { id: "acm", parentId: "hvac", level: 2, path: "03.02", nameAr: "صيانة وتنظيف", nameEn: "Maintenance and cleaning", isActive: true },
+  { id: "hvac", parentId: null, level: 1, path: "90", nameAr: "التكييف والتبريد", nameEn: "Air conditioning", isActive: true },
+  { id: "acm", parentId: "hvac", level: 2, path: "90.02", nameAr: "صيانة وتنظيف", nameEn: "Maintenance and cleaning", isActive: true },
   { id: "clean", parentId: null, level: 1, path: "06", nameAr: "التنظيف", nameEn: "Cleaning", isActive: true },
-  { id: "b2b", parentId: null, level: 1, path: "15", nameAr: "التوريد", nameEn: "Supply", isActive: true },
+  { id: "b2b", parentId: null, level: 1, path: "13", nameAr: "التوريد", nameEn: "Supply", isActive: true },
 ];
 const NOW = new Date("2026-12-20T08:00:00Z");
 
@@ -38,7 +38,7 @@ describe("request types", () => {
   });
   it("asks a recurring request how often and for how long, without blocking publishing", () => {
     const f = intakeFacts("صيانة دورية للمكيفات في المكتب بدبي", cats, undefined, NOW);
-    const q = questionsFor({ ...f, urgent: false }, { path: "03.02" }, []);
+    const q = questionsFor({ ...f, urgent: false }, { path: "90.02" }, []);
     const keys = q.map((x) => x.key);
     expect(keys).toContain("frequency");
     expect(keys).toContain("term");

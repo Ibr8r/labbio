@@ -7,7 +7,7 @@
  * double clicks never create a second request. Publishing always needs an explicit confirmation.
  */
 import { SitePicker } from "@/pages/buyer/Sites";
-import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO } from "@shared/requestTypes";
+import { REQUEST_KINDS, REQUEST_KIND_INFO, REQUEST_TYPE_INFO, typeForKind, type RequestKind } from "@shared/requestTypes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
@@ -29,6 +29,7 @@ import { DraftFileList, SmartRequestBox } from "@/components/smart/SmartRequestB
 import { QUICK_START_CARDS, RequestTypeCards, START_CARD_EFFECT, StartShortcuts, startCardTitle } from "@/components/smart/RequestTypeCards";
 import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind, type StartCard } from "@/lib/guestDraft";
 import { useDebounced } from "@/pages/buyer/_shared";
+import { CategoryBrowser, type PickedCategory } from "@/components/app/CategoryBrowser";
 
 type Understood = NonNullable<ReturnType<typeof trpc.intake.understand.useMutation>["data"]>;
 type Question = Understood["questions"][number];
@@ -116,6 +117,7 @@ function buildPayload(d: SmartDraft, L: (ar: string, en: string) => string, atta
     description: descriptionOf(d, L).slice(0, 8000),
     categoryId: d.categoryId!,
     requestType: d.requestType,
+    ...(d.requestKind && typeForKind(d.requestKind) === d.requestType ? { requestKind: d.requestKind } : {}),
     competitionMode: d.buyerOrgId ? d.competitionMode : ("rfq" as const),
     currency: "AED",
     budget: Number(d.budget) > 0 ? String(d.budget) : undefined,
@@ -173,33 +175,9 @@ function Chip({ active, onClick, children, className }: { active?: boolean; onCl
   );
 }
 
-/** A real catalog search for when none of the suggestions fit. */
-function CategoryPicker({ onPick }: { onPick: (c: { id: string; nameAr: string; nameEn: string; path: string; breadcrumb: Array<{ id: string; nameAr: string; nameEn: string }> }) => void }) {
-  const { L, bi } = useI18n();
-  const [q, setQ] = useState("");
-  const dq = useDebounced(q.trim(), 250);
-  const res = trpc.catalog.search.useQuery({ q: dq, limit: 8 }, { enabled: dq.length >= 2, staleTime: 60_000 });
-  return (
-    <div className="mt-3 rounded-xl border border-border bg-muted/30 p-3">
-      <label className="relative block">
-        <span className="sr-only">{L("ابحث في التصنيفات", "Search categories")}</span>
-        <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground" aria-hidden />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={L("ابحث: سباكة، دهان، لابتوب…", "Search: plumbing, painting, laptops…")} className="h-11 bg-card ps-9" autoFocus />
-      </label>
-      {res.isFetching && <p className="mt-2 text-xs text-muted-foreground"><Spinner /> {L("جارٍ البحث…", "Searching…")}</p>}
-      {res.data && !res.data.length && dq.length >= 2 && <p className="mt-2 text-xs text-muted-foreground">{L("لا نتائج. جرّب كلمة أخرى.", "No results. Try another word.")}</p>}
-      <ul className="mt-2 space-y-1">
-        {res.data?.filter((c) => c.level >= 2).map((c) => (
-          <li key={c.id}>
-            <button type="button" onClick={() => onPick({ id: c.id, nameAr: c.nameAr, nameEn: c.nameEn, path: c.path, breadcrumb: c.breadcrumb.map((b) => ({ id: b.id, nameAr: b.nameAr, nameEn: b.nameEn })) })} className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-accent">
-              <span className="font-medium text-foreground">{bi(c)}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">{c.breadcrumb.slice(0, -1).map((b) => bi(b)).join(" › ")}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+/** Choosing the category when none of the suggestions fit: groups → sections → subcategories → specialties, or search. */
+function CategoryPicker({ onPick }: { onPick: (c: PickedCategory) => void }) {
+  return <CategoryBrowser className="mt-3" onPick={onPick} autoFocus />;
 }
 
 function QuestionField({ q, d, update, emirates }: { q: Question; d: SmartDraft; update: (p: Partial<SmartDraft>) => void; emirates: Emirate[] }) {
@@ -624,7 +602,15 @@ export default function SmartRequest() {
             </div>
             <dl className="grid gap-3 sm:grid-cols-2">
               <Fact icon={TagIcon} label={L("نوع الطلب", "Request type")}>
-                <div className="flex flex-wrap gap-1.5">{CHOOSABLE_REQUEST_TYPES.map((t) => <Chip key={t} className="min-h-8 px-2.5 py-1 text-xs" active={d.requestType === t} onClick={() => update({ requestType: t })}>{L(REQUEST_TYPE_INFO[t].ar, REQUEST_TYPE_INFO[t].en)}</Chip>)}</div><p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="smart-type-hint">{L(REQUEST_TYPE_INFO[d.requestType].hintAr, REQUEST_TYPE_INFO[d.requestType].hintEn)}</p>
+                {(() => {
+                  // the kind shown as chosen: the person's choice, or the plain kind of the type read from the text
+                  const kind: RequestKind = d.requestKind && typeForKind(d.requestKind) === d.requestType ? d.requestKind : d.requestType;
+                  const info = REQUEST_KIND_INFO[kind];
+                  return <>
+                    <div className="flex flex-wrap gap-1.5" data-testid="smart-kind-picker">{REQUEST_KINDS.map((k) => <Chip key={k} className="min-h-8 px-2.5 py-1 text-xs" active={kind === k} onClick={() => update({ requestKind: k, requestType: typeForKind(k) })}>{L(REQUEST_KIND_INFO[k].ar, REQUEST_KIND_INFO[k].en)}</Chip>)}</div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="smart-type-hint">{L(info.hintAr, info.hintEn)}{info.includesAr ? <> {L(info.includesAr, info.includesEn ?? "")}</> : null}</p>
+                  </>;
+                })()}
               </Fact>
               <Fact icon={MapPin} label={L("الموقع", "Location")}>
                 <select value={d.emirateCode} onChange={(e) => update({ emirateCode: e.target.value })} className="h-9 rounded-lg border border-input bg-card px-2 text-sm" aria-label={L("الإمارة", "Emirate")}>
@@ -830,7 +816,7 @@ export default function SmartRequest() {
       <ReviewRow icon={ClipboardList} title={L("العنوان", "Title")} action={sectionEdit("understand")}><Input value={d.title} onChange={(e) => update({ title: e.target.value.slice(0, 300) })} className="h-10" dir="auto" aria-label={L("العنوان", "Title")} /></ReviewRow>
       <ReviewRow icon={Wrench} title={L("التصنيف والخدمة", "Category & service")} action={sectionEdit("understand")}>
         {chosen ? <p className="text-sm text-foreground">{chosen.breadcrumb.map((b) => bi(b)).join(" › ")}</p> : <p className="text-sm text-destructive">{L("لم يُختر تصنيف بعد", "No category chosen yet")}</p>}
-        <p className="mt-1 text-xs text-muted-foreground">{L(`طلب ${REQUEST_TYPE_INFO[d.requestType].ar}`, `${REQUEST_TYPE_INFO[d.requestType].en} request`)}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{d.requestKind && typeForKind(d.requestKind) === d.requestType ? L(`طلب ${REQUEST_KIND_INFO[d.requestKind].ar}`, `${REQUEST_KIND_INFO[d.requestKind].en} request`) : L(`طلب ${REQUEST_TYPE_INFO[d.requestType].ar}`, `${REQUEST_TYPE_INFO[d.requestType].en} request`)}</p>
       </ReviewRow>
       <ReviewRow icon={Pencil} title={L("الوصف", "Description")}>
         <textarea value={d.text} onChange={(e) => update({ text: e.target.value.slice(0, 4000) })} rows={4} dir="auto" className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm leading-relaxed" aria-label={L("الوصف", "Description")} />

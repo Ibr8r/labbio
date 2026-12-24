@@ -1,3 +1,4 @@
+import { requestKindLabel } from "@/lib/requestKind";
 import { SiteFacts, type SiteDetails } from "@/pages/buyer/Sites";
 import { VisitBookingCard } from "@/pages/shared/SiteVisits";
 import { useState } from "react";
@@ -93,7 +94,7 @@ export default function OpportunityDetail() {
         <Section title={L("شروط الطلب", "Request terms")}>
           <KV items={[
             { k: t("nav.categories"), v: catalog.categoryName(r.categoryId) },
-            { k: L("نوع الطلب", "Request type"), v: t(`type.${r.requestType}`) },
+            { k: L("نوع الطلب", "Request type"), v: requestKindLabel(r, t, L) },
             { k: L("طريقة التنفيذ", "Delivery mode"), v: t(`exec.${r.executionMode}`) },
             { k: L("المنطقة", "Location"), v: [catalog.regionName(r.emirateCode), r.city, r.area].filter(Boolean).join(" · ") },
             { k: L("آخر موعد للعروض", "Offer deadline"), v: <div><DeadlineCountdown to={offersDeadline ?? r.quotesDeadline} active={r.status === "published"} /><p className="mt-1 text-xs font-normal text-muted-foreground">{fmtDateTime(offersDeadline ?? r.quotesDeadline, locale)}</p></div> },

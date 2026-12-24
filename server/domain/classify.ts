@@ -5,6 +5,7 @@
  * (service / supply / rental), quantity + unit, rental duration and emirate.
  * Deterministic and explainable: every suggestion carries the words that produced it.
  */
+import { isGoodsPath } from "../../shared/taxonomyKinds";
 import { normalizeText, normalizeUnit } from "./matching";
 import { UAE_EMIRATES } from "./constants";
 
@@ -136,13 +137,13 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     }
     if (!mine) continue; // only categories whose own name matched are suggested
     let total = (score + union.size * 2 + c.level * 0.25) * (0.3 + 0.7 * mine.coverage);
-    // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, supply categories (15.*) step back
+    // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, goods categories step back
     // a category that matched only an action word ("صيانة", "تركيب") loses to one that also matched the thing itself
     if ([...union].every((w) => GENERIC_ACTIONS.has(w))) total *= 0.6;
     // "a villa" says where, not what: action + place only ("صيانة منازل") steps back for one that names the thing (AC)
     else if ([...union].every((w) => GENERIC_ACTIONS.has(w) || PLACE_WORDS.has(w))) total *= 0.6;
     if (mine.contradicts) total *= 0.65;
-    const isSupplyCat = c.path === "15" || c.path.startsWith("15.");
+    const isSupplyCat = isGoodsPath(c.path);
     if (isSupplyCat && serviceIntent && !saleEarly) total *= 0.6;
     if (!isSupplyCat && saleEarly && !serviceIntent) total *= 0.85;
     scored.push({ id: c.id, score: Math.round(total * 100) / 100, matched: [...union] });
@@ -180,10 +181,10 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     else if (/(سنه كامله|سنويا|annual|yearly)/.test(norm)) duration = { value: 1, unit: "year" };
   }
 
-  // with no buy/hire wording, the best category decides: a supply category (B2B supply, "15.*") means supply,
+  // with no buy/hire wording, the best category decides: a goods category (shared/taxonomyKinds.ts) means supply,
   // a rental category means rental ("we need 25 laptops" → supply)
   const top = scored[0] ? byId.get(scored[0].id) : undefined;
-  const fromCategory = !top ? null : top.path === "15" || top.path.startsWith("15.") ? "supply" : RENT.test(normalizeText(`${top.nameAr} ${top.nameEn}`)) ? "rental" : null;
+  const fromCategory = !top ? null : isGoodsPath(top.path) ? "supply" : RENT.test(normalizeText(`${top.nameAr} ${top.nameEn}`)) ? "rental" : null;
   const requestType: Classification["requestType"] = rent ? "rental" : sale ? "supply" : periodWord ? "rental" : fromCategory ?? "service";
 
   const emirate = UAE_EMIRATES.find((e) => norm.includes(normalizeText(e.ar)) || norm.includes(e.en.toLowerCase()));

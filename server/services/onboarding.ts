@@ -167,7 +167,7 @@ const specialtiesInput = z.object({
   items: z.array(z.object({
     categoryId: z.string().max(26),
     isPrimary: z.boolean().default(false),
-    offerTypes: z.array(z.enum(["service", "sale", "rental"])).max(3).default([]),
+    offerTypes: z.array(z.enum(["service", "sale", "rental", "transport", "installation"])).max(5).default([]),
     saleMode: z.enum(["retail", "wholesale", "both"]).nullable().optional(),
     minOrderValue: z.number().min(0).max(1e12).nullable().optional(),
     capacityQty: z.number().positive().max(1e12).nullable().optional(),

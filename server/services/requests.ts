@@ -5,7 +5,7 @@ import { alertsFor, recordHits } from "./opportunityAlerts";
 import { decidesAs, withStandIns } from "./approvalDelegation";
 import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
 import { accountInput, buyerSideFilter, parseAccount } from "./accountScope";
-import { isChoosableRequestType, requestTypeAllowed } from "../../shared/requestTypes";
+import { isChoosableRequestType, requestTypeAllowed, REQUEST_KINDS, typeForKind } from "../../shared/requestTypes";
 import { canonicalId } from "./catalogLinks";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -73,6 +73,8 @@ const saveInput = z.object({
   description: z.string().trim().min(20).max(8000),
   categoryId: z.string().max(26),
   requestType: z.enum(REQUEST_TYPES).default("service"),
+  /** the request kind the buyer chose (purchase, rental with installation…); sets requestType */
+  requestKind: z.enum(REQUEST_KINDS).optional(),
   competitionMode: z.enum(COMPETITION_MODES).default("rfq"),
   currency: z.string().length(3).default("AED"),
   budget: posDec.optional(),
@@ -253,7 +255,7 @@ export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number;
   for (const [link, ids] of groups) await notify(tx, ids, { ...n, link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}${link.startsWith("/supplier") ? `:m${link.split("org=")[1]}` : ""}` : undefined });
 }
 
-type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; buyerUserId?: number | null; emergency?: boolean | null; requestType?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
+type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; buyerUserId?: number | null; emergency?: boolean | null; requestType?: string | null; requestKind?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
 
 const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const numOrNull = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
@@ -275,7 +277,7 @@ export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   const cat = data.allCats.find((c) => c.id === req.categoryId);
   if (!cat) return [];
   const ancestors = data.allCats
-    .filter((c) => c.id === cat.id || cat.path.startsWith(c.path + ".") || c.path.startsWith(cat.path + "."))
+    .filter((c) => c.id === cat.id || cat.path.startsWith(c.path + ".") || c.path.startsWith(cat.path + ".") || cat.path.startsWith(c.path + "/") || c.path.startsWith(cat.path + "/"))
     .map((c) => c.id);
   const list: MatchProvider[] = data.providers.map((p) => {
     const mine = data.cats.filter((c) => c.providerProfileId === p.id);
@@ -289,7 +291,7 @@ export function evaluateMatches(data: MatchData, req: MatchableRequest) {
     };
   });
   const text = req.searchText ?? [req.title, req.description].filter(Boolean).join(" ");
-  return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null, requestType: req.requestType ?? null, budget: numOrNull(req.budget), text: text || null, quantities: req.quantities, rules: data.rules }, list);
+  return rankProviders({ categoryId: req.categoryId, categoryAncestors: ancestors, emirateCode: req.emirateCode, executionMode: req.executionMode as "onsite" | "remote" | "hybrid", invitedUserIds: req.invitedUserIds ?? null, extras: req.requestKind === "purchase_install" ? ["installation"] : req.requestKind === "rental_install" ? ["installation", "transport"] : undefined, requestType: req.requestType ?? null, budget: numOrNull(req.budget), text: text || null, quantities: req.quantities, rules: data.rules }, list);
 }
 
 export const DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS = 5;
@@ -502,6 +504,8 @@ export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$i
 }
 
 export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
+  // the kind decides the engine type (purchase with installation runs as a supply, an integrated project as a service…)
+  if (input.requestKind) input = { ...input, requestType: typeForKind(input.requestKind) };
   // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
   input = { ...input, categoryId: await canonicalId(tx, input.categoryId) };
   const { cat } = await loadCategoryChain(tx, input.categoryId);
@@ -581,7 +585,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     const requestNo = await nextDocNo(tx, "LAB-REQ");
     await tx.insert(s.serviceRequests).values({
       id, requestNo, buyerUserId: actor.user.id, buyerOrgId: input.buyerOrgId ?? null, ...placement,
-      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
+      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, requestKind: input.requestKind ?? null, competitionMode: input.competitionMode,
       status, version: 1, currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible,
       emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null, privateAddress: input.privateAddress ?? null,
       executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
@@ -627,7 +631,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     // Once sealed bids are open the buyer has seen every price: re-opening the same request would be an unfair second round.
     if (wasPublished && existing.competitionMode === "sealed" && sealedBidsOpen(existing) && status !== "closed") throw badRequest("Sealed bids are already open; this request cannot be re-opened. Create a new request instead.");
     await tx.update(s.serviceRequests).set({
-      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, competitionMode: input.competitionMode,
+      title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, ...(input.requestKind !== undefined ? { requestKind: input.requestKind } : {}), competitionMode: input.competitionMode,
       currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
       privateAddress: input.privateAddress ?? null, executionMode: input.executionMode, urgency: input.urgency, startDate: input.startDate ?? null, quotesDeadline: input.quotesDeadline,
       warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, paymentPlan: input.paymentPlan === undefined ? existing.paymentPlan : paymentPlan, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
@@ -1210,6 +1214,8 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
     await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length, emergency: true } });
     return;
   }
-  await notifyMatched(tx, matches, r.id, { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), dedupeKey: `match:${r.id}` });
+  // the category in each reader's language (the title is the buyer's own words)
+  const cat = r.categoryId ? (await tx.select({ nameAr: s.categories.nameAr, nameEn: s.categories.nameEn }).from(s.categories).where(eq(s.categories.id, r.categoryId)).limit(1))[0] : undefined;
+  await notifyMatched(tx, matches, r.id, { type: "request.matched", titleAr: cat ? `فرصة مطابقة جديدة: ${cat.nameAr}` : "فرصة مطابقة جديدة", titleEn: cat ? `New matched opportunity: ${cat.nameEn}` : "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), dedupeKey: `match:${r.id}` });
   await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
 }

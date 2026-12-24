@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { Link } from "wouter";
-import { ChevronDown, ChevronLeft, ChevronRight, MapPin, Save, Search, Star, Tags, X } from "lucide-react";
+import { MapPin, Save, Search, Star, Tags, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -12,9 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState, ErrorState, Field, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, Tag } from "@/components/app/ui";
-import { useProviderCatalog, type Category } from "./_shared";
+import { useProviderCatalog } from "./_shared";
+import { CategoryBrowser } from "@/components/app/CategoryBrowser";
 
-type OfferType = "service" | "sale" | "rental";
+type OfferType = "service" | "sale" | "rental" | "transport" | "installation";
+const OFFER_KEYS: OfferType[] = ["service", "sale", "rental", "transport", "installation"];
 type SaleMode = "retail" | "wholesale" | "both";
 type Spec = { categoryId: string; isPrimary: boolean; offerTypes: OfferType[]; saleMode: SaleMode | null; minOrderValue: string; capacityQty: string; capacityUnit: string; keywords: string[] };
 
@@ -41,7 +43,6 @@ export default function Specialties() {
   const [specs, setSpecs] = useState<Spec[]>([]);
   const [areas, setAreas] = useState<string[]>([]);
   const [search, setSearch] = useState("");
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
   const loaded = useRef(false);
 
@@ -51,7 +52,7 @@ export default function Specialties() {
     setSpecs(q.data.items.map((r) => ({
       categoryId: r.categoryId, isPrimary: r.isPrimary,
       // NULL (saved before specialties had attributes) means "offers everything": show it that way
-      offerTypes: r.offerTypes === null ? ["service", "sale", "rental"] : r.offerTypes.filter((x): x is OfferType => ["service", "sale", "rental"].includes(x)),
+      offerTypes: r.offerTypes === null ? ["service", "sale", "rental"] : r.offerTypes.filter((x): x is OfferType => (OFFER_KEYS as string[]).includes(x)),
       saleMode: r.saleMode ?? null,
       minOrderValue: r.minOrderValue ? String(Number(r.minOrderValue)) : "",
       capacityQty: r.capacityQty ? String(Number(r.capacityQty)) : "",
@@ -71,16 +72,6 @@ export default function Specialties() {
   });
 
   const selected = useMemo(() => new Set(specs.map((s) => s.categoryId)), [specs]);
-  const children = useMemo(() => {
-    const m = new Map<string | null, Category[]>();
-    for (const c of catalog.categories) {
-      const k = c.parentId ?? null;
-      if (!m.has(k)) m.set(k, []);
-      m.get(k)!.push(c);
-    }
-    for (const list of m.values()) list.sort((a, b) => a.sortOrder - b.sortOrder || a.path.localeCompare(b.path));
-    return m;
-  }, [catalog.categories]);
 
   const term = search.trim().toLowerCase();
   const results = useMemo(() => {
@@ -102,7 +93,7 @@ export default function Specialties() {
 
   const problems = specs.flatMap((s) => {
     const out: string[] = [];
-    if (!s.offerTypes.length) out.push(s.categoryId);
+    if (!s.offerTypes.some((x) => x === "service" || x === "sale" || x === "rental")) out.push(s.categoryId);
     if (s.minOrderValue && !NUM_RE.test(s.minOrderValue)) out.push(s.categoryId);
     if (s.capacityQty && (!NUM_RE.test(s.capacityQty) || Number(s.capacityQty) <= 0)) out.push(s.categoryId);
     return out;
@@ -137,35 +128,6 @@ export default function Specialties() {
   if (q.isLoading || catalog.isLoading) return <PageSkeleton />;
   if (q.error || catalog.error) return <ErrorState error={q.error ?? catalog.error} onRetry={() => { void q.refetch(); catalog.retry(); }} />;
   const canEdit = q.data?.canEdit ?? false;
-  const Chevron = locale === "ar" ? ChevronLeft : ChevronRight;
-
-  const node = (c: Category, depth: number) => {
-    const kids = children.get(c.id) ?? [];
-    const isOpen = open.has(c.id);
-    const chosenBelow = kids.length ? specs.filter((s) => catalog.byId.get(s.categoryId)?.path.startsWith(c.path + ".")).length : 0;
-    return (
-      <li key={c.id}>
-        <div className={cn("flex items-center gap-2 rounded-md py-1.5 pe-2", depth === 0 ? "ps-1" : depth === 1 ? "ps-5" : "ps-10", selected.has(c.id) && "bg-teal/5")}>
-          {kids.length ? (
-            <button type="button" className="rounded p-1 hover:bg-muted" aria-expanded={isOpen} aria-label={`${isOpen ? L("طي", "Collapse") : L("توسيع", "Expand")}: ${bi(c)}`} onClick={() => setOpen((o) => { const n = new Set(o); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })}>
-              {isOpen ? <ChevronDown className="size-4" aria-hidden /> : <Chevron className="size-4" aria-hidden />}
-            </button>
-          ) : <span className="w-6" aria-hidden />}
-          {depth > 0 ? (
-            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-sm">
-              <Checkbox checked={selected.has(c.id)} onCheckedChange={() => toggle(c.id)} disabled={!canEdit} />
-              <span className={cn("truncate", depth === 1 && "font-medium")}>{bi(c)}</span>
-              {depth === 1 && kids.length > 0 && <span className="text-xs text-muted-foreground">({L("كل الفرع", "whole branch")})</span>}
-            </label>
-          ) : (
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{bi(c)}</span>
-          )}
-          {chosenBelow > 0 && <Tag tone="teal"><Num>{chosenBelow}</Num></Tag>}
-        </div>
-        {isOpen && kids.length > 0 && <ul>{kids.map((k) => node(k, depth + 1))}</ul>}
-      </li>
-    );
-  };
 
   return (
     <div className="space-y-6">
@@ -180,7 +142,7 @@ export default function Specialties() {
       {!canEdit && <Note tone="warn">{L("يعدّل التخصصات مالك الشركة أو مديرها فقط.", "Only the company owner or manager can edit specialties.")}</Note>}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Section title={L("اختر التخصصات", "Choose specialties")} description={L("ابحث أو تصفّح الشجرة. اختيار فرع كامل يشمل كل خدماته.", "Search or browse the tree. Choosing a whole branch covers all its services.")}>
+        <Section title={L("اختر التخصصات", "Choose specialties")} description={L("ابحث بالعربية أو الإنجليزية، أو تصفّح المجموعات ثم الأقسام. اختيار «كل ما في» فئة يشمل كل تخصصاتها.", "Search in Arabic or English, or browse groups then sections. Choosing «All of» a subcategory covers all its specialties.")}>
           <div className="relative mb-3">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={L("ابحث: سقالات، أسمنت، تكييف…", "Search: scaffolding, cement, AC…")} className="ps-9" aria-label={L("بحث التخصصات", "Search specialties")} />
@@ -199,7 +161,9 @@ export default function Specialties() {
               </ul>
             ) : <p className="py-6 text-center text-sm text-muted-foreground">{L("لا نتائج. جرّب كلمة أخرى أو تصفّح الشجرة.", "No results. Try another word or browse the tree.")}</p>
           ) : (
-            <ul className="max-h-[28rem] overflow-y-auto">{(children.get(null) ?? []).map((c) => node(c, 0))}</ul>
+            <div className="max-h-[32rem] overflow-y-auto">
+              <CategoryBrowser hideSearch multi selected={selected} onPick={(c) => { if (canEdit) toggle(c.id); }} />
+            </div>
           )}
         </Section>
 
@@ -253,7 +217,7 @@ function SpecCard({ spec, name, crumb, canEdit, primaryFull, invalid, onPatch, o
   const { L } = useI18n();
   const [kw, setKw] = useState("");
   const [more, setMore] = useState(false);
-  const offer: Array<[OfferType, string]> = [["service", L("خدمة / تنفيذ", "Service")], ["sale", L("بيع / توريد", "Sale / supply")], ["rental", L("تأجير", "Rental")]];
+  const offer: Array<[OfferType, string]> = [["service", L("خدمة / تنفيذ", "Service")], ["sale", L("بيع / توريد", "Sale / supply")], ["rental", L("تأجير", "Rental")], ["transport", L("نقل وتوصيل", "Transport & delivery")], ["installation", L("تركيب وفك", "Installation & dismantling")]];
   const addKw = () => {
     const parts = kw.split(/[,،]/).map((x) => x.trim()).filter(Boolean);
     if (!parts.length) return;
@@ -280,7 +244,7 @@ function SpecCard({ spec, name, crumb, canEdit, primaryFull, invalid, onPatch, o
           const on = spec.offerTypes.includes(k);
           return <button key={k} type="button" disabled={!canEdit} aria-pressed={on} onClick={() => onPatch({ offerTypes: on ? spec.offerTypes.filter((x) => x !== k) : [...spec.offerTypes, k], ...(k === "sale" && !on && !spec.saleMode ? { saleMode: "both" as SaleMode } : {}) })} className={cn("rounded-full border px-3 py-1 text-xs font-medium", on ? "border-teal bg-teal text-white" : "border-border hover:bg-muted")}>{label}</button>;
         })}
-        {!spec.offerTypes.length && <span className="text-xs text-destructive">{L("اختر نوعاً واحداً على الأقل", "Choose at least one")}</span>}
+        {!spec.offerTypes.some((x) => x === "service" || x === "sale" || x === "rental") && <span className="text-xs text-destructive">{L("اختر خدمة أو بيعاً أو تأجيراً على الأقل", "Choose service, sale or rental at least")}</span>}
       </div>
 
       {spec.keywords.length > 0 && (

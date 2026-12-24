@@ -28,6 +28,8 @@ export type SmartDraft = {
   categoryId: string | null;
   candidates: DraftCandidate[];
   requestType: "service" | "recurring" | "supply" | "rental";
+  /** the request kind the person chose (purchase, rental with installation…); decides requestType */
+  requestKind?: import("@shared/requestTypes").RequestKind;
   emirateCode: string;
   city: string;
   quantity: string;

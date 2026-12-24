@@ -92,7 +92,7 @@ describe("rule-based request classification", () => {
     expect(classifyText("نحتاج توريد 25 لابتوب للموظفين", cats).quantity).toEqual({ qty: 25, unit: "pcs" });
     expect(classifyText("need 10 switches", cats).quantity).toEqual({ qty: 10, unit: "pcs" });
     // no buy/hire word: the category decides the type
-    const it = [{ id: "b2b", parentId: null, level: 1, path: "15", nameAr: "التوريد", nameEn: "Supply", isActive: true }, { id: "lap", parentId: "b2b", level: 3, path: "15.10.01", nameAr: "أجهزة لابتوب", nameEn: "Laptops", isActive: true }];
+    const it = [{ id: "b2b", parentId: null, level: 1, path: "13", nameAr: "التوريد", nameEn: "Supply", isActive: true }, { id: "lap", parentId: "b2b", level: 3, path: "13.10.01", nameAr: "أجهزة لابتوب", nameEn: "Laptops", isActive: true }];
     expect(classifyText("We need 25 laptops", it)).toMatchObject({ requestType: "supply", quantity: { qty: 25, unit: "pcs" } });
     expect(classifyText("need scaffolding", cats).requestType).toBe("rental");
     expect(classifyText("صيانة مكيفات بميزانية 5000 درهم", cats).quantity).toBeNull();

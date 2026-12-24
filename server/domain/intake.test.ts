@@ -7,20 +7,20 @@ const c = (id: string, parentId: string | null, path: string, nameAr: string, na
   ({ id, parentId, level: path.split(".").length, path, nameAr, nameEn, isActive: true, slug: id, icon: null, isRegulated: false, requiresLicense: false, sortOrder: 0, canonicalId: null });
 const cats = [
   c("fin", null, "02", "التشطيبات", "Finishing"),
-  c("paint", "fin", "02.01", "الدهانات", "Painting"),
-  c("mep", null, "03", "الكهرباء والسباكة والتكييف", "MEP"),
-  c("plumb", "mep", "03.02", "السباكة", "Plumbing"),
-  c("pool", "plumb", "03.02.07", "حمامات سباحة", "Swimming pools"),
-  c("hvac", "mep", "03.03", "التكييف والتبريد", "Air conditioning"),
-  c("acin", "hvac", "03.03.01", "تركيب مكيفات", "AC installation"),
-  c("acm", "hvac", "03.03.02", "صيانة وتنظيف", "Maintenance and cleaning"),
-  c("gen", null, "05", "الصيانة العامة", "General maintenance"),
-  c("home", "gen", "05.01.01", "صيانة منازل", "Home maintenance"),
-  c("sec", null, "07", "الأمن", "Security"),
-  c("cctv", "sec", "07.08.01", "كاميرات مراقبة", "CCTV cameras"),
-  c("b2b", null, "15", "التوريد", "Supply"),
-  c("paints", "b2b", "15.01.07", "دهانات", "Paints"),
-  c("lap", "b2b", "15.10.01", "أجهزة لابتوب وكمبيوتر مكتبي", "Laptops and desktops"),
+  c("paint", "fin", "02.05", "الدهانات", "Painting"),
+  c("mep", null, "90", "الكهرباء والسباكة والتكييف", "MEP"),
+  c("plumb", "mep", "90.02", "السباكة", "Plumbing"),
+  c("pool", "plumb", "90.02.07", "حمامات سباحة", "Swimming pools"),
+  c("hvac", "mep", "90.03", "التكييف والتبريد", "Air conditioning"),
+  c("acin", "hvac", "90.03.01", "تركيب مكيفات", "AC installation"),
+  c("acm", "hvac", "90.03.02", "صيانة وتنظيف", "Maintenance and cleaning"),
+  c("gen", null, "91", "الصيانة العامة", "General maintenance"),
+  c("home", "gen", "91.01.01", "صيانة منازل", "Home maintenance"),
+  c("sec", null, "92", "الأمن", "Security"),
+  c("cctv", "sec", "92.08.01", "كاميرات مراقبة", "CCTV cameras"),
+  c("b2b", null, "13", "التوريد", "Supply"),
+  c("paints", "b2b", "13.01.07", "دهانات", "Paints"),
+  c("lap", "b2b", "13.10.01", "أجهزة لابتوب وكمبيوتر مكتبي", "Laptops and desktops"),
 ];
 const NOW = new Date("2026-12-20T08:00:00Z"); // 12:00 in the UAE
 
@@ -86,15 +86,15 @@ describe("smart request intake (rules, no AI)", () => {
 
   it("asks only what is missing", () => {
     const facts = intakeFacts("أحتاج صيانة 5 مكيفات في دبي بكرة", cats, undefined, NOW);
-    const q = questionsFor({ ...facts, urgent: true }, { path: "03.03.02" }, []);
+    const q = questionsFor({ ...facts, urgent: true }, { path: "90.03.02" }, []);
     expect(q.map((x) => x.key)).not.toContain("emirate");
     expect(q.map((x) => x.key)).not.toContain("start");
     const vague = intakeFacts("أريد توريد لابتوبات", cats);
-    const vq = questionsFor({ ...vague, urgent: false }, { path: "15.10.01" }, []);
+    const vq = questionsFor({ ...vague, urgent: false }, { path: "13.10.01" }, []);
     expect(vq.map((x) => x.key)).toEqual(["emirate", "quantity", "specs", "warranty", "start"]);
     expect(vq.find((x) => x.key === "emirate")).toMatchObject({ required: true, allowUnknown: false });
     expect(vq.find((x) => x.key === "specs")).toMatchObject({ required: false, allowUnknown: true });
-    const paint = questionsFor({ ...intakeFacts("بدي أصبغ فيلا في الشارقة", cats), urgent: false }, { path: "02.01" }, []);
+    const paint = questionsFor({ ...intakeFacts("بدي أصبغ فيلا في الشارقة", cats), urgent: false }, { path: "02.05" }, []);
     expect(paint.map((x) => x.key)).toEqual(["area", "materials", "start"]);
   });
 

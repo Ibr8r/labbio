@@ -20,7 +20,9 @@ export type MatchProvider = {
   specialties?: MatchSpecialty[];
 };
 
-export type OfferType = "service" | "sale" | "rental";
+/** service, sale and rental decide who a request reaches; transport and installation are services a seller or
+ * rental provider adds (delivery, fitting, dismantling), shown on the profile and preferred where the request asks for them. */
+export type OfferType = "service" | "sale" | "rental" | "transport" | "installation";
 export type MatchSpecialty = {
   categoryId: string;
   isPrimary: boolean;
@@ -48,6 +50,8 @@ export type MatchRequest = {
   quantities?: Array<{ qty: number; unit: string | null }>;
   /** Admin-tunable rules (system setting matching.rules). */
   rules?: Partial<MatchRules>;
+  /** Services the request kind asks for besides the main one (installation, transport): providers who state them rank higher. */
+  extras?: OfferType[];
 };
 
 export type MatchRules = { requireVerified: boolean; keywordWeight: number; primaryWeight: number; capacityPenalty: number };
@@ -120,6 +124,7 @@ export function evaluateProvider(req: MatchRequest, p: MatchProvider): MatchResu
   if (p.responseMinutes !== null) score += Math.max(0, 1 - p.responseMinutes / 1440) * MATCH_WEIGHTS.response;
   if (req.emirateCode && p.emirates.includes(req.emirateCode)) reasons.push("serves_area");
   if (need && fitting.some((sp) => sp.offerTypes?.includes(need))) reasons.push(`offers_${need}`);
+  for (const x of req.extras ?? []) if (fitting.some((sp) => sp.offerTypes?.includes(x))) { score += 3; reasons.push(`offers_${x}`); }
   if (fitting.some((sp) => sp.isPrimary)) { score += rules.primaryWeight; reasons.push("primary_activity"); }
   if (req.text) {
     const hay = normalizeText(req.text);

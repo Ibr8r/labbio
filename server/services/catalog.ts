@@ -12,7 +12,7 @@ import { publicProvidersFor } from "./providerPages";
 import { findPlace } from "../../shared/places";
 
 type Cat = typeof s.categories.$inferSelect;
-export type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null };
+export type CatLite = { id: string; parentId: string | null; level: number; path: string; slug: string; nameAr: string; nameEn: string; icon: string | null; isActive: boolean; isRegulated: boolean; requiresLicense: boolean; sortOrder: number; canonicalId: string | null; groupId?: string | null };
 
 let treeCache: { at: number; all: CatLite[] } | null = null;
 export async function allCategories(): Promise<CatLite[]> {
@@ -21,12 +21,14 @@ export async function allCategories(): Promise<CatLite[]> {
     id: s.categories.id, parentId: s.categories.parentId, level: s.categories.level, path: s.categories.path, slug: s.categories.slug,
     nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, icon: s.categories.icon, isActive: s.categories.isActive,
     isRegulated: s.categories.isRegulated, requiresLicense: s.categories.requiresLicense, sortOrder: s.categories.sortOrder, canonicalId: s.categories.canonicalId,
+    groupId: s.categories.groupId,
   }).from(s.categories).orderBy(asc(s.categories.path));
   treeCache = { at: Date.now(), all: rows as CatLite[] };
   return treeCache.all;
 }
 export function invalidateCatalog() {
   treeCache = null;
+  groupCache = null;
   aliasCache = null;
 }
 
@@ -68,7 +70,63 @@ export function breadcrumb(all: CatLite[], id: string): CatLite[] {
   return out;
 }
 
+let groupCache: { at: number; rows: Array<typeof s.categoryGroups.$inferSelect> } | null = null;
+export async function categoryGroups() {
+  if (groupCache && Date.now() - groupCache.at < 60_000) return groupCache.rows;
+  const rows = await db().select().from(s.categoryGroups).orderBy(asc(s.categoryGroups.sortOrder));
+  groupCache = { at: Date.now(), rows };
+  return rows;
+}
+export function invalidateGroups() { groupCache = null; }
+
 export const catalogRouter = router({
+  /**
+   * The display groups (12) with their active sections, for choosing a category step by step:
+   * group → section → subcategory → specialty. Names in both languages; the page shows the person's language.
+   */
+  groups: publicProcedure.query(async () => {
+    const [groups, all] = await Promise.all([categoryGroups(), allCategories()]);
+    const sections = all.filter((c) => c.level === 1 && c.isActive && !c.canonicalId);
+    const childCount = new Map<string, number>();
+    for (const c of all) if (c.parentId && c.isActive) childCount.set(c.parentId, (childCount.get(c.parentId) ?? 0) + 1);
+    const out = groups.filter((g) => g.isActive).map((g) => ({
+      id: g.id, key: g.key, nameAr: g.nameAr, nameEn: g.nameEn, icon: g.icon,
+      sections: sections.filter((c) => c.groupId === g.id).sort((a, b) => a.sortOrder - b.sortOrder).map((c) => ({ id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, icon: c.icon, isRegulated: c.isRegulated, subCount: childCount.get(c.id) ?? 0 })),
+    })).filter((g) => g.sections.length);
+    // sections staff added without a group still show, under "Other"
+    const loose = sections.filter((c) => !c.groupId || !groups.some((g) => g.id === c.groupId && g.isActive));
+    if (loose.length) out.push({ id: "other", key: "other", nameAr: "أقسام أخرى", nameEn: "Other sections", icon: "Shapes", sections: loose.map((c) => ({ id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, icon: c.icon, isRegulated: c.isRegulated, subCount: childCount.get(c.id) ?? 0 })) });
+    return out;
+  }),
+
+  /** Active children of a category (subcategories of a section, specialties of a subcategory), for step-by-step choosing. */
+  children: publicProcedure.input(z.object({ parentId: z.string().max(26) })).query(async ({ input }) => {
+    const all = await allCategories();
+    const kids = all.filter((c) => c.parentId === input.parentId && c.isActive);
+    const childCount = new Map<string, number>();
+    for (const c of all) if (c.parentId && c.isActive) childCount.set(c.parentId, (childCount.get(c.parentId) ?? 0) + 1);
+    return kids.sort((a, b) => a.sortOrder - b.sortOrder).map((c) => ({ ...c, childCount: childCount.get(c.id) ?? 0, breadcrumb: breadcrumb(all, c.id).map((b) => ({ id: b.id, nameAr: b.nameAr, nameEn: b.nameEn })) }));
+  }),
+
+  /**
+   * «Didn't find it?»: the person describes the need; the platform suggests existing categories (rules, and AI when
+   * it is switched on) and keeps the description for staff, who add a specialty when the catalog really lacks one.
+   */
+  suggest: optionalActorProcedure.input(z.object({ text: z.string().trim().min(5).max(1000), locale: z.enum(["ar", "en"]).default("ar") })).mutation(async ({ ctx, input }) => {
+    const { understand } = await import("./intake");
+    const { rateLimit } = await import("./core");
+    const { clientIp } = await import("./auth/phoneOtp");
+    rateLimit(`cat-suggest:${ctx.actor?.user.id ?? clientIp(ctx.req) ?? "?"}`, 20, 600_000);
+    const r = await understand({ text: input.text, locale: input.locale });
+    const top = r.candidates?.[0] ?? null;
+    const { newId } = await import("./core");
+    await db().insert(s.categorySuggestions).values({
+      id: newId(), userId: ctx.actor?.user.id ?? null, text: input.text, suggestedCategoryId: r.categoryId ?? top?.id ?? null,
+      source: r.source === "ai" ? "ai" : "rules", status: "pending",
+    });
+    return { source: r.source, categoryId: r.categoryId ?? null, candidates: (r.candidates ?? []).slice(0, 5) };
+  }),
+
   /** Full 3-level tree for the mega menu (active only). */
   tree: publicProcedure.query(async () => buildTree(await allCategories())),
 

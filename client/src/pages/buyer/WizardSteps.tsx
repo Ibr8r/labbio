@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { CategoryBrowser } from "@/components/app/CategoryBrowser";
 import { useEffect, useRef, useState } from "react";
 import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO, isChoosableRequestType } from "@shared/requestTypes";
 import { normalizeSearch } from "@shared/search";
@@ -614,6 +615,9 @@ export function CategoryStep({
                 </>
               )}
             </p>
+            {!terms.length ? (
+              <CategoryBrowser hideSearch excludeRegulated selected={new Set(form.categoryId ? [form.categoryId] : [])} onPick={c => { if (!busy) setForm(f => ({ ...f, categoryId: c.id })); }} />
+            ) : (
             <div className="scroll-x max-h-72 space-y-1 overflow-y-auto pe-1">
               {filtered.map(c => (
                 <button
@@ -644,6 +648,7 @@ export function CategoryStep({
                 </button>
               ))}
             </div>
+            )}
             {!filtered.length && (
               <p className="py-6 text-center text-sm text-muted-foreground" data-testid="no-category-match">
                 {L(

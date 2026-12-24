@@ -1,3 +1,4 @@
+import { requestKindLabel } from "@/lib/requestKind";
 import { useBuyerBase } from "@/pages/shared/common";
 import { PaymentPlanView } from "@/components/app/PaymentPlan";
 import type { PaymentPlan } from "@shared/paymentPlan";
@@ -41,7 +42,7 @@ export function OverviewPanel({ request, categories, regions }: { request: Reque
   ];
   return <div className="space-y-6">
     <Section title={L("نطاق الطلب", "Request scope")}><div className="mb-4"><CategoryCrumb categoryId={request.categoryId} categories={categories} /></div><p className="whitespace-pre-line text-sm leading-relaxed">{request.description}</p><KV className="mt-5" items={[
-      { k: L("نوع الطلب", "Request type"), v: t(`type.${request.requestType}`) },
+      { k: L("نوع الطلب", "Request type"), v: requestKindLabel(request, t, L) },
       { k: L("آلية المنافسة", "Competition mode"), v: t(`mode.${request.competitionMode}`) },
       { k: L("نطاق الظهور", "Visibility"), v: t(`vis.${request.visibility}`) },
       { k: t("m.currency"), v: <Num>{request.currency}</Num> },

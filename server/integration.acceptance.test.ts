@@ -7268,3 +7268,74 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect(JSON.stringify(st)).not.toMatch(/mysql|localhost|password|\d{3,} events/i);
   });
 });
+
+suite("taxonomy v2: groups, step-by-step choosing, synonyms, «didn't find it?», archiving, request kinds", () => {
+  it("shows 12 groups with their sections in both languages, and each level's children with the path", async () => {
+    const pub = caller(null);
+    const groups = await pub.catalog.groups();
+    expect(groups.filter((g) => g.key !== "other")).toHaveLength(12);
+    const sections = groups.flatMap((g) => g.sections);
+    expect(sections.length).toBeGreaterThanOrEqual(44);
+    for (const c of sections) { expect(c.nameAr).toMatch(/[\u0600-\u06FF]/); expect(c.nameEn).toMatch(/[A-Za-z]/); }
+    const construction = groups.find((g) => g.key === "construction")!;
+    const section = construction.sections[0];
+    const subs = await pub.catalog.children({ parentId: section.id });
+    expect(subs.length).toBeGreaterThan(0);
+    expect(subs[0].breadcrumb.map((b) => b.id)).toEqual([section.id, subs[0].id]);
+    const specs = await pub.catalog.children({ parentId: subs.find((x) => x.childCount > 0)!.id });
+    expect(specs.every((x) => x.level === 3)).toBe(true);
+  });
+
+  it("finds a specialty by Arabic and English words and synonyms", async () => {
+    const pub = caller(null);
+    for (const q of ["سقالات واجهات", "facade scaffolding", "لابتوب", "laptops"]) {
+      const hits = await pub.catalog.search({ q, limit: 10 });
+      expect(hits.length, q).toBeGreaterThan(0);
+    }
+    expect((await pub.catalog.search({ q: "facade scaffolding", limit: 5 })).some((c) => c.slug === "facade-scaffolding")).toBe(true);
+  });
+
+  it("«didn't find it?» suggests existing categories and keeps the description for staff, who resolve it", async () => {
+    const u = await mkUser("Lost Buyer");
+    const r = await caller(u).catalog.suggest({ text: "أحتاج صيانة مكيفات سبليت في الفيلا", locale: "ar" });
+    expect(r.candidates.length).toBeGreaterThan(0);
+    const list = await adminC.admin.categorySuggestions({ status: "pending" });
+    const mine = list.items.find((x) => x.userId === u.id)!;
+    expect(mine.text).toContain("مكيفات");
+    await adminC.admin.resolveCategorySuggestion({ id: mine.id, status: "accepted", categoryId: r.candidates[0].id });
+    const done = await adminC.admin.categorySuggestions({ status: "accepted" });
+    expect(done.items.some((x) => x.id === mine.id && x.resolvedCategoryId === r.candidates[0].id)).toBe(true);
+    await expect(caller(u).admin.categorySuggestions({ status: "pending" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("archiving hides a category from new choices and keeps it; restoring brings it back", async () => {
+    const pub = caller(null);
+    const sub = (await pub.catalog.search({ q: "facade scaffolding", limit: 5 })).find((c) => c.slug === "facade-scaffolding")!;
+    const parentId = sub.parentId!;
+    await expect(adminC.admin.archiveCategory({ id: sub.id, archived: true })).rejects.toMatchObject({ message: "Say why the category is archived" });
+    await adminC.admin.archiveCategory({ id: sub.id, archived: true, reason: "test archive" });
+    expect((await pub.catalog.children({ parentId })).some((c) => c.id === sub.id)).toBe(false);
+    const row = (await db().select().from(s.categories).where(eq(s.categories.id, sub.id)))[0];
+    expect(row.archivedAt).not.toBeNull();
+    expect(row.isActive).toBe(false);
+    await adminC.admin.archiveCategory({ id: sub.id, archived: false });
+    expect((await pub.catalog.children({ parentId })).some((c) => c.id === sub.id)).toBe(true);
+  });
+
+  it("a request kind sets the request type and is kept; rental with installation prefers providers who install", async () => {
+    const b = await mkUser("Kind Buyer");
+    const bc = caller(b);
+    const id = (await bc.request.saveDraft({ ...reqInput(catIds["scaffolding-rental"]), requestType: "service", requestKind: "rental_install" } as never)).id;
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, id)))[0];
+    expect(row.requestType).toBe("rental");
+    expect(row.requestKind).toBe("rental_install");
+    const { evaluateProvider } = await import("./domain/matching");
+    const base = { userId: 1, profileId: "p", verificationStatus: "verified", status: "active", categoryIds: ["c"], emirates: ["DXB"], rating: null, reviewCount: 0, completedCount: 0, responseMinutes: null, capacityNote: null } as never;
+    const req = { categoryId: "c", categoryAncestors: ["c"], emirateCode: "DXB", executionMode: "onsite" as const, requestType: "rental", extras: ["installation" as const] };
+    const plain = evaluateProvider(req, { ...(base as object), specialties: [{ categoryId: "c", isPrimary: false, offerTypes: ["rental"], minOrderValue: null, capacityQty: null, capacityUnit: null, keywords: [] }] } as never);
+    const installs = evaluateProvider(req, { ...(base as object), specialties: [{ categoryId: "c", isPrimary: false, offerTypes: ["rental", "installation"], minOrderValue: null, capacityQty: null, capacityUnit: null, keywords: [] }] } as never);
+    expect(plain.eligible && installs.eligible).toBe(true);
+    expect(installs.score).toBeGreaterThan(plain.score);
+    expect(installs.reasons).toContain("offers_installation");
+  });
+});
