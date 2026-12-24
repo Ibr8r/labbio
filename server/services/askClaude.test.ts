@@ -30,10 +30,20 @@ describe("Ask LabiBid with Claude", () => {
     expect(calls[0].messages[0].content).toContain("<question>\nCan I pay the provider in cash?\n</question>");
   });
 
-  it("falls back to the built-in answer when Claude is not grounded, declines, or errors", async () => {
+  it("answers general questions too, and adds support when it is not sure", async () => {
     process.env.ANTHROPIC_API_KEY = "test";
-    fake({ stop_reason: "end_turn", text: JSON.stringify({ ar: "ربما", en: "Maybe", links: [], grounded: false }) });
-    expect(await askClaude(input)).toBeNull();
+    fake({ stop_reason: "end_turn", text: JSON.stringify({ ar: "عاصمة الإمارات أبوظبي.", en: "The UAE capital is Abu Dhabi.", links: [], grounded: true }) });
+    const sure = await askClaude({ ...input, question: "What is the capital of the UAE?" });
+    expect(sure?.sure).toBe(true);
+    expect(sure?.answer.actions).toEqual([]);
+    fake({ stop_reason: "end_turn", text: JSON.stringify({ ar: "لست متأكداً.", en: "I am not sure.", links: [], grounded: false }) });
+    const unsure = await askClaude(input);
+    expect(unsure?.sure).toBe(false);
+    expect(unsure?.answer.actions).toEqual([{ kind: "support" }]);
+  });
+
+  it("falls back to the built-in answer when Claude declines or errors", async () => {
+    process.env.ANTHROPIC_API_KEY = "test";
     fake({ stop_reason: "refusal", text: "" });
     expect(await askClaude(input)).toBeNull();
     fake({ stop_reason: "end_turn", text: "not json" });

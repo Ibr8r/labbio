@@ -484,10 +484,10 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
   }
   intent = "help";
   if (help.length) return { intent, answered: true, answer: helpAnswer() };
-  // nothing built in fits: Claude answers if the owner turned it on (ANTHROPIC_API_KEY), from the help answers and the page list only
+  // nothing built in fits: Claude answers any question if the owner turned it on (ANTHROPIC_API_KEY); not sure → staff review too
   const pages = accountPages(scope).filter((p): p is [RegExp, string, string, string] => !!p[3]).map(([, ar, en, href]) => ({ labelAr: ar, labelEn: en, href }));
   const ai = await askClaude({ question: scrubPii(question), accountKind: scope.kind, help: rankHelp(question, await helpEntries(), 6, 0.2), pages: [...new Map(pages.map((p) => [p.href, p])).values()] });
-  if (ai) return { intent, answered: true, answer: ai.answer, model: ai.model };
+  if (ai) return { intent, answered: ai.sure, answer: ai.answer, model: ai.model };
   return {
     intent, answered: false,
     answer: answer("لم أجد جواباً لهذا السؤال بعد. سجّلته ليضيف فريقنا الجواب، ويمكنك إرساله للدعم الآن.", "I do not have an answer to this yet. I saved it so our team adds one, and you can send it to support now.", [], [{ kind: "support" }, link("مركز المساعدة", "Help center", "/help")]),
