@@ -11,3 +11,6 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 - Before claiming something works, run it: `pnpm -s check`, `pnpm -s test`, the integration suite (`pnpm test:integration` on an isolated DB with `LOCAL_STORAGE_DIR` and `SESSION_SECRET`), `pnpm -s build`, and a browser check for UI changes. Report failures as they are.
 - No secrets in files or chat. Integration keys that are missing stay missing (feature off), never invented or faked.
 - Independent hosting only: no Manus code or settings (S3 or local storage, email/phone code sign-in, `SESSION_SECRET`).
+
+## Saved for later
+- Ideas the owner asked to keep and run together later: `docs/backlog-ar.md`. Read it when the owner says to implement them.
