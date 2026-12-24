@@ -50,7 +50,7 @@ export default function CompanyRequests() {
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} className="mt-4" /> : null}
       {members.error ? <ErrorState error={members.error} onRetry={() => void members.refetch()} className="mt-4" /> : null}
       {pages > 1 ? <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><span className="text-muted-foreground">{L("تُحمّل دفعة من الطلبات", "Requests loaded in pages")} · <Num>{Math.min(total, page * 100)} / {total}</Num></span><div className="flex items-center gap-2"><Button variant="outline" size="sm" disabled={page <= 1 || query.isFetching} onClick={() => setPage((p) => Math.max(1, p - 1))}><ChevronLeft className="size-4 rtl:rotate-180" />{t("a.prev")}</Button><span>{L("صفحة", "Page")} <Num>{page} / {pages}</Num></span><Button variant="outline" size="sm" disabled={page >= pages || query.isFetching} onClick={() => setPage((p) => p + 1)}>{t("a.next")}<ChevronRight className="size-4 rtl:rotate-180" /></Button>{query.isFetching ? <Spinner /> : null}</div></div> : null}
-      <p className="mt-3 text-xs text-muted-foreground">{L("حد التحميل 100 طلب لكل دفعة. البحث والحالة على الخادم؛ الفرز والتصدير يغطيان الطلبات المحمّلة حالياً.", "The server returns at most 100 requests per page. Search and status filtering run on the server; sorting and CSV cover the currently loaded page.")}</p>
+      <p className="mt-3 text-xs text-muted-foreground">{L("حد التحميل 100 طلب لكل دفعة. البحث والحالة ؛ الفرز والتصدير يغطيان الطلبات المحمّلة حالياً.", "The platform returns at most 100 requests per page. Search and status filtering run on the platform; sorting and CSV cover the currently loaded page.")}</p>
     </Section>
   </>;
 }

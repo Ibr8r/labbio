@@ -82,7 +82,7 @@ export default function DemoLogin() {
       if (response.status === 404) { setState("disabled"); setUsers([]); throw new Error(L("التسجيل التجريبي غير متاح في هذا الإصدار.", "Demo sign-in is not available in this build.")); }
       if (!response.ok) throw new Error(L("تعذر تسجيل الدخول التجريبي. حاول مرة أخرى.", "Could not sign in to the demo. Please try again."));
       const body: unknown = await response.json();
-      if (!body || typeof body !== "object" || !("ok" in body) || body.ok !== true) throw new Error(L("لم يؤكد الخادم تسجيل الدخول. حاول مرة أخرى.", "The server did not confirm sign-in. Please try again."));
+      if (!body || typeof body !== "object" || !("ok" in body) || body.ok !== true) throw new Error(L("لم تؤكد المنصة تسجيل الدخول. حاول مرة أخرى.", "The platform did not confirm sign-in. Please try again."));
       await utils.auth.me.invalidate();
       toast.success(L("تم تسجيل الدخول إلى العرض التوضيحي", "Signed in to the demo"));
       try { sessionStorage.removeItem("labbio-login-next"); } catch { /* storage unavailable */ }
@@ -94,7 +94,7 @@ export default function DemoLogin() {
   return (
     <div className="container max-w-5xl py-8 sm:py-12">
       <Link href="/login" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />{t("nav.login")}</Link>
-      <PageHeader title={L("تسجيل الدخول التجريبي", "Demo sign-in")} subtitle={L("اختر حساباً لتجربة المساحة المناسبة. تُفتح الصفحة بعد تأكيد الجلسة على الخادم.", "Choose an account to explore its workspace. You are redirected after the server confirms your session.")} badge={<Tag tone="amber"><FlaskConical className="size-3.5" aria-hidden />{L("تطوير فقط", "Development only")}</Tag>} />
+      <PageHeader title={L("تسجيل الدخول التجريبي", "Demo sign-in")} subtitle={L("اختر حساباً لتجربة المساحة المناسبة. تُفتح الصفحة بعد تأكيد الجلسة.", "Choose an account to explore its workspace. You are redirected after the platform confirms your session.")} badge={<Tag tone="amber"><FlaskConical className="size-3.5" aria-hidden />{L("تطوير فقط", "Development only")}</Tag>} />
       <Note tone="warn" className="mb-7" icon={<ShieldAlert className="size-4" aria-hidden />} title={L("بيئة تطوير فقط — بيانات خيالية", "Development only — fictional data")}><p>{L("الحسابات والبيانات أدناه للعرض التجريبي وليست عملاء أو مزودين حقيقيين. هذا المسار معطل في بيئة الإنتاج.", "The accounts and data below are for demo purposes, not real customers or providers. This route is disabled in production.")}</p></Note>
       {state === "loading" && <PageSkeleton />}
       {state === "disabled" && <EmptyState icon={<ShieldAlert className="size-6" />} title={L("التسجيل التجريبي غير متاح", "Demo sign-in is unavailable")} hint={L("الدخول التجريبي معطّل هنا. ادخل برمز لمرة واحدة من صفحة تسجيل الدخول.", "Demo sign-in is off here. Sign in with a one-time code from the sign-in page.")} action={<Button asChild variant="outline"><Link href="/login">{t("nav.login")}</Link></Button>} />}

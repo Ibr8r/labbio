@@ -440,6 +440,6 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
       <p className="text-sm"><Num>{selected.length}</Num> / <Num>{MAX_COMPARE}</Num> {L("للمقارنة", "selected")}</p>
       <div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setSelected([])}>{L("مسح", "Clear")}</Button><Button size="sm" disabled={selected.length < 2} onClick={() => { setView("compare"); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Columns3 className="size-4" aria-hidden />{L("قارن الآن", "Compare now")}</Button></div>
     </div>}
-    <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية على الخادم. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed on the server from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
+    <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
   </div>;
 }

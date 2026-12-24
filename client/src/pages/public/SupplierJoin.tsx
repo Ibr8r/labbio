@@ -17,7 +17,7 @@ export default function SupplierJoin() {
     { icon: PackageCheck, title: L("أوامر وشحنات", "Orders & dispatch"), body: L("كل ترسية تصبح أمر بيع، مع شحن جزئي ومتابعة التسليم.", "Each award becomes a sales order, with partial dispatch and delivery tracking.") },
     { icon: Receipt, title: L("فواتير ومدفوعات", "Invoices & payments"), body: L("فواتير وإثبات دفع ضمن نفس مسار المشروع.", "Invoices and payment confirmation within the same project flow.") },
     { icon: Undo2, title: L("مرتجعات", "Returns"), body: L("طلب إرجاع، قرار، استلام وإعادة للمخزون بخطوات واضحة.", "Return request, decision, receipt and restocking in clear steps.") },
-    { icon: Users, title: L("فريق وصلاحيات", "Team & permissions"), body: L("مبيعات ومخازن ومالية، لكل دور صلاحياته على الخادم.", "Sales, warehouse and finance staff, each with server-enforced permissions.") },
+    { icon: Users, title: L("فريق وصلاحيات", "Team & permissions"), body: L("مبيعات ومخازن ومالية، لكل دور صلاحياته.", "Sales, warehouse and finance staff, each with their own permissions.") },
   ];
   const steps: Step[] = [
     { title: L("سجّل نشاطك كمورد", "Register as a supplier"), description: L("أنشئ حساب المورد والتاجر: الاسم التجاري والرخصة والتصنيفات ومناطق التوريد. يُنشأ مخزنك الرئيسي تلقائياً.", "Create your merchant & supplier account: trading name, license, categories and supply areas. Your main warehouse is created for you.") },
@@ -75,7 +75,7 @@ export default function SupplierJoin() {
       <section className="mb-14 sm:mb-20"><Heading title={L("من التسجيل إلى أول أمر توريد", "From sign-up to your first supply order")} /><ProcessSteps steps={steps} /></section>
 
       <section className="grid gap-5 lg:grid-cols-2">
-        <Note tone="privacy" title={L("المنافسة مجهولة الهوية", "Anonymous competition")}><p>{t("p.anonymous")}</p><p className="mt-3">{L("لا تضع اسم متجرك أو وسيلة اتصال في نص العرض قبل الترسية؛ يتحقق الخادم من النص ويحجبه عند وجود تسريب.", "Do not put your store name or contact details in offer text before award; the server checks and blocks identity leaks.")}</p></Note>
+        <Note tone="privacy" title={L("المنافسة مجهولة الهوية", "Anonymous competition")}><p>{t("p.anonymous")}</p><p className="mt-3">{L("لا تضع اسم متجرك أو وسيلة اتصال في نص العرض قبل الترسية؛ تتحقق المنصة من النص ويحجبه عند وجود تسريب.", "Do not put your store name or contact details in offer text before award; the platform checks and blocks identity leaks.")}</p></Note>
         <Note tone="legal"><p>{t("m.noFunds")}</p><p className="mt-3">{t("m.noTaxInvoice")}</p></Note>
       </section>
 

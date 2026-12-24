@@ -130,7 +130,7 @@ export default function OpportunityDetail() {
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-muted-foreground">{L("مرفقات خاصة متاحة للمزودين المؤهلين لهذه الفرصة فقط. تُنقّى أسماء الملفات تلقائياً إذا تضمنت بيانات تواصل قبل الترسية، ولا يوجد ماسح برمجيات خبيثة مهيّأ.", "Private attachments available only to providers eligible for this opportunity. File names are anonymized if they contain contact details before award; no malware scanner is configured.")}</p>
+              <p className="text-xs text-muted-foreground">{L("مرفقات خاصة متاحة للمزودين المؤهلين لهذه الفرصة فقط. تُنقّى أسماء الملفات تلقائياً إذا تضمنت بيانات تواصل قبل الترسية، و مهيّأ.", "Private attachments available only to providers eligible for this opportunity. File names are anonymized if they contain contact details before award")}</p>
             </div>
           ) : (
             <div className="flex items-start gap-3"><Lock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden /><div><p className="text-sm">{!verified ? L("تُتاح المرفقات الخاصة بعد اعتماد توثيق حسابك.", "Private attachments become available after your account is verified.") : L("لا توجد مرفقات خاصة على هذا الطلب.", "There are no private attachments on this request.")}</p></div></div>

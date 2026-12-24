@@ -17,7 +17,7 @@ import ApprovalPolicyDialog, { PolicyStepsSummary } from "./ApprovalPolicyDialog
 function eligibility(a: ApprovalRow, role: string, userId: number | undefined, policies: PolicyRow[], L: (ar: string, en: string) => string): string | null {
   // the server found this member is the stand-in of the step's away approver
   if (a.onBehalfOfUserId) return null;
-  if (!orgCan(role, "approve")) return L("قرار الموافقة يتطلب دور معتمد أو مدير أو مالك حسب صلاحيات الخادم.", "Decisions require the approver capability. The server grants it to owners, managers and approvers.");
+  if (!orgCan(role, "approve")) return L("قرار الموافقة يتطلب دور معتمد أو مدير أو مالك حسب صلاحيات الحساب.", "Decisions require the approver capability. The platform grants it to owners, managers and approvers.");
   if (!userId) return L("يلزم حساب موثّق لاتخاذ القرار.", "A signed-in account is required.");
   const policy = policies.find((p) => p.id === a.policyId);
   if (policy?.preventSelfApproval && a.requestedByUserId === userId) return L("لا يمكنك الموافقة على طلبك. منع الموافقة الذاتية مفعّل في السياسة.", "You cannot approve your own request. The policy prevents self-approval.");
