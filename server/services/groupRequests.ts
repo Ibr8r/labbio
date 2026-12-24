@@ -115,8 +115,8 @@ function publicGroupView(r: Req, members: Array<{ userId: number; units: number 
   };
 }
 
-const pointInput = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullable().optional();
-const point = (p: { lat: number; lng: number } | null | undefined) => {
+export const pointInput = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullable().optional();
+export const point = (p: { lat: number; lng: number } | null | undefined) => {
   if (!p) return null;
   if (!inUae(p.lat, p.lng)) throw badRequest("This location is outside the UAE");
   return { lat: roundCoord(p.lat), lng: roundCoord(p.lng) };

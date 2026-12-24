@@ -24,6 +24,7 @@ const PackagesBrowse = lazy(() => import("./pages/public/Packages"));
 const PackageOrder = lazy(() => import("./pages/public/Packages").then((m) => ({ default: m.PackageOrderPage })));
 const GroupJoin = lazy(() => import("./pages/buyer/GroupRequest"));
 const ProviderPackages = lazy(() => import("./pages/provider/Packages"));
+const ProviderNeighbourhood = lazy(() => import("./pages/provider/Neighbourhood"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Business = lazy(() => import("./pages/public/Business"));
 const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
@@ -292,6 +293,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/quotes" component={Quotes} />
       <Route path="/provider/sourcing" component={Sourcing} />
       <Route path="/provider/packages" component={ProviderPackages} />
+      <Route path="/provider/neighbourhood" component={ProviderNeighbourhood} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
       <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
       <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Building2, Clock, LocateFixed, MapPin, Pencil, Plus, ShieldCheck, Sun, Users, UsersRound, X } from "lucide-react";
+import { BadgePercent, Building2, Clock, LocateFixed, MapPin, Pencil, Plus, ShieldCheck, Sun, Users, UsersRound, X } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EMIRATE_PLACES } from "@shared/places";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,10 @@ import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { fmtRel } from "@/lib/format";
 import { emirateLabel } from "./Sites";
+import { HoodOffers } from "./HoodOffers";
 
 type Point = { lat: number; lng: number };
+type HoodTab = "groups" | "offers" | "campaigns";
 const KEY = "labbio.nearby.v1";
 /** The last search is remembered on this device only (rounded point, never sent anywhere else). */
 const loadPrefs = (): { near: Point | null; emirate: string; area: string; community: string; radius: 1 | 2 | 5 } => {
@@ -32,8 +34,8 @@ export default function Neighbourhood() {
   const ready = Boolean(prefs.near || prefs.emirate || prefs.community.trim());
   const [service, setService] = useState<{ id: string; name: string } | null>(null);
   // one place for everything in «حارتي»: a tab per part, remembered in the link (?tab=)
-  const [tab, setTabState] = useState<"groups" | "campaigns">(() => new URLSearchParams(window.location.search).get("tab") === "campaigns" ? "campaigns" : "groups");
-  const setTab = (t: "groups" | "campaigns") => { setTabState(t); const u = new URL(window.location.href); u.searchParams.set("tab", t); window.history.replaceState(null, "", u); };
+  const [tab, setTabState] = useState<HoodTab>(() => { const t = new URLSearchParams(window.location.search).get("tab"); return t === "campaigns" || t === "offers" ? t : "groups"; });
+  const setTab = (t: HoodTab) => { setTabState(t); const u = new URL(window.location.href); u.searchParams.set("tab", t); window.history.replaceState(null, "", u); };
   const [editArea, setEditArea] = useState(false);
   const campaigns = trpc.campaign.active.useQuery(prefs.emirate ? { emirateCode: prefs.emirate } : undefined, { staleTime: 5 * 60_000 });
   const q = trpc.groupRequest.nearby.useQuery({ categoryId: service?.id,
@@ -64,7 +66,7 @@ export default function Neighbourhood() {
     <div className="space-y-5" data-testid="neighbourhood-page">
       <PageHeader
         title={<span className="flex items-center gap-2"><UsersRound className="size-6 text-teal" aria-hidden />{L("حارتي", "My neighbourhood")}</span>}
-        subtitle={L("ما يجري حولك في مكان واحد: طلبات جماعية مع جيرانك بسعر أفضل، وحملات الموسم.", "What is happening around you, in one place: group requests with your neighbours for a better price, and seasonal campaigns.")}
+        subtitle={L("ما يجري حولك في مكان واحد: طلبات جماعية مع جيرانك، وعروض المزوّدين القادمين إلى حارتك بخصم، وحملات الموسم.", "What is happening around you, in one place: group requests with your neighbours, discounted offers from providers coming to your neighbourhood, and seasonal campaigns.")}
         actions={<Button asChild><Link href="/request?for=me&card=service"><Plus className="size-4" aria-hidden />{L("ابدأ طلباً جماعياً", "Start a group request")}</Link></Button>}
       />
 
@@ -106,14 +108,17 @@ export default function Neighbourhood() {
       </section>
       )}
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "groups" | "campaigns")}>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as HoodTab)}>
         <TabsList className="max-w-full overflow-x-auto">
           <TabsTrigger value="groups" data-testid="hood-tab-groups"><Users className="size-4" aria-hidden />{L("طلبات الجيران", "Neighbours' requests")}</TabsTrigger>
+          <TabsTrigger value="offers" data-testid="hood-tab-offers"><BadgePercent className="size-4" aria-hidden />{L("عروض المزوّدين", "Provider offers")}</TabsTrigger>
           <TabsTrigger value="campaigns" data-testid="hood-tab-campaigns"><Sun className="size-4" aria-hidden />{L("حملات الموسم", "Seasonal campaigns")}{(campaigns.data?.length ?? 0) > 0 && <span className="ms-1 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{campaigns.data!.length}</span>}</TabsTrigger>
         </TabsList>
       </Tabs>
 
-      {tab === "campaigns" ? (
+      {tab === "offers" ? (
+        <HoodOffers where={{ near: prefs.near, radius: prefs.radius, emirate: prefs.emirate, area: prefs.area, community: prefs.community }} ready={ready} dist={dist} />
+      ) : tab === "campaigns" ? (
         <div className="space-y-3" data-testid="hood-campaigns">
           {campaigns.isLoading ? <SkeletonRows rows={2} /> : !(campaigns.data ?? []).length ? (
             <EmptyState icon={<Sun className="size-6" aria-hidden />} title={L("لا توجد حملات في منطقتك الآن", "No campaigns in your area right now")} hint={L("حين تبدأ حملة موسمية، مثل تنظيف المكيفات قبل الصيف، تظهر هنا.", "When a seasonal campaign starts, like AC cleaning before summer, it shows here.")} />

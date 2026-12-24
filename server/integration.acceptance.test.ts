@@ -6923,4 +6923,68 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect((await person.campaign.active({ emirateCode: "DXB" })).some((c) => c.id === id)).toBe(false);
     expect((await admin.campaign.list()).find((c) => c.id === id)).toMatchObject({ active: false, running: false });
   });
+
+  it("حارتي provider neighbourhood offer: neighbours book, the minimum unlocks the discount, each confirms their own package order", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const pv = await newProvider("hood", cat, ["DXB"]);
+    const { id: pkgId } = await pv.c.servicePackage.save({ categoryId: cat, title: "AC cleaning per unit (hood)", description: "Deep cleaning of a split AC unit with coil wash and drain check.", price: "200", unitLabel: "unit", maxUnits: 5, durationDays: 1, emirates: [] });
+    await pv.c.provider.setPublicProfile({ on: true });
+    const base = { packageId: pkgId, emirateCode: "DXB", area: "Al Barsha", community: "Barsha Heights", near: { lat: 25.0951, lng: 55.1760 }, visitDate: inDays(10), bookBy: inDays(7), minHomes: 2, maxHomes: 3, discountPct: 15 };
+    // rules: a place, an order of dates, an emirate the package serves, only a provider
+    await expect(pv.c.hoodOffer.save({ ...base, area: undefined, community: undefined, near: null })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/area or compound/) });
+    await expect(pv.c.hoodOffer.save({ ...base, visitDate: inDays(5) })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/after bookings close/) });
+    await expect(pv.c.hoodOffer.save({ ...base, emirateCode: "AUH" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/emirate/) });
+    await expect(pv.c.hoodOffer.save({ ...base, maxHomes: 1, minHomes: 2 })).rejects.toBeTruthy();
+    const n1 = await mkUser("Hood neighbour one"), n2 = await mkUser("Hood neighbour two"), n3 = await mkUser("Hood neighbour three"), far = await mkUser("Hood far away");
+    const c1 = caller(n1), c2 = caller(n2), c3 = caller(n3), cf = caller(far);
+    await expect(c1.hoodOffer.save(base)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const { id } = await pv.c.hoodOffer.save(base);
+    // neighbours nearby see it (by point, by compound name or by area); far away does not
+    const seen = (await c1.hoodOffer.nearby({ near: { lat: 25.0965, lng: 55.1772 }, radiusKm: 1 })).find((x) => x.id === id)!;
+    expect(seen).toMatchObject({ unitPrice: "170.00", discountPct: 15, homes: 0, reached: false, provider: { name: pv.displayName }, package: { id: pkgId, price: "200.00" } });
+    expect((await c2.hoodOffer.nearby({ community: "Barsha Heights Tower 2" })).some((x) => x.id === id)).toBe(true);
+    expect((await c3.hoodOffer.nearby({ emirateCode: "DXB", area: "Barsha" })).some((x) => x.id === id)).toBe(true);
+    expect((await cf.hoodOffer.nearby({ near: { lat: 24.4539, lng: 54.3773 }, radiusKm: 5 })).some((x) => x.id === id)).toBe(false);
+    expect((await pv.c.hoodOffer.nearby({ emirateCode: "DXB" })).some((x) => x.id === id)).toBe(false);
+    // booking: own offer refused, units within the package, not yet confirmable
+    await expect(pv.c.hoodOffer.book({ offerId: id, units: 1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(c1.hoodOffer.book({ offerId: id, units: 6 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/up to 5/) });
+    expect(await c1.hoodOffer.book({ offerId: id, units: 2 })).toEqual({ homes: 1, reached: false });
+    await expect(c1.hoodOffer.confirm({ offerId: id, addressLine: "Apartment 1204, Tower A" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/once 2 homes book; 1 so far/) });
+    expect(await notifsOf(pv.u.id, "hood.booked")).toHaveLength(1);
+    // once booked, the provider cannot change the terms
+    await expect(pv.c.hoodOffer.save({ ...base, id, discountPct: 5 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Neighbours have booked/) });
+    // the second home reaches the minimum: everyone who booked is told
+    expect(await c2.hoodOffer.book({ offerId: id, units: 1 })).toEqual({ homes: 2, reached: true });
+    expect(await notifsOf(n1.id, "hood.reached")).toHaveLength(1);
+    expect(await notifsOf(n2.id, "hood.reached")).toHaveLength(1);
+    expect((await c1.hoodOffer.myBookings())[0]).toMatchObject({ offerId: id, units: 2, status: "booked", canConfirm: true, homes: 2 });
+    // full at 3 homes
+    await c3.hoodOffer.book({ offerId: id, units: 1 });
+    await expect(cf.hoodOffer.book({ offerId: id, units: 1 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/full/) });
+    // the third withdraws; nothing was ordered for them
+    await c3.hoodOffer.cancelBooking({ offerId: id });
+    // each neighbour confirms their own order: an ordinary package order at the discounted price, on the visit day
+    const ref = `hood-${Date.now()}`;
+    const o = await c1.hoodOffer.confirm({ offerId: id, addressLine: "Apartment 1204, Tower A", clientRef: ref });
+    expect(o.projectId).toBeTruthy();
+    expect((await c1.hoodOffer.confirm({ offerId: id, addressLine: "Apartment 1204, Tower A" })).requestId).toBe(o.requestId);
+    const req = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, o.requestId)))[0];
+    expect(req).toMatchObject({ packageId: pkgId, status: "awarded", buyerUserId: n1.id, emirateCode: "DXB", area: "Al Barsha" });
+    expect(req.privateAddress).toEqual({ line1: "Apartment 1204, Tower A" });
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.requestId, o.requestId)))[0];
+    // 2 units × 170 = 340 + 5% VAT
+    expect(money(contract.total)).toBe("357.00");
+    expect(contract.providerUserId).toBe(pv.u.id);
+    await expect(c1.hoodOffer.cancelBooking({ offerId: id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already confirmed/) });
+    const mine = (await pv.c.hoodOffer.mine()).find((x) => x.id === id)!;
+    expect(mine).toMatchObject({ homes: 2, units: 3, ordered: 1, reached: true, unitPrice: "170.00" });
+    // cancelling tells only those still booked (not the one who already ordered); the order stays
+    await pv.c.hoodOffer.cancel({ id });
+    expect(await notifsOf(n2.id, "hood.offerCancelled")).toHaveLength(1);
+    expect(await notifsOf(n1.id, "hood.offerCancelled")).toHaveLength(0);
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.requestId, o.requestId)))).toHaveLength(1);
+    expect((await c2.hoodOffer.nearby({ community: "Barsha Heights" })).some((x) => x.id === id)).toBe(false);
+    await expect(c2.hoodOffer.confirm({ offerId: id, addressLine: "Villa 3" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
 });

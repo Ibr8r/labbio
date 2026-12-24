@@ -20,6 +20,7 @@ const PROVIDER_ONLY: Record<string, string> = {
   "/ai": "legacy redirect to the dashboard",
   "/sourcing": "a provider buys materials from merchants; a merchant is the one selling them",
   "/packages": "fixed-price service packages are services; a merchant sells fixed-price products from its catalog (/supplier/catalog)",
+  "/neighbourhood": "a neighbourhood visit offer is built on a fixed-price service package; the merchant side of «حارتي» is a later item in docs/backlog-ar.md",
 };
 
 describe("account parity", () => {

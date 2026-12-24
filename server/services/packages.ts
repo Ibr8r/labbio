@@ -50,7 +50,7 @@ async function providerAreas(d: DbOrTx, profileId: string) {
   return (await d.select({ e: s.serviceAreas.emirateCode }).from(s.serviceAreas).where(eq(s.serviceAreas.providerProfileId, profileId))).map((x) => x.e);
 }
 
-async function servedEmirates(d: DbOrTx, pkg: typeof s.servicePackages.$inferSelect) {
+export async function servedEmirates(d: DbOrTx, pkg: typeof s.servicePackages.$inferSelect) {
   const own = (pkg.emirates as string[] | null) ?? [];
   return own.length ? own : providerAreas(d, pkg.providerProfileId);
 }
@@ -62,12 +62,96 @@ async function orderTotals(d: DbOrTx, price: string, units: number) {
   return { totals, tax };
 }
 
-function publicPackage(p: typeof s.servicePackages.$inferSelect) {
+export function publicPackage(p: typeof s.servicePackages.$inferSelect) {
   return {
     id: p.id, packageNo: p.packageNo, categoryId: p.categoryId, title: p.title, description: p.description, includes: p.includes,
     price: round2(p.price), currency: p.currency, unitLabel: p.unitLabel, maxUnits: p.maxUnits, durationDays: p.durationDays, warrantyMonths: p.warrantyMonths,
     emirates: (p.emirates as string[] | null) ?? [], ordersCount: p.ordersCount,
   };
+}
+
+
+const orderInput = z.object({
+    packageId: z.string().max(26),
+    units: z.number().int().min(1).max(100),
+    emirateCode: z.string().max(8),
+    city: z.string().trim().max(120).optional(),
+    area: z.string().trim().max(200).optional(),
+    addressLine: z.string().trim().max(300).optional(),
+    siteId: z.string().max(26).optional(),
+    startDate: z.coerce.date().optional(),
+    notes: z.string().trim().max(1000).optional(),
+    buyerOrgId: z.string().max(26).optional(),
+    branchId: z.string().max(26).optional(),
+    costCenterId: z.string().max(26).optional(),
+    clientRef: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  });
+export type PackageOrderInput = z.infer<typeof orderInput>;
+
+/**
+ * Order a package inside a transaction, as the client `a`. `opts.unitPrice` (a «حارتي» neighbourhood offer's
+ * discounted price) replaces the package price; everything else is the ordinary package order.
+ */
+export async function orderPackageTx(tx: DbOrTx, a: Actor, input: PackageOrderInput, opts: { unitPrice?: string; note?: string } = {}) {
+    // the same click twice returns the same order
+    if (input.clientRef) {
+      const prior = (await tx.select({ id: s.serviceRequests.id, status: s.serviceRequests.status }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, a.user.id), eq(s.serviceRequests.clientRef, input.clientRef))).limit(1))[0];
+      if (prior) {
+        const prj = (await tx.select({ id: s.projects.id }).from(s.projects).where(eq(s.projects.requestId, prior.id)).limit(1))[0];
+        return { requestId: prior.id, projectId: prj?.id ?? null, pendingApproval: !prj, duplicate: true };
+      }
+    }
+    const pkg = (await tx.select().from(s.servicePackages).where(eq(s.servicePackages.id, input.packageId)).for("update"))[0];
+    if (!pkg || pkg.status !== "active") throw notFound("Package");
+    const prov = (await tx.select().from(s.providerProfiles).where(and(eq(s.providerProfiles.id, pkg.providerProfileId), publicWhere())).limit(1))[0];
+    if (!prov || prov.status !== "active" || prov.verificationStatus !== "verified") throw badRequest("This provider is not taking orders now");
+    if (isBusy(prov.busyUntil)) throw badRequest("This provider is busy and takes no new orders until the date shown");
+    if (prov.userId === a.user.id) throw badRequest("You cannot order your own package");
+    if (input.buyerOrgId && prov.orgId && input.buyerOrgId === prov.orgId) throw badRequest("You cannot order your own company's package");
+    if (input.units > pkg.maxUnits) throw badRequest(`This package can be ordered for up to ${pkg.maxUnits} units`);
+    const emirates = await servedEmirates(tx, pkg);
+    if (!emirates.includes(input.emirateCode)) throw badRequest("This package is not offered in your emirate");
+    const price = opts.unitPrice ?? pkg.price;
+    const { totals, tax } = await orderTotals(tx, price, input.units);
+    const now = new Date();
+    const unit = pkg.unitLabel || "unit";
+    const description = [pkg.description, pkg.includes ? `\n${pkg.includes}` : "", input.notes ? `\n— ${input.notes}` : ""].join("").slice(0, 8000);
+    // 1. the request, in the client's name (personal or company), as a draft first: every usual check applies
+    const saved = await saveInto(tx, a, {
+      title: pkg.title, description, categoryId: pkg.categoryId, requestType: "service", competitionMode: "rfq", currency: pkg.currency,
+      budgetVisible: false, emirateCode: input.emirateCode, city: input.city, area: input.area,
+      privateAddress: input.addressLine ? { line1: input.addressLine } : undefined, siteId: input.siteId ?? null,
+      executionMode: "onsite", urgency: "normal", startDate: input.startDate, quotesDeadline: new Date(now.getTime() + 7 * 86_400_000),
+      warrantyMonths: pkg.warrantyMonths ?? undefined, siteVisitRequired: false, allowPartialAward: false, visibility: "invited",
+      buyerOrgId: input.buyerOrgId, branchId: input.branchId, costCenterId: input.costCenterId,
+      items: [{ description: pkg.title, quantity: String(input.units), unit, alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
+      fieldValues: [], invitedUserIds: [], attachmentIds: [], clientRef: input.clientRef,
+    } as never, "draft", "create");
+    const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, saved.id)).limit(1))[0]!;
+    await tx.update(s.serviceRequests).set({ packageId: pkg.id, status: "published", publishedAt: now }).where(eq(s.serviceRequests.id, r.id));
+    await tx.insert(s.requestInvitations).values({ id: newId(), requestId: r.id, providerUserId: prov.userId, invitedByUserId: a.user.id });
+    const reqItem = (await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).limit(1))[0]!;
+    // 2. the provider's standing offer: the package at its price
+    const qId = newId();
+    const line = totals.items[0];
+    await tx.insert(s.quotations).values({
+      id: qId, quoteNo: await nextDocNo(tx, "LAB-QTN"), requestId: r.id, providerUserId: prov.userId, providerProfileId: prov.id, providerOrgId: prov.orgId ?? null,
+      alias: await nextAlias(tx, r.id), status: "submitted", currency: pkg.currency, pricingModel: "unit_price", taxInclusive: false,
+      subtotal: totals.subtotal, discountTotal: totals.discountTotal, transportFee: totals.transportFee, installationFee: totals.installationFee, taxTotal: totals.taxTotal, grandTotal: totals.grandTotal,
+      timelineDays: pkg.durationDays ?? null, warrantyMonths: pkg.warrantyMonths ?? null, validUntil: new Date(now.getTime() + 30 * 86_400_000),
+      inclusions: pkg.includes ?? null, notes: opts.note ?? `Fixed-price package ${pkg.packageNo}`, submittedAt: now, forRequestVersion: 1,
+      taxSnapshot: { id: tax.id, nameAr: tax.nameAr, nameEn: tax.nameEn, rate: tax.rate, defaultRatePct: tax.rate, computedAt: now.toISOString(), policy: "package price × units; VAT per line" } as object,
+    });
+    await tx.insert(s.quotationItems).values({ id: newId(), quotationId: qId, requestItemId: reqItem.id, description: pkg.title, quantity: String(input.units), unit, unitPrice: round2(price), discountPct: "0", taxRatePct: String(line.taxRatePct), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, sortOrder: 0 });
+    const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, qId)).limit(1))[0]!;
+    const items = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, qId));
+    await tx.insert(s.quotationVersions).values({ id: newId(), quotationId: qId, version: 1, snapshot: { quotation: q, items } as object });
+    // 3. the award: contract and project as in any deal (a company's award approvals apply)
+    const award = await acceptAwardTx(tx, a, { quotationId: qId, confirm: true, reason: `Fixed-price package ${pkg.packageNo}` });
+    await tx.update(s.servicePackages).set({ ordersCount: sql`${s.servicePackages.ordersCount} + 1` }).where(eq(s.servicePackages.id, pkg.id));
+    invalidateMatchCache();
+    await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "package.order", entityType: "service_package", entityId: pkg.id, requestId: r.id, after: { units: input.units, total: totals.grandTotal, pendingApproval: award.pendingApproval } });
+    return { requestId: r.id, projectId: award.projectId, pendingApproval: award.pendingApproval, duplicate: false };
 }
 
 export const packageRouter = router({
@@ -173,83 +257,9 @@ export const packageRouter = router({
    * Client: order a package. Creates the request (marked with the package), the provider's offer at the package price
    * and the award in one go; returns the project, or the approval it waits for in a company with award rules.
    */
-  order: actorProcedure.input(z.object({
-    packageId: z.string().max(26),
-    units: z.number().int().min(1).max(100),
-    emirateCode: z.string().max(8),
-    city: z.string().trim().max(120).optional(),
-    area: z.string().trim().max(200).optional(),
-    addressLine: z.string().trim().max(300).optional(),
-    siteId: z.string().max(26).optional(),
-    startDate: z.coerce.date().optional(),
-    notes: z.string().trim().max(1000).optional(),
-    buyerOrgId: z.string().max(26).optional(),
-    branchId: z.string().max(26).optional(),
-    costCenterId: z.string().max(26).optional(),
-    clientRef: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
-  })).mutation(async ({ ctx, input }) => {
+  order: actorProcedure.input(orderInput).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     rateLimit(`package-order:${a.user.id}`, 20, 3600_000);
-    const d = db();
-    return d.transaction(async (tx) => {
-      // the same click twice returns the same order
-      if (input.clientRef) {
-        const prior = (await tx.select({ id: s.serviceRequests.id, status: s.serviceRequests.status }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, a.user.id), eq(s.serviceRequests.clientRef, input.clientRef))).limit(1))[0];
-        if (prior) {
-          const prj = (await tx.select({ id: s.projects.id }).from(s.projects).where(eq(s.projects.requestId, prior.id)).limit(1))[0];
-          return { requestId: prior.id, projectId: prj?.id ?? null, pendingApproval: !prj, duplicate: true };
-        }
-      }
-      const pkg = (await tx.select().from(s.servicePackages).where(eq(s.servicePackages.id, input.packageId)).for("update"))[0];
-      if (!pkg || pkg.status !== "active") throw notFound("Package");
-      const prov = (await tx.select().from(s.providerProfiles).where(and(eq(s.providerProfiles.id, pkg.providerProfileId), publicWhere())).limit(1))[0];
-      if (!prov || prov.status !== "active" || prov.verificationStatus !== "verified") throw badRequest("This provider is not taking orders now");
-      if (isBusy(prov.busyUntil)) throw badRequest("This provider is busy and takes no new orders until the date shown");
-      if (prov.userId === a.user.id) throw badRequest("You cannot order your own package");
-      if (input.buyerOrgId && prov.orgId && input.buyerOrgId === prov.orgId) throw badRequest("You cannot order your own company's package");
-      if (input.units > pkg.maxUnits) throw badRequest(`This package can be ordered for up to ${pkg.maxUnits} units`);
-      const emirates = await servedEmirates(tx, pkg);
-      if (!emirates.includes(input.emirateCode)) throw badRequest("This package is not offered in your emirate");
-      const { totals, tax } = await orderTotals(tx, pkg.price, input.units);
-      const now = new Date();
-      const unit = pkg.unitLabel || "unit";
-      const description = [pkg.description, pkg.includes ? `\n${pkg.includes}` : "", input.notes ? `\n— ${input.notes}` : ""].join("").slice(0, 8000);
-      // 1. the request, in the client's name (personal or company), as a draft first: every usual check applies
-      const saved = await saveInto(tx, a, {
-        title: pkg.title, description, categoryId: pkg.categoryId, requestType: "service", competitionMode: "rfq", currency: pkg.currency,
-        budgetVisible: false, emirateCode: input.emirateCode, city: input.city, area: input.area,
-        privateAddress: input.addressLine ? { line1: input.addressLine } : undefined, siteId: input.siteId ?? null,
-        executionMode: "onsite", urgency: "normal", startDate: input.startDate, quotesDeadline: new Date(now.getTime() + 7 * 86_400_000),
-        warrantyMonths: pkg.warrantyMonths ?? undefined, siteVisitRequired: false, allowPartialAward: false, visibility: "invited",
-        buyerOrgId: input.buyerOrgId, branchId: input.branchId, costCenterId: input.costCenterId,
-        items: [{ description: pkg.title, quantity: String(input.units), unit, alternativesAllowed: false, isMandatory: true, sortOrder: 0 }],
-        fieldValues: [], invitedUserIds: [], attachmentIds: [], clientRef: input.clientRef,
-      } as never, "draft", "create");
-      const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, saved.id)).limit(1))[0]!;
-      await tx.update(s.serviceRequests).set({ packageId: pkg.id, status: "published", publishedAt: now }).where(eq(s.serviceRequests.id, r.id));
-      await tx.insert(s.requestInvitations).values({ id: newId(), requestId: r.id, providerUserId: prov.userId, invitedByUserId: a.user.id });
-      const reqItem = (await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).limit(1))[0]!;
-      // 2. the provider's standing offer: the package at its price
-      const qId = newId();
-      const line = totals.items[0];
-      await tx.insert(s.quotations).values({
-        id: qId, quoteNo: await nextDocNo(tx, "LAB-QTN"), requestId: r.id, providerUserId: prov.userId, providerProfileId: prov.id, providerOrgId: prov.orgId ?? null,
-        alias: await nextAlias(tx, r.id), status: "submitted", currency: pkg.currency, pricingModel: "unit_price", taxInclusive: false,
-        subtotal: totals.subtotal, discountTotal: totals.discountTotal, transportFee: totals.transportFee, installationFee: totals.installationFee, taxTotal: totals.taxTotal, grandTotal: totals.grandTotal,
-        timelineDays: pkg.durationDays ?? null, warrantyMonths: pkg.warrantyMonths ?? null, validUntil: new Date(now.getTime() + 30 * 86_400_000),
-        inclusions: pkg.includes ?? null, notes: `Fixed-price package ${pkg.packageNo}`, submittedAt: now, forRequestVersion: 1,
-        taxSnapshot: { id: tax.id, nameAr: tax.nameAr, nameEn: tax.nameEn, rate: tax.rate, defaultRatePct: tax.rate, computedAt: now.toISOString(), policy: "package price × units; VAT per line" } as object,
-      });
-      await tx.insert(s.quotationItems).values({ id: newId(), quotationId: qId, requestItemId: reqItem.id, description: pkg.title, quantity: String(input.units), unit, unitPrice: round2(pkg.price), discountPct: "0", taxRatePct: String(line.taxRatePct), lineNet: line.lineNet, taxAmount: line.taxAmount, lineTotal: line.lineTotal, sortOrder: 0 });
-      const q = (await tx.select().from(s.quotations).where(eq(s.quotations.id, qId)).limit(1))[0]!;
-      const items = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, qId));
-      await tx.insert(s.quotationVersions).values({ id: newId(), quotationId: qId, version: 1, snapshot: { quotation: q, items } as object });
-      // 3. the award: contract and project as in any deal (a company's award approvals apply)
-      const award = await acceptAwardTx(tx, a, { quotationId: qId, confirm: true, reason: `Fixed-price package ${pkg.packageNo}` });
-      await tx.update(s.servicePackages).set({ ordersCount: sql`${s.servicePackages.ordersCount} + 1` }).where(eq(s.servicePackages.id, pkg.id));
-      invalidateMatchCache();
-      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "package.order", entityType: "service_package", entityId: pkg.id, requestId: r.id, after: { units: input.units, total: totals.grandTotal, pendingApproval: award.pendingApproval } });
-      return { requestId: r.id, projectId: award.projectId, pendingApproval: award.pendingApproval, duplicate: false };
-    });
+    return db().transaction((tx) => orderPackageTx(tx, a, input));
   }),
 });

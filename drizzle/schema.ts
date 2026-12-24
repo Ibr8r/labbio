@@ -2107,3 +2107,53 @@ export const neighbourhoodCampaigns = mysqlTable(
   },
   (t) => ({ live: index("nc_live").on(t.active, t.endsAt) }),
 );
+
+/**
+ * «حارتي» provider neighbourhood offer: a provider offers one of its fixed-price packages to one area or compound on a
+ * visit day, with a discount once enough homes book. Neighbours book (no contract yet); when the minimum is reached each
+ * one confirms their own order at the discounted price (an ordinary package order: contract, project, invoice).
+ * Only an approximate point (~100 m) is kept, as for group requests.
+ */
+export const neighbourhoodOffers = mysqlTable(
+  "neighbourhood_offers",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    packageId: varchar("packageId", { length: 26 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    /** the day the provider comes to the area */
+    visitDate: timestamp("visitDate").notNull(),
+    /** bookings close at this time (before the visit day) */
+    bookBy: timestamp("bookBy").notNull(),
+    minHomes: int("minHomes").notNull(),
+    maxHomes: int("maxHomes").notNull(),
+    /** off the package price once minHomes have booked */
+    discountPct: decimal("discountPct", { precision: 5, scale: 2 }).notNull(),
+    notes: text("notes"),
+    status: mysqlEnum("status", ["open", "cancelled"]).default("open").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("no_live").on(t.status, t.emirateCode, t.bookBy), byProvider: index("no_provider").on(t.providerProfileId, t.status) }),
+);
+
+/** A neighbour's booking on a neighbourhood offer; becomes an order (requestId) when they confirm it. */
+export const neighbourhoodOfferBookings = mysqlTable(
+  "neighbourhood_offer_bookings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    offerId: varchar("offerId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    units: int("units").notNull(),
+    status: mysqlEnum("status", ["booked", "cancelled", "ordered"]).default("booked").notNull(),
+    requestId: varchar("requestId", { length: 26 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ one: uniqueIndex("nob_one").on(t.offerId, t.userId), byUser: index("nob_user").on(t.userId, t.status) }),
+);
