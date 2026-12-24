@@ -83,20 +83,18 @@ async function providerChecklist(a: Actor, base: "/provider" | "/supplier", p = 
     { key: "provider.documents", done: hasLicenceDoc(f.docs) || verified, href: `${base}/verification` },
     { key: "provider.verified", done: verified, href: `${base}/verification` },
     { key: "provider.firstQuote", done: p.quotesSubmitted > 0, href: `${base}/opportunities` },
-    // a company provider shows its company logo, an independent provider the owner's photo; shown to the client after award
-    { key: "provider.image", done: await hasProfileImage(a, p), href: `${base}/profile`, optional: true },
+    // a company provider shows its company logo, an independent provider its own logo; shown to the client after award
+    { key: "provider.image", done: await hasProfileImage(p), href: `${base}/profile`, optional: true },
   ];
   const alerts = verificationAlerts({ status: p.verificationStatus, expiresAt: p.verificationExpiresAt, note: p.verificationNote }, f.docs, `${base}/verification`);
   return summarize(items, alerts, true);
 }
 
-async function hasProfileImage(a: Actor, p: { orgId: string | null; userId: number }) {
-  if (p.orgId) {
-    const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0];
-    if (filled(o?.logoKey)) return true;
-  }
-  const u = (await db().select({ avatarKey: s.users.avatarKey }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0];
-  return filled(u?.avatarKey) || (p.userId === a.user.id && filled(a.user.avatarKey));
+/** The provider account's own image: its company logo for a company profile, else its own logo (never the person's photo). */
+async function hasProfileImage(p: { orgId: string | null; logoKey?: string | null }) {
+  if (!p.orgId) return filled(p.logoKey);
+  const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0];
+  return filled(o?.logoKey);
 }
 
 async function orgDocs(orgId: string) {

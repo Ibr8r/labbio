@@ -32,11 +32,11 @@ export function CompanyLogo({ orgId, canManage, hasLogo }: { orgId: string; canM
     }
   }
   return (
-    <Section title={L("شعار المنشأة", "Company logo")} description={L("PNG أو JPEG أو WebP حتى 2 ميغابايت. لا يظهر للطرف الآخر قبل الترسية.", "PNG, JPEG or WebP up to 2 MB. Not shown to the other party before award.")}>
+    <Section title={L("شعار الشركة", "Company logo")} description={L("يظهر في حساب هذه الشركة فقط. PNG أو JPEG أو WebP حتى 2 ميغابايت، ولا يظهر للطرف الآخر قبل الترسية.", "Shown in this company account only. PNG, JPEG or WebP up to 2 MB; not shown to the other party before award.")}>
       <div className="flex flex-col items-center gap-4">
         <div className="flex size-32 items-center justify-center overflow-hidden rounded-2xl border border-border bg-muted/40">
           {logoOk ? (
-            <img src={`/api/orgs/${orgId}/logo?v=${logoVersion}`} alt={L("شعار المنشأة", "Company logo")} className="size-full object-contain" onError={() => setLogoOk(false)} />
+            <img src={`/api/orgs/${orgId}/logo?v=${logoVersion}`} alt={L("شعار الشركة", "Company logo")} className="size-full object-contain" onError={() => setLogoOk(false)} />
           ) : (
             <ImageUp className="size-10 text-muted-foreground" aria-hidden />
           )}
@@ -44,7 +44,7 @@ export function CompanyLogo({ orgId, canManage, hasLogo }: { orgId: string; canM
         <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} aria-label={L("ملف الشعار", "Logo file")} id={`logo-${orgId}`} onChange={(e) => void onLogo(e.target.files?.[0])} disabled={!canManage || logoBusy} />
         <Button type="button" variant="outline" disabled={!canManage || logoBusy} onClick={() => logoInput.current?.click()}>
           {logoBusy ? <Spinner /> : <ImageUp className="size-4" aria-hidden />}
-          {logoOk ? L("تغيير الشعار", "Change logo") : L("رفع الشعار", "Upload logo")}
+          {logoOk ? L("تغيير الشعار", "Change logo") : L("أضف شعار الشركة", "Add the company logo")}
         </Button>
       </div>
     </Section>

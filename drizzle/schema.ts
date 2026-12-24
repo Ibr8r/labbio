@@ -487,6 +487,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   /** Opt-in public page (/providers/:id). Off by default: the name stays private before award unless the provider chooses to publish it. */
   publicProfile: boolean("publicProfile").default(false).notNull(),
   publicProfileAt: timestamp("publicProfileAt"),
+  /** An independent provider's own logo (private storage key). A company profile uses its company logo instead; never the person's photo. */
+  logoKey: varchar("logoKey", { length: 500 }),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => ({ userSlot: uniqueIndex("pp_user_slot").on(t.userId, t.slot) }));

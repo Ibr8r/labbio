@@ -16,7 +16,8 @@ type Tab = { to: string; ar: string; en: string; icon?: LucideIcon; hintAr?: str
  * keeps its own address, so older links still open the same page, now inside this frame.
  */
 export const SETTINGS: Record<Exclude<Workspace, "admin">, Tab[]> = {
-  buyer: [],
+  // the personal account photo; company, merchant and provider accounts set their logo in their own profile
+  buyer: [{ to: "/account/photo", ar: "صورتك الشخصية", en: "Your photo", icon: Camera, hintAr: "لحسابك الشخصي فقط", hintEn: "Your personal account only" }],
   provider: [
     { to: "/provider/profile", ar: "الملف التعريفي", en: "Public profile", icon: Store, hintAr: "ما يراه العملاء عنك", hintEn: "What clients see about you" },
     { to: "/provider/specialties", ar: "التخصصات والتغطية", en: "Specialties & coverage", icon: Tags, hintAr: "ما تقدّمه وأين", hintEn: "What you offer and where" },
@@ -40,7 +41,6 @@ export const SETTINGS: Record<Exclude<Workspace, "admin">, Tab[]> = {
 /** The person's own settings, the same in every account. */
 export const MY_SETTINGS: Tab[] = [
   { to: "/account/phone", ar: "رقم الموبايل", en: "Mobile number", icon: Phone, hintAr: "للدخول والتنبيهات", hintEn: "For sign-in and alerts" },
-  { to: "/account/photo", ar: "الصورة الشخصية", en: "Profile photo", icon: Camera, hintAr: "تظهر بعد الترسية", hintEn: "Shown after award" },
   { to: "/account/notifications", ar: "الإشعارات", en: "Notifications", icon: BellRing, hintAr: "ماذا يصلك بالبريد", hintEn: "What reaches you by email" },
   { to: "/account/devices", ar: "الأجهزة المسجّلة", en: "Signed-in devices", icon: Laptop, hintAr: "أين أنت مسجّل الدخول", hintEn: "Where you are signed in" },
   { to: "/account/privacy", ar: "بياناتي وحذف الحساب", en: "My data & deletion", icon: UserCog, hintAr: "تنزيل نسخة أو طلب حذف", hintEn: "Download a copy or ask to delete" },

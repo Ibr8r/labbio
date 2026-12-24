@@ -16,7 +16,7 @@ import { ErrorState, Field, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Se
 import { useProviderCatalog, type RouterInputs } from "./_shared";
 import { PublicPageCard } from "./PublicPageCard";
 import { CompanyLogo } from "@/pages/company/CompanyFiles";
-import { ProfilePhoto } from "@/components/app/ProfilePhoto";
+import { ProviderLogo } from "@/components/app/ProfilePhoto";
 import { useCurrentAccount } from "@/components/app/HeaderMenus";
 
 type BusinessType = "independent" | "company" | "supplier";
@@ -215,7 +215,7 @@ export default function Profile() {
             <p className="mt-4 text-xs text-muted-foreground">{L("التقييمات والخبرة والمشاريع المكتملة حقائق من سجلك. لا يُنشأ تقييم عند غياب المراجعات، ولا تُستبدل شارة التوثيق بالدفع.", "Reviews, experience and completed projects come from your record. No rating is invented when there are no reviews, and verification cannot be bought.")}</p>
           </Section>
           {profile && <PublicPageCard profile={profile} />}
-          {profile && <ProfileImageCard orgId={profile.orgId ?? null} />}
+          {profile && <ProfileImageCard profileId={profile.id} orgId={profile.orgId ?? null} hasOwnLogo={Boolean((profile as { logoKey?: string | null }).logoKey)} />}
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
         </aside>
       </div>
@@ -224,11 +224,10 @@ export default function Profile() {
   );
 }
 
-/** The image the client sees after award (and on the public page): the company logo for a company profile, else the person's photo. */
-function ProfileImageCard({ orgId }: { orgId: string | null }) {
-  const { L } = useI18n();
+/** The image the client sees after award (and on the public page): the company logo for a company profile, else the provider's own logo. */
+function ProfileImageCard({ profileId, orgId, hasOwnLogo }: { profileId: string; orgId: string | null; hasOwnLogo: boolean }) {
   const me = useMe();
   const m = orgId ? me.data?.memberships.find((x) => x.orgId === orgId) : undefined;
-  if (orgId && m) return <CompanyLogo orgId={orgId} canManage={m.role === "owner" || m.role === "manager"} hasLogo={Boolean(m.hasLogo)} />;
-  return <ProfilePhoto hasPhoto={Boolean(me.data?.user.hasAvatar)} title={L("صورتك أو شعارك", "Your photo or logo")} />;
+  if (orgId) return m ? <CompanyLogo orgId={orgId} canManage={m.role === "owner" || m.role === "manager"} hasLogo={Boolean(m.hasLogo)} /> : null;
+  return <ProviderLogo profileId={profileId} hasLogo={hasOwnLogo} />;
 }

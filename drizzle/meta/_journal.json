@@ -323,6 +323,13 @@
       "when": 1798093190586,
       "tag": "0045_profile_photo",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "5",
+      "when": 1798095113909,
+      "tag": "0046_provider_logo",
+      "breakpoints": true
     }
   ]
 }

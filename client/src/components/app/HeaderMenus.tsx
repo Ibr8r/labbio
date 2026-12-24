@@ -327,18 +327,39 @@ function notificationPath(link: string, workspace: Workspace): string {
 
 /* ------------------------------------------------------------------- menus */
 
+/**
+ * The image of the account in use, never borrowed from another account: the personal photo in the personal account,
+ * the company logo in a company or merchant account (and for a provider company), the provider's own logo for an
+ * independent provider. With no image, the letters of that account's name.
+ */
+function useAccountImage(ws?: Workspace): { src: string | null; name: string | null } {
+  const me = useMe();
+  const acc = useCurrentAccount(ws ?? "buyer");
+  const d = me.data;
+  if (!d || !ws || ws === "buyer" || ws === "admin") return { src: d?.user.hasAvatar ? "/api/users/me/avatar" : null, name: null };
+  if (ws === "provider") {
+    const p = d.provider as { id: string; orgId: string | null; displayName?: string | null; logoKey?: string | null } | null;
+    if (!p) return { src: null, name: null };
+    const m = p.orgId ? d.memberships.find((x) => x.orgId === p.orgId) : undefined;
+    return { src: p.orgId ? (m?.hasLogo ? `/api/orgs/${p.orgId}/logo` : null) : p.logoKey ? `/api/providers/${p.id}/image` : null, name: p.displayName ?? null };
+  }
+  const m = acc?.orgId ? d.memberships.find((x) => x.orgId === acc.orgId) : undefined;
+  return { src: m?.hasLogo ? `/api/orgs/${m.orgId}/logo` : null, name: acc?.title ?? null };
+}
+
 export function UserMenu({ name, email, tour = false, ws }: { name: string | null; email: string | null; tour?: boolean; ws?: Workspace }) {
   const { t, L } = useI18n();
   const { logout, pending } = useAuthLogout();
   const me = useMe();
+  const img = useAccountImage(ws);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" >
+        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" data-testid="user-menu" >
           <span className="sr-only">{t("nav.myAccount")}</span>
           <Avatar className="size-8">
-            {me.data?.user.hasAvatar && <AvatarImage src="/api/users/me/avatar" alt="" className="object-cover" />}
-            <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(name)}</AvatarFallback>
+            {img.src && <AvatarImage src={img.src} alt="" className="object-cover" data-testid="user-menu-image" />}
+            <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(img.name ?? name)}</AvatarFallback>
           </Avatar>
         </button>
       </DropdownMenuTrigger>

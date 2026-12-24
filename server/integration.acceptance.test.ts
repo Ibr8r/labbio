@@ -6351,58 +6351,71 @@ suite("scenario 71: personal photo and company logo — own and staff always, th
     expect((await http(u, "/api/users/me/avatar")).status).toBe(404);
   });
 
-  it("before award neither side sees the other's photo; after award both do; strangers never; staff always", async () => {
+  it("each account has its own image: the personal photo stays in the personal account, the provider has its own logo; shown after award only", async () => {
     const cat = catIds["air-conditioning-installation"];
     const buyer = await mkUser("Photo buyer");
     const bc = caller(buyer);
     const pv = await newProvider("photo", cat);
     const stranger = await mkUser("Photo stranger");
     expect((await upload(buyer, { context: "avatar" })).status).toBe(200);
+    // the provider's person has a personal photo too; it must never stand in for the provider account
     expect((await upload(pv.u, { context: "avatar" })).status).toBe(200);
+    let cl = (await pv.c.me.setupChecklist({ workspace: "provider" })) as { items: Array<{ key: string; done: boolean; optional?: boolean }> };
+    expect(cl.items.find((x) => x.key === "provider.image")).toMatchObject({ done: false, optional: true });
+    expect((await upload(pv.u, { context: "provider_logo" }, "logo.png")).status).toBe(200);
+    expect((await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.id, pv.profileId)))[0].logoKey).toMatch(new RegExp(`provider-logo/${pv.profileId}/`));
+    cl = (await pv.c.me.setupChecklist({ workspace: "provider" })) as typeof cl;
+    expect(cl.items.find((x) => x.key === "provider.image")).toMatchObject({ done: true });
+    // a person without a provider account cannot set a provider logo
+    expect((await upload(buyer, { context: "provider_logo" }, "logo.png")).status).toBe(404);
     const reqId = (await publish(bc, reqInput(cat))).id;
     const items = await reqItems(reqId);
     const qId = await quoteFor(pv.c, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "500", requestItemId: it.id })));
     // an offer is on the table: still anonymous both ways
-    expect((await http(buyer, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
+    expect((await http(buyer, `/api/providers/${pv.profileId}/image`)).status).toBe(404);
     expect((await http(pv.u, `/api/users/${buyer.id}/avatar`)).status).toBe(404);
-    expect((await http(stranger, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
-    expect((await http(admin, `/api/users/${pv.u.id}/avatar`)).status).toBe(200);
-    // the step on the provider's checklist is done (optional)
-    const cl = (await pv.c.me.setupChecklist({ workspace: "provider" })) as { items: Array<{ key: string; done: boolean; optional?: boolean }> };
-    expect(cl.items.find((x) => x.key === "provider.image")).toMatchObject({ done: true, optional: true });
+    expect((await http(pv.u, `/api/providers/${pv.profileId}/image`)).status).toBe(200);
+    expect((await http(admin, `/api/providers/${pv.profileId}/image`)).status).toBe(200);
     const res = (await bc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
-    expect((await http(buyer, `/api/users/${pv.u.id}/avatar`)).status).toBe(200);
+    // after award: the buyer sees the provider's logo (not the person's photo); the provider sees the buyer's photo
+    expect((await http(buyer, `/api/providers/${pv.profileId}/image`)).status).toBe(200);
+    expect((await http(buyer, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
     expect((await http(pv.u, `/api/users/${buyer.id}/avatar`)).status).toBe(200);
-    expect((await http(stranger, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
+    expect((await http(stranger, `/api/providers/${pv.profileId}/image`)).status).toBe(404);
     expect((await http(stranger, `/api/users/${buyer.id}/avatar`)).status).toBe(404);
-    // the project names both images; the board names the other party's
     const pj = (await bc.project.get({ id: res.projectId })) as unknown as { partyImages: { buyer: string | null; provider: string | null } };
-    expect(pj.partyImages).toEqual({ buyer: `/api/users/${buyer.id}/avatar`, provider: `/api/users/${pv.u.id}/avatar` });
-    const list = (await pv.c.project.board({ side: "provider" } as never)) as unknown as { items: Array<{ id: string; counterpartyImage: string | null }> };
-    expect(list.items.find((x) => x.id === res.projectId)?.counterpartyImage).toBe(`/api/users/${buyer.id}/avatar`);
-    // the public page: nothing until the provider publishes it, then the image is public like the name
+    expect(pj.partyImages).toEqual({ buyer: `/api/users/${buyer.id}/avatar`, provider: `/api/providers/${pv.profileId}/image` });
+    const board = (await pv.c.project.board({ side: "provider" } as never)) as unknown as { items: Array<{ id: string; counterpartyImage: string | null }> };
+    expect(board.items.find((x) => x.id === res.projectId)?.counterpartyImage).toBe(`/api/users/${buyer.id}/avatar`);
+    // the public page: the provider's logo becomes public once the page is published
     expect((await http(null, `/api/providers/${pv.profileId}/image`)).status).toBe(404);
     await pv.c.provider.setPublicProfile({ on: true });
     expect((await http(null, `/api/providers/${pv.profileId}/image`)).status).toBe(200);
+    // removing the logo leaves the personal photo alone
+    expect((await http(pv.u, "/api/providers/mine/logo", { method: "DELETE" })).status).toBe(200);
+    expect((await http(null, `/api/providers/${pv.profileId}/image`)).status).toBe(404);
+    expect((await http(pv.u, "/api/users/me/avatar")).status).toBe(200);
   });
 
-  it("a company logo stays with its members before award and reaches the other party after award", async () => {
+  it("a company shows its own logo after award, never the photo of the person who runs it", async () => {
     const cat = catIds["air-conditioning-installation"];
     const owner = await mkUser("Logo buyer co");
     const oc = caller(owner);
     const orgId = await companyFor(oc, { ...biz(`Logo Co ${Date.now()}`), emirateCode: "DXB" });
-    expect((await upload(owner, { context: "logo", orgId }, "logo.png")).status).toBe(200);
+    expect((await upload(owner, { context: "avatar" })).status).toBe(200);
     const pv = await newProvider("logo", cat);
     const reqId = (await publish(oc, reqInput(cat, { buyerOrgId: orgId }))).id;
     const items = await reqItems(reqId);
     const qId = await quoteFor(pv.c, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "400", requestItemId: it.id })));
-    expect((await http(pv.u, `/api/orgs/${orgId}/logo`)).status).toBe(404);
     const res = (await oc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
-    const prj = (await db().select().from(s.projects).where(eq(s.projects.id, res.projectId)))[0];
-    expect({ buyerOrgId: prj?.buyerOrgId, providerUserId: prj?.providerUserId }).toEqual({ buyerOrgId: orgId, providerUserId: pv.u.id });
+    // no company logo yet: nothing is shown, and the owner's personal photo is not borrowed
+    let pj = (await pv.c.project.get({ id: res.projectId })) as unknown as { partyImages: { buyer: string | null } };
+    expect(pj.partyImages.buyer).toBeNull();
+    expect((await http(pv.u, `/api/users/${owner.id}/avatar`)).status).toBe(404);
+    expect((await upload(owner, { context: "logo", orgId }, "logo.png")).status).toBe(200);
     expect((await http(pv.u, `/api/orgs/${orgId}/logo`)).status).toBe(200);
     expect((await http(await mkUser("Logo stranger 2"), `/api/orgs/${orgId}/logo`)).status).toBe(404);
-    const pj = (await pv.c.project.get({ id: res.projectId })) as unknown as { partyImages: { buyer: string | null } };
+    pj = (await pv.c.project.get({ id: res.projectId })) as unknown as typeof pj;
     expect(pj.partyImages.buyer).toBe(`/api/orgs/${orgId}/logo`);
   });
 });

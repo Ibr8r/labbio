@@ -1,7 +1,7 @@
 import { routeError } from "../services/monitoring";
 import { TRIGGER_LABEL } from "../../shared/paymentPlan";
 import { partyProfileIs } from "../services/partyProfile";
-import { canSeeOrgLogo, canSeeUserAvatar, publicProfileImageKey } from "../services/profileImages";
+import { canSeeOrgLogo, canSeeUserAvatar, providerImageKeyFor } from "../services/profileImages";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -204,6 +204,20 @@ async function uploadUserAvatar(res: Response, actor: Actor, files: Express.Mult
   return res.json({ files: [{ id: String(actor.user.id), name: "avatar", mime: sniff.kind.mime, size: f.buffer.length }] });
 }
 
+async function uploadProviderLogo(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  const p = actor.serviceProvider;
+  if (!p || p.orgId) return deny(res, 404);
+  if (files.length !== 1) return res.status(400).json({ error: "Upload one image" });
+  const f = files[0];
+  const sniff = sniffFile(f.buffer, f.originalname);
+  if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "Logo must be a PNG, JPEG or WebP image" });
+  if (f.buffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: "Logo must be 2 MB or smaller" });
+  const stored = await storagePutPrivate(`provider-logo/${p.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+  await db().update(s.providerProfiles).set({ logoKey: stored.key }).where(eq(s.providerProfiles.id, p.id));
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "provider.logo", entityType: "provider_profile", entityId: p.id, after: { mime: sniff.kind.mime, size: f.buffer.length } });
+  return res.json({ files: [{ id: p.id, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
+}
+
 /** Browser recordings: WebM/Ogg (Opus), MP4/M4A (Safari) or WAV, checked by their first bytes. */
 export function sniffAudio(b: Buffer): string | null {
   if (b.length < 12) return null;
@@ -311,16 +325,33 @@ export function registerAppRoutes(app: Express) {
     }
   });
 
-  /** The image of a published provider / merchant page: public like the page itself, nothing for an unpublished one. */
+  /** A provider / merchant profile's image: public with its published page; else its own people, staff, and a client after award. */
   app.get("/api/providers/:id/image", async (req, res) => {
     try {
-      const key = await publicProfileImageKey(String(req.params.id).slice(0, 26));
+      const actor = await reqActor(req).catch(() => null);
+      const key = await providerImageKeyFor(actor ?? null, String(req.params.id).slice(0, 26));
       if (!key) return notFoundRes(res);
-      res.setHeader("Cache-Control", "public, max-age=300").setHeader("X-Content-Type-Options", "nosniff");
-      return res.redirect(302, await storageGetSignedUrl(key, 600));
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(key, 300));
     } catch (e) {
       console.error("[provider image] failed", (e as Error).message); void routeError(req, e, "provider-image");
       return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** An independent provider removes its own logo (a company profile manages its company logo instead). */
+  app.delete("/api/providers/mine/logo", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const p = actor.serviceProvider;
+      if (!p || p.orgId) return deny(res, 404);
+      await db().update(s.providerProfiles).set({ logoKey: null }).where(eq(s.providerProfiles.id, p.id));
+      await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "provider.logo.removed", entityType: "provider_profile", entityId: p.id });
+      return res.json({ ok: true });
+    } catch (e) {
+      console.error("[provider logo] remove failed", (e as Error).message); void routeError(req, e, "provider-logo");
+      return res.status(500).json({ error: "Remove failed" });
     }
   });
 
@@ -341,6 +372,8 @@ export function registerAppRoutes(app: Express) {
         if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
         // "avatar" is the person's own photo (images only), stored on the user, not as an attachment
         if ((context as string) === "avatar") return await uploadUserAvatar(res, actor, files);
+        // "provider_logo" is an independent provider's own logo, stored on its profile
+        if ((context as string) === "provider_logo") return await uploadProviderLogo(res, actor, files);
         // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
         const tenderUpload = (context as string) === "tender";
         const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio", "delivery"];
