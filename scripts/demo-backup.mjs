@@ -17,6 +17,7 @@ if (process.env.LABBIO_DEMO_DATABASE !== "yes") { console.error("[demo-backup] r
 if (process.env.NODE_ENV === "production" || process.env.APP_ENV === "production") { console.error("[demo-backup] refused in production"); process.exit(1); }
 
 const conn = await mysql.createConnection({ uri: url, multipleStatements: false, connectTimeout: 15000 });
+let created = null;
 try {
   const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
   if (!/^[A-Za-z0-9_]+$/.test(name)) throw new Error(`unexpected database name ${name}`);
@@ -32,6 +33,7 @@ try {
   if (exists.length) throw new Error(`backup database ${bak} already exists; choose a new label`);
   const [tables] = await conn.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'", [name]);
   await conn.query(`CREATE DATABASE \`${bak}\` CHARACTER SET utf8mb4`);
+  created = bak;
   let rows = 0;
   for (const { t } of tables) {
     await conn.query(`CREATE TABLE \`${bak}\`.\`${t}\` LIKE \`${name}\`.\`${t}\``);
@@ -49,6 +51,9 @@ try {
   log(`backup ${bak}: ${tables.length} tables, ${rows} rows, row counts verified`);
 } catch (e) {
   console.error("[demo-backup] FAILED — stopping before migrations:", e.message);
+  // an incomplete copy is no backup: remove the one this run made (e.g. the disk filled up), so it never passes for one
+  // and never blocks the next attempt; nothing else is touched
+  if (created) await conn.query(`DROP DATABASE IF EXISTS \`${created}\``).then(() => console.error(`[demo-backup] removed the incomplete copy ${created}`)).catch((x) => console.error("[demo-backup] could not remove the incomplete copy:", x.message));
   process.exit(1);
 } finally {
   await conn.end().catch(() => {});
