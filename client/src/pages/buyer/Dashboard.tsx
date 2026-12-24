@@ -8,7 +8,8 @@ import { useMe } from "@/lib/me";
 import { newRequestHref } from "@/lib/requestLinks";
 import { Button } from "@/components/ui/button";
 import { ErrorState, Note, Num, PageSkeleton, StatCard, StatusBadge } from "@/components/app/ui";
-import { DashHeader, Kpis, ListCard, PendingPreview, SmartBox, StartSteps, useHello } from "@/components/app/Dashboard";
+import { QuickStartCards } from "@/components/smart/RequestTypeCards";
+import { DashHeader, Kpis, ListCard, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 
 /** The personal account: what waits for you, your requests and projects. Company work lives in the company account. */
 export default function Dashboard() {
@@ -35,7 +36,7 @@ export default function Dashboard() {
     return (
       <div className="space-y-6">
         <DashHeader title={hello} subtitle={L("حسابك الشخصي: اطلب ما تحتاجه ودع المزودين الموثّقين يتنافسون.", "Your personal account: ask for what you need and let verified providers compete.")} actions={actions} />
-        <SmartBox hrefFor={(text) => newRequestHref({ forMe: true, text })} />
+        <QuickStartCards hrefFor={(card) => newRequestHref({ forMe: true, card })} />
         <StartSteps
           title={L("ثلاث خطوات وتبدأ", "Three steps to start")}
           subtitle={L("تختفي هذه الخطوات بعد أول طلب، وتظهر مكانها طلباتك ومشاريعك.", "These steps go away after your first request; your requests and projects show here instead.")}
@@ -94,7 +95,7 @@ export default function Dashboard() {
           <SavingsCard />
         </div>
         <div className="space-y-6">
-          <SmartBox hrefFor={(text) => newRequestHref({ forMe: true, text })} />
+          <QuickStartCards hrefFor={(card) => newRequestHref({ forMe: true, card })} />
           <FavoritesCard />
         </div>
       </div>

@@ -17,12 +17,12 @@ const WORDS: Array<[AskIntent, string[]]> = [
   ["my_quotes", ["عروضي", "عرضي", "قدمت عرض", "قدمته", "my offers", "my quotes", "my bid", "my bids"]],
   ["opportunities", ["فرص", "فرصه", "طلبات جديده", "opportunit", "new jobs", "leads"]],
   ["offers", ["عروض", "عرض", "اسعار", "سعر", "offer", "quote", "bid", "price"]],
-  ["requests", ["طلبي", "طلباتي", "الطلب", "طلب", "شو صار", "وش صار", "ايش صار", "وين وصل", "حاله", "request", "status", "what happened"]],
+  ["requests", ["طلبي", "طلباتي", "الطلب", "طلب", "ماذا حدث", "الذي حدث", "شو صار", "وش صار", "ايش صار", "وين وصل", "حاله", "request", "status", "what happened"]],
   ["thanks", ["شكرا", "مشكور", "يعطيك العافيه", "thank", "thanks"]],
   ["greeting", ["مرحبا", "السلام عليكم", "هلا", "اهلا", "صباح الخير", "مساء الخير", "hello", "hi", "hey"]],
 ];
 
-const has = (text: string, w: string) => (w.includes(" ") ? text.includes(w) : new RegExp(`(^|\\s)(ال|و|ب|بال|وال|لل)?${w}`).test(text));
+const has = (text: string, w: string) => (w.includes(" ") ? text.includes(w) : new RegExp(`(^|\\s)(ال|و|ب|ل|ك|بال|وال|لل|فال)?${w}`).test(text));
 
 /** The intent of one question. Account words ("my offers") win over general ones ("offers"); a bare greeting stays a greeting. */
 export function detectIntent(question: string, side: "buyer" | "provider"): AskIntent {
@@ -68,5 +68,5 @@ export type AskAnswer = { ar: string; en: string; items: AskItem[]; actions: Ask
 
 /** «How do I…», «why…», «can I…»: a question about using the platform, which a help answer serves better than a list of records. */
 export function isHowQuestion(question: string): boolean {
-  return /(^|\s)(كيف|كيفيه|ليش|لماذا|لم|هل يمكن|هل استطيع|اقدر|بقدر|يمكنني|طريقه|شلون|how|why|can i|is it possible)(\s|$)/.test(normalizeSearch(question));
+  return /(^|\s)(كيف|كيفيه|ليش|لماذا|هل يمكن|هل استطيع|اقدر|بقدر|يمكنني|طريقه|شلون|how do|how can|how to|why|can i|is it possible)(\s|$)/.test(normalizeSearch(question));
 }

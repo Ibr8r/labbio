@@ -51,3 +51,20 @@ describe("Ask LabiBid: how-to questions", () => {
     expect(isHowQuestion("شو صار بطلبي")).toBe(false);
   });
 });
+
+describe("Ask LabiBid: the suggested questions are understood", () => {
+  it("buyer and provider suggestions, Arabic and English", () => {
+    const buyer: Array<[string, string]> = [["ما الذي حدث لطلبي؟", "requests"], ["What happened to my request?", "requests"], ["ما الذي بانتظاري؟", "pending"], ["What is waiting for me?", "pending"], ["هل وصلتني عروض؟", "offers"], ["Have I got offers?", "offers"], ["أين وصل تنفيذ مشروعي؟", "projects"], ["How is my project going?", "projects"]];
+    for (const [q, want] of buyer) expect([q, detectIntent(q, "buyer")]).toEqual([q, want]);
+    const provider: Array<[string, string]> = [["ما الذي بانتظاري؟", "pending"], ["ما حالة عروضي؟", "my_quotes"], ["How are my offers doing?", "my_quotes"], ["هل توجد فرص جديدة؟", "opportunities"], ["Any new opportunities?", "opportunities"], ["ما الفواتير غير المدفوعة؟", "invoices"], ["Which invoices are unpaid?", "invoices"]];
+    for (const [q, want] of provider) expect([q, detectIntent(q, "provider")]).toEqual([q, want]);
+  });
+});
+
+describe("Ask LabiBid: status questions are not how-to questions", () => {
+  it("keeps «how is my project going» on the data", async () => {
+    const { isHowQuestion } = await import("../../shared/ask");
+    expect(isHowQuestion("How is my project going?")).toBe(false);
+    expect(isHowQuestion("How do I sign a contract?")).toBe(true);
+  });
+});

@@ -35,14 +35,12 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
   const status = trpc.ask.status.useQuery(undefined, { staleTime: 5 * 60_000 });
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [local, setLocal] = useState<Msg[]>([]);
   const history = trpc.ask.history.useQuery({ account: key! }, { enabled: open && Boolean(key) });
   const utils = trpc.useUtils();
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const msgs: Msg[] = [...((history.data?.messages ?? []) as Msg[]), ...local];
+  const msgs: Msg[] = (history.data?.messages ?? []) as Msg[];
 
-  useEffect(() => setLocal([]), [key]);
   useEffect(() => { if (open) { endRef.current?.scrollIntoView({ block: "end" }); inputRef.current?.focus(); } }, [open, msgs.length]);
   useEffect(() => {
     if (!open) return;
@@ -52,11 +50,11 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
   }, [open]);
 
   const send = trpc.ask.send.useMutation({
-    onSuccess: (r, v) => setLocal((m) => [...m, { id: r.questionId, role: "user", text: v.text, answer: null, feedback: null }, { id: r.id, role: "assistant", text: null, answer: r.answer, feedback: null }]),
+    onSuccess: (r, v) => utils.ask.history.setData({ account: v.account }, (d) => ({ messages: [...(d?.messages ?? []), { id: r.questionId, role: "user" as const, text: v.text, answer: null, feedback: null, at: new Date() }, { id: r.id, role: "assistant" as const, text: null, answer: r.answer, feedback: null, at: new Date() }] })),
     onError: (e) => toast.error(errMsg(e)),
   });
   const rate = trpc.ask.feedback.useMutation({ onError: (e) => toast.error(errMsg(e)) });
-  const clear = trpc.ask.clear.useMutation({ onSuccess: () => { setLocal([]); void utils.ask.history.invalidate(); } });
+  const clear = trpc.ask.clear.useMutation({ onSuccess: () => void utils.ask.history.invalidate() });
   const ticket = trpc.support.create.useMutation({
     onSuccess: (r) => { toast.success(L("أرسلنا المحادثة إلى فريق الدعم", "We sent the conversation to the support team")); setOpen(false); nav(`${BASE[ws as Exclude<Workspace, "admin">]}/support/${r.id}`); },
     onError: (e) => toast.error(errMsg(e)),
@@ -73,7 +71,6 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
   };
   const setFeedback = (m: Msg, value: "up" | "down") => {
     const next = m.feedback === value ? null : value;
-    setLocal((list) => (list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? { ...x, feedback: next } : x)) : list));
     utils.ask.history.setData({ account: key }, (d) => d && { messages: d.messages.map((x) => (x.id === m.id ? { ...x, feedback: next } : x)) });
     rate.mutate({ messageId: m.id, value: next });
   };
@@ -161,6 +158,7 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
                 </div>
               </div>
             ))}
+            {send.isPending && send.variables && <p className="ms-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground opacity-70">{send.variables.text}</p>}
             {send.isPending && <p className="flex w-fit items-center gap-2 rounded-2xl bg-muted px-3 py-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden />{L("لحظة…", "One moment…")}</p>}
             <div ref={endRef} />
           </div>

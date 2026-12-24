@@ -3,7 +3,7 @@
  * and the old address /app/requests/new forwards to it with what it carried. The full form stays as the advanced
  * editor of a saved request (/app/requests/:id/edit), reached from the smart request's "professional" step.
  */
-export function newRequestHref(opts: { cat?: string | null; org?: string | null; invite?: "favorites" | null; kind?: string | null; emirate?: string | null; forMe?: boolean; text?: string | null } = {}): string {
+export function newRequestHref(opts: { cat?: string | null; org?: string | null; invite?: "favorites" | null; kind?: string | null; emirate?: string | null; forMe?: boolean; text?: string | null; card?: string | null } = {}): string {
   const q = new URLSearchParams();
   if (opts.kind) q.set("kind", opts.kind);
   if (opts.org) q.set("org", opts.org);
@@ -12,6 +12,8 @@ export function newRequestHref(opts: { cat?: string | null; org?: string | null;
   if (opts.emirate) q.set("emirate", opts.emirate);
   // a personal request, said so where it started (no "who is this for?" question)
   if (opts.forMe && !opts.org) q.set("for", "me");
+  // a start card already chosen (the dashboard's «quick start»)
+  if (opts.card) q.set("card", opts.card);
   if (opts.text?.trim()) q.set("text", opts.text.trim().slice(0, 2000));
   const s = q.toString();
   return s ? `/request?${s}` : "/request";

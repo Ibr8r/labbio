@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { Building2, CalendarClock, ClipboardList, FileSearch, FileSpreadsheet, HelpCircle, Layers, Package, RefreshCw, Scale, Star, Truck, Wrench, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -142,5 +142,34 @@ export function StartShortcuts({ orgId }: { orgId: string | null }) {
         </li>
       ))}</ul>
     </div>
+  );
+}
+
+/** The personal start cards a link can open with: /request?card=… */
+export const QUICK_START_CARDS = ["service", "recurring", "supply", "rental"] as const;
+
+/** «ابدأ بسرعة» on the personal dashboard: each card opens the request with its type already chosen. */
+export function QuickStartCards({ hrefFor }: { hrefFor: (card: StartCard) => string }) {
+  const { L } = useI18n();
+  const cards: Array<{ key: StartCard; icon: LucideIcon; title: string }> = [
+    { key: "service", icon: Wrench, title: L("خدمة لمرة واحدة", "A one-off service") },
+    { key: "recurring", icon: RefreshCw, title: L("صيانة دورية", "Regular maintenance") },
+    { key: "supply", icon: Package, title: L("شراء منتجات", "Buying products") },
+    { key: "rental", icon: Truck, title: L("استئجار معدات", "Hiring equipment") },
+  ];
+  return (
+    <section className="surface p-4" data-testid="quick-start" aria-labelledby="quick-start-h">
+      <h2 id="quick-start-h" className="mb-3 font-semibold">{L("ابدأ بسرعة", "Quick start")}</h2>
+      <div className="grid grid-cols-2 gap-2">
+        {cards.map((c) => {
+          const I = c.icon;
+          return (
+            <Link key={c.key} href={hrefFor(c.key)} data-testid={`quick-${c.key}`} className="flex items-center gap-2 rounded-xl border border-border px-3 py-3 text-sm font-medium transition-colors hover:border-teal hover:bg-muted/50">
+              <I className="size-5 shrink-0 text-teal" aria-hidden /><span className="min-w-0">{c.title}</span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }

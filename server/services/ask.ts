@@ -233,7 +233,7 @@ export const askRouter = router({
     if (!c) return { messages: [] };
     const rows = await db().select().from(s.aiMessages).where(eq(s.aiMessages.conversationId, c.id))
       // a question and its answer share the same second: the answer comes after it
-      .orderBy(desc(s.aiMessages.createdAt), desc(sql`${s.aiMessages.role} = 'assistant'`)).limit(40);
+      .orderBy(desc(s.aiMessages.createdAt), desc(s.aiMessages.id)).limit(40);
     return {
       messages: rows.reverse().map((m) => ({ id: m.id, role: m.role, text: m.role === "user" ? m.content : null, answer: m.role === "assistant" ? parseAnswer(m.content) : null, feedback: m.feedback, at: m.createdAt })),
     };
@@ -247,8 +247,8 @@ export const askRouter = router({
     const res = await answerQuestion(a, input.account, scope, input.text);
     const c = (await conversationFor(a.user.id, input.account, true))!;
     const d = db();
-    const qId = newId();
-    const aId = newId();
+    // ids order the question before its answer (they share the same second)
+    const [qId, aId] = [newId(), newId()].sort();
     const now = new Date();
     // the question is kept as asked for its owner; staff review shows it with numbers and contacts masked
     await d.insert(s.aiMessages).values({ id: qId, conversationId: c.id, role: "user", content: input.text, provider: "rules", promptVersion: ASK_PROMPT_VERSION, intent: res.intent, answered: res.answered, createdAt: now });

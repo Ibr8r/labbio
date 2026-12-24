@@ -26,7 +26,7 @@ import { Note, Spinner } from "@/components/app/ui";
 import { roleLabel } from "@/pages/company/_shared";
 import { newRequestHref } from "@/lib/requestLinks";
 import { DraftFileList, SmartRequestBox } from "@/components/smart/SmartRequestBox";
-import { RequestTypeCards, START_CARD_EFFECT, StartShortcuts, startCardTitle } from "@/components/smart/RequestTypeCards";
+import { QUICK_START_CARDS, RequestTypeCards, START_CARD_EFFECT, StartShortcuts, startCardTitle } from "@/components/smart/RequestTypeCards";
 import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind, type StartCard } from "@/lib/guestDraft";
 import { useDebounced } from "@/pages/buyer/_shared";
 
@@ -298,7 +298,7 @@ export default function SmartRequest() {
   const [showChooser, setShowChooser] = useState(false);
   const [firstType, setFirstType] = useState<"single" | "items" | "tender">(tenderMode ? "tender" : "single");
   // step 1: the type card. A link that already says what it is (tender, supply, favourites, a category or text) skips the cards
-  const [startCard, setStartCard] = useState<StartCard | null>(() => tenderMode ? "tender" : inviteParam ? "favorites" : !orgParam && params.get("kind") === "supply" ? "supply" : null);
+  const [startCard, setStartCard] = useState<StartCard | null>(() => tenderMode ? "tender" : inviteParam ? "favorites" : !orgParam && params.get("kind") === "supply" ? "supply" : !orgParam && (QUICK_START_CARDS as readonly string[]).includes(params.get("card") ?? "") ? params.get("card") as StartCard : null);
   const [boq, setBoq] = useState<{ key: string; items: Array<{ description: string; quantity: string; unit: string; specs: string; keep: boolean }>; errors: string[] } | null>(null);
   const resumed = useRef(false);
 
