@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { SatisfactionPrompt } from "@/components/app/SatisfactionPrompt";
 import { LossInsights } from "../buyer/LossReasons";
 import { AlertTriangle, BarChart3, Boxes, Briefcase, Gavel, Library, PackageCheck, Store, Truck, Undo2, Wallet } from "lucide-react";
 import { useI18n } from "@/i18n";
@@ -32,6 +33,7 @@ export default function SupplierDashboard() {
         actions={<Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("فرص التوريد", "Supply opportunities")}</Link></Button>} />
 
       <SetupChecklist workspace="supplier" orgId={org.orgId} slim />
+      <SatisfactionPrompt accountKind="supplier" />
       <BusyMode />
 
       {isNew && (

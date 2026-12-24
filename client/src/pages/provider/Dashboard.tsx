@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { SatisfactionPrompt } from "@/components/app/SatisfactionPrompt";
 import { ExtraLangPicker } from "@/components/app/ExtraLangPicker";
 import { useActingProvider, useCurrentAccount } from "@/components/app/HeaderMenus";
 import { LossInsights } from "../buyer/LossReasons";
@@ -64,6 +65,7 @@ export default function Dashboard() {
       <SetupChecklist workspace="provider" slim />
 
       <ExtraLangPicker />
+      <SatisfactionPrompt accountKind="provider" />
 
       <BusyMode />
       <EmergencyAlerts />

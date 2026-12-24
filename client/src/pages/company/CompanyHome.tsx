@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { SatisfactionPrompt } from "@/components/app/SatisfactionPrompt";
 import { ClipboardList, FolderKanban, Hourglass, Plus, Workflow } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -103,6 +104,7 @@ export default function CompanyHome() {
       {header}
       <OrgPublishingNote org={o} />
       <SetupChecklist workspace="company" orgId={orgId} slim />
+      <SatisfactionPrompt accountKind="company" />
       {isNew ? (
         <StartSteps
           title={L("ثلاث خطوات لتبدأ الشراء باسم الشركة", "Three steps to start buying as the company")}

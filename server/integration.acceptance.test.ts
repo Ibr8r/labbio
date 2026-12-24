@@ -7219,4 +7219,30 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect(await caller(old).invite.claim({ code: mine.code })).toEqual({ counted: false });
     expect(await ic.invite.mine()).toMatchObject({ joined: 1, active: 0 });
   });
+
+  it("satisfaction: asked only to people who used the platform, once per 90 days; staff see NPS without names", async () => {
+    const { nps } = await import("./services/satisfaction");
+    expect(nps([10, 9, 8, 6, 0])).toMatchObject({ nps: 0, promoters: 2, passives: 1, detractors: 2, answers: 5 });
+    const newbie = await mkUser("Fresh person");
+    expect(await caller(newbie).satisfaction.due()).toEqual({ due: false });
+    // an older account with a published request is asked
+    const user = await mkUser("Seasoned Buyer");
+    await db().update(s.users).set({ createdAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(s.users.id, user.id));
+    const u2 = (await db().select().from(s.users).where(eq(s.users.id, user.id)))[0];
+    const uc = caller(u2);
+    expect(await uc.satisfaction.due()).toEqual({ due: false });
+    await publish(uc, reqInput(catIds["it-support-and-hardware-maintenance"]));
+    expect(await uc.satisfaction.due()).toEqual({ due: true });
+    // «later» hides it; an answer is stored once, with contact details masked
+    await uc.satisfaction.later({ accountKind: "buyer" });
+    expect(await uc.satisfaction.due()).toEqual({ due: false });
+    await uc.satisfaction.answer({ score: 9, comment: "Great, call me on 0501234567", accountKind: "buyer" });
+    await expect(uc.satisfaction.answer({ score: 3, accountKind: "buyer" })).rejects.toMatchObject({ message: "You already answered recently. Thank you" });
+    const board = await adminC.satisfaction.board({ days: 30 });
+    expect(board.overall.answers).toBeGreaterThanOrEqual(1);
+    const mineC = board.comments.find((c) => c.comment.startsWith("Great"));
+    expect(mineC?.comment).not.toContain("0501234567");
+    expect(JSON.stringify(board)).not.toContain("Seasoned");
+    await expect(uc.satisfaction.board({ days: 30 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
 });

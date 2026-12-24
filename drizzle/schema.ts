@@ -2261,3 +2261,21 @@ export const orgWebhooks = mysqlTable(
   },
   (t) => ({ byOrg: index("owh_org").on(t.orgId) }),
 );
+
+/**
+ * «رأيك في لبيبد»: the platform satisfaction question (0–10, would you recommend LabiBid) with an optional comment.
+ * Asked in the dashboards after the person has used the platform, at most once every 90 days; «later» (score null)
+ * hides it for 14 days. Staff see the board (NPS, by account type, by month, latest comments without names).
+ */
+export const platformFeedback = mysqlTable(
+  "platform_feedback",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    score: int("score"),
+    comment: varchar("comment", { length: 1000 }),
+    accountKind: varchar("accountKind", { length: 20 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byUser: index("pf_user").on(t.userId, t.createdAt), byTime: index("pf_time").on(t.createdAt) }),
+);

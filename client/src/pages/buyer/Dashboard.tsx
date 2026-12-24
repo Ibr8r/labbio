@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { SatisfactionPrompt } from "@/components/app/SatisfactionPrompt";
 import { ClipboardList, FolderKanban, Inbox, Plus } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { SavingsCard, FavoritesCard } from "@/components/app/BuyerInsights";
@@ -47,6 +48,7 @@ export default function Dashboard() {
           ]}
         />
         <PendingPreview ws="buyer" />
+      <SatisfactionPrompt accountKind="buyer" />
         <LegalLine />
       </div>
     );

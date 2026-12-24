@@ -55,6 +55,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Only the building manager can do this": "هذا الإجراء لمدير البناية فقط",
   "Add and verify your phone number first": "أضف رقم هاتفك ووثّقه أولاً",
   "Unknown webhook event": "حدث غير معروف للربط",
+  "You already answered recently. Thank you": "أجبت مؤخراً، شكراً لك",
   "Each day can appear only once": "لا يتكرر اليوم أكثر من مرة",
   "A day off must end on or after its start": "يجب أن تنتهي الإجازة في يوم بدايتها أو بعده",
   "Days off must be between today and one year ahead": "يجب أن تكون الإجازات بين اليوم وسنة من الآن",
