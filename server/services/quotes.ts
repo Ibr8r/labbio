@@ -101,7 +101,7 @@ export async function standardTaxRate(tx: DbOrTx, countryCode = "AE", at = new D
   return hit ? { id: hit.id, nameAr: hit.nameAr, nameEn: hit.nameEn, rate: hit.rate, isInclusive: hit.isInclusive } : { id: null, nameAr: "No tax", nameEn: "No tax", rate: "0", isInclusive: false };
 }
 
-async function nextAlias(tx: DbOrTx, requestId: string) {
+export async function nextAlias(tx: DbOrTx, requestId: string) {
   const rows = await tx.select({ alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.requestId, requestId));
   const used = new Set(rows.map((r) => r.alias));
   for (let i = 0; i < 2000; i++) if (!used.has(aliasFor(i))) return aliasFor(i);
@@ -235,6 +235,8 @@ async function submitQuote(tx: DbOrTx, a: Actor, quotationId: string) {
   await assertCanQuote(tx, a, r.id);
   await assertTenderMayQuote(tx, a, r, true);
   const isRevision = q.status !== "draft";
+  // a request with visit times: the first offer comes after a booked (or done) site visit
+  if (!isRevision) await (await import("./siteVisits")).assertVisitBeforeOffer(tx, r, a.user.id);
   const newStatus = isRevision ? "revised" : "submitted";
   if (isRevision) assertTransition(QUOTE_SM, q.status as never, newStatus, "provider");
   const now = new Date();

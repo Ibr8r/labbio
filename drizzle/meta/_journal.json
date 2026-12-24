@@ -330,6 +330,13 @@
       "when": 1798095113909,
       "tag": "0046_provider_logo",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "5",
+      "when": 1798100622871,
+      "tag": "0047_new_features",
+      "breakpoints": true
     }
   ]
 }

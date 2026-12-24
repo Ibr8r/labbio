@@ -312,6 +312,11 @@ export const branches = mysqlTable("branches", {
   phone: varchar("phone", { length: 40 }),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: created(),
+  /** what kind of site this branch is (villa, office, shop, warehouse…) and its area, for requests and the site history */
+  kind: varchar("kind", { length: 30 }),
+  area: varchar("area", { length: 200 }),
+  /** {areaSqm, rooms, floors, acUnits, notes}: the details a provider asks about */
+  details: json("details"),
 });
 
 export const costCenters = mysqlTable("cost_centers", {
@@ -470,6 +475,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   capacityNote: varchar("capacityNote", { length: 300 }),
   /** «Busy» until this time: no new matched opportunities are announced to this profile (direct invitations still are). Work and offers already running are not affected. */
   busyUntil: timestamp("busyUntil"),
+  /** hears of urgent requests in its emirates (a few hours to answer); the provider can turn it off */
+  emergencyAlerts: boolean("emergencyAlerts").default(true).notNull(),
   /** With saved opportunity alerts: hear only of new opportunities that match an alert (the list still shows all). */
   alertsOnly: boolean("alertsOnly").default(false).notNull(),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
@@ -682,11 +689,21 @@ export const serviceRequests = mysqlTable(
     sourcingProjectId: varchar("sourcingProjectId", { length: 26 }),
     /** Set by the client for one request it is creating (smart request box): a retry or double click returns the same request. */
     clientRef: varchar("clientRef", { length: 64 }),
+    /** one of the person's saved sites (buyer_sites); a company request uses branchId */
+    siteId: varchar("siteId", { length: 26 }),
+    /** urgent request: offers within hours, sent at once to available providers in the emirate */
+    emergency: boolean("emergency").default(false).notNull(),
+    /** group request: neighbours join with their own units through this code until the organizer publishes */
+    groupCode: varchar("groupCode", { length: 16 }),
+    /** ordered from a provider's fixed-price package (no competition) */
+    packageId: varchar("packageId", { length: 26 }),
     createdAt: created(),
     updatedAt: updated(),
   },
   (t) => ({
     buyer: index("sr_buyer").on(t.buyerUserId, t.status),
+    groupCode: uniqueIndex("sr_group_code").on(t.groupCode),
+    site: index("sr_site").on(t.siteId),
     sourcing: index("sr_sourcing").on(t.sourcingProjectId),
     org: index("sr_org").on(t.buyerOrgId, t.status),
     statusDeadline: index("sr_status_deadline").on(t.status, t.quotesDeadline),
@@ -1944,4 +1961,94 @@ export const termsAcceptances = mysqlTable(
     acceptedAt: timestamp("acceptedAt").defaultNow().notNull(),
   },
   (t) => ({ once: uniqueIndex("ta_user_slug_version").on(t.userId, t.slug, t.version) }),
+);
+
+/** A person's saved sites (home, villa, apartment…): picked when making a request, with the history of work done there. Companies use branches. */
+export const buyerSites = mysqlTable(
+  "buyer_sites",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    kind: varchar("kind", { length: 30 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    city: varchar("city", { length: 120 }),
+    area: varchar("area", { length: 200 }),
+    /** PRIVATE: shared with a provider only after award (or a booked site visit), like a request's private address */
+    addressLine: varchar("addressLine", { length: 300 }),
+    /** {areaSqm, rooms, floors, acUnits, notes} */
+    details: json("details"),
+    isActive: boolean("isActive").default(true).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byUser: index("bs_user").on(t.userId, t.isActive) }),
+);
+
+/** Neighbours who joined a group request with their own units; each gets their own contract and project at award. */
+export const requestGroupMembers = mysqlTable(
+  "request_group_members",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    units: int("units").notNull(),
+    /** PRIVATE: {line1, notes}, shown to the provider of this member's own project only */
+    privateAddress: json("privateAddress"),
+    note: varchar("note", { length: 300 }),
+    status: mysqlEnum("status", ["joined", "left"]).default("joined").notNull(),
+    projectId: varchar("projectId", { length: 26 }),
+    joinedAt: timestamp("joinedAt").defaultNow().notNull(),
+    leftAt: timestamp("leftAt"),
+  },
+  (t) => ({ once: uniqueIndex("rgm_request_user").on(t.requestId, t.userId), byUser: index("rgm_user").on(t.userId) }),
+);
+
+/** Times the client offers for a site visit before offers; one provider books one time. */
+export const siteVisitSlots = mysqlTable(
+  "site_visit_slots",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    status: mysqlEnum("status", ["open", "booked", "visited", "missed", "cancelled"]).default("open").notNull(),
+    providerUserId: int("providerUserId"),
+    providerProfileId: varchar("providerProfileId", { length: 26 }),
+    bookedAt: timestamp("bookedAt"),
+    reminderSentAt: timestamp("reminderSentAt"),
+    outcomeAt: timestamp("outcomeAt"),
+    createdAt: created(),
+  },
+  (t) => ({ byRequest: index("svs_request").on(t.requestId, t.startsAt), byProvider: index("svs_provider").on(t.providerUserId, t.status) }),
+);
+
+/** A provider's fixed-price service: a client orders it directly (no competition) and it becomes a contract and project. */
+export const servicePackages = mysqlTable(
+  "service_packages",
+  {
+    id: id(),
+    packageNo: varchar("packageNo", { length: 32 }).notNull().unique(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    title: varchar("title", { length: 200 }).notNull(),
+    description: text("description").notNull(),
+    /** what is included, one per line */
+    includes: text("includes"),
+    /** price before VAT, per unit */
+    price: money("price").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    unitLabel: varchar("unitLabel", { length: 60 }),
+    maxUnits: int("maxUnits").default(1).notNull(),
+    durationDays: int("durationDays"),
+    warrantyMonths: int("warrantyMonths"),
+    /** emirates served by this package (subset of the provider's areas); empty = all of them */
+    emirates: json("emirates"),
+    status: mysqlEnum("status", ["active", "paused", "archived"]).default("active").notNull(),
+    ordersCount: int("ordersCount").default(0).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byProvider: index("sp_provider").on(t.providerProfileId, t.status), byCategory: index("sp_category").on(t.categoryId, t.status) }),
 );

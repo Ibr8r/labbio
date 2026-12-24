@@ -39,7 +39,9 @@ async function summarize(projectIds: string[], a: Actor) {
     const aw = awards.filter((x) => x.requestId === r.id);
     return {
       id: r.id, requestNo: r.requestNo, title: r.title, status: r.status, requestType: r.requestType, competitionMode: r.competitionMode,
-      projectId: r.sourcingProjectId!, quotesDeadline: r.quotesDeadline, createdAt: r.createdAt, currency: r.currency,
+      projectId: r.sourcingProjectId!,
+      // materials from merchants, or a part of the work given to another provider (subcontracting)
+      kind: r.requestType === "service" ? ("subcontract" as const) : ("materials" as const), quotesDeadline: r.quotesDeadline, createdAt: r.createdAt, currency: r.currency,
       offers: Number(quoteCounts.find((q) => q.requestId === r.id)?.c ?? 0),
       awarded: aw.length ? round2(aw.reduce((acc, x) => acc.plus(x.amount), D(0))) : null,
       orders: orders.filter((o) => o.requestId === r.id).map((o) => ({ id: o.id, projectNo: o.projectNo, status: o.status })),
@@ -78,12 +80,15 @@ export const sourcingRouter = router({
     const contract = (await d.select({ total: s.contracts.total, currency: s.contracts.currency }).from(s.contracts).where(eq(s.contracts.id, project.contractId)).limit(1))[0];
     const requests = await summarize([project.id], ctx.actor);
     const committed = requests.reduce((acc, r) => acc.plus(r.awarded ?? 0), D(0));
+    const subcontracted = requests.filter((r) => r.kind === "subcontract").reduce((acc, r) => acc.plus(r.awarded ?? 0), D(0));
     const value = contract ? D(contract.total) : null;
     return {
       canSource: Boolean(p),
       contractValue: value ? round2(value) : null,
       currency: contract?.currency ?? "AED",
       materialsCommitted: round2(committed),
+      // the part of «committed» given to other providers (subcontracting); the rest is materials
+      subcontracted: round2(subcontracted),
       remaining: value ? round2(value.minus(committed)) : null,
       materialsSharePct: value && value.gt(0) ? Number(committed.div(value).times(100).toFixed(1)) : null,
       requests,

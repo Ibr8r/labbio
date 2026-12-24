@@ -1,3 +1,4 @@
+import { groupShares } from "./groupRequests";
 import { ownerNames, ownerView, withOwner } from "./projectOwner";
 import { partyImagesFor } from "./profileImages";
 import { cancelStages, claimFor, createStages, stagesOf, stageView, syncStages } from "./paymentStages";
@@ -142,7 +143,7 @@ export const AWARD_INPUT = z.object({
  * When the buying company has an award policy for this amount, nothing is awarded yet: an approval is opened and
  * runs this again, as approved, once the last step agrees (see the registration at the end of this file).
  */
-async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_INPUT>, approved = false) {
+export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_INPUT>, approved = false) {
   const q0 = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId))), "Quotation");
   const r0 = await loadRequest(tx, q0.requestId);
   // lock the request: serializes concurrent accept requests for the same request
@@ -277,45 +278,60 @@ async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_I
     await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
   }
   // contract
-  const contractId = newId();
   const cType = r.requestType === "rental" ? "rental_agreement" : r.requestType === "supply" ? "purchase_order" : "service_contract";
-  const contractNo = await nextDocNo(tx, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR", now);
   const provider = must(await first(tx.select().from(s.providerProfiles).where(eq(s.providerProfiles.id, q.providerProfileId))), "Provider");
-  const snapshot = {
-    request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
-    paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: r.privateAddress },
-    quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, paymentPlan: q.paymentPlan ?? null, requestedPaymentPlan: r.paymentPlan ?? null, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
-    items: itemsSnapshot,
-    provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
-    partial: isPartial,
-    termsDraft: true,
-  };
-  await tx.insert(s.contracts).values({ id: contractId, contractNo, requestId: r.id, awardId, type: cType, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, status: "issued", snapshot: snapshot as object, total: amount, currency: r.currency, issuedAt: now });
-  // project + milestones
-  const projectId = newId();
-  const projectNo = await nextDocNo(tx, "LAB-PRJ", now);
-  await tx.insert(s.projects).values({ id: projectId, projectNo, requestId: r.id, awardId, contractId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: itemsSnapshot, description: r.description } as object, priceSnapshot: { total: amount, currency: r.currency, lines: itemsSnapshot } as object, startDate: r.startDate ?? null });
-  const msSource = itemsSnapshot.length ? itemsSnapshot : [{ description: r.title, quantity: "1", unit: null, unitPrice: amount, taxRatePct: "0", lineNet: amount, taxAmount: "0.00", lineTotal: amount }];
-  const milestoneByItem = new Map<string, string>();
-  for (const [i, it] of msSource.entries()) {
-    const mid = newId();
-    await tx.insert(s.milestones).values({ id: mid, projectId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
-    const rid = (it as { requestItemId?: string | null }).requestItemId;
-    if (rid) milestoneByItem.set(rid, mid);
+  // a group request: each neighbour gets their own contract and project for their own units (the organizer first);
+  // otherwise one party, the client, for the whole award
+  const group = r.groupCode ? await groupShares(tx, r.id, amount, itemsSnapshot) : null;
+  const parties = group ?? [{ userId: r.buyerUserId, memberId: null as string | null, amount, items: itemsSnapshot, privateAddress: r.privateAddress, units: null as number | null }];
+  let contractId = "", contractNo = "", projectId = "", projectNo = "";
+  for (const [pi, party] of parties.entries()) {
+    const cId = newId();
+    const cNo = await nextDocNo(tx, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR", now);
+    const snapshot = {
+      request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
+      paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: party.privateAddress },
+      quotation: { quoteNo: q.quoteNo, pricingModel: q.pricingModel, paymentTerms: q.paymentTerms, paymentPlan: q.paymentPlan ?? null, requestedPaymentPlan: r.paymentPlan ?? null, warrantyMonths: q.warrantyMonths, inclusions: q.inclusions, exclusions: q.exclusions, alternatives: q.alternatives, notes: q.notes, timelineDays: q.timelineDays, taxSnapshot: q.taxSnapshot },
+      items: party.items,
+      provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
+      partial: isPartial,
+      ...(group ? { group: { units: party.units, totalUnits: group.reduce((acc, x) => acc + (x.units ?? 0), 0), awardTotal: amount, members: group.length } } : {}),
+      termsDraft: true,
+    };
+    await tx.insert(s.contracts).values({ id: cId, contractNo: cNo, requestId: r.id, awardId, type: cType, buyerUserId: party.userId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, status: "issued", snapshot: snapshot as object, total: party.amount, currency: r.currency, issuedAt: now });
+    // project + milestones
+    const pId = newId();
+    const pNo = await nextDocNo(tx, "LAB-PRJ", now);
+    await tx.insert(s.projects).values({ id: pId, projectNo: pNo, requestId: r.id, awardId, contractId: cId, buyerUserId: party.userId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: party.items, description: r.description } as object, priceSnapshot: { total: party.amount, currency: r.currency, lines: party.items } as object, startDate: r.startDate ?? null });
+    const msSource = party.items.length ? party.items : [{ description: r.title, quantity: "1", unit: null, unitPrice: party.amount, taxRatePct: "0", lineNet: party.amount, taxAmount: "0.00", lineTotal: party.amount }];
+    const milestoneByItem = new Map<string, string>();
+    for (const [i, it] of msSource.entries()) {
+      const mid = newId();
+      await tx.insert(s.milestones).values({ id: mid, projectId: pId, title: it.description.slice(0, 300), status: "pending", amount: round2(it.lineNet), sortOrder: i });
+      const rid = (it as { requestItemId?: string | null }).requestItemId;
+      if (rid) milestoneByItem.set(rid, mid);
+    }
+    // the accepted offer's payment schedule becomes the contract's stages (one invoice per stage once it is due)
+    await createStages(tx, { projectId: pId, contractId: cId, plan: (q.paymentPlan as PaymentPlan | null) ?? null, total: party.amount, itemIdByNo: new Map(reqItems.map((x) => [x.itemNo, x.id])), milestoneByItem });
+    if (party.memberId) await tx.update(s.requestGroupMembers).set({ projectId: pId }).where(eq(s.requestGroupMembers.id, party.memberId));
+    if (pi === 0) { contractId = cId; contractNo = cNo; projectId = pId; projectNo = pNo; }
   }
-  // the accepted offer's payment schedule becomes the contract's stages (one invoice per stage once it is due)
-  await createStages(tx, { projectId, contractId, plan: (q.paymentPlan as PaymentPlan | null) ?? null, total: amount, itemIdByNo: new Map(reqItems.map((x) => [x.itemNo, x.id])), milestoneByItem });
   // identity reveal (both directions) — only parties of this deal
   const buyerMembers = await orgUserIds(tx, r.buyerOrgId);
   const providerMembers = await orgUserIds(tx, provider.orgId);
   const revealRows: Array<typeof s.identityReveals.$inferInsert> = [];
   for (const to of [...new Set([q.providerUserId, ...providerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: r.buyerUserId, revealedToUserId: to, scope: "award_buyer_identity", revealedByUserId: a.user.id });
   for (const to of [...new Set([r.buyerUserId, ...buyerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: q.providerUserId, revealedToUserId: to, scope: "award_provider_identity", revealedByUserId: a.user.id });
+  // a group request: the provider learns who each neighbour is, and each neighbour learns who the provider is
+  for (const m of group?.slice(1) ?? []) {
+    for (const to of [...new Set([q.providerUserId, ...providerMembers])]) revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: m.userId, revealedToUserId: to, scope: "award_buyer_identity", revealedByUserId: a.user.id });
+    revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: q.providerUserId, revealedToUserId: m.userId, scope: "award_provider_identity", revealedByUserId: a.user.id });
+  }
   for (const rr of revealRows) await tx.insert(s.identityReveals).values(rr);
-  await tx.update(s.contracts).set({ identityRevealedAt: now }).where(eq(s.contracts.id, contractId));
+  await tx.update(s.contracts).set({ identityRevealedAt: now }).where(eq(s.contracts.awardId, awardId));
   await tx.update(s.providerProfiles).set({ quotesWon: sql`${s.providerProfiles.quotesWon} + 1` }).where(eq(s.providerProfiles.id, provider.id));
   const sellerNotifs = [...new Set([q.providerUserId, ...providerMembers])];
-  const buyerNotifs = [...new Set([r.buyerUserId, ...buyerMembers])];
+  const buyerNotifs = [...new Set([r.buyerUserId, ...buyerMembers, ...(group?.map((m) => m.userId) ?? [])])];
   await notify(tx, sellerNotifs, { type: "award.won", titleAr: "مبروك! ربحت الطلب", titleEn: "You won the request", bodyEn: `You won ${r.requestNo}. Review the contract and confirm the schedule.`, bodyAr: `فزت بالطلب ${r.requestNo}. راجع العقد وأكّد الجدول الزمني.`, link: `/provider/projects/${projectId}`, priority: "high", dedupeKey: `award:${awardId}` });
   await notify(tx, buyerNotifs, { type: "award.created", titleAr: "تمت الترسية", titleEn: "Award confirmed", bodyEn: `You awarded ${r.requestNo}. Provider identity is now revealed to you.`, bodyAr: `تمت ترسية ${r.requestNo}. أصبحت هوية المزود ظاهرة لك.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `award-b:${awardId}` });
   // notify losing providers (alias only)

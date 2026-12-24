@@ -2328,7 +2328,8 @@ suite("scenario 15: a provider sources its project's materials from suppliers", 
     expect((await supplierC.sourcing.projects()).length).toBe(0);
     await expect(ac[2].c.request.publish(srcInput({ sourcingProjectId: projectId }))).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(ac[2].c.sourcing.forProject({ projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId, requestType: "service" }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/supply or rental/i) });
+    // materials are supply or rental; «service» is subcontracting (scenario 72); other types are refused
+    await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId, requestType: "recurring" }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/supply or rental/i) });
     await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: "z".repeat(26) }))).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId, title: `Materials for ${projects[0].projectNo}` }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/project/i) });
     const r = await ac[0].c.request.publish(srcInput({ sourcingProjectId: projectId }));
@@ -6417,5 +6418,262 @@ suite("scenario 71: personal photo and company logo — own and staff always, th
     expect((await http(await mkUser("Logo stranger 2"), `/api/orgs/${orgId}/logo`)).status).toBe(404);
     pj = (await pv.c.project.get({ id: res.projectId })) as unknown as typeof pj;
     expect(pj.partyImages.buyer).toBe(`/api/orgs/${orgId}/logo`);
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+suite("scenario 72: my sites, urgent requests, group requests, site visits, subcontracting, fixed-price packages", () => {
+  const notifsOf = (userId: number, type: string, link?: string) =>
+    db().select().from(s.notifications).where(and(eq(s.notifications.userId, userId), eq(s.notifications.type, type), ...(link ? [sql`${s.notifications.link} LIKE ${"%" + link + "%"}`] : [])));
+
+  it("my sites: a saved site fills the request, providers see its size (never its name or address), and its history lists the work", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const me = await mkUser("Sites buyer");
+    const mc = caller(me);
+    const { id: siteId } = await mc.site.save({ name: "Jumeirah villa", kind: "villa", emirateCode: "DXB", city: "Dubai", area: "Jumeirah 2", addressLine: "Villa 7, street 21", details: { areaSqm: 450, rooms: 5, acUnits: 8 } });
+    expect((await mc.site.mine()).map((x) => x.name)).toEqual(["Jumeirah villa"]);
+    // someone else's site is not found, for reading or for a request
+    const other = caller(await mkUser("Sites other"));
+    await expect(other.site.history({ id: siteId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(other.request.publish(reqInput(cat, { siteId }))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the site fills the place and the private address
+    const rid = (await publish(mc, reqInput(cat, { siteId, emirateCode: undefined, city: undefined, area: undefined, privateAddress: undefined }))).id;
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
+    expect(row).toMatchObject({ siteId, emirateCode: "DXB", city: "Dubai", area: "Jumeirah 2" });
+    expect(row.privateAddress).toEqual({ line1: "Villa 7, street 21" });
+    const pv = await newProvider("site", cat);
+    const view = (await pv.c.request.providerView({ id: rid })) as unknown as { siteId: string | null; privateAddress: unknown; siteInfo: { kind: string; details: { areaSqm: number; acUnits: number } } | null };
+    expect(view.siteId).toBeNull();
+    expect(view.privateAddress).toBeNull();
+    expect(view.siteInfo).toMatchObject({ kind: "villa", details: { areaSqm: 450, acUnits: 8 } });
+    expect(JSON.stringify(view)).not.toContain("Jumeirah villa");
+    const items = await reqItems(rid);
+    const qId = await quoteFor(pv.c, rid, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "700", requestItemId: it.id })));
+    const award = (await mc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
+    const h = await mc.site.history({ id: siteId });
+    expect(h.requests.map((x) => x.id)).toEqual([rid]);
+    expect(h.projects).toHaveLength(1);
+    expect(h.projects[0]).toMatchObject({ id: award.projectId, provider: pv.displayName });
+    // archived: off the list, history kept; a company request cannot use a personal site
+    await mc.site.setActive({ id: siteId, active: false });
+    expect(await mc.site.mine()).toHaveLength(0);
+    expect((await mc.site.history({ id: siteId })).projects).toHaveLength(1);
+    const coId = await companyFor(mc, { ...biz(`Sites Co ${Date.now()}`), emirateCode: "DXB" });
+    await expect(mc.request.publish(reqInput(cat, { siteId, buyerOrgId: coId }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/branch/i) });
+    // a company keeps its sites as branches, with the same details and history
+    await mc.org.saveBranch({ orgId: coId, name: "Warehouse Al Quoz", emirateCode: "DXB", city: "Dubai", kind: "warehouse", area: "Al Quoz 3", details: { areaSqm: 2000, acUnits: 12 }, isActive: true } as never);
+    const br = (await mc.org.branches({ orgId: coId }))[0];
+    expect(br).toMatchObject({ kind: "warehouse", area: "Al Quoz 3", details: { areaSqm: 2000, acUnits: 12 } });
+    const crid = (await publish(mc, reqInput(cat, { buyerOrgId: coId, branchId: br.id }))).id;
+    expect((await mc.site.branchHistory({ orgId: coId, branchId: br.id })).requests.map((x) => x.id)).toEqual([crid]);
+    const cview = (await pv.c.request.providerView({ id: crid })) as unknown as { siteInfo: { kind: string } | null; branchId: string | null };
+    expect(cview.branchId).toBeNull();
+    expect(cview.siteInfo).toMatchObject({ kind: "warehouse" });
+    await expect(other.site.branchHistory({ orgId: coId, branchId: br.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("urgent request: offers within 2–6 hours, sent at once to available providers who keep urgent alerts on", async () => {
+    const cat = catIds["it-support-and-hardware-maintenance"];
+    const on = await newProvider("urg-on", cat, ["RAK"]);
+    const off = await newProvider("urg-off", cat, ["RAK"]);
+    const busy = await newProvider("urg-busy", cat, ["RAK"]);
+    const far = await newProvider("urg-far", cat, ["FUJ"]);
+    await off.c.provider.setEmergencyAlerts({ on: false });
+    await busy.c.provider.setBusy({ until: inDays(5).toISOString() });
+    invalidateMatchCache();
+    const me = caller(await mkUser("Urgent buyer"));
+    const urgent = (over: Record<string, unknown> = {}) => reqInput(cat, { emirateCode: "RAK", city: "Ras Al Khaimah", area: "Al Nakheel", emergency: true, quotesDeadline: new Date(Date.now() + 3 * 3_600_000), ...over });
+    await expect(publish(me, urgent({ quotesDeadline: new Date(Date.now() + 10 * 3_600_000) }))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/2 to 6 hours/) });
+    await expect(publish(me, urgent({ quotesDeadline: new Date(Date.now() + 20 * 60_000) }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(publish(me, urgent({ executionMode: "remote" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const rid = (await publish(me, urgent())).id;
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
+    expect(row).toMatchObject({ emergency: true, urgency: "high" });
+    expect(await notifsOf(on.u.id, "request.emergency", rid)).toHaveLength(1);
+    expect((await notifsOf(on.u.id, "request.emergency", rid))[0].priority).toBe("high");
+    for (const p of [off, busy, far]) expect(await notifsOf(p.u.id, "request.emergency", rid)).toHaveLength(0);
+    // who did not hear of it cannot quote on it either; the one who did can
+    const items = await reqItems(rid);
+    await expect(quoteFor(off.c, rid, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "100", requestItemId: it.id })))).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await quoteFor(on.c, rid, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "100", requestItemId: it.id })));
+    const feed = (await on.c.request.opportunities({ page: 1, pageSize: 50 } as never)) as unknown as { items: Array<{ id: string; emergency: boolean }> };
+    expect(feed.items.find((x) => x.id === rid)?.emergency).toBe(true);
+    await off.c.provider.setEmergencyAlerts({ on: true });
+  });
+
+  it("group request: neighbours join with their units, the line counts everyone, and each one gets their own contract and project", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const org = await mkUser("Group organizer");
+    const oc = caller(org);
+    const n1 = await mkUser("Group neighbour");
+    const nc = caller(n1);
+    const one = (over: Record<string, unknown> = {}) => reqInput(cat, { title: "AC cleaning for our building", description: "Deep cleaning of split AC units for several flats in the same building in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }], ...over });
+    // two lines cannot be a group
+    const two = (await oc.request.saveDraft(reqInput(cat) as never)) as { id: string };
+    await expect(oc.groupRequest.open({ requestId: two.id, units: 2 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/one line/) });
+    const draft = (await oc.request.saveDraft(one() as never)) as { id: string };
+    const { code } = await oc.groupRequest.open({ requestId: draft.id, units: 2 });
+    expect(code).toMatch(/^[A-Z0-9]{8}$/);
+    // anyone with the link sees what it is about, never who or where
+    const pv0 = await anon.groupRequest.preview({ code });
+    expect(pv0).toMatchObject({ title: "AC cleaning for our building", members: 1, totalUnits: 2, open: true });
+    expect(JSON.stringify(pv0)).not.toContain("Al Wasl");
+    // publishing alone is refused: the group needs a neighbour
+    await expect(oc.request.publish({ ...one(), id: draft.id } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/neighbour/) });
+    await nc.groupRequest.join({ code, units: 3, addressLine: "Flat 1204, Marina Tower" });
+    expect(await notifsOf(org.id, "group.joined", draft.id)).toHaveLength(1);
+    expect((await oc.groupRequest.members({ requestId: draft.id })).totalUnits).toBe(5);
+    await expect(nc.groupRequest.members({ requestId: draft.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const pub = await publish(oc, { ...one(), id: draft.id } as never);
+    expect(pub.status).toBe("published");
+    const items = await reqItems(draft.id);
+    expect(items).toHaveLength(1);
+    expect(money(items[0].quantity)).toBe("5.00");
+    // joining is closed once published
+    await expect(caller(await mkUser("Late neighbour")).groupRequest.join({ code, units: 1, addressLine: "Flat 99" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/closed/) });
+    await expect(nc.groupRequest.leave({ requestId: draft.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const pv = await newProvider("group", cat);
+    const qId = await quoteFor(pv.c, draft.id, [{ description: "AC unit deep cleaning", quantity: "5", unitPrice: "100", requestItemId: items[0].id }]);
+    const award = (await oc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string; amount: string };
+    expect(money(award.amount)).toBe("525.00");
+    const projects = await db().select().from(s.projects).where(eq(s.projects.requestId, draft.id));
+    expect(projects).toHaveLength(2);
+    const contracts = await db().select().from(s.contracts).where(eq(s.contracts.requestId, draft.id));
+    const byBuyer = (u: number) => contracts.find((c) => c.buyerUserId === u)!;
+    expect(money(byBuyer(org.id).total)).toBe("210.00");
+    expect(money(byBuyer(n1.id).total)).toBe("315.00");
+    expect((byBuyer(n1.id).snapshot as { request: { buyerPrivateAddress: unknown } }).request.buyerPrivateAddress).toEqual({ line1: "Flat 1204, Marina Tower" });
+    const mine = await nc.groupRequest.joined();
+    const nProject = projects.find((p) => p.buyerUserId === n1.id)!;
+    expect(mine.find((x) => x.requestId === draft.id)).toMatchObject({ myUnits: 3, totalUnits: 5, projectId: nProject.id });
+    // each sees their own project; the provider sees both
+    expect(((await nc.project.get({ id: nProject.id })) as unknown as { id: string }).id).toBe(nProject.id);
+    await expect(oc.project.get({ id: nProject.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(((await pv.c.project.get({ id: nProject.id })) as unknown as { id: string }).id).toBe(nProject.id);
+    expect(await notifsOf(n1.id, "award.created")).not.toHaveLength(0);
+  });
+
+  it("site visits: the client offers times, a provider books one before its offer and sees the address, reminders go a day before", async () => {
+    const cat = catIds["scaffolding-rental"];
+    const me = await mkUser("Visit buyer");
+    const mc = caller(me);
+    const a = await newProvider("visit-a", cat, ["SHJ"]);
+    const b = await newProvider("visit-b", cat, ["SHJ"]);
+    const rid = (await publish(mc, reqInput(cat, { emirateCode: "SHJ", city: "Sharjah", area: "Al Nahda", siteVisitRequired: true, quotesDeadline: inDays(5) }))).id;
+    const at = (h: number) => new Date(Date.now() + h * 3_600_000);
+    await expect(mc.siteVisit.addSlots({ requestId: rid, slots: [{ startsAt: at(30), endsAt: at(29) }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(mc.siteVisit.addSlots({ requestId: rid, slots: [{ startsAt: at(200), endsAt: at(201) }] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/deadline/) });
+    await expect(mc.siteVisit.addSlots({ requestId: rid, slots: [{ startsAt: at(30), endsAt: at(32) }, { startsAt: at(31), endsAt: at(33) }] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/overlap/) });
+    await mc.siteVisit.addSlots({ requestId: rid, slots: [{ startsAt: at(30), endsAt: at(32) }, { startsAt: at(50), endsAt: at(51) }, { startsAt: at(3), endsAt: at(4) }] });
+    await expect(caller(await mkUser("Visit stranger")).siteVisit.addSlots({ requestId: rid, slots: [{ startsAt: at(60), endsAt: at(61) }] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    let va = await a.c.siteVisit.forProvider({ requestId: rid });
+    expect(va).toMatchObject({ required: true, mine: null });
+    expect(va!.open).toHaveLength(3);
+    const items = await reqItems(rid);
+    const lines = items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "300", requestItemId: it.id }));
+    // no offer before a booked visit
+    await expect(quoteFor(a.c, rid, lines)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/site visit/) });
+    const first = va!.open.find((x) => x.startsAt.getTime() > Date.now() + 20 * 3_600_000)!;
+    await a.c.siteVisit.book({ slotId: first.id });
+    expect(await notifsOf(me.id, "visit.booked", rid)).toHaveLength(1);
+    await expect(b.c.siteVisit.book({ slotId: first.id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Another provider/) });
+    await expect(a.c.siteVisit.book({ slotId: va!.open[0].id === first.id ? va!.open[1].id : va!.open[0].id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already booked/) });
+    va = await a.c.siteVisit.forProvider({ requestId: rid });
+    expect(va!.mine).toMatchObject({ id: first.id, status: "booked", canCancel: true, address: { line1: "Villa 12, Al Wasl Road" }, contactPhone: "+971 50 123 4567" });
+    const vb = await b.c.siteVisit.forProvider({ requestId: rid });
+    expect(vb!.mine).toBeNull();
+    expect(JSON.stringify(vb)).not.toContain("Al Wasl");
+    expect(vb!.open).toHaveLength(2);
+    // the client sees the times booked, anonymously
+    const fr = await mc.siteVisit.forRequest({ requestId: rid });
+    expect(fr.slots.find((x) => x.id === first.id)).toMatchObject({ status: "booked", booked: true, visitorNo: 1 });
+    expect(JSON.stringify(fr)).not.toContain(a.displayName);
+    await quoteFor(a.c, rid, lines);
+    // a booking within a day is reminded once
+    const soon = vb!.open.find((x) => x.startsAt.getTime() < Date.now() + 5 * 3_600_000)!;
+    await b.c.siteVisit.book({ slotId: soon.id });
+    const { sweepSiteVisitReminders } = await import("./services/siteVisits");
+    expect(await sweepSiteVisitReminders(db())).toBeGreaterThanOrEqual(1);
+    await sweepSiteVisitReminders(db());
+    expect(await notifsOf(b.u.id, "visit.reminder", rid)).toHaveLength(1);
+    expect(await notifsOf(me.id, "visit.reminder", rid)).toHaveLength(1);
+    // too late to cancel two hours before; not yet time to mark the outcome
+    await db().update(s.siteVisitSlots).set({ startsAt: at(1.5), endsAt: at(2.5) }).where(eq(s.siteVisitSlots.id, soon.id));
+    await expect(b.c.siteVisit.cancelBooking({ slotId: soon.id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/two hours/) });
+    await expect(mc.siteVisit.markOutcome({ slotId: soon.id, outcome: "visited" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await db().update(s.siteVisitSlots).set({ startsAt: at(-2), endsAt: at(-1) }).where(eq(s.siteVisitSlots.id, soon.id));
+    await mc.siteVisit.markOutcome({ slotId: soon.id, outcome: "visited" });
+    // the client cancels a booked time: the provider hears it
+    await mc.siteVisit.cancelSlot({ slotId: first.id });
+    expect(await notifsOf(a.u.id, "visit.cancelled", rid)).toHaveLength(1);
+  });
+
+  it("subcontracting: a provider gives a part of its project to other providers (never itself, never merchants); its client never sees it", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const client = await mkUser("Sub client");
+    const cc = caller(client);
+    const main = await newProvider("sub-main", cat);
+    const sub = await newProvider("sub-sub", cat);
+    const rid = (await publish(cc, reqInput(cat))).id;
+    const items = await reqItems(rid);
+    const qId = await quoteFor(main.c, rid, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "900", requestItemId: it.id })));
+    const { projectId } = (await cc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
+    const subInput = reqInput(cat, { title: "Installation crew for two split AC units", description: "We need an installation crew for two split AC units, materials on site, in Dubai.", requestType: "service", sourcingProjectId: projectId, contact: undefined });
+    const sr = await main.c.request.publish(subInput);
+    const srow = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, sr.id)))[0];
+    const matched = await matchProviders(db(), srow);
+    expect(matched.some((m) => m.userId === sub.u.id)).toBe(true);
+    expect(matched.some((m) => m.userId === main.u.id)).toBe(false);
+    const subQ = await quoteFor(sub.c, sr.id, (await reqItems(sr.id)).map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "250", requestItemId: it.id })));
+    const forP = await main.c.sourcing.forProject({ projectId });
+    expect(forP!.requests.find((x) => x.id === sr.id)).toMatchObject({ kind: "subcontract", offers: 1 });
+    const subAward = (await main.c.award.accept({ quotationId: subQ, confirm: true })) as unknown as { projectId: string };
+    const sp = (await db().select().from(s.projects).where(eq(s.projects.id, subAward.projectId)))[0];
+    expect(sp).toMatchObject({ buyerUserId: main.u.id, providerUserId: sub.u.id });
+    expect(money((await main.c.sourcing.forProject({ projectId }))!.subcontracted)).toBe("787.50");
+    // the client of the main project sees nothing of it
+    expect(await cc.request.get({ id: sr.id })).toBeNull();
+    await expect(cc.project.get({ id: subAward.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("fixed-price packages: a client orders directly and gets the contract and project; busy, paused or out-of-area providers cannot be ordered", async () => {
+    const cat = catIds["hvac-maintenance-cleaning"];
+    const pv = await newProvider("pkg", cat, ["DXB"]);
+    await expect(pv.c.servicePackage.save({ categoryId: catIds["scaffolding-rental"], title: "Scaffold week", description: "One week of scaffolding for a two-storey villa, delivered.", price: "500", maxUnits: 1, emirates: [] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/specialties/) });
+    await expect(pv.c.servicePackage.save({ categoryId: cat, title: "AC cleaning 3 units", description: "Deep cleaning of three split AC units with coil wash.", price: "250", maxUnits: 5, emirates: ["AUH"] })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/emirates you serve/) });
+    const { id: pkgId } = await pv.c.servicePackage.save({ categoryId: cat, title: "AC cleaning per unit", description: "Deep cleaning of a split AC unit with coil wash and drain check.", includes: "Coil wash\nDrain check", price: "250", unitLabel: "unit", maxUnits: 5, durationDays: 1, warrantyMonths: 1, emirates: [] });
+    // not public until the provider's page is published
+    expect((await anon.servicePackage.browse({})).some((x) => x.id === pkgId)).toBe(false);
+    await pv.c.provider.setPublicProfile({ on: true });
+    const listed = (await anon.servicePackage.browse({ categoryId: cat, emirateCode: "DXB" })).find((x) => x.id === pkgId);
+    expect(listed).toMatchObject({ price: "250.00", provider: { name: pv.displayName }, emirates: ["DXB"] });
+    expect((await anon.servicePackage.browse({ emirateCode: "AUH" })).some((x) => x.id === pkgId)).toBe(false);
+    const me = await mkUser("Package buyer");
+    const mc = caller(me);
+    await expect(mc.servicePackage.order({ packageId: pkgId, units: 6, emirateCode: "DXB" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/up to 5/) });
+    await expect(mc.servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "AUH" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/emirate/) });
+    await expect(pv.c.servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "DXB" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/own package/) });
+    const ref = `pkg-${Date.now()}`;
+    const o = await mc.servicePackage.order({ packageId: pkgId, units: 2, emirateCode: "DXB", city: "Dubai", area: "Al Barsha", addressLine: "Apartment 301, Barsha Heights", clientRef: ref });
+    expect(o.pendingApproval).toBe(false);
+    expect(o.projectId).toBeTruthy();
+    // the same click twice: the same order
+    expect((await mc.servicePackage.order({ packageId: pkgId, units: 2, emirateCode: "DXB", clientRef: ref })).requestId).toBe(o.requestId);
+    const req = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, o.requestId)))[0];
+    expect(req).toMatchObject({ packageId: pkgId, status: "awarded", visibility: "invited", buyerUserId: me.id });
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.requestId, o.requestId)))[0];
+    expect(money(contract.total)).toBe("525.00");
+    expect(contract.providerUserId).toBe(pv.u.id);
+    const prj = (await db().select().from(s.projects).where(eq(s.projects.id, o.projectId!)))[0];
+    expect(prj).toMatchObject({ buyerUserId: me.id, providerUserId: pv.u.id, status: "awaiting_confirmation" });
+    expect(await notifsOf(pv.u.id, "award.won")).not.toHaveLength(0);
+    expect((await pv.c.servicePackage.mine())[0].ordersCount).toBe(1);
+    // a busy provider and a paused package take no orders
+    await pv.c.provider.setBusy({ until: inDays(3).toISOString() });
+    await expect(mc.servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "DXB" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/busy/) });
+    await pv.c.provider.setBusy({ until: null });
+    await pv.c.servicePackage.setStatus({ id: pkgId, status: "paused" });
+    expect((await anon.servicePackage.browse({})).some((x) => x.id === pkgId)).toBe(false);
+    await expect(mc.servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "DXB" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

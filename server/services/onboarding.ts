@@ -1,3 +1,4 @@
+import { SITE_KINDS, siteDetailsInput } from "./sites";
 import { TRPCError } from "@trpc/server";
 import { decidesAs } from "./approvalDelegation";
 import { demoMailboxOn, emailSendingConfigured, sendTransactionalEmail } from "./email/send";
@@ -375,6 +376,17 @@ export const providerRouter = router({
     return { busyUntil: until };
   }),
 
+  /** Urgent requests: hear at once of urgent requests in my emirates (on by default). Service profiles only. */
+  setEmergencyAlerts: actorProcedure.input(z.object({ on: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.serviceProvider) throw forbidden("No provider profile");
+    const d = db();
+    await d.update(s.providerProfiles).set({ emergencyAlerts: input.on }).where(eq(s.providerProfiles.id, a.serviceProvider.id));
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.on ? "provider.emergency.on" : "provider.emergency.off", entityType: "provider_profile", entityId: a.serviceProvider.id });
+    return { on: input.on };
+  }),
+
   docs: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     if (!a.provider) return [];
@@ -674,10 +686,14 @@ export const orgRouter = router({
     return { ok: true, id };
   }),
 
-  saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
+  saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), kind: z.enum(SITE_KINDS).nullable().optional(), area: z.string().trim().max(200).nullable().optional(), details: siteDetailsInput.nullable().optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
     requireOrgCap(ctx.actor, input.orgId, "org.branches.manage");
     const d = db();
-    const vals = { name: input.name, emirateCode: input.emirateCode ?? null, city: input.city ?? null, address: input.address ?? null, phone: input.phone ?? null, isActive: input.isActive };
+    const vals = {
+      name: input.name, emirateCode: input.emirateCode ?? null, city: input.city ?? null, address: input.address ?? null, phone: input.phone ?? null, isActive: input.isActive,
+      // site details (kind, area, size…) are kept when an older form does not send them
+      ...(input.kind !== undefined ? { kind: input.kind } : {}), ...(input.area !== undefined ? { area: input.area || null } : {}), ...(input.details !== undefined ? { details: (input.details ?? null) as object | null } : {}),
+    };
     if (input.id) {
       await d.update(s.branches).set(vals).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId)));
       const hit = (await d.select({ id: s.branches.id }).from(s.branches).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId))).limit(1))[0];

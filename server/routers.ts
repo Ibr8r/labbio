@@ -19,6 +19,10 @@ import { aiRouter } from "./services/ai";
 import { supplierRouter } from "./services/supplier";
 import { finalOfferRouter } from "./services/finalOffer";
 import { sourcingRouter } from "./services/sourcing";
+import { siteRouter } from "./services/sites";
+import { siteVisitRouter } from "./services/siteVisits";
+import { groupRequestRouter } from "./services/groupRequests";
+import { packageRouter } from "./services/packages";
 import { maintenanceRouter } from "./services/maintenance";
 import { pendingRouter } from "./services/pending";
 import { requestTemplateRouter } from "./services/requestTemplates";
@@ -84,6 +88,10 @@ export const appRouter = router({
   supplier: supplierRouter,
   finalOffer: finalOfferRouter,
   sourcing: sourcingRouter,
+  site: siteRouter,
+  siteVisit: siteVisitRouter,
+  groupRequest: groupRequestRouter,
+  servicePackage: packageRouter,
   maintenance: maintenanceRouter,
   pending: pendingRouter,
   requestTemplate: requestTemplateRouter,

@@ -18,6 +18,10 @@ const MANDATORY = new Set<EmailCategory>(["account"]);
 const BY_PREFIX: Array<[string, EmailCategory]> = [
   ["request.matched", "opportunities"],
   ["request.alert", "opportunities"],
+  ["request.emergency", "opportunities"],
+  ["visit.", "offers"],
+  ["group.", "deals"],
+  ["package.", "deals"],
   ["request.moderated", "account"],
   ["request.", "offers"],
   ["quote.", "offers"],

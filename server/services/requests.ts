@@ -14,6 +14,9 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
+import { ownSite, siteInfoFor } from "./sites";
+import { groupItemsAtPublish } from "./groupRequests";
+import { assertEmergencyRequest } from "./emergency";
 import { rankProviders, type MatchProvider, type MatchRules, type OfferType } from "../domain/matching";
 import { REQUEST_TYPES, COMPETITION_MODES } from "../domain/constants";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
@@ -105,6 +108,10 @@ const saveInput = z.object({
   sourcingProjectId: z.string().max(26).optional(),
   /** One id per request the client is creating (smart request box): retries and double clicks return the same request. */
   clientRef: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+  /** one of the person's saved sites (personal requests only; a company request uses branchId) */
+  siteId: z.string().max(26).nullable().optional(),
+  /** urgent request: offers within 2–6 hours, sent at once to available providers in the emirate */
+  emergency: z.boolean().optional(),
 });
 export type SaveRequestInput = z.infer<typeof saveInput>;
 
@@ -179,14 +186,14 @@ export async function assertSourcingProject(tx: DbOrTx, actor: Actor, projectId:
 }
 
 /** Eligible & ranked providers for a request (used at publish and for the opportunity feed). */
-export type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null}>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
+export type MatchData = { allCats: Array<{ id: string; parentId: string | null; path: string }>; providers: Array<{ id: string; userId: number; slot: string; businessType: string; verificationStatus: string; status: string; ratingSum: number; reviewCount: number; completedCount: number; responseCount: number; responseMinutesSum: number; capacityNote: string | null; busyUntil: Date | null; emergencyAlerts?: boolean }>; cats: Array<{ providerProfileId: string; categoryId: string; isPrimary: boolean; offerTypes: unknown; minOrderValue: string | null; capacityQty: string | null; capacityUnit: string | null; keywords: unknown }>; areas: Array<{ providerProfileId: string; emirateCode: string }>; rules?: Partial<MatchRules> };
 let matchCache: { at: number; data: MatchData } | null = null;
 
 export async function loadMatchData(tx: DbOrTx): Promise<MatchData> {
   if (matchCache && Date.now() - matchCache.at < 10_000) return matchCache.data;
   const [allCats, providers] = await Promise.all([
     tx.select({ id: s.categories.id, parentId: s.categories.parentId, path: s.categories.path }).from(s.categories),
-    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote, busyUntil: s.providerProfiles.busyUntil }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
+    tx.select({ id: s.providerProfiles.id, userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, businessType: s.providerProfiles.businessType, verificationStatus: s.providerProfiles.verificationStatus, status: s.providerProfiles.status, ratingSum: s.providerProfiles.ratingSum, reviewCount: s.providerProfiles.reviewCount, completedCount: s.providerProfiles.completedCount, responseCount: s.providerProfiles.responseCount, responseMinutesSum: s.providerProfiles.responseMinutesSum, capacityNote: s.providerProfiles.capacityNote, busyUntil: s.providerProfiles.busyUntil, emergencyAlerts: s.providerProfiles.emergencyAlerts }).from(s.providerProfiles).where(and(eq(s.providerProfiles.status, "active"), sql`(${s.providerProfiles.orgId} IS NULL OR ${s.providerProfiles.orgId} NOT IN (SELECT id FROM organizations WHERE status = 'suspended' OR pausedAt IS NOT NULL))`)),
   ]);
   const rules = await loadMatchRules(tx);
   if (!providers.length) { const empty = { allCats, providers, cats: [], areas: [], rules }; matchCache = { at: Date.now(), data: empty }; return empty; }
@@ -243,15 +250,24 @@ export async function notifyMatched(tx: DbOrTx, matches: Array<{ userId: number;
   for (const [link, ids] of groups) await notify(tx, ids, { ...n, link, dedupeKey: n.dedupeKey ? `${n.dedupeKey}${link.startsWith("/supplier") ? `:m${link.split("org=")[1]}` : ""}` : undefined });
 }
 
-type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; requestType?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
+type MatchableRequest = { categoryId: string | null; emirateCode: string | null; executionMode: string; invitedUserIds?: number[] | null; sourcingProjectId?: string | null; buyerUserId?: number | null; emergency?: boolean | null; requestType?: string | null; budget?: string | number | null; title?: string | null; description?: string | null; searchText?: string | null; quantities?: Array<{ qty: number; unit: string | null }> };
 
 const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const numOrNull = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
 
 export function evaluateMatches(data: MatchData, req: MatchableRequest) {
   if (!req.categoryId) return [];
-  // materials sourcing for a provider's project: only merchants & suppliers compete
-  if (req.sourcingProjectId) data = { ...data, providers: data.providers.filter((p) => p.businessType === "supplier") };
+  // a provider's request for its own project: materials → only merchants & suppliers compete;
+  // a part of the work (subcontracting) → only other service providers, never the provider itself
+  if (req.sourcingProjectId) {
+    const materials = req.requestType === "supply" || req.requestType === "rental";
+    data = { ...data, providers: data.providers.filter((p) => (materials ? p.businessType === "supplier" : p.businessType !== "supplier") && p.userId !== req.buyerUserId) };
+  }
+  // urgent request: only providers available now (not «busy») who keep urgent alerts on
+  if (req.emergency) {
+    const now = Date.now();
+    data = { ...data, providers: data.providers.filter((p) => p.businessType !== "supplier" && p.emergencyAlerts !== false && !isBusy(p.busyUntil, now)) };
+  }
   const cat = data.allCats.find((c) => c.id === req.categoryId);
   if (!cat) return [];
   const ancestors = data.allCats
@@ -436,6 +452,9 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
     internalRef: null,
     // which project the materials are for is the provider's business, not the supplier's
     sourcingProjectId: null,
+    // which of the client's saved sites, and the neighbours' join code, stay with the client
+    siteId: null,
+    groupCode: null,
   };
 }
 
@@ -472,6 +491,8 @@ export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$i
     visitWindow: r.visitWindow ?? undefined, allowPartialAward: r.allowPartialAward, visibility: r.visibility as never, buyerOrgId: r.buyerOrgId ?? undefined, branchId: r.branchId ?? undefined, costCenterId: r.costCenterId ?? undefined, internalRef: r.internalRef ?? undefined,
     items: items.map((it) => ({ description: it.description, specs: it.specs ?? undefined, quantity: it.quantity, unit: it.unit ?? undefined, alternativesAllowed: it.alternativesAllowed, isMandatory: it.isMandatory, rentalPeriodValue: it.rentalPeriodValue ?? undefined, rentalPeriodUnit: (it.rentalPeriodUnit as never) ?? undefined, sortOrder: it.sortOrder })),
     fieldValues: fv.map((v) => ({ fieldId: v.fieldId, value: v.value })), invitedUserIds: [], attachmentIds: [], sourceTemplateId: r.id,
+    // the same saved site; never urgent again (its hours are long gone)
+    siteId: r.siteId ?? undefined, emergency: false,
   };
 }
 
@@ -487,6 +508,18 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     if (status !== "draft") await assertTenderPublishable(tx, tender, input);
   }
   if (input.quotesDeadline <= new Date() && status !== "draft") throw badRequest("The offers deadline must be in the future");
+  // a saved site fills the place of the request (the street address stays private, like one typed by hand)
+  if (input.siteId) {
+    if (input.buyerOrgId) throw badRequest("A company request uses one of the company's branches as its site");
+    const site = await ownSite(tx, actor, input.siteId);
+    input = {
+      ...input,
+      emirateCode: input.emirateCode || site.emirateCode || undefined, city: input.city || site.city || undefined, area: input.area || site.area || undefined,
+      privateAddress: input.privateAddress ?? (site.addressLine ? { line1: site.addressLine } : undefined),
+    };
+  }
+  if (input.emergency) input = { ...input, urgency: "high" };
+  if (input.emergency && status !== "draft") assertEmergencyRequest(input);
   // payment schedule: shares only (the price is not known yet); an auction has one work stage, so no item stages
   let paymentPlan: PaymentPlan | null = null;
   if (input.paymentPlan) {
@@ -531,7 +564,9 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       if (text.includes(p.projectNo.toLowerCase()) || text.includes(p.title.toLowerCase())) throw badRequest("Remove the project number or name: suppliers must not know which project the materials are for");
     }
     if (input.buyerOrgId) throw badRequest("A materials request for your project is made in your own name, not a company workspace");
-    if (!["supply", "rental"].includes(input.requestType)) throw badRequest("A materials request must be of type supply or rental");
+    // materials (supply / rental) go to merchants; a part of the work (service) goes to other providers — subcontracting
+    if (!["supply", "rental", "service"].includes(input.requestType)) throw badRequest("A request for your project is for materials (supply or rental) or a part of the work (service)");
+    if (input.competitionMode === "auction" && input.requestType === "service") throw badRequest("Subcontracting takes ordinary offers");
   }
   let id = input.id ?? null;
   if (mode === "create") {
@@ -550,12 +585,20 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       contactName: input.contact?.name ?? actor.buyerProfile?.fullName ?? actor.user.name ?? null, contactPhone: input.contact?.phone ?? actor.buyerProfile?.phone ?? null, contactEmail: input.contact?.email ?? actor.user.email ?? null,
       searchText, createdByUserId: actor.user.id, publishedAt: null, sourceTemplateId: input.sourceTemplateId ?? null,
       sourcingProjectId: input.sourcingProjectId ?? null, clientRef: input.clientRef ?? null,
+      siteId: input.siteId ?? null, emergency: input.emergency ?? false,
     });
   } else {
     // row lock: two saves of the same request (double click, retry) run one after the other, never interleaved
     const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.id!)).for("update"))[0];
     if (!existing) throw notFound("Request");
     assertOwnerOrOrg(actor, existing, "request.publish");
+    // a group request: at publish its one line counts everyone's units, and the organizer's own address is the request's
+    if (existing.groupCode && status !== "draft") {
+      if (input.buyerOrgId) throw badRequest("A group request is made from a personal account");
+      if (input.competitionMode !== "rfq" || input.emergency) throw badRequest("A group request takes ordinary offers");
+      input = { ...input, items: await groupItemsAtPublish(tx, existing, input.items, input.allowPartialAward) };
+      await tx.update(s.requestGroupMembers).set({ privateAddress: (input.privateAddress ?? null) as object | null }).where(and(eq(s.requestGroupMembers.requestId, existing.id), eq(s.requestGroupMembers.userId, existing.buyerUserId)));
+    }
     if (tender && existing.status === "published") throw badRequest("A published tender is changed through official addenda, not by editing it");
     // an older request may keep the label it was created with; switching to one of those labels is not offered any more
     if (!requestTypeAllowed(input.requestType, existing.requestType)) throw badRequest("Choose a request type: service, recurring service, supply or rental");
@@ -583,6 +626,7 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
       warrantyMonths: input.warrantyMonths ?? null, paymentTerms: input.paymentTerms ?? null, paymentPlan: input.paymentPlan === undefined ? existing.paymentPlan : paymentPlan, siteVisitRequired: input.siteVisitRequired, visitWindow: input.visitWindow ?? null,
       evaluationCriteria: { criteria }, allowPartialAward: input.allowPartialAward, visibility: input.visibility, contactName: input.contact?.name ?? existing.contactName, contactPhone: input.contact?.phone ?? existing.contactPhone, contactEmail: input.contact?.email ?? existing.contactEmail,
       searchText, ...placement, status,
+      siteId: input.siteId === undefined ? existing.siteId : input.siteId, emergency: input.emergency ?? existing.emergency,
     }).where(eq(s.serviceRequests.id, existing.id));
     await tx.delete(s.requestItems).where(eq(s.requestItems.requestId, existing.id));
     await tx.delete(s.requestFieldValues).where(eq(s.requestFieldValues.requestId, existing.id));
@@ -886,7 +930,8 @@ export const requestRouter = router({
       branch: r.branchId ? (await d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(eq(s.branches.id, r.branchId)).limit(1))[0] ?? null : null,
       costCenter: r.costCenterId ? (await d.select({ id: s.costCenters.id, code: s.costCenters.code, name: s.costCenters.name }).from(s.costCenters).where(eq(s.costCenters.id, r.costCenterId)).limit(1))[0] ?? null : null,
     } : { branch: null, costCenter: null };
-    return { ...buyerView(r), placement, items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null, tender: tnd ? { participation: tnd.participation, stage: tenderStage(tnd, r), cancelled: Boolean(tnd.cancelledAt) } : null };
+    const site = r.siteId ? (await d.select({ id: s.buyerSites.id, name: s.buyerSites.name, kind: s.buyerSites.kind }).from(s.buyerSites).where(eq(s.buyerSites.id, r.siteId)).limit(1))[0] ?? null : null;
+    return { ...buyerView(r), placement, site, siteInfo: await siteInfoFor(d, r), items, fieldValues: fv, invitedUserIds: invites.map((i) => i.providerUserId), attachments: atts, versions, auction: auction[0] ?? null, tender: tnd ? { participation: tnd.participation, stage: tenderStage(tnd, r), cancelled: Boolean(tnd.cancelledAt) } : null };
   }),
 
   /** Public-safe preview of a published request (no PII). Used by category pages / guest. */
@@ -998,7 +1043,8 @@ export const requestRouter = router({
         size: att.size,
       }));
     const tnd = await tenderFor(d, r.id);
-    return { ...providerView(r, revealed), items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, otherAccountOffer, auction: auction[0] ?? null, revealed, isTender: Boolean(tnd) };
+    const siteInfo = previewOnly ? null : await siteInfoFor(d, r);
+    return { ...providerView(r, revealed), siteInfo, items, fieldValues: fv, attachmentCount: visibleAtts.length, attachments: visibleAtts, invited, myQuoteId: mine?.id ?? null, myQuoteStatus: mine?.status ?? null, otherAccountOffer, auction: auction[0] ?? null, revealed, isTender: Boolean(tnd) };
   }),
 
   /** BOQ import preview: parse rows and report per-row errors before saving. */
@@ -1152,6 +1198,11 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
   if (r.status === "published" && r.publishedAt) return; // already published (idempotent)
   await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
   const matches = await matchProviders(tx, r);
+  if (r.emergency) {
+    await notifyMatched(tx, matches, r.id, { type: "request.emergency", priority: "high", titleAr: "طلب عاجل في منطقتك", titleEn: "Urgent request in your area", bodyEn: `${r.title.slice(0, 100)} · offers close in a few hours`, bodyAr: `${r.title.slice(0, 100)} · تُغلق العروض خلال ساعات`, dedupeKey: `match:${r.id}` });
+    await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length, emergency: true } });
+    return;
+  }
   await notifyMatched(tx, matches, r.id, { type: "request.matched", titleAr: "فرصة مطابقة جديدة", titleEn: "New matched opportunity", bodyEn: r.title.slice(0, 120), bodyAr: r.title.slice(0, 120), dedupeKey: `match:${r.id}` });
   await audit(tx, { actorUserId: actor.user.id, actorRole: "buyer", action: "request.publish", entityType: "service_request", entityId: r.id, after: { visibility, matches: matches.length } });
 }
