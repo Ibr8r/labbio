@@ -29,7 +29,7 @@ export default function ProviderPublic() {
   const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
   return <div className="container max-w-5xl space-y-6 py-8 sm:py-10" data-testid="provider-public">
     <header className="surface flex flex-col gap-5 p-5 sm:flex-row sm:items-start sm:p-7">
-      <span aria-hidden className="grid size-16 shrink-0 place-items-center rounded-2xl bg-teal/10 text-xl font-bold text-teal-700 dark:text-teal-300">{initials}</span>
+      <span aria-hidden className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-teal/10 text-xl font-bold text-teal-700 dark:text-teal-300">{p.image ? <img src={p.image} alt="" className="size-full object-cover" data-testid="provider-public-image" /> : initials}</span>
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{name}</h1>

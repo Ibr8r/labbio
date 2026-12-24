@@ -1,6 +1,7 @@
 import { routeError } from "../services/monitoring";
 import { TRIGGER_LABEL } from "../../shared/paymentPlan";
 import { partyProfileIs } from "../services/partyProfile";
+import { canSeeOrgLogo, canSeeUserAvatar, publicProfileImageKey } from "../services/profileImages";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -191,6 +192,18 @@ async function uploadOrgLogo(req: Request, res: Response, actor: Actor, files: E
   return res.json({ files: [{ id: orgId, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
 }
 
+async function uploadUserAvatar(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  if (files.length !== 1) return res.status(400).json({ error: "Upload one image" });
+  const f = files[0];
+  const sniff = sniffFile(f.buffer, f.originalname);
+  if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "The photo must be a PNG, JPEG or WebP image" });
+  if (f.buffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: "The photo must be 2 MB or smaller" });
+  const stored = await storagePutPrivate(`avatar/${actor.user.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+  await db().update(s.users).set({ avatarKey: stored.key }).where(eq(s.users.id, actor.user.id));
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "user.avatar", entityType: "user", entityId: String(actor.user.id), after: { mime: sniff.kind.mime, size: f.buffer.length } });
+  return res.json({ files: [{ id: String(actor.user.id), name: "avatar", mime: sniff.kind.mime, size: f.buffer.length }] });
+}
+
 /** Browser recordings: WebM/Ogg (Opus), MP4/M4A (Safari) or WAV, checked by their first bytes. */
 export function sniffAudio(b: Buffer): string | null {
   if (b.length < 12) return null;
@@ -248,19 +261,65 @@ export function registerAppRoutes(app: Express) {
     });
   });
 
-  /** A company's logo: its members and platform staff only (identity stays hidden from counterparties before award). */
+  /** A company's logo: its members, platform staff, and the other party once there is an award (identity stays hidden before award). */
   app.get("/api/orgs/:id/logo", async (req, res) => {
     try {
       const actor = await reqActor(req);
       if (!actor) return deny(res);
       const id = String(req.params.id).slice(0, 26);
-      if (!orgMembership(actor, id) && !actor.staff) return deny(res, 404);
+      if (!(await canSeeOrgLogo(actor, id))) return deny(res, 404);
       const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, id)).limit(1))[0];
       if (!o?.logoKey) return notFoundRes(res);
       res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
       return res.redirect(302, await storageGetSignedUrl(o.logoKey, 300));
     } catch (e) {
       console.error("[logo] failed", (e as Error).message); void routeError(req, e, "logo");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** A person's photo ("me" = the signed-in person): themselves, staff, and the other party once there is an award. */
+  app.get("/api/users/:id/avatar", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const raw = String(req.params.id);
+      const id = raw === "me" ? actor.user.id : Number(raw);
+      if (!Number.isInteger(id) || id <= 0) return notFoundRes(res);
+      if (!(await canSeeUserAvatar(actor, id))) return deny(res, 404);
+      const u = (await db().select({ avatarKey: s.users.avatarKey }).from(s.users).where(eq(s.users.id, id)).limit(1))[0];
+      if (!u?.avatarKey) return notFoundRes(res);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(u.avatarKey, 300));
+    } catch (e) {
+      console.error("[avatar] failed", (e as Error).message); void routeError(req, e, "avatar");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** The person removes their own photo (the stored file is kept, as for every other upload; only the link is cleared). */
+  app.delete("/api/users/me/avatar", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      await db().update(s.users).set({ avatarKey: null }).where(eq(s.users.id, actor.user.id));
+      await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "user.avatar.removed", entityType: "user", entityId: String(actor.user.id) });
+      return res.json({ ok: true });
+    } catch (e) {
+      console.error("[avatar] remove failed", (e as Error).message); void routeError(req, e, "avatar");
+      return res.status(500).json({ error: "Remove failed" });
+    }
+  });
+
+  /** The image of a published provider / merchant page: public like the page itself, nothing for an unpublished one. */
+  app.get("/api/providers/:id/image", async (req, res) => {
+    try {
+      const key = await publicProfileImageKey(String(req.params.id).slice(0, 26));
+      if (!key) return notFoundRes(res);
+      res.setHeader("Cache-Control", "public, max-age=300").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(key, 600));
+    } catch (e) {
+      console.error("[provider image] failed", (e as Error).message); void routeError(req, e, "provider-image");
       return res.status(500).json({ error: "Download failed" });
     }
   });
@@ -280,6 +339,8 @@ export function registerAppRoutes(app: Express) {
         // "delivery": proof for a milestone or a warranty claim, linked to one project (never request-wide); either party of the project
         // "logo" is a company logo (owner/manager, images only), stored on the organization, not as an attachment
         if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
+        // "avatar" is the person's own photo (images only), stored on the user, not as an attachment
+        if ((context as string) === "avatar") return await uploadUserAvatar(res, actor, files);
         // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
         const tenderUpload = (context as string) === "tender";
         const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio", "delivery"];

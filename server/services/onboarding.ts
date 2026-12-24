@@ -45,12 +45,13 @@ export const meRouter = router({
       status: m.org.status,
       pausedAt: m.org.pausedAt,
       verificationStatus: m.org.verificationStatus,
+      hasLogo: Boolean(m.org.logoKey),
       countryCode: m.org.countryCode,
       emirateCode: m.org.emirateCode,
     }));
     const pendingInvites = await d.select({ id: s.organizationMembers.id, orgId: s.organizationMembers.orgId, orgRole: s.organizationMembers.orgRole }).from(s.organizationMembers).where(and(eq(s.organizationMembers.userId, a.user.id), eq(s.organizationMembers.status, "invited")));
     return {
-      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status },
+      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status, hasAvatar: Boolean(a.user.avatarKey) },
       roles: a.roles,
       staff: a.staff,
       platformAdmin: a.platformAdmin,

@@ -1,4 +1,5 @@
 import { ownerNames, ownerView, withOwner } from "./projectOwner";
+import { partyImagesFor } from "./profileImages";
 import { cancelStages, claimFor, createStages, stagesOf, stageView, syncStages } from "./paymentStages";
 import type { PaymentPlan } from "../../shared/paymentPlan";
 import { createHash } from "node:crypto";
@@ -576,8 +577,9 @@ export const projectRouter = router({
     // the person in charge on the caller's own side only
     const ownerOf = (p: (typeof rows)[number]) => (isBuyer(p) ? p.buyerOwnerUserId : p.providerOwnerUserId) ?? null;
     const owners = await ownerNames(d, rows.map(ownerOf).filter((x): x is number => x !== null));
+    const images = await partyImagesFor(rows);
     return {
-      items: rows.map((p) => {
+      items: rows.map((p, i) => {
         const r = reqs.find((x) => x.id === p.requestId);
         const buyer = isBuyer(p);
         const prov = provProfiles.find((x) => (p.providerOrgId ? x.orgId === p.providerOrgId : x.userId === p.providerUserId && !x.orgId)) ?? provProfiles.find((x) => x.userId === p.providerUserId);
@@ -586,6 +588,7 @@ export const projectRouter = router({
         return {
           id: p.id, projectNo: p.projectNo, title: r?.title ?? p.title, status: p.status, side: buyer ? ("buyer" as const) : ("provider" as const),
           counterparty: buyer ? (prov?.displayName ?? null) : org ? { ar: org.nameAr ?? org.name, en: org.nameEn ?? org.name } : (buyerUsers.find((u) => u.id === p.buyerUserId)?.name ?? null),
+          counterpartyImage: buyer ? images[i].provider : images[i].buyer,
           total: snap.total ?? null, currency: snap.currency ?? null, startDate: p.startDate, updatedAt: p.updatedAt,
           // a company's branches are its own business: only its own side sees them
           branch: buyer && r?.branchId ? (branchRows.find((b) => b.id === r.branchId)?.name ?? null) : null,
@@ -630,6 +633,7 @@ export const projectRouter = router({
       conversationIds: convos.map((c) => c.id),
       provider: prov ? { profileId: prov.id, userId: prov.userId, displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, rating: prov.reviewCount ? Math.round((prov.ratingSum / prov.reviewCount) * 10) / 10 : null, reviewCount: prov.reviewCount } : null,
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
+      partyImages: (await partyImagesFor([p]))[0],
       canStart: side === "provider" && contract.status === "active",
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
       paymentStages: await stageView(d, p, round2(D(contract.total).plus(changeTotal))),

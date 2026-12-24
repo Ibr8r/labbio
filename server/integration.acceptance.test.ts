@@ -551,7 +551,7 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     const open = (pc?.items ?? []).filter((i) => !i.done).map((i) => i.key);
     expect(pc?.items.find((i) => i.key === "provider.verified")?.done).toBe(true);
     expect(pc?.items.find((i) => i.key === "provider.specialties")?.done).toBe(true);
-    expect(open.every((k) => ["provider.about", "provider.firstQuote"].includes(k))).toBe(true);
+    expect(open.every((k) => ["provider.about", "provider.firstQuote", "provider.image"].includes(k))).toBe(true);
     // the company: team invited and a request made; verification still open; owner may edit, finance only sees
     const oc = await orgC.me.setupChecklist({ workspace: "company", orgId });
     expect(oc?.items.find((i) => i.key === "org.team")?.done).toBe(true);
@@ -6318,5 +6318,91 @@ suite("scenario 70: platform renamed to LabiBid (لبيبد) — site content on
     expect(me.openId).toBe(u.openId);
     const n = (await d.select().from(s.notifications).where(eq(s.notifications.userId, u.id)))[0];
     expect(n.titleEn).toBe("Welcome to labbio");
+  });
+});
+
+suite("scenario 71: personal photo and company logo — own and staff always, the other party only after award, public page", () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const upload = (u: User, extra: Record<string, string>, name = "photo.png", body: Buffer = PNG, type = "image/png") => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+    fd.append("files", new Blob([body], { type }), name);
+    return http(u, "/api/files", { method: "POST", body: fd });
+  };
+
+  it("anyone can set, change and remove their own photo; only images up to 2 MB", async () => {
+    const u = await mkUser("Photo owner");
+    expect((await http(u, "/api/users/me/avatar")).status).toBe(404);
+    expect((await upload(u, { context: "avatar" })).status).toBe(200);
+    const key1 = (await db().select().from(s.users).where(eq(s.users.id, u.id)))[0].avatarKey;
+    expect(key1).toMatch(new RegExp(`(^|/)avatar/${u.id}/`));
+    expect((await http(u, "/api/users/me/avatar")).status).toBe(200);
+    expect((await http(u, `/api/users/${u.id}/avatar`)).status).toBe(200);
+    const fresh = (await db().select().from(s.users).where(eq(s.users.id, u.id)))[0] as User;
+    expect(((await caller(fresh).me.bootstrap()) as { user: { hasAvatar: boolean } }).user.hasAvatar).toBe(true);
+    const bad = await upload(u, { context: "avatar" }, "note.txt", Buffer.from("hello"), "text/plain");
+    expect(bad.status).toBe(400);
+    const big = await upload(u, { context: "avatar" }, "big.png", Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]));
+    expect(big.status).toBe(400);
+    expect((await upload(u, { context: "avatar" }, "photo2.png")).status).toBe(200);
+    expect((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0].avatarKey).not.toBe(key1);
+    expect((await http(u, "/api/users/me/avatar", { method: "DELETE" })).status).toBe(200);
+    expect((await db().select().from(s.users).where(eq(s.users.id, u.id)))[0].avatarKey).toBeNull();
+    expect((await http(u, "/api/users/me/avatar")).status).toBe(404);
+  });
+
+  it("before award neither side sees the other's photo; after award both do; strangers never; staff always", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const buyer = await mkUser("Photo buyer");
+    const bc = caller(buyer);
+    const pv = await newProvider("photo", cat);
+    const stranger = await mkUser("Photo stranger");
+    expect((await upload(buyer, { context: "avatar" })).status).toBe(200);
+    expect((await upload(pv.u, { context: "avatar" })).status).toBe(200);
+    const reqId = (await publish(bc, reqInput(cat))).id;
+    const items = await reqItems(reqId);
+    const qId = await quoteFor(pv.c, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "500", requestItemId: it.id })));
+    // an offer is on the table: still anonymous both ways
+    expect((await http(buyer, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
+    expect((await http(pv.u, `/api/users/${buyer.id}/avatar`)).status).toBe(404);
+    expect((await http(stranger, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
+    expect((await http(admin, `/api/users/${pv.u.id}/avatar`)).status).toBe(200);
+    // the step on the provider's checklist is done (optional)
+    const cl = (await pv.c.me.setupChecklist({ workspace: "provider" })) as { items: Array<{ key: string; done: boolean; optional?: boolean }> };
+    expect(cl.items.find((x) => x.key === "provider.image")).toMatchObject({ done: true, optional: true });
+    const res = (await bc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
+    expect((await http(buyer, `/api/users/${pv.u.id}/avatar`)).status).toBe(200);
+    expect((await http(pv.u, `/api/users/${buyer.id}/avatar`)).status).toBe(200);
+    expect((await http(stranger, `/api/users/${pv.u.id}/avatar`)).status).toBe(404);
+    expect((await http(stranger, `/api/users/${buyer.id}/avatar`)).status).toBe(404);
+    // the project names both images; the board names the other party's
+    const pj = (await bc.project.get({ id: res.projectId })) as unknown as { partyImages: { buyer: string | null; provider: string | null } };
+    expect(pj.partyImages).toEqual({ buyer: `/api/users/${buyer.id}/avatar`, provider: `/api/users/${pv.u.id}/avatar` });
+    const list = (await pv.c.project.board({ side: "provider" } as never)) as unknown as { items: Array<{ id: string; counterpartyImage: string | null }> };
+    expect(list.items.find((x) => x.id === res.projectId)?.counterpartyImage).toBe(`/api/users/${buyer.id}/avatar`);
+    // the public page: nothing until the provider publishes it, then the image is public like the name
+    expect((await http(null, `/api/providers/${pv.profileId}/image`)).status).toBe(404);
+    await pv.c.provider.setPublicProfile({ on: true });
+    expect((await http(null, `/api/providers/${pv.profileId}/image`)).status).toBe(200);
+  });
+
+  it("a company logo stays with its members before award and reaches the other party after award", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("Logo buyer co");
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(`Logo Co ${Date.now()}`), emirateCode: "DXB" });
+    expect((await upload(owner, { context: "logo", orgId }, "logo.png")).status).toBe(200);
+    const pv = await newProvider("logo", cat);
+    const reqId = (await publish(oc, reqInput(cat, { buyerOrgId: orgId }))).id;
+    const items = await reqItems(reqId);
+    const qId = await quoteFor(pv.c, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "400", requestItemId: it.id })));
+    expect((await http(pv.u, `/api/orgs/${orgId}/logo`)).status).toBe(404);
+    const res = (await oc.award.accept({ quotationId: qId, confirm: true })) as unknown as { projectId: string };
+    const prj = (await db().select().from(s.projects).where(eq(s.projects.id, res.projectId)))[0];
+    expect({ buyerOrgId: prj?.buyerOrgId, providerUserId: prj?.providerUserId }).toEqual({ buyerOrgId: orgId, providerUserId: pv.u.id });
+    expect((await http(pv.u, `/api/orgs/${orgId}/logo`)).status).toBe(200);
+    expect((await http(await mkUser("Logo stranger 2"), `/api/orgs/${orgId}/logo`)).status).toBe(404);
+    const pj = (await pv.c.project.get({ id: res.projectId })) as unknown as { partyImages: { buyer: string | null } };
+    expect(pj.partyImages.buyer).toBe(`/api/orgs/${orgId}/logo`);
   });
 });

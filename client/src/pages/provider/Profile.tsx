@@ -15,6 +15,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, Field, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, SimpleSelect, SkeletonRows, Spinner, StatusBadge, Tag, revealFirstError } from "@/components/app/ui";
 import { useProviderCatalog, type RouterInputs } from "./_shared";
 import { PublicPageCard } from "./PublicPageCard";
+import { CompanyLogo } from "@/pages/company/CompanyFiles";
+import { ProfilePhoto } from "@/components/app/ProfilePhoto";
 import { useCurrentAccount } from "@/components/app/HeaderMenus";
 
 type BusinessType = "independent" | "company" | "supplier";
@@ -213,10 +215,20 @@ export default function Profile() {
             <p className="mt-4 text-xs text-muted-foreground">{L("التقييمات والخبرة والمشاريع المكتملة حقائق من سجلك. لا يُنشأ تقييم عند غياب المراجعات، ولا تُستبدل شارة التوثيق بالدفع.", "Reviews, experience and completed projects come from your record. No rating is invented when there are no reviews, and verification cannot be bought.")}</p>
           </Section>
           {profile && <PublicPageCard profile={profile} />}
+          {profile && <ProfileImageCard orgId={profile.orgId ?? null} />}
           <Note tone="privacy">{L("لن يظهر اسم النشاط أو رقم الترخيص أو بيانات التواصل في هذه المعاينة. تكشف الهوية للطرفين فقط بعد الترسية.", "Your business name, licence number and contact details are not shown in this preview. Identity is revealed to the two deal parties only after award.")}</Note>
         </aside>
       </div>
       <Note tone="legal">{t("flags.free")} {L("لا تحتفظ لبيبد بالأموال ولا تصدر فاتورة ضريبية. التوثيق ومراجعة المستندات يدويان.", "LabiBid holds no funds and issues no tax invoice. Verification and document review are manual.")}</Note>
     </div>
   );
+}
+
+/** The image the client sees after award (and on the public page): the company logo for a company profile, else the person's photo. */
+function ProfileImageCard({ orgId }: { orgId: string | null }) {
+  const { L } = useI18n();
+  const me = useMe();
+  const m = orgId ? me.data?.memberships.find((x) => x.orgId === orgId) : undefined;
+  if (orgId && m) return <CompanyLogo orgId={orgId} canManage={m.role === "owner" || m.role === "manager"} hasLogo={Boolean(m.hasLogo)} />;
+  return <ProfilePhoto hasPhoto={Boolean(me.data?.user.hasAvatar)} title={L("صورتك أو شعارك", "Your photo or logo")} />;
 }

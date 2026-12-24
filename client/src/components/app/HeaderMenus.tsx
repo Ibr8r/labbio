@@ -9,7 +9,7 @@ import { getActiveOrg, pickOrg, setActiveOrg } from "@/lib/activeOrg";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -337,6 +337,7 @@ export function UserMenu({ name, email, tour = false, ws }: { name: string | nul
         <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" >
           <span className="sr-only">{t("nav.myAccount")}</span>
           <Avatar className="size-8">
+            {me.data?.user.hasAvatar && <AvatarImage src="/api/users/me/avatar" alt="" className="object-cover" />}
             <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(name)}</AvatarFallback>
           </Avatar>
         </button>

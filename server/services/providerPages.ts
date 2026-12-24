@@ -67,8 +67,12 @@ export async function loadPublicProvider(id: string) {
   const order: string[] = EMIRATE_PLACES.map((e) => e.code);
   const emirates = areas.map((a) => a.e).filter((e) => order.includes(e)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const sp = speed.get(p.userId);
+  // the page's image (company logo, else the owner's photo), served by /api/providers/<id>/image
+  const logo = p.orgId ? (await d.select({ k: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0]?.k : null;
+  const photo = logo ? null : (await d.select({ k: s.users.avatarKey }).from(s.users).where(eq(s.users.id, p.userId)).limit(1))[0]?.k;
   return {
     id: p.id, ...identity(p, org), headline: p.headline, businessType: p.businessType,
+    image: logo || photo ? `/api/providers/${p.id}/image` : null,
     experienceYears: p.experienceYears, memberSince: (p.onboardedAt ?? p.createdAt).getFullYear(),
     completedCount: p.completedCount, rating: ratingOf(p), reviewCount: p.reviewCount,
     response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },

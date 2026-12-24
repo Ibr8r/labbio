@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
-  BellRing, Building2, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
+  BellRing, Building2, Camera, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -40,6 +40,7 @@ export const SETTINGS: Record<Exclude<Workspace, "admin">, Tab[]> = {
 /** The person's own settings, the same in every account. */
 export const MY_SETTINGS: Tab[] = [
   { to: "/account/phone", ar: "رقم الموبايل", en: "Mobile number", icon: Phone, hintAr: "للدخول والتنبيهات", hintEn: "For sign-in and alerts" },
+  { to: "/account/photo", ar: "الصورة الشخصية", en: "Profile photo", icon: Camera, hintAr: "تظهر بعد الترسية", hintEn: "Shown after award" },
   { to: "/account/notifications", ar: "الإشعارات", en: "Notifications", icon: BellRing, hintAr: "ماذا يصلك بالبريد", hintEn: "What reaches you by email" },
   { to: "/account/devices", ar: "الأجهزة المسجّلة", en: "Signed-in devices", icon: Laptop, hintAr: "أين أنت مسجّل الدخول", hintEn: "Where you are signed in" },
   { to: "/account/privacy", ar: "بياناتي وحذف الحساب", en: "My data & deletion", icon: UserCog, hintAr: "تنزيل نسخة أو طلب حذف", hintEn: "Download a copy or ask to delete" },

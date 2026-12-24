@@ -39,6 +39,8 @@ export const users = mysqlTable("users", {
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
   /** "Sign out of other devices": session cookies issued before this moment without a device id stop working. */
   sessionsValidFrom: timestamp("sessionsValidFrom"),
+  /** Optional personal photo (private storage key). Shown to the person and staff; to the other party only after award. */
+  avatarKey: varchar("avatarKey", { length: 500 }),
 });
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;

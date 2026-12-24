@@ -23,6 +23,7 @@ function itemText(key: string, L: L): { title: string; hint: string } {
     "org.details": { title: L("الرخصة والإمارة", "Licence and emirate"), hint: L("رقم الرخصة التجارية وإمارة المقر.", "Trade licence number and home emirate.") },
     "org.contact": { title: L("مسؤول التواصل", "Contact person"), hint: L("اسم المسؤول وهاتف أو بريد للتواصل.", "A contact name with a phone or email.") },
     "org.about": { title: L("نبذة عن الشركة", "About the company"), hint: L("تعريف قصير بالعربية أو الإنجليزية.", "A short introduction in Arabic or English.") },
+    "provider.image": { title: L("الشعار أو الصورة الشخصية", "Logo or photo"), hint: L("يظهر للعميل بعد الترسية وفي صفحتك العامة.", "Shown to the client after award and on your public page.") },
     "org.logo": { title: L("شعار الشركة", "Company logo"), hint: L("يظهر في ملف الشركة.", "Shown on the company profile.") },
     "org.documents": { title: L("رفع الرخصة والمستندات", "Upload licence and documents"), hint: L("الرخصة التجارية للمراجعة.", "The trade licence for review.") },
     "org.verified": { title: L("اعتماد التوثيق", "Verification approved"), hint: L("يرفع حدود النشر ويُظهر شارة الشركة الموثقة.", "Lifts publishing limits and shows the verified badge.") },

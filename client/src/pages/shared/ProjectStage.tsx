@@ -2,6 +2,7 @@
  * Where each project stands: the stage bar on a project, and the follow-up board for companies and providers.
  * The stage is worked out on the server from what happened (server/services/projectStage.ts); nothing here sets it.
  */
+import { PartyImage } from "@/components/app/ProfilePhoto";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { UserRound } from "lucide-react";
@@ -122,7 +123,7 @@ function BoardCard({ x, base, side, locale }: { x: BoardItem; base: string; side
     <p className="text-xs font-semibold text-teal" dir="ltr">{x.projectNo}</p>
     <p className="mt-0.5 line-clamp-2 font-medium">{x.title}</p>
     {x.owner && <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground" data-testid="board-owner"><UserRound className="size-3" aria-hidden />{x.owner.isMe ? L("أنت المسؤول", "You are in charge") : x.owner.name}</p>}
-    {who && <p className="mt-0.5 truncate text-xs text-muted-foreground">{side === "buyer" ? L("المزود: ", "Provider: ") : L("العميل: ", "Client: ")}{who}</p>}
+    {who && <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground"><PartyImage src={x.counterpartyImage} name={who} className="size-5 text-[10px]" />{side === "buyer" ? L("المزود: ", "Provider: ") : L("العميل: ", "Client: ")}{who}</p>}
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       {x.total && <span className="text-xs"><Money value={x.total} currency={x.currency ?? "AED"} /></span>}
       {x.branch && <Tag>{x.branch}</Tag>}
