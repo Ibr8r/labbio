@@ -33,6 +33,8 @@ if [ -z "$SESSION_SECRET" ]; then
 fi
 
 # LABBIO_DEMO_BACKUP=<label>: copy the whole demo database before this version migrates it (once per label)
+# LABBIO_DEMO_PRUNE_KEEP=<db1,db2>: remove older backup copies (keeps the named ones) to free disk, before a new backup
+node scripts/demo-prune-backups.mjs
 node scripts/demo-backup.mjs
 echo "[demo] applying migrations..."
 node scripts/demo-migrate.mjs
