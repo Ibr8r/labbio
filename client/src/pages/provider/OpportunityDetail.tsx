@@ -7,6 +7,7 @@ import type { PaymentPlan } from "@shared/paymentPlan";
 import { ShareLink } from "@/components/app/CalendarShare";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { RequestQuestions } from "../shared/RequestQuestions";
+import { fmtQty } from "@/pages/buyer/_shared";
 import TenderProviderPanel, { TenderBlockers, useTenderForProvider } from "./TenderProviderPanel";
 import { Link, useLocation, useParams } from "wouter";
 import { ArrowRight, Download, FileText, Gavel, Lock, MessageSquare, ShieldCheck } from "lucide-react";
@@ -53,7 +54,7 @@ export default function OpportunityDetail() {
   const visibleFields = (fields.data?.fields ?? []).filter((f) => { const v = values.get(f.id); return v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0); });
   const lineColumns: Column<ProviderRequest["items"][number]>[] = [
     { key: "item", header: L("البند", "Item"), searchValue: (item) => `${item.description} ${item.specs ?? ""}`, cell: (item) => <div className="min-w-48 max-w-md"><p className="font-medium"><Num>{item.itemNo}.</Num> {item.description}</p>{item.specs && <p className="mt-2 whitespace-pre-wrap text-xs text-muted-foreground">{item.specs}</p>}</div> },
-    { key: "quantity", header: L("الكمية / الوحدة", "Quantity / unit"), cell: (item) => <span className="whitespace-nowrap"><Num>{item.quantity}</Num> {item.unit ?? ""}</span>, sortValue: (item) => Number(item.quantity) },
+    { key: "quantity", header: L("الكمية / الوحدة", "Quantity / unit"), cell: (item) => <span className="num whitespace-nowrap">{fmtQty(item.quantity, item.unit, L)}</span>, sortValue: (item) => Number(item.quantity) },
     { key: "mandatory", header: L("إلزامي", "Mandatory"), cell: (item) => <Tag tone={item.isMandatory ? "neutral" : "blue"}>{item.isMandatory ? L("إلزامي", "Mandatory") : L("اختياري", "Optional")}</Tag>, searchValue: (item) => item.isMandatory ? "mandatory" : "optional" },
     { key: "alternatives", header: L("البدائل", "Alternatives"), cell: (item) => <Tag tone={item.alternativesAllowed ? "teal" : "neutral"}>{item.alternativesAllowed ? L("مسموح بها", "Allowed") : L("غير مسموح بها", "Not allowed")}</Tag> },
     { key: "delivery", header: L("موعد التسليم", "Delivery date"), cell: (item) => fmtDate(item.deliveryDate, locale), sortValue: (item) => item.deliveryDate ? new Date(item.deliveryDate).getTime() : null },
@@ -65,7 +66,7 @@ export default function OpportunityDetail() {
       <Button asChild variant={canCreateOffer ? "default" : "outline"}><Link href={r.myQuoteStatus === "draft" ? `${providerBase()}/quote/${id}` : `${providerBase()}/quotes?quote=${r.myQuoteId}`}><FileText className="size-4" aria-hidden />{r.myQuoteStatus === "draft" ? L("متابعة المسودة", "Continue draft") : L("عرض عرضي", "View my offer")}</Link></Button>
       {!auction && r.status === "published" && ["submitted", "revised", "shortlisted"].includes(r.myQuoteStatus ?? "") && <Button asChild variant="outline"><Link href={`${providerBase()}/quote/${id}?revise=1`}>{L("تعديل العرض", "Revise offer")}</Link></Button>}
       <Button asChild variant="outline"><Link href={`${providerBase()}/quotes?quote=${r.myQuoteId}`}>{t("nav.quotes")}<ArrowRight className="size-4 rtl:rotate-180" /></Link></Button>
-    </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} variant={canCreateOffer ? "default" : "outline"}><Link href={`${providerBase()}/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : t("pv.quoteCta")}</Link></Button>}
+    </> : <Button asChild disabled={!canCreateOffer} title={blockedReason} data-testid="opp-quote-cta" variant={canCreateOffer ? "default" : "outline"}><Link href={`${providerBase()}/quote/${id}`} onClick={(e) => { if (!canCreateOffer) e.preventDefault(); }}><FileText className="size-4" aria-hidden />{auction ? L("إعداد عرض أولي", "Prepare initial offer") : canCreateOffer && offersDeadline ? <>{L("قدّم عرضك قبل", "Quote before")} <span className="num">{fmtDateTime(offersDeadline, locale)}</span></> : t("pv.quoteCta")}</Link></Button>}
     {r.status === "published" && <Button variant="outline" data-testid="ask-buyer" disabled={askBuyer.isPending} onClick={() => askBuyer.mutate({ requestId: id })}><MessageSquare className="size-4" aria-hidden />{L("اسأل المشتري", "Ask the buyer")}</Button>}
     {auction && auctionPublished && <Button variant="outline" onClick={() => { setAuctionOpen(true); window.setTimeout(() => document.getElementById("auction-room")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }}><Gavel className="size-4" aria-hidden />{L("ادخل غرفة المزاد", "Enter auction room")}</Button>}
   </>;
@@ -83,33 +84,33 @@ export default function OpportunityDetail() {
         {r.emergency && <Note tone="warn" title={L("طلب عاجل", "Urgent request")} data-testid="emergency-note">{L("العميل يحتاج الخدمة بسرعة: العروض تُغلق خلال ساعات. قدّم عرضك فقط إن كنت تستطيع الحضور اليوم.", "The client needs this fast: offers close within hours. Quote only if you can come today.")}</Note>}
         {r.siteInfo && <Section title={L("عن الموقع", "About the site")}><SiteFacts kind={r.siteInfo.kind} details={r.siteInfo.details as SiteDetails} /></Section>}
         {r.status === "published" && <VisitBookingCard requestId={id} open={open} />}
-        <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>
-        <Section title={L("نطاق العمل والبنود", "Scope and items")} description={catalog.categoryBreadcrumb(r.categoryId)}>
+        {r.description?.trim() && <Section title={t("d.description")}><p className="whitespace-pre-wrap text-sm leading-relaxed">{r.description}</p></Section>}
+        {r.items.length > 0 && <Section title={L("نطاق العمل والبنود", "Scope and items")} description={catalog.categoryBreadcrumb(r.categoryId)}>
           {catalog.error && <ErrorState error={catalog.error} onRetry={catalog.retry} />}
-          <DataTable data={r.items} columns={lineColumns} rowKey={(item) => item.id} initialPageSize={25} pageSizeOptions={[10, 25, 50]} emptyTitle={L("لا توجد بنود منشورة", "No published items")} exportName="opportunity-items" />
-        </Section>
+          <DataTable data={r.items} columns={lineColumns.filter((c) => c.key === "delivery" ? r.items.some((it) => it.deliveryDate) : c.key === "rental" ? r.items.some((it) => it.rentalPeriodValue != null) : true)} rowKey={(item) => item.id} initialPageSize={25} pageSizeOptions={[10, 25, 50]} emptyTitle={L("لا توجد بنود منشورة", "No published items")} bare={r.items.length <= 5} {...(r.items.length > 5 ? { exportName: "opportunity-items" } : {})} />
+        </Section>}
         {visibleFields.length > 0 && <Section title={L("متطلبات الخدمة", "Service requirements")}>
           {fields.isLoading ? <PageSkeleton /> : fields.error ? <ErrorState error={fields.error} onRetry={() => void fields.refetch()} /> : <KV items={visibleFields.map((field) => ({ k: locale === "ar" ? field.labelAr : field.labelEn, v: <DynamicValue field={field} value={values.get(field.id)} locale={locale} /> }))} />}
         </Section>}
         <Section title={L("شروط الطلب", "Request terms")}>
-          <KV items={[
+          <KV items={filled([
             { k: t("nav.categories"), v: catalog.categoryName(r.categoryId) },
             { k: L("نوع الطلب", "Request type"), v: requestKindLabel(r, t, L) },
             { k: L("طريقة التنفيذ", "Delivery mode"), v: t(`exec.${r.executionMode}`) },
             { k: L("المنطقة", "Location"), v: [catalog.regionName(r.emirateCode), r.city, r.area].filter(Boolean).join(" · ") },
             { k: L("آخر موعد للعروض", "Offer deadline"), v: <div><DeadlineCountdown to={offersDeadline ?? r.quotesDeadline} active={r.status === "published"} /><p className="mt-1 text-xs font-normal text-muted-foreground">{fmtDateTime(offersDeadline ?? r.quotesDeadline, locale)}</p></div> },
-            { k: L("تاريخ البدء المطلوب", "Requested start date"), v: fmtDate(r.startDate, locale) },
+            { k: L("تاريخ البدء المطلوب", "Requested start date"), v: r.startDate ? fmtDate(r.startDate, locale) : null },
             { k: t("m.budget"), v: r.budgetVisible || r.revealed ? <Money value={r.budget} currency={r.currency} /> : <Tag>{L("مخفية", "Hidden")}</Tag> },
-            { k: L("الضمان المطلوب", "Requested warranty"), v: r.warrantyMonths == null ? "—" : <><Num>{r.warrantyMonths}</Num> {L("شهر", "months")}</> },
+            { k: L("الضمان المطلوب", "Requested warranty"), v: r.warrantyMonths == null ? null : <><Num>{r.warrantyMonths}</Num> {L("شهر", "months")}</> },
             { k: L("شروط الدفع", "Payment terms"), v: r.paymentTerms },
-            { k: L("خطة الدفعات المقترحة", "Proposed payment schedule"), v: <PaymentPlanView plan={r.paymentPlan as PaymentPlan | null} items={(r.items ?? []).map((it: { itemNo: number; description: string }) => ({ itemNo: it.itemNo, description: it.description }))} /> },
+            { k: L("خطة الدفعات المقترحة", "Proposed payment schedule"), v: !r.paymentPlan ? null : <PaymentPlanView plan={r.paymentPlan as PaymentPlan | null} items={(r.items ?? []).map((it: { itemNo: number; description: string }) => ({ itemNo: it.itemNo, description: it.description }))} /> },
             { k: L("زيارة الموقع", "Site visit"), v: r.siteVisitRequired ? L("مطلوبة", "Required") : L("غير مطلوبة", "Not required") },
             { k: L("نافذة الزيارة", "Visit window"), v: r.visitWindow },
             { k: L("الترسية الجزئية", "Partial award"), v: r.allowPartialAward ? L("مسموحة", "Allowed") : L("غير مسموحة", "Not allowed") },
             { k: L("نطاق الدعوة", "Visibility"), v: t(`vis.${r.visibility}`) },
-          ]} />
+          ])} />
         </Section>
-        <Section title={L("المرفقات الخاصة", "Private attachments")}>
+        {(!verified || (r.attachments?.length ?? 0) > 0) && <Section title={L("المرفقات الخاصة", "Private attachments")}>
           {r.attachments && r.attachments.length > 0 ? (
             <div className="space-y-3">
               <div className="divide-y divide-border rounded-xl border border-border">
@@ -136,7 +137,7 @@ export default function OpportunityDetail() {
           ) : (
             <div className="flex items-start gap-3"><Lock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden /><div><p className="text-sm">{!verified ? L("تُتاح المرفقات الخاصة بعد اعتماد توثيق حسابك.", "Private attachments become available after your account is verified.") : L("لا توجد مرفقات خاصة على هذا الطلب.", "There are no private attachments on this request.")}</p></div></div>
           )}
-        </Section>
+        </Section>}
         {r?.isTender && tender.data && <TenderProviderPanel requestId={id} v={tender.data} refetch={() => void tender.refetch()} />}
         <RequestQuestions requestId={id} />
         {auction && <Section title={L("قواعد المزاد العكسي", "Reverse auction rules")} actions={<StatusBadge kind="auction" status={auction.status} />}>
@@ -162,4 +163,9 @@ export default function OpportunityDetail() {
       </>}
     </div>
   );
+}
+
+/** Leave out rows with nothing to show, so the terms list is only what the buyer set. */
+function filled<T extends { v: unknown }>(rows: T[]): T[] {
+  return rows.filter((x) => x.v !== null && x.v !== undefined && x.v !== "");
 }
