@@ -50,10 +50,13 @@ export function DataTable<T>({
   className,
   footer,
   mobileCards,
+  bare,
 }: {
   data: T[] | undefined;
   /** below the md breakpoint, show each row as a card (label: value) instead of a wide table */
   mobileCards?: boolean;
+  /** a short list: no search box, filters or export row */
+  bare?: boolean;
   columns: Column<T>[];
   rowKey: (row: T) => string;
   isLoading?: boolean;
@@ -160,7 +163,7 @@ export function DataTable<T>({
 
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
 
-  const hasControls = Boolean(columns.some((c) => c.searchValue)) || filters.length > 0 || exportName || toolbar;
+  const hasControls = !bare && Boolean(columns.some((c) => c.searchValue)) || filters.length > 0 || exportName || toolbar;
 
   return (
     <div className={cn("space-y-3", className)}>

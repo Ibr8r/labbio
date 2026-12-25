@@ -223,6 +223,24 @@ export function CategoryCrumb({
   );
 }
 
+/** "4.0000" → "4": quantities are stored with four decimals, people read whole numbers */
+export function trimQty(q: string | number | null | undefined) {
+  const n = Number(q);
+  return Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : String(q ?? "");
+}
+const COUNT_UNITS = new Set(["pcs", "pc", "piece", "pieces", "unit", "units", "each", "ea", "no", "nos", "وحدة", "قطعة"]);
+/** "4.0000 pcs" → "4 وحدات" (counted units get an Arabic word; other units such as m² keep their symbol) */
+export function fmtQty(q: string | number | null | undefined, unit: string | null | undefined, L: (ar: string, en: string) => string) {
+  const v = trimQty(q);
+  const n = Number(q);
+  const u = (unit ?? "").trim();
+  if (!u || COUNT_UNITS.has(u.toLowerCase())) {
+    const word = n === 1 ? L("وحدة", "unit") : n === 2 ? L("وحدتان", "units") : n >= 3 && n <= 10 && Number.isInteger(n) ? L("وحدات", "units") : L("وحدة", "units");
+    return <span><Num>{v}</Num> <span className="text-xs text-muted-foreground">{word}</span></span>;
+  }
+  return <span><Num>{v}</Num> <span className="text-xs text-muted-foreground">{u}</span></span>;
+}
+
 export function RequestItemsTable({
   items,
   showAwarded = false,
@@ -270,8 +288,7 @@ export function RequestItemsTable({
       header: L("الكمية", "Quantity"),
       cell: r => (
         <span>
-          <Num>{r.quantity}</Num>{" "}
-          <span className="text-xs text-muted-foreground">{r.unit}</span>
+          {fmtQty(r.quantity, r.unit, L)}
         </span>
       ),
       sortValue: r => r.quantity,
@@ -306,7 +323,7 @@ export function RequestItemsTable({
     columns.push({
       key: "awarded",
       header: L("المُرسّى", "Awarded"),
-      cell: r => <Num>{r.awardedQuantity}</Num>,
+      cell: r => <Num>{trimQty(r.awardedQuantity)}</Num>,
       sortValue: r => r.awardedQuantity,
       searchValue: r => r.awardedQuantity,
     });
@@ -316,7 +333,8 @@ export function RequestItemsTable({
       columns={columns}
       rowKey={r => r.id}
       dense
-      exportName="request-items"
+      bare={items.length <= 5}
+      exportName={items.length > 5 ? "request-items" : undefined}
       pageSizeOptions={[10, 25, 50]}
     />
   );

@@ -16,7 +16,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, EmptyState, ErrorState, Field, Money, Note, Num, PageSkeleton, PrivacyNote, Section, SkeletonRows, StatusBadge, Tag } from "@/components/app/ui";
 import { FinalOfferRoundSection, useLiveFinalRound } from "./FinalOfferRound";
-import { aliasText, pricingLabel, type Offer, type QuoteDetail, type RequestFull } from "./_shared";
+import { aliasText, fmtQty, pricingLabel, type Offer, type QuoteDetail, type RequestFull } from "./_shared";
 import { OffersBoard } from "./OffersBoard";
 import { LossReasonPicker } from "./LossReasons";
 import type { LossReason } from "@shared/lossReasons";
@@ -127,7 +127,7 @@ function OfferDrawer({ quotationId, onClose }: { quotationId: string | null; onC
   type Line = QuoteDetail["items"][number];
   const columns: Column<Line>[] = [
     { key: "description", header: t("d.description"), cell: (line) => <span className="font-medium">{line.description}</span>, searchValue: (line) => line.description },
-    { key: "quantity", header: L("الكمية", "Quantity"), cell: (line) => <span><Num>{line.quantity}</Num> {line.unit}</span>, searchValue: (line) => `${line.quantity} ${line.unit ?? ""}` },
+    { key: "quantity", header: L("الكمية", "Quantity"), cell: (line) => fmtQty(line.quantity, line.unit, L), searchValue: (line) => `${line.quantity} ${line.unit ?? ""}` },
     { key: "unitPrice", header: L("سعر الوحدة", "Unit price"), cell: (line) => <Money value={line.unitPrice} currency={data?.currency} />, searchValue: (line) => line.unitPrice, csv: (line) => line.unitPrice },
     { key: "discount", header: L("الخصم", "Discount"), cell: (line) => <Num>{line.discountPct}%</Num>, searchValue: (line) => line.discountPct },
     { key: "tax", header: L("الضريبة", "Tax"), cell: (line) => <Num>{line.taxRatePct}%</Num>, searchValue: (line) => line.taxRatePct },
