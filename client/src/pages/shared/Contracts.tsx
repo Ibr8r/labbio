@@ -58,7 +58,7 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
   const reset = () => setPage(1);
   const typeLabel = (type: string) => type === "purchase_order" || type === "lpo" ? L("أمر شراء محلي (LPO)", "Local purchase order (LPO)") : type === "rental_agreement" ? L("عقد إيجار", "Rental agreement") : L("عقد خدمات", "Service contract");
   const columns: Column<ContractRow>[] = [
-    { key: "number", header: L("العقد / أمر الشراء", "Contract / PO"), cell: r => <span className="font-semibold text-teal" dir="ltr">{r.contractNo}</span>, searchValue: r => r.contractNo, sortValue: r => r.contractNo },
+    { key: "number", header: L("العقد / أمر الشراء", "Contract / PO"), cell: r => <span className="whitespace-nowrap font-semibold text-teal" dir="ltr">{r.contractNo}</span>, searchValue: r => r.contractNo, sortValue: r => r.contractNo },
     { key: "request", header: t("nav.requests"), cell: r => <div><p className="font-medium">{r.request?.title ?? "—"}</p><p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">{r.request?.requestNo ?? "—"}</p></div>, searchValue: r => `${r.request?.title ?? ""} ${r.request?.requestNo ?? ""}` },
     { key: "type", header: L("نوع المستند", "Document type"), cell: r => typeLabel(r.type), searchValue: r => typeLabel(r.type), hideOnMobile: true },
     { key: "provider", header: L("مزود الخدمة", "Provider"), cell: r => snapshotOf(r).provider?.displayName ?? L("غير متاح", "Not available"), searchValue: r => snapshotOf(r).provider?.displayName ?? "" },
@@ -66,6 +66,8 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
     { key: "status", header: t("a.status"), cell: r => <StatusBadge kind="contract" status={r.status} />, searchValue: r => t(`st.contract.${r.status}`), sortValue: r => r.status },
     { key: "date", header: t("a.date"), cell: r => fmtDate(r.issuedAt, locale), sortValue: r => r.issuedAt.getTime(), hideOnMobile: true },
   ];
+  // one search box: the list's own search runs on the server, so the table's page-only search is left out
+  const tableColumns = columns.map(({ searchValue: _s, ...c }) => c);
   const groups = q.data?.groups;
   const total = q.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -104,7 +106,7 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
     {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {t(`st.contract.${status}`)}</BoardChip>}
     {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
       {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
-      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} exportName="labibid-contracts" empty={L("تنشأ العقود بعد ترسية عرض.","Contracts are created after an offer is awarded.")} /></div>}
+      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={tableColumns} rowKey={r => r.id} isLoading={q.isLoading} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} exportName="labibid-contracts" empty={L("تنشأ العقود بعد ترسية عرض.","Contracts are created after an offer is awarded.")} /></div>}
       <div className={view === "table" ? "md:hidden" : undefined}>{list}</div>
     </>}
     <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} />

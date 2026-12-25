@@ -67,7 +67,7 @@ export function InvoicesList({ scope, account: accountProp, embedded }: { scope:
   const labels = useBillingLabels();
   const reset = () => setPage(1);
   const columns: Column<InvoiceRow>[] = [
-    { key: "no", header: L("الفاتورة / المطالبة","Invoice / claim"), cell: r => <div className={r.status === "overdue" ? "font-semibold text-destructive" : "font-semibold text-teal"} dir="ltr">{r.invoiceNo}</div>, searchValue: r => r.invoiceNo, sortValue: r => r.invoiceNo },
+    { key: "no", header: L("الفاتورة / المطالبة","Invoice / claim"), cell: r => <div className={r.status === "overdue" ? "whitespace-nowrap font-semibold text-destructive" : "whitespace-nowrap font-semibold text-teal"} dir="ltr">{r.invoiceNo}</div>, searchValue: r => r.invoiceNo, sortValue: r => r.invoiceNo },
     { key: "type", header: L("النوع","Type"), cell: r => labels.type(r.type), searchValue: r => labels.type(r.type), hideOnMobile: true },
     { key: "project", header: L("المشروع","Project"), cell: r => r.projectId ? <Link href={`${base}/projects/${r.projectId}`} className="text-teal" dir="ltr" onClick={e => e.stopPropagation()}>{r.projectNo ?? L("عرض المشروع","View project")}</Link> : "—", searchValue: r => r.projectNo ?? "" },
     { key: "total", header: t("m.total"), cell: r => <Money value={r.total} currency={r.currency} />, sortValue: r => Number(r.total), csv: r => `${r.currency} ${r.total}` },
@@ -76,6 +76,8 @@ export function InvoicesList({ scope, account: accountProp, embedded }: { scope:
     { key: "due", header: L("الاستحقاق","Due"), cell: r => fmtDate(r.dueDate, locale), sortValue: r => r.dueDate?.getTime(), hideOnMobile: true },
     { key: "issued", header: L("الإصدار","Issued"), cell: r => fmtDate(r.issuedAt, locale), sortValue: r => r.issuedAt?.getTime(), hideOnMobile: true },
   ];
+  // one search box: the list's own search runs on the server, so the table's page-only search is left out
+  const tableColumns = columns.map(({ searchValue: _s, ...c }) => c);
   const groups = q.data?.groups;
   const total = q.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -117,7 +119,7 @@ export function InvoicesList({ scope, account: accountProp, embedded }: { scope:
     {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {labels.invoiceStatus(status)}</BoardChip>}
     {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
       {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
-      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} exportName={company ? "company-invoices" : "labibid-invoices"} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} empty={L("ستظهر الفواتير بعد إصدارها من صفحة المشروع.","Invoices appear here after they are issued from a project.")} /></div>}
+      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={tableColumns} rowKey={r => r.id} isLoading={q.isLoading} exportName={company ? "company-invoices" : "labibid-invoices"} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} empty={L("ستظهر الفواتير بعد إصدارها من صفحة المشروع.","Invoices appear here after they are issued from a project.")} /></div>}
       <div className={view === "table" ? "md:hidden" : undefined}>{list}</div>
     </>}
     <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} />
