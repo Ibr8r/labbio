@@ -129,7 +129,7 @@ export const DEFAULT_EVALUATION = [
 
 const MATERIAL_FIELDS = ["title", "description", "categoryId", "requestType", "competitionMode", "currency", "budget", "budgetVisible", "quotesDeadline", "executionMode", "emirateCode", "allowPartialAward", "visibility"] as const;
 
-async function loadCategoryChain(tx: DbOrTx, categoryId: string) {
+export async function loadCategoryChain(tx: DbOrTx, categoryId: string) {
   const cat = (await tx.select().from(s.categories).where(eq(s.categories.id, categoryId)))[0];
   if (!cat) throw badRequest("Unknown category");
   if (cat.level !== 3 && cat.level !== 2) throw badRequest("Pick a service (level 3) or subcategory (level 2)");

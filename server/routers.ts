@@ -42,6 +42,7 @@ import { opportunityAlertsRouter } from "./services/opportunityAlerts";
 import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { reauthRouter } from "./services/auth/reauth";
+import { totpRouter } from "./services/auth/totp";
 import { emailAuthRouter } from "./services/auth/emailOtp";
 import { endCurrentSession, sessionsRouter } from "./services/auth/sessions";
 import { privacyRouter } from "./services/privacy";
@@ -64,6 +65,7 @@ export const appRouter = router({
     email: emailAuthRouter,
     sessions: sessionsRouter,
     reauth: reauthRouter,
+    totp: totpRouter,
   }),
   privacy: privacyRouter,
   legal: legalRouter,

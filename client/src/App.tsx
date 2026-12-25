@@ -12,6 +12,7 @@ import { fromLegacyNewRequest } from "./lib/requestLinks";
 import { AppShell } from "@/components/app/AppShell";
 import { PublicLayout } from "@/components/app/PublicLayout";
 import { PageSkeleton } from "@/components/app/ui";
+import { StaffSecondStepGate } from "./pages/admin/StaffSecondStepGate";
 
 /* public */
 // the home page and the smart request page ship with the main bundle: they are the entry
@@ -105,6 +106,7 @@ const Audit = lazy(() => import("./pages/admin/Audit"));
 const AdminErrors = lazy(() => import("./pages/admin/AdminErrors"));
 const Flags = lazy(() => import("./pages/admin/Flags"));
 const AdminSettings = lazy(() => import("./pages/admin/Settings"));
+const AdminSecurity = lazy(() => import("./pages/admin/StaffSecurity"));
 const AdminAI = lazy(() => import("./pages/admin/AI"));
 
 /* shared post-award views (both workspaces): loaded on demand, not in the first bundle */
@@ -403,6 +405,7 @@ const SupplierArea = area(function SupplierRoutes() {
 
 const AdminArea = area(function AdminRoutes() {
   return (
+    <StaffSecondStepGate>
     <Switch>
       <Route path="/admin" component={AdminDashboard} />
       <Route path="/admin/requests" component={AdminRequests} />
@@ -427,11 +430,13 @@ const AdminArea = area(function AdminRoutes() {
       <Route path="/admin/errors" component={AdminErrors} />
       <Route path="/admin/flags" component={Flags} />
       <Route path="/admin/settings" component={AdminSettings} />
+      <Route path="/admin/security" component={AdminSecurity} />
       <Route path="/admin/ai" component={AdminAI} />
       <Route>
         <Redirect to="/admin" />
       </Route>
     </Switch>
+    </StaffSecondStepGate>
   );
 });
 

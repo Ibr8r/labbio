@@ -24,6 +24,7 @@ import { buildTenderReportPdf, buildTenderReportXlsx } from "../pdf/tenderReport
 import { tenderReportData } from "../services/tender";
 import { afterVerificationUpload } from "../services/verification";
 import { uploadsLocked } from "../../shared/verificationLock";
+import { scanUpload, type ScanResult } from "../services/fileScan";
 import { sitemapServicePaths } from "../services/servicePages";
 import { sitemapProviderPaths } from "../services/providerPages";
 
@@ -67,7 +68,7 @@ export function sniffFile(buf: Buffer, originalName: string): { kind: Kind; warn
   if ((ext === "csv" || ext === "txt") && !buf.includes(0) && buf.length < MAX_FILE) {
     const txt = buf.toString("utf8");
     if (/\uFFFD/.test(txt)) return { error: "Text file is not valid UTF-8" };
-    return { kind: { mime: ext === "csv" ? "text/csv" : "text/plain", ext, family: "text" }, warning: "No malware scanner is configured; attachments are stored unopened and are never rendered in the browser." };
+    return { kind: { mime: ext === "csv" ? "text/csv" : "text/plain", ext, family: "text" }, warning: "Text files are stored unopened and are never rendered in the browser." };
   }
   return { error: "Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, DOCX, XLSX, PPTX, ZIP, CSV, TXT" };
 }
@@ -456,15 +457,18 @@ export function registerAppRoutes(app: Express) {
         if (context === "verification" && !DOC_TYPES.includes(docType)) return res.status(400).json({ error: "Invalid document type" });
 
         // Validate every file before storing any, so a rejected file in a batch leaves no orphaned objects in storage.
-        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string }> = [];
+        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string; scan: ScanResult }> = [];
         for (const f of files) {
           const sniff = sniffFile(f.buffer, f.originalname);
           if ("error" in sniff) return res.status(400).json({ error: `${safeName(f.originalname)}: ${sniff.error}` });
-          checked.push({ f, kind: sniff.kind, warning: sniff.warning });
+          // a file that runs code (PDF scripts, macros, programs in an archive) or that the antivirus flags is never stored
+          const scan = await scanUpload(f.buffer, sniff.kind.family);
+          if (scan.status === "rejected") return res.status(400).json({ error: `${safeName(f.originalname)}: The file was refused by the security check (${scan.note})` });
+          checked.push({ f, kind: sniff.kind, warning: sniff.warning, scan });
         }
 
         const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
-        for (const { f, kind, warning } of checked) {
+        for (const { f, kind, warning, scan } of checked) {
           const keyBase = `att/${new Date().getUTCFullYear()}/${newId()}`;
           const stored = await storagePutPrivate(`${keyBase}.${kind.ext}`, f.buffer, kind.mime);
           const id = newId();
@@ -484,13 +488,13 @@ export function registerAppRoutes(app: Express) {
           }
           if (context === "verification") {
             const forOrgOnly = Boolean(verifOrgId && actor.provider?.orgId !== verifOrgId);
-            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending", scanStatus: scan.status === "rejected" ? "quarantined" : scan.status, scanNote: scan.note });
             // back to review and onto the reviewers' queue, whichever account (provider, company, merchant) uploaded it
             await afterVerificationUpload(db(), { providerId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null });
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {
-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, projectId: ids.projectId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: tenderUpload ? "buyer_only" : "participants" });
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, projectId: ids.projectId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: scan.status === "rejected" ? "quarantined" : scan.status, scanNote: scan.note, visibility: tenderUpload ? "buyer_only" : "participants" });
             } catch (e) {
               if (isDup(e)) continue;
               throw e;
@@ -527,6 +531,8 @@ export function registerAppRoutes(app: Express) {
         const staff = actor.staff && (actor.platformAdmin || staffCan(actor.roles.map((r) => r.role), "verification.review"));
         if (vd.ownerUserId !== actor.user.id && !staff) return deny(res, 403);
         if (vd.status === "quarantined") return res.status(451).json({ error: "File quarantined" });
+        // held by the upload security check: only staff can open it (to review), never the public or other users
+        if (vd.scanStatus === "quarantined" && !staff) return res.status(451).json({ error: "File quarantined" });
         if (staff) await audit(db(), { actorUserId: actor.user.id, actorRole: "staff", action: "verification.document_access", entityType: "verification_document", entityId: vd.id });
         res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
         return res.redirect(302, await storageGetSignedUrl(vd.storageKey, 300));

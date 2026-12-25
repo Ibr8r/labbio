@@ -209,10 +209,21 @@ export function moderationTargetLabel(type: string, L: (ar: string, en: string) 
   return L({ message: "رسالة", review: "تقييم", quotation: "عرض سعر", request: "طلب خدمة", attachment: "مرفق", user: "مستخدم" }[type] ?? type, { message: "Message", review: "Review", quotation: "Quotation", request: "Request", attachment: "Attachment", user: "User" }[type] ?? type);
 }
 
-export function FileDownload({ id, name, mime, note }: { id: string; name: string; mime?: string | null; note?: string | null }) {
+/** Upload security check result (server/services/fileScan.ts), for staff. */
+export function ScanTag({ status }: { status?: string | null }) {
+  const { locale } = useI18n();
+  const L = (ar: string, en: string) => locale === "ar" ? ar : en;
+  if (!status) return null;
+  if (status === "clean") return <Tag tone="green">{L("فُحص: سليم","Scanned: clean")}</Tag>;
+  if (status === "quarantined") return <Tag tone="amber">{L("محجوز للمراجعة (فحص الأمان)","Held for review (security check)")}</Tag>;
+  if (status === "rejected") return <Tag tone="red">{L("مرفوض بفحص الأمان","Refused by security check")}</Tag>;
+  return <Tag tone="neutral" title={L("اجتاز الفحص المدمج؛ لا يوجد محرك مكافحة فيروسات مفعّل","Passed the built-in checks; no antivirus engine is set up")}>{L("فحص مدمج فقط","Built-in check only")}</Tag>;
+}
+
+export function FileDownload({ id, name, mime, note, scanStatus }: { id: string; name: string; mime?: string | null; note?: string | null; scanStatus?: string | null }) {
   const { t, locale } = useI18n();
   return <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
-    <div className="min-w-0 space-y-1"><p className="flex items-center gap-2 break-words text-sm font-medium"><FileText className="size-4 shrink-0 text-teal" /><span>{name}</span></p>{mime && <p className="text-xs text-muted-foreground" dir="ltr">{mime}</p>}{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>
+    <div className="min-w-0 space-y-1"><p className="flex items-center gap-2 break-words text-sm font-medium"><FileText className="size-4 shrink-0 text-teal" /><span>{name}</span></p>{scanStatus && <ScanTag status={scanStatus} />}{mime && <p className="text-xs text-muted-foreground" dir="ltr">{mime}</p>}{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>
     <Button asChild variant="outline" size="sm"><a href={fileUrl(id)} target="_blank" rel="noopener noreferrer" title={t("a.download")}>{t("a.download")}<ArrowUpRight className="size-3.5" /></a></Button>
   </div>;
 }

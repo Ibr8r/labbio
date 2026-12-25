@@ -1,0 +1,2 @@
+ALTER TABLE `verification_documents` ADD `scanStatus` enum('pending','clean','quarantined','rejected') DEFAULT 'pending' NOT NULL;--> statement-breakpoint
+ALTER TABLE `verification_documents` ADD `scanNote` varchar(400);

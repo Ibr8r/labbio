@@ -173,6 +173,7 @@ export const privacyAdminProcedures = {
   }),
 
   executeDeletion: staffProcedure("users.manage").input(z.object({ ticketId: z.string().max(26), reason: z.string().trim().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
     const d = db();
     const ticket = (await d.select().from(s.supportTickets).where(eq(s.supportTickets.id, input.ticketId)).limit(1))[0];
     if (!ticket || ticket.category !== DELETION_CATEGORY) throw notFound("Deletion request");

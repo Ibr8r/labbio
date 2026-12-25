@@ -12,7 +12,7 @@ import { execSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import express from "express";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as s from "../drizzle/schema";
 import type { User } from "../drizzle/schema";
 import { getDb } from "./db";
@@ -182,6 +182,11 @@ let server: Server;
 let base = "";
 let seedRan = false;
 
+let adminSid = "";
+beforeEach(async () => {
+  if (adminSid) await db().update(s.userSessions).set({ reauthAt: new Date() }).where(eq(s.userSessions.id, adminSid));
+});
+
 /** A caller signed in on a real device just now: its session counts as recently confirmed (sensitive actions). */
 async function freshSession(u: User, method = "email_otp") {
   const set: string[] = [];
@@ -231,7 +236,11 @@ beforeAll(async () => {
   support = (await d.select().from(s.users).where(eq(s.users.openId, "seed-test-support")))[0];
   if (!adminRow || !support) throw new Error("test accounts were not seeded");
   admin = adminRow;
-  adminC = caller(admin);
+  // sensitive staff actions need a device confirmed in the last 10 minutes: the admin works from a real session,
+  // kept confirmed before every test (the refusal without one is checked in "staff re-confirmation")
+  const adminSession = await freshSession(admin);
+  adminC = adminSession.c;
+  adminSid = adminSession.sid;
 
   buyer = await mkUser("Buyer Tariq", "user", `buyer-${Date.now()}@labbio.test`);
   buyerC = caller(buyer);
@@ -1076,6 +1085,23 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
     bad.append("files", new Blob([Buffer.from("<html><script>alert(1)</script></html>")], { type: "application/pdf" }), "evil.pdf");
     const res = await http(buyer, "/api/files", { method: "POST", body: bad });
     expect(res.status).toBe(400);
+    // the security check: a real PDF that runs a script is refused and never stored; a plain PDF is stored
+    // as "pending" (built-in checks passed, no antivirus engine configured) — never "clean" without one
+    const scripted = new FormData();
+    scripted.append("context", "request");
+    scripted.append("requestId", r.id);
+    scripted.append("files", new Blob([Buffer.from("%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>\n%%EOF")], { type: "application/pdf" }), "scripted.pdf");
+    const refused = await http(buyer, "/api/files", { method: "POST", body: scripted });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain("security check");
+    const plain = new FormData();
+    plain.append("context", "request");
+    plain.append("requestId", r.id);
+    plain.append("files", new Blob([Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >>\n%%EOF")], { type: "application/pdf" }), "plain.pdf");
+    const ok = await http(buyer, "/api/files", { method: "POST", body: plain });
+    expect(ok.status).toBe(200);
+    const okId = ((await ok.json()) as { files: Array<{ id: string }> }).files[0].id;
+    expect((await db().select({ st: s.attachments.scanStatus }).from(s.attachments).where(eq(s.attachments.id, okId)))[0].st).toBe("pending");
     const foreign = new FormData();
     foreign.append("context", "request");
     foreign.append("requestId", r.id);
@@ -4842,6 +4868,70 @@ suite("scenario 50: approval stand-in while away", () => {
 });
 
 suite("scenario 49b: confirm it's you before sensitive actions", () => {
+  it("staff two-step verification: set up, new device asks for a code, recovery code works once, admin reset", async () => {
+    const { hotp, base32Decode, stepAt, clearTotpCache } = await import("./services/auth/totp");
+    const staff = await mkUser("Totp Staff", "user", `totp-${Date.now()}@labbio.test`);
+    await db().insert(s.userRoles).values({ id: `T${Date.now()}`.padEnd(26, "0").slice(0, 26), userId: staff.id, role: "support", status: "active" });
+    const one = await freshCaller(staff);
+    expect((await one.auth.totp.status()).enabled).toBe(false);
+    const setup = await one.auth.totp.startSetup();
+    expect(setup.uri).toContain("otpauth://totp/");
+    const code = hotp(base32Decode(setup.secret), stepAt());
+    const { recoveryCodes } = await one.auth.totp.confirmSetup({ code });
+    expect(recoveryCodes).toHaveLength(10);
+    // the device that set it up works; a second device must enter a code first
+    await one.admin.tickets({ page: 1, pageSize: 5 } as never);
+    const two = await freshCaller(staff);
+    clearTotpCache();
+    await expect(two.admin.tickets({ page: 1, pageSize: 5 } as never)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "TOTP_REQUIRED" });
+    await expect(two.auth.totp.verify({ code })).rejects.toBeTruthy(); // the same code is never accepted twice
+    await expect(two.auth.totp.verify({ code: "000000" })).rejects.toBeTruthy();
+    expect((await two.auth.totp.verify({ code: recoveryCodes[0] })).recoveryUsed).toBe(true);
+    await two.admin.tickets({ page: 1, pageSize: 5 } as never);
+    const three = await freshCaller(staff);
+    await expect(three.auth.totp.verify({ code: recoveryCodes[0] })).rejects.toBeTruthy(); // used once only
+    expect((await one.auth.totp.status()).recoveryLeft).toBe(9);
+    // a non-staff account cannot use it
+    await expect((await freshCaller(await mkUser("Not staff", "user"))).auth.totp.status()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // the platform admin resets it (lost phone): the new device works again without a code
+    expect((await adminC.admin.staffSecurity()).staff.find((x) => x.id === staff.id)?.totp).toBe(true);
+    await adminC.admin.resetStaffTotp({ userId: staff.id, reason: "lost phone test" });
+    await three.admin.tickets({ page: 1, pageSize: 5 } as never);
+    const acts = (await db().select({ a: s.auditLogs.action }).from(s.auditLogs).where(eq(s.auditLogs.entityId, String(staff.id)))).map((x) => x.a);
+    expect(acts).toEqual(expect.arrayContaining(["auth.totp_enabled", "auth.totp_recovery_used", "auth.totp_reset"]));
+    // compulsory for staff: only someone who has it on can switch it on
+    await expect(adminC.admin.setStaffTotpRequired({ required: true, reason: "test" })).rejects.toBeTruthy();
+  });
+
+  it("staff move a request to the right category: new version, buyer told, audited, offers kept", async () => {
+    const mover = await mkUser("Recat Buyer", "user", `recat-${Date.now()}@labbio.test`);
+    const moverC = caller(mover);
+    const r = (await publish(moverC, reqInput(catIds["air-conditioning-installation"], { title: "Wrong category request for staff move", description: "The buyer picked air conditioning but this is really scaffolding rental work for a site." }))) as { id: string };
+    await expect(adminC.admin.recategorizeRequest({ requestId: r.id, categoryId: catIds["air-conditioning-installation"], reason: "same" })).rejects.toBeTruthy();
+    const res = await adminC.admin.recategorizeRequest({ requestId: r.id, categoryId: catIds["scaffolding-rental"], reason: "This is scaffolding work" });
+    expect(res.ok).toBe(true);
+    const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r.id)))[0];
+    expect(row.categoryId).toBe(catIds["scaffolding-rental"]);
+    expect((await db().select().from(s.requestVersions).where(and(eq(s.requestVersions.requestId, r.id), eq(s.requestVersions.version, row.version)))).length).toBe(1);
+    const note = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, mover.id), eq(s.notifications.type, "request.recategorized")));
+    expect(note.length).toBeGreaterThan(0);
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "request.recategorize"), eq(s.auditLogs.entityId, r.id)))).length).toBe(1);
+    // a buyer cannot do it
+    await expect(moverC.admin.recategorizeRequest({ requestId: r.id, categoryId: catIds["air-conditioning-installation"], reason: "nope" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("staff confirm it is them before sensitive admin actions", async () => {
+    // a staff caller with no confirmed device is stopped before anything changes
+    const stale = caller(admin);
+    await expect(stale.admin.setFlag({ key: "growth.pwa", enabled: false, reason: "test reauth" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "REAUTH_REQUIRED" });
+    await expect(stale.admin.setReadOnly({ enabled: false } as never)).rejects.toMatchObject({ message: "REAUTH_REQUIRED" });
+    const target = await mkUser("Reauth Target", "user", `reauth-target-${Date.now()}@labbio.test`);
+    await expect(stale.admin.setUserStatus({ userId: target.id, status: "suspended", reason: "test reauth" })).rejects.toMatchObject({ message: "REAUTH_REQUIRED" });
+    expect((await db().select({ st: s.users.status }).from(s.users).where(eq(s.users.id, target.id)))[0].st).toBe("active");
+    // a freshly confirmed device goes through
+    await adminC.admin.setUserStatus({ userId: target.id, status: "suspended", reason: "test reauth" });
+    expect((await db().select({ st: s.users.status }).from(s.users).where(eq(s.users.id, target.id)))[0].st).toBe("suspended");
+  });
   it("lets a fresh sign-in through, stops an old one until confirmed, and confirms demo sign-ins only on a demo deployment", async () => {
     const u = await mkUser("Reauth Person", "user", `reauth-${Date.now()}@labbio.test`);
     const { c, sid } = await freshSession(u);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, Ban, ClipboardList, Gavel, Search } from "lucide-react";
+import { AlertTriangle, Ban, ClipboardList, FolderInput, Gavel, Search } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag, RefNo } from "@/components/app/ui";
+import { CategoryBrowser, type PickedCategory } from "@/components/app/CategoryBrowser";
 import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
 
 type AdminReqRow = PagedRow<"requests">;
@@ -28,6 +29,17 @@ function RequestsContent() {
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [target, setTarget] = useState<AdminReqRow | null>(null);
   const [reason, setReason] = useState("");
+  const [moveTarget, setMoveTarget] = useState<AdminReqRow | null>(null);
+  const [moveTo, setMoveTo] = useState<PickedCategory | null>(null);
+  const [moveReason, setMoveReason] = useState("");
+  const moveMut = trpc.admin.recategorizeRequest.useMutation({
+    onSuccess: async (res) => {
+      toast.success(L(`نُقل الطلب. أُبلغ ${res.newlyMatched} مزوداً جديداً مطابقاً، وأُبلغ صاحب الطلب.`, `Request moved. ${res.newlyMatched} newly matching providers and the buyer were told.`));
+      setMoveTarget(null); setMoveTo(null); setMoveReason("");
+      await utils.admin.requests.invalidate();
+    },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
 
   const regions = trpc.catalog.regions.useQuery();
   const query = trpc.admin.requests.useQuery({
@@ -128,6 +140,12 @@ function RequestsContent() {
       header: t("a.actions"),
       cell: (r) => (
         <div className="flex flex-wrap gap-1.5">
+          {canModerate && ["draft", "pending_approval", "published"].includes(r.status) && (
+            <Button size="sm" variant="outline" onClick={() => { setMoveTarget(r); setMoveTo(null); setMoveReason(""); }}>
+              <FolderInput className="size-3.5" aria-hidden />
+              {L("تغيير التصنيف", "Change category")}
+            </Button>
+          )}
           {canModerate && r.status !== "cancelled" && r.status !== "completed" ? (
             <Button
               size="sm"
@@ -245,6 +263,25 @@ function RequestsContent() {
           {L("صلاحيتك تتيح المراقبة فقط؛ يلزم دور إشراف أو مدير منصة لإيقاف طلب مخالف.", "Your role allows read-only monitoring; moderation capability is required to cancel a request.")}
         </Note>
       )}
+
+      <ReasonDialog
+        open={Boolean(moveTarget)}
+        onOpenChange={(open) => { if (!open) setMoveTarget(null); }}
+        title={L("نقل الطلب إلى تصنيف آخر", "Move the request to another category")}
+        description={moveTarget ? `${moveTarget.requestNo} — ${moveTarget.title} · ${L("الحالي:", "Now:")} ${(locale === "ar" ? moveTarget.categoryNameAr : moveTarget.categoryNameEn) ?? "—"}` : undefined}
+        reason={moveReason}
+        setReason={setMoveReason}
+        pending={moveMut.isPending}
+        disabledReason={moveTo ? undefined : L("اختر التصنيف الجديد أولاً", "Choose the new category first")}
+        confirmLabel={L("نقل الطلب", "Move request")}
+        onConfirm={() => { if (moveTarget && moveTo) moveMut.mutate({ requestId: moveTarget.id, categoryId: moveTo.id, reason: moveReason.trim() }); }}
+      >
+        <div className="space-y-2">
+          {moveTo && <p className="text-sm">{L("التصنيف الجديد:", "New category:")} <strong>{moveTo.breadcrumb.map((c) => (locale === "ar" ? c.nameAr : c.nameEn)).join(" › ")}</strong></p>}
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-border p-2"><CategoryBrowser onPick={setMoveTo} selected={moveTo ? new Set([moveTo.id]) : undefined} excludeRegulated /></div>
+          <p className="text-xs text-muted-foreground">{L("تبقى العروض الحالية. يُبلَّغ المزودون المطابقون للتصنيف الجديد فقط إن لم يكونوا مطابقين من قبل، ويُبلَّغ صاحب الطلب بالسبب.", "Existing offers stay. Providers who match the new category are told only if they did not match before; the buyer is told the reason.")}</p>
+        </div>
+      </ReasonDialog>
 
       <ReasonDialog
         open={Boolean(target)}

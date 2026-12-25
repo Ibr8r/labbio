@@ -563,6 +563,9 @@ export const verificationDocuments = mysqlTable("verification_documents", {
   mime: varchar("mime", { length: 120 }).notNull(),
   size: int("size").notNull(),
   sha256: varchar("sha256", { length: 64 }),
+  /** upload security check (server/services/fileScan.ts): pending = built-in checks passed, no antivirus engine */
+  scanStatus: mysqlEnum("scanStatus", ["pending", "clean", "quarantined", "rejected"]).default("pending").notNull(),
+  scanNote: varchar("scanNote", { length: 400 }),
   expiresAt: timestamp("expiresAt"),
   status: mysqlEnum("status", ["pending", "approved", "rejected", "expired", "quarantined"]).default("pending").notNull(),
   reviewedByUserId: int("reviewedByUserId"),
@@ -2061,6 +2064,8 @@ export const userSessions = mysqlTable(
     revokedReason: varchar("revokedReason", { length: 30 }),
     /** Last time the person confirmed it is them on this device (a fresh code) before a sensitive action. */
     reauthAt: timestamp("reauthAt"),
+    /** Staff two-step verification: when this device entered a valid authenticator code (null = not yet). */
+    totpAt: timestamp("totpAt"),
   },
   (t) => ({ user: index("us_user").on(t.userId, t.revokedAt) }),
 );
@@ -2359,3 +2364,80 @@ export const platformFeedback = mysqlTable(
   },
   (t) => ({ byUser: index("pf_user").on(t.userId, t.createdAt), byTime: index("pf_time").on(t.createdAt) }),
 );
+
+/** Staff two-step verification (authenticator app, RFC 6238). The secret is stored encrypted with the server key. */
+export const staffTotp = mysqlTable("staff_totp", {
+  id: id(),
+  userId: int("userId").notNull(),
+  secretEnc: varchar("secretEnc", { length: 200 }).notNull(),
+  /** null while being set up (the code was not confirmed yet) */
+  enabledAt: timestamp("enabledAt"),
+  /** last accepted 30-second step: a code is never accepted twice */
+  lastStep: bigint("lastStep", { mode: "number" }),
+  /** sha256 of the unused one-time recovery codes */
+  recoveryHashes: json("recoveryHashes").$type<string[]>(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => [uniqueIndex("staff_totp_user").on(t.userId)]);
+
+/** Staff-only notes on a user, a company or a request (never shown to the user). Removal hides a note, it is kept. */
+export const staffNotes = mysqlTable("staff_notes", {
+  id: id(),
+  /** user · organization · request */
+  entityType: varchar("entityType", { length: 20 }).notNull(),
+  entityId: varchar("entityId", { length: 40 }).notNull(),
+  body: text("body").notNull(),
+  authorUserId: int("authorUserId").notNull(),
+  pinned: boolean("pinned").default(false).notNull(),
+  createdAt: created(),
+  removedAt: timestamp("removedAt"),
+  removedByUserId: int("removedByUserId"),
+}, (t) => [index("staff_notes_entity").on(t.entityType, t.entityId)]);
+
+/** Saved support replies staff insert into a ticket answer (Arabic and English). */
+export const cannedReplies = mysqlTable("canned_replies", {
+  id: id(),
+  titleAr: varchar("titleAr", { length: 120 }).notNull(),
+  titleEn: varchar("titleEn", { length: 120 }).notNull(),
+  bodyAr: text("bodyAr").notNull(),
+  bodyEn: text("bodyEn").notNull(),
+  /** a ticket category it suits, or null for any */
+  category: varchar("category", { length: 40 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** A broadcast written now and sent later by the scheduler (in-app notice, plus email where the person allows it). */
+export const scheduledBroadcasts = mysqlTable("scheduled_broadcasts", {
+  id: id(),
+  payload: json("payload").$type<Record<string, unknown>>().notNull(),
+  sendAt: timestamp("sendAt").notNull(),
+  /** scheduled · sending · sent · cancelled · failed */
+  status: varchar("status", { length: 12 }).default("scheduled").notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: created(),
+  sentAt: timestamp("sentAt"),
+  recipientCount: int("recipientCount"),
+  note: varchar("note", { length: 300 }),
+}, (t) => [index("scheduled_broadcasts_due").on(t.status, t.sendAt)]);
+
+/** Staff wording for notification emails, per notification type ("*" = every type), Arabic and English.
+ *  Placeholders: {title} {body} {brand}. Empty fields keep the built-in wording. */
+export const emailTemplates = mysqlTable("email_templates", {
+  id: id(),
+  type: varchar("type", { length: 60 }).notNull(),
+  subjectAr: varchar("subjectAr", { length: 200 }),
+  subjectEn: varchar("subjectEn", { length: 200 }),
+  introAr: text("introAr"),
+  introEn: text("introEn"),
+  buttonAr: varchar("buttonAr", { length: 60 }),
+  buttonEn: varchar("buttonEn", { length: 60 }),
+  footerAr: varchar("footerAr", { length: 400 }),
+  footerEn: varchar("footerEn", { length: 400 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  updatedByUserId: int("updatedByUserId").notNull(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => [uniqueIndex("email_templates_type").on(t.type)]);

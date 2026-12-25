@@ -59,7 +59,7 @@ function OrgVerificationContent() {
 
   const docColumns: Column<Document>[] = [
     { key: "type", header: L("نوع المستند", "Document type"), cell: (r) => docTypeLabel(r.type, L) },
-    { key: "file", header: L("الملف", "File"), cell: (r) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} /> },
+    { key: "file", header: L("الملف", "File"), cell: (r) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} scanStatus={(r as { scanStatus?: string }).scanStatus} /> },
     { key: "status", header: t("a.status"), cell: (r) => <StatusBadge kind="verif" status={r.status === "approved" ? "verified" : r.status === "rejected" ? "rejected" : r.status === "expired" ? "expired" : "pending"} /> },
     { key: "uploaded", header: L("أُضيف", "Uploaded"), cell: (r) => compactTime(r.createdAt) },
     { key: "note", header: L("ملاحظة المراجعة", "Review note"), cell: (r) => <span className="whitespace-pre-wrap">{r.reviewNote ?? "—"}</span> },

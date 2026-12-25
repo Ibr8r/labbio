@@ -155,6 +155,9 @@ export const optionalActorProcedure = publicProcedure.use(async ({ ctx, next }) 
 export const staffProcedure = (cap: StaffCapability) =>
   actorProcedure.use(async ({ ctx, next }) => {
     requireStaff(ctx.actor, cap);
+    // staff two-step verification (authenticator app), when on or made compulsory: server/services/auth/totp.ts
+    const { assertStaffSecondStep } = await import("./auth/totp");
+    await assertStaffSecondStep(ctx as never);
     return next({ ctx });
   });
 

@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
+import { assertRecentlyConfirmed } from "./auth/reauth";
+import { resetTotpFor, totpEnabledUserIds } from "./auth/totp";
 import { dayToStored } from "../../shared/dateOnly";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
@@ -9,13 +11,13 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
 import { privacyAdminProcedures } from "./privacy";
-import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, staffUserIds, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
 import { normalizeUaeMobile } from "./auth/phoneNumber";
 import { invalidateCatalog } from "./catalog";
-import { evaluateMatches, invalidateMatchCache, loadMatchData, loadMatchRules } from "./requests";
+import { evaluateMatches, invalidateMatchCache, loadCategoryChain, loadMatchData, loadMatchRules, matchProviders, notifyMatched, snapshotRequest } from "./requests";
 import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
 import { getAiProvider } from "./ai/provider";
@@ -337,6 +339,7 @@ export const adminRouter = router({
   }),
 
   setUserStatus: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), status: z.enum(["active", "suspended", "closed"]), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (input.userId === a.user.id) throw badRequest("You cannot change your own status");
     const d = db();
@@ -386,6 +389,7 @@ export const adminRouter = router({
   setAccountStatus: staffProcedure("users.manage")
     .input(z.object({ userId: z.number().int().positive(), account: z.string().regex(/^(buyer|provider|org:[0-9A-Z]{26})$/), status: z.enum(["active", "suspended"]), reason: z.string().trim().min(3).max(400) }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       const a = ctx.actor;
       const d = db();
       return d.transaction(async (tx) => {
@@ -434,6 +438,7 @@ export const adminRouter = router({
     }),
 
   grantStaffRole: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), role: z.enum(["support", "supervisor", "super_admin"]), grant: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (!a.platformAdmin) throw badRequest("Only a platform admin can change staff roles");
     if (input.userId === a.user.id) throw badRequest("You cannot change your own staff role");
@@ -444,6 +449,44 @@ export const adminRouter = router({
       await d.execute(sql`UPDATE user_roles SET status='suspended' WHERE userId=${input.userId} AND role=${input.role} AND orgId IS NULL`);
     }
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.grant ? "staff.grant" : "staff.revoke", entityType: "user", entityId: String(input.userId), reason: input.reason, after: { role: input.role } });
+    return { ok: true };
+  }),
+
+  /* ------------------------------------------------- staff two-step verification */
+  /** Staff and whether each has two-step verification on (names and roles only). */
+  staffSecurity: staffProcedure("users.manage").query(async () => {
+    const d = db();
+    const ids = await staffUserIds(d, ["support", "supervisor", "super_admin"]);
+    if (!ids.length) return { staff: [] };
+    const [users, roles, on] = await Promise.all([
+      d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo, role: s.users.role, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(inArray(s.users.id, ids)),
+      d.select({ userId: s.userRoles.userId, role: s.userRoles.role }).from(s.userRoles).where(and(inArray(s.userRoles.userId, ids), eq(s.userRoles.status, "active"), inArray(s.userRoles.role, ["support", "supervisor", "super_admin"]))),
+      totpEnabledUserIds(),
+    ]);
+    return { staff: users.map((u) => ({ ...u, staffRoles: [...roles.filter((r) => r.userId === u.id).map((r) => String(r.role)), ...(u.role === "admin" ? ["admin"] : [])], totp: on.has(u.id) })) };
+  }),
+
+  /** A platform admin resets another staff member's two-step verification (lost phone). */
+  resetStaffTotp: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), reason: z.string().trim().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
+    if (!ctx.actor.platformAdmin) throw badRequest("Only a platform admin can reset another staff member's two-step verification");
+    if (input.userId === ctx.actor.user.id) throw badRequest("Turn your own verification off from your security page");
+    await resetTotpFor(input.userId);
+    await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "auth.totp_reset", entityType: "user", entityId: String(input.userId), reason: input.reason });
+    return { ok: true };
+  }),
+
+  /** Makes two-step verification compulsory for all staff (or not). Only someone who has it on can turn it on,
+   *  so the platform admin cannot lock themselves out. */
+  setStaffTotpRequired: staffProcedure("settings.manage").input(z.object({ required: z.boolean(), reason: z.string().trim().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
+    if (!ctx.actor.platformAdmin) throw badRequest("Only a platform admin can change this");
+    if (input.required && !(await totpEnabledUserIds()).has(ctx.actor.user.id)) throw badRequest("Turn on your own two-step verification first");
+    const d = db();
+    const before = (await getSettings()).platform as { requireStaffTotp?: boolean };
+    await d.execute(sql`UPDATE system_settings SET value = JSON_SET(value, '$.requireStaffTotp', ${input.required ? sql`true` : sql`false`}) WHERE \`key\` = 'platform' AND JSON_VALID(value)`);
+    invalidateSettings();
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "settings.staff_totp_required", entityType: "system_setting", entityId: "platform", before: { requireStaffTotp: before.requireStaffTotp === true }, after: { requireStaffTotp: input.required }, reason: input.reason });
     return { ok: true };
   }),
 
@@ -653,6 +696,7 @@ export const adminRouter = router({
 
   /** Merge: move all children of `fromId` under `intoId` and deactivate the source. Leaves become children of the target. */
   mergeCategory: staffProcedure("catalog.manage").input(z.object({ fromId: z.string().max(26), intoId: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     if (input.fromId === input.intoId) throw badRequest("Choose a different target");
     const a = ctx.actor;
     const d = db();
@@ -690,6 +734,7 @@ export const adminRouter = router({
   }),
 
   setFlag: staffProcedure("flags.manage").input(z.object({ key: z.string().max(60), enabled: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (!a.platformAdmin) throw badRequest("Only a platform admin can toggle feature flags");
     const d = db();
@@ -711,6 +756,7 @@ export const adminRouter = router({
 
   /** Raise or lower how many buyer companies / merchants one person may own (null = platform defaults). */
   setAccountLimits: staffProcedure("users.manage").input(z.object({ userId: z.number().int(), buyerCompanies: z.number().int().min(0).max(50).nullable(), merchants: z.number().int().min(0).max(50).nullable() })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const d = db();
     const u = (await d.select({ id: s.users.id, accountLimits: s.users.accountLimits }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
     if (!u) throw notFound("User");
@@ -721,6 +767,7 @@ export const adminRouter = router({
   }),
 
   saveSettings: staffProcedure("settings.manage").input(z.object({ key: z.enum(["brand", "platform"]), value: z.record(z.string(), z.unknown()) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     const d = db();
     const before = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, input.key)).limit(1))[0];
@@ -1081,6 +1128,55 @@ export const adminRouter = router({
       });
     }),
 
+  /**
+   * Staff move a request to the right category (a buyer picked the wrong one). The request keeps its offers; a new
+   * version is recorded; providers who match the new category and did not match before are told of the
+   * opportunity, and the buyer is told why it moved.
+   */
+  recategorizeRequest: staffProcedure("moderation.manage")
+    .input(z.object({ requestId: z.string().max(26), categoryId: z.string().max(26), reason: z.string().trim().min(3).max(400) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const out = await d.transaction(async (tx) => {
+        const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).limit(1))[0];
+        if (!r) throw notFound("Request");
+        if (!["draft", "pending_approval", "published"].includes(r.status)) throw badRequest("Only a draft, waiting or open request can change category");
+        if (r.categoryId === input.categoryId) throw badRequest("The request is already in this category");
+        const { cat } = await loadCategoryChain(tx, input.categoryId);
+        const before = r.status === "published" ? await matchProviders(tx, r as never) : [];
+        const version = r.version + 1;
+        await tx.update(s.serviceRequests).set({ categoryId: cat.id, version }).where(eq(s.serviceRequests.id, r.id));
+        await tx.insert(s.requestVersions).values({ id: newId(), requestId: r.id, version, snapshot: await snapshotRequest(tx, r.id), changedByUserId: ctx.actor.user.id, changeSummary: `Category changed by platform staff: ${input.reason}`.slice(0, 500), isMaterial: true });
+        const oldCat = r.categoryId ? (await tx.select({ nameAr: s.categories.nameAr, nameEn: s.categories.nameEn }).from(s.categories).where(eq(s.categories.id, r.categoryId)).limit(1))[0] : undefined;
+        let newlyMatched = 0;
+        if (r.status === "published") {
+          const fresh = await matchProviders(tx, { ...r, categoryId: cat.id } as never);
+          const had = new Set(before.map((m) => m.userId));
+          const added = fresh.filter((m) => !had.has(m.userId) && m.userId !== r.buyerUserId);
+          newlyMatched = added.length;
+          if (added.length) await notifyMatched(tx, added, r.id, {
+            type: "request.matched",
+            titleAr: "فرصة جديدة مطابقة لتخصصك", titleEn: "A new opportunity matches your work",
+            bodyAr: `${r.title.slice(0, 120)} · ${cat.nameAr}`, bodyEn: `${r.title.slice(0, 120)} · ${cat.nameEn}`,
+            dedupeKey: `recat:${r.id}:${version}`,
+          });
+        }
+        await notify(tx, [r.buyerUserId], {
+          type: "request.recategorized",
+          titleAr: `نقلت الإدارة طلبك ${r.requestNo} إلى تصنيف أنسب`,
+          titleEn: `Platform staff moved your request ${r.requestNo} to a better category`,
+          bodyAr: `${oldCat?.nameAr ?? "—"} ← ${cat.nameAr}. ${input.reason}`,
+          bodyEn: `${oldCat?.nameEn ?? "—"} → ${cat.nameEn}. ${input.reason}`,
+          link: `/app/requests/${r.id}`,
+          dedupeKey: `recat-buyer:${r.id}:${version}`,
+        });
+        await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "request.recategorize", entityType: "service_request", entityId: r.id, requestId: r.id, reason: input.reason, before: { categoryId: r.categoryId, matched: before.length }, after: { categoryId: cat.id, newlyMatched } });
+        return { ok: true, newlyMatched };
+      });
+      invalidateMatchCache();
+      return out;
+    }),
+
   /* ---------------------------------------------- organizations & expiry */
   organizations: staffProcedure("users.manage")
     .input(pageInput.extend({
@@ -1177,7 +1273,7 @@ export const adminRouter = router({
   }),
 
   organizationDocuments: staffProcedure("verification.review").input(z.object({ orgId: z.string().max(26) })).query(async ({ input }) =>
-    db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
+    db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, scanStatus: s.verificationDocuments.scanStatus, scanNote: s.verificationDocuments.scanNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
       .from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, input.orgId)).orderBy(desc(s.verificationDocuments.createdAt))),
 
   /** A company reviewed on its own (no provider profile linked to it): its details, documents and the people who manage it. */
@@ -1209,6 +1305,7 @@ export const adminRouter = router({
       licenseExpiresAt: z.coerce.date().transform((d) => dayToStored(d)).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       const d = db();
       return d.transaction(async (tx) => {
         const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
@@ -1528,6 +1625,7 @@ export const adminRouter = router({
       priority: z.enum(["normal", "high"]).default("normal"),
     }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       rateLimit(`admin-broadcast:${ctx.actor.user.id}`, 10, 600_000);
       const link = input.link?.trim() || undefined;
       if (link && (!link.startsWith("/") || link.startsWith("//"))) {
@@ -1612,6 +1710,7 @@ export const adminRouter = router({
   setReadOnly: staffProcedure("settings.manage")
     .input(z.object({ enabled: z.boolean(), messageAr: z.string().trim().max(300).optional(), messageEn: z.string().trim().max(300).optional() }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       const { saveReadOnly, readOnlyState, envReadOnly } = await import("./readOnly");
       if (envReadOnly() && !input.enabled) throw badRequest("Maintenance mode is set on the server (LABBIO_READ_ONLY) and can only be switched off there");
       const before = await readOnlyState();

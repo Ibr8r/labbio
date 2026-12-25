@@ -48,7 +48,7 @@ function VerificationDetailContent() {
   ];
   const documentColumns : Column<Document>[] = [
     { key: "type", header: L("نوع المستند", "Document type"), cell: (r: Document) => docTypeLabel(r.type, L) },
-    { key: "file", header: L("الملف", "File"), cell: (r: Document) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} /> },
+    { key: "file", header: L("الملف", "File"), cell: (r: Document) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} scanStatus={(r as { scanStatus?: string }).scanStatus} /> },
     { key: "status", header: t("a.status"), cell: (r: Document) => <StatusBadge kind="verif" status={r.status === "approved" ? "verified" : r.status === "rejected" ? "rejected" : r.status === "expired" ? "expired" : "pending"} /> },
     { key: "expires", header: L("انتهاء الصلاحية", "Expiry date"), cell: (r: Document) => compactTime(r.expiresAt) },
     { key: "uploaded", header: L("أُضيف", "Uploaded"), cell: (r: Document) => compactTime(r.createdAt) },
