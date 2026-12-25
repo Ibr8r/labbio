@@ -60,6 +60,17 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
     onError: (e) => toast.error(errMsg(e)),
   });
 
+  // on a transaction page the button shrinks to its icon, in the margin the page keeps free for it
+  const compact = /\/projects\/[0-9A-Z]{26}/.test(location);
+  // there, it also steps aside while the page scrolls, so it never sits on what is being read
+  const [scrolling, setScrolling] = useState(false);
+  useEffect(() => {
+    if (!compact) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = () => { setScrolling(true); clearTimeout(t); t = setTimeout(() => setScrolling(false), 900); };
+    window.addEventListener("scroll", on, { passive: true });
+    return () => { window.removeEventListener("scroll", on); clearTimeout(t); };
+  }, [compact]);
   if (ws === "admin" || !key || !status.data?.enabled) return null;
   const provider = ws === "provider" || ws === "supplier";
 
@@ -81,13 +92,11 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
     ticket.mutate({ subject: lastQ.slice(0, 120).padEnd(3, "."), message: message.length < 10 ? `${message} ………` : message.slice(0, 3900), category: "assistant", priority: "normal" });
   };
 
-  // on a transaction page the button shrinks to its icon, in the margin the page keeps free for it
-  const compact = /\/projects\/[0-9A-Z]{26}/.test(location);
   return (
     <>
       {!open && (
         <button type="button" data-testid="ask-open" onClick={() => setOpen(true)} title={L("اسأل لبيبد", "Ask LabiBid")}
-          className={cn("fixed bottom-20 end-4 z-30 flex items-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground shadow-lg transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:bottom-6 lg:end-6", compact ? "p-3 lg:end-4" : "px-4 py-3")}>
+          className={cn("fixed bottom-20 end-4 z-30 flex items-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground shadow-lg transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:bottom-6 lg:end-6", compact ? "p-3 lg:end-4" : "px-4 py-3", compact && scrolling && "pointer-events-none translate-y-2 opacity-0")}>
           <MessageCircleQuestion className="size-5" aria-hidden />
           <span className={compact ? "sr-only" : "hidden sm:inline"}>{L("اسأل لبيبد", "Ask LabiBid")}</span>
           {!compact && <span className="sr-only sm:hidden">{L("اسأل لبيبد", "Ask LabiBid")}</span>}
