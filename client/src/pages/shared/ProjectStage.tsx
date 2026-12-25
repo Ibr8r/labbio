@@ -63,8 +63,8 @@ export function ProjectStageBar({ info, side, actions }: { info: StageInfo; side
   // full-width stepper: every step with its icon and name on a computer; on a phone the numbers, with the current
   // step's name beside its circle
   return <section className="surface px-3 py-3 sm:px-5 sm:py-4" aria-label={L("مرحلة المشروع", "Project stage")} data-testid="project-stage" data-stage={info.stage}>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <ol className="flex flex-1 items-center" aria-label="progress">
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
+      <ol className="flex w-full items-center sm:w-auto sm:flex-1" aria-label="progress">
         {steps.map((st, i) => {
           const Icon = ICON[st];
           const done = i < current;
