@@ -60,19 +60,20 @@ export function ProjectStageBar({ info, side, actions }: { info: StageInfo; side
     done: L("اكتمل المشروع.", "The project is complete."),
   };
   if (info.stage === "cancelled") return <section className="surface flex flex-wrap items-center gap-2 p-4" data-testid="project-stage" data-stage="cancelled"><Tag tone="amber">{label("cancelled")}</Tag><span className="text-sm text-muted-foreground">{L("أُلغي المشروع.", "The project was cancelled.")}</span></section>;
-  return <section className="surface space-y-3 p-4 sm:p-5" aria-label={L("مرحلة المشروع", "Project stage")} data-testid="project-stage" data-stage={info.stage}>
+  return <section className="surface space-y-2 p-3 sm:space-y-3 sm:p-4" aria-label={L("مرحلة المشروع", "Project stage")} data-testid="project-stage" data-stage={info.stage}>
     <div className="flex flex-wrap items-center gap-2">
-      <h2 className="text-sm font-semibold">{L("أين وصل المشروع؟", "Where is the project now?")}</h2>
-      <Tag tone={info.stage === "done" || info.stage === "warranty" ? "green" : "teal"}>{label(info.stage)}</Tag>
+      <h2 className="hidden text-sm font-semibold sm:block">{L("أين وصل المشروع؟", "Where is the project now?")}</h2>
+      <span className="text-xs text-muted-foreground sm:hidden">{L("المرحلة", "Stage")} <span className="num">{Math.min(current + 1, steps.length)}/{steps.length}</span></span>
+      <Tag className="hidden sm:inline-flex" tone={info.stage === "done" || info.stage === "warranty" ? "green" : "teal"}>{label(info.stage)}</Tag>
       <StageFlags info={info} side={side} />
       {actions && <div className="ms-auto flex flex-wrap gap-2">{actions}</div>}
     </div>
-    <div className="scroll-x pb-1"><Stepper className="flex-nowrap gap-x-1 sm:flex-wrap" steps={steps.map((st) => {
+    <div className="scroll-x"><Stepper className="flex-nowrap gap-x-2 sm:flex-wrap sm:gap-x-1 lg:flex-nowrap [&_span.h-px]:mx-1 [&_span.h-px]:w-5 xl:[&_span.h-px]:w-8" steps={steps.map((st) => {
       const Icon = ICON[st];
-      // on a phone each step shows its icon only (the current step's name is the tag above); names return from sm up
-      return { key: st, label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={label(st)}><Icon className="size-4" aria-hidden /><span className="sr-only sm:not-sr-only">{label(st)}</span></span> };
+      // on a phone the steps show their icons only, except the current one, which keeps its name; all names from sm up
+      return { key: st, label: <span className="inline-flex items-center gap-1 whitespace-nowrap" title={label(st)}><Icon className="hidden size-4 sm:block" aria-hidden /><span className={st === info.stage ? "text-xs font-semibold sm:text-sm" : "sr-only sm:not-sr-only"}>{label(st)}</span></span> };
     })} current={current} /></div>
-    {hint[info.stage] && <p className="text-xs text-muted-foreground" data-testid="project-stage-hint">{hint[info.stage]}</p>}
+    {hint[info.stage] && <p className="hidden text-xs text-muted-foreground sm:block" data-testid="project-stage-hint">{hint[info.stage]}</p>}
   </section>;
 }
 

@@ -29,7 +29,7 @@ function suggestions(L: (ar: string, en: string) => string, provider: boolean) {
  */
 export function AskLabiBid({ ws }: { ws: Workspace }) {
   const { L, locale } = useI18n();
-  const [, nav] = useLocation();
+  const [location, nav] = useLocation();
   const acc = useCurrentAccount(ws);
   const key = acc && acc.key !== "admin" ? acc.key : undefined;
   const status = trpc.ask.status.useQuery(undefined, { staleTime: 5 * 60_000 });
@@ -81,14 +81,16 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
     ticket.mutate({ subject: lastQ.slice(0, 120).padEnd(3, "."), message: message.length < 10 ? `${message} ………` : message.slice(0, 3900), category: "assistant", priority: "normal" });
   };
 
+  // on a transaction page the button shrinks to its icon, in the margin the page keeps free for it
+  const compact = /\/projects\/[0-9A-Z]{26}/.test(location);
   return (
     <>
       {!open && (
-        <button type="button" data-testid="ask-open" onClick={() => setOpen(true)}
-          className="fixed bottom-20 end-4 z-30 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:bottom-6 lg:end-6">
+        <button type="button" data-testid="ask-open" onClick={() => setOpen(true)} title={L("اسأل لبيبد", "Ask LabiBid")}
+          className={cn("fixed bottom-20 end-4 z-30 flex items-center gap-2 rounded-full bg-primary text-sm font-semibold text-primary-foreground shadow-lg transition hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:bottom-6 lg:end-6", compact ? "p-3 lg:end-4" : "px-4 py-3")}>
           <MessageCircleQuestion className="size-5" aria-hidden />
-          <span className="hidden sm:inline">{L("اسأل لبيبد", "Ask LabiBid")}</span>
-          <span className="sr-only sm:hidden">{L("اسأل لبيبد", "Ask LabiBid")}</span>
+          <span className={compact ? "sr-only" : "hidden sm:inline"}>{L("اسأل لبيبد", "Ask LabiBid")}</span>
+          {!compact && <span className="sr-only sm:hidden">{L("اسأل لبيبد", "Ask LabiBid")}</span>}
         </button>
       )}
       {open && (
