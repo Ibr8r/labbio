@@ -85,8 +85,10 @@ type DealParties = { buyerUserId: number; buyerOrgId: string | null; providerUse
 
 /** Buyers: owner, or a buyer-org member with the capability. Providers: the provider user or provider-org member. */
 export function partyAccess(a: Actor, x: DealParties, side: "buyer" | "provider" | "either", cap?: OrgCapability): "buyer" | "provider" {
+  // a company's deal is decided by the person's role in that company, the request's creator included (and a member who
+  // left the company keeps no access); only a personal deal belongs to the person alone
   const buyerOk = () => {
-    if (x.buyerUserId === a.user.id) return true;
+    if (!x.buyerOrgId && x.buyerUserId === a.user.id) return true;
     if (x.buyerOrgId) {
       const m = orgMembership(a, x.buyerOrgId);
       if (m) {
@@ -97,7 +99,6 @@ export function partyAccess(a: Actor, x: DealParties, side: "buyer" | "provider"
     return false;
   };
   const providerOk = () => {
-    if (x.providerUserId === a.user.id) return true;
     if (x.providerOrgId) {
       const m = orgMembership(a, x.providerOrgId);
       if (m) {
@@ -105,7 +106,7 @@ export function partyAccess(a: Actor, x: DealParties, side: "buyer" | "provider"
         throw forbidden(`Your role (${m.role}) cannot perform this action`);
       }
     }
-    return false;
+    return x.providerUserId === a.user.id;
   };
   if (side === "buyer" && buyerOk()) return "buyer";
   if (side === "provider" && providerOk()) return "provider";
@@ -402,7 +403,8 @@ export const awardRouter = router({
     const d = db();
     return d.transaction(async (tx) => {
       const x = must(await first(tx.select().from(s.awards).where(eq(s.awards.id, input.id))), "Award");
-      const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either");
+      // undoing the award is the company's decision again: the same right as making it (quote.decide)
+      const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either", "quote.decide");
       if (x.status !== "active") throw badRequest("Award is not active");
       const c = await first(tx.select().from(s.contracts).where(eq(s.contracts.awardId, x.id)));
       if (c && (c.buyerSignedAt || c.providerSignedAt)) throw badRequest("A signed contract cannot be cancelled here; open a dispute or support ticket");

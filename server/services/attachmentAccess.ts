@@ -13,8 +13,9 @@ import { assertTenderViewer } from "./tenderCore";
 export type Att = typeof s.attachments.$inferSelect;
 
 export async function isBuyerOf(a: Actor, buyerUserId: number, buyerOrgId: string | null) {
-  if (buyerUserId === a.user.id) return true;
-  return Boolean(buyerOrgId && orgMembership(a, buyerOrgId));
+  // a company's files follow membership (the creator who left the company no longer opens them), as partyAccess does
+  if (buyerOrgId) return Boolean(orgMembership(a, buyerOrgId));
+  return buyerUserId === a.user.id;
 }
 export async function isProviderOf(a: Actor, providerUserId: number, providerOrgId: string | null) {
   if (providerUserId === a.user.id) return true;

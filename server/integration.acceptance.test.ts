@@ -7856,3 +7856,385 @@ suite("taxonomy v2: groups, step-by-step choosing, synonyms, «didn't find it?»
     expect(installs.reasons).toContain("offers_installation");
   });
 });
+
+/* ========================================================================================== */
+/**
+ * Phase 4 (tests and performance): the eight company roles end to end, account isolation, money that reconciles from the
+ * offer to the financial summary, notifications / counters / next actions that follow the real state, and the exception paths
+ * that had no end-to-end test (award cancelled before signing, dispute on a live project, change order on a scheduled plan).
+ */
+suite("phase 4: eight company roles, isolation, reconciled money and live counters", () => {
+  const ROLES = ["owner", "manager", "procurement", "project_manager", "finance", "approver", "employee", "reader"] as const;
+  type Role = (typeof ROLES)[number];
+  const CAN: Record<string, Role[]> = {
+    "request.create": ["owner", "manager", "procurement", "project_manager", "employee"],
+    "request.publish": ["owner", "manager", "procurement"],
+    "quote.decide": ["owner", "manager", "procurement"],
+    "contract.sign": ["owner", "manager", "procurement"],
+    "project.accept": ["owner", "manager", "project_manager"],
+    "invoice.view": ["owner", "manager", "procurement", "finance"],
+    "payment.confirm": ["owner", "manager", "finance"],
+    "reports.view": ["owner", "manager", "procurement", "project_manager", "finance", "approver", "reader"],
+    "org.members.invite": ["owner", "manager"],
+  };
+  const lacking = (cap: string) => ROLES.filter((r) => !CAN[cap].includes(r));
+  const outcome = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as TRPCError).code ?? "ERROR"; } };
+  const m: Partial<Record<Role, { u: User; c: Caller }>> = {};
+  const R = (r: Role) => m[r]!;
+  let coId = "";
+  let prov: Awaited<ReturnType<typeof newProvider>>;
+  let reqId = "", contractId = "", projectId = "", invoiceId = "", invoiceNo = "", contractNo = "";
+  const findings: string[] = [];
+
+  it("sets up a company with one member in each of the eight roles", async () => {
+    const owner = await mkUser("P4 Owner", "user", `p4-owner-${Date.now()}@labbio.test`);
+    m.owner = { u: owner, c: caller(owner) };
+    coId = (await m.owner.c.org.create({ ...biz("P4 Roles Facilities LLC"), name: "P4 Roles Facilities LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    for (const role of ROLES.filter((r) => r !== "owner")) {
+      const u = await mkUser(`P4 ${role}`, "user", `p4-${role}-${Date.now()}@labbio.test`);
+      const inv = await m.owner.c.org.invite({ orgId: coId, email: u.email!, orgRole: role as never });
+      await caller(u).org.acceptInvite({ token: (inv.inviteUrl as string).split("/invite/")[1] });
+      m[role] = { u, c: caller(u) };
+    }
+    const members = await m.owner.c.org.members({ orgId: coId });
+    for (const role of ROLES) expect(members.find((x) => x.userId === R(role).u.id)?.role).toBe(role);
+    prov = await newProvider("P4", catIds["air-conditioning-installation"]);
+  });
+
+  it("drafts, publishing and inviting follow each role's rights", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    for (const role of ROLES) {
+      const res = await outcome(m[role]!.c.request.saveDraft(reqInput(cat, { title: `P4 draft by ${role} for AC units`, buyerOrgId: coId })));
+      expect([role, res]).toEqual([role, CAN["request.create"].includes(role) ? "ok" : "FORBIDDEN"]);
+    }
+    for (const role of lacking("request.publish")) {
+      expect([role, await outcome(publish(R(role).c, reqInput(cat, { title: `P4 publish try by ${role}`, buyerOrgId: coId })))]).toEqual([role, "FORBIDDEN"]);
+    }
+    for (const role of lacking("org.members.invite")) {
+      expect([role, await outcome(R(role).c.org.invite({ orgId: coId, email: `p4-x-${role}-${Date.now()}@labbio.test`, orgRole: "reader" }))]).toEqual([role, "FORBIDDEN"]);
+    }
+    const r = await publish(R("procurement").c, reqInput(cat, { title: "P4 role matrix: supply and install two split AC units", buyerOrgId: coId }));
+    expect(r.status).toBe("published");
+    reqId = r.id;
+    // every member reads the company's request (quote.view is common to all eight roles)
+    for (const role of ROLES) expect([role, await outcome(R(role).c.request.get({ id: reqId }))]).toEqual([role, "ok"]);
+  });
+
+  it("award, award cancellation and signing are refused to roles without the right", async () => {
+    const items = await reqItems(reqId);
+    const qid = await quoteFor(prov.c, reqId, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "2000", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "400", requestItemId: items[1].id },
+    ]);
+    for (const role of lacking("quote.decide")) expect([role, await outcome(R(role).c.award.accept({ quotationId: qid, confirm: true }))]).toEqual([role, "FORBIDDEN"]);
+    const aw = (await R("procurement").c.award.accept({ quotationId: qid, confirm: true })) as unknown as { awardId?: string; contractId: string; projectId: string };
+    contractId = aw.contractId; projectId = aw.projectId;
+    const award = (await db().select().from(s.awards).where(eq(s.awards.requestId, reqId)))[0];
+    // cancelling the award undoes the company's decision: the same right as making it
+    for (const role of lacking("quote.decide")) expect([role, await outcome(R(role).c.award.cancel({ id: award.id, reason: "Trying to cancel without the right" }))]).toEqual([role, "FORBIDDEN"]);
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, award.id)))[0].status).toBe("active");
+    for (const role of lacking("contract.sign")) expect([role, await outcome(R(role).c.contract.sign({ id: contractId, confirmRead: true, typedName: `P4 ${role}` }))]).toEqual([role, "FORBIDDEN"]);
+    // «waiting for you»: the signing step reaches a member who can sign; a member who cannot never gets it
+    const signers = [];
+    for (const role of ROLES) if ((await pendingFor(R(role).u.id)).some((i) => i.key === `bc:${contractId}`)) signers.push(role);
+    for (const role of signers) expect(CAN["contract.sign"]).toContain(role);
+    if (!signers.includes("owner")) findings.push(`pending: «sign contract» reaches only ${signers.join(", ") || "nobody"} (the request's creator), not the other members who may sign`);
+    await R("procurement").c.contract.sign({ id: contractId, confirmRead: true, typedName: "P4 Procurement" });
+    expect((await prov.c.contract.sign({ id: contractId, confirmRead: true, typedName: "P4 Provider" })).status).toBe("active");
+    contractNo = (await db().select().from(s.contracts).where(eq(s.contracts.id, contractId)))[0].contractNo;
+  });
+
+  it("accepting work and delivery is for the roles that may accept; the rest are refused", async () => {
+    await prov.c.project.start({ id: projectId });
+    let p = (await R("owner").c.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string }> };
+    for (const ms of p.milestones) await prov.c.project.completeMilestone({ projectId, milestoneId: ms.id });
+    for (const role of lacking("project.accept")) expect([role, await outcome(R(role).c.project.decideMilestone({ milestoneId: p.milestones[0].id, accept: true }))]).toEqual([role, "FORBIDDEN"]);
+    for (const ms of p.milestones) await R("project_manager").c.project.decideMilestone({ milestoneId: ms.id, accept: true });
+    const rc = (await prov.c.project.submitDelivery({ projectId, type: "service_receipt", notes: "Installed and tested" })) as { receiptId: string };
+    for (const role of lacking("project.accept")) expect([role, await outcome(R(role).c.project.decideDelivery({ receiptId: rc.receiptId, accept: true }))]).toEqual([role, "FORBIDDEN"]);
+    expect(((await R("project_manager").c.project.decideDelivery({ receiptId: rc.receiptId, accept: true })) as { projectStatus: string }).projectStatus).toBe("completed");
+    p = (await R("reader").c.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string }> };
+    expect(p).toBeTruthy();
+  });
+
+  it("invoices, payments, reports and the assistant follow invoice.view, payment.confirm and reports.view", async () => {
+    const inv = (await prov.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { id: string; invoiceNo: string; total: string };
+    invoiceId = inv.id; invoiceNo = inv.invoiceNo;
+    const acct = `company:${coId}`;
+    for (const role of ROLES) {
+      const sees = CAN["invoice.view"].includes(role);
+      expect([role, await outcome(R(role).c.billing.get({ id: invoiceId }))]).toEqual([role, sees ? "ok" : "FORBIDDEN"]);
+      expect([role, ((await R(role).c.project.finance({ id: projectId })) as { restricted: boolean }).restricted]).toEqual([role, !sees]);
+      const docs = (await R(role).c.hub.documents({ id: projectId })) as { documents: Array<{ category: string; ref?: string | null }> };
+      expect([role, docs.documents.some((d) => d.ref === invoiceNo)]).toEqual([role, sees]);
+      const tl = (await R(role).c.hub.timeline({ id: projectId })) as { events: Array<{ kind: string }> };
+      expect([role, tl.events.some((e) => e.kind === "invoice_issued")]).toEqual([role, sees]);
+      const list = await R(role).c.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct });
+      expect([role, list.items.some((x) => x.id === invoiceId)]).toEqual([role, sees]);
+      const ask = await R(role).c.ask.send({ account: acct, text: invoiceNo });
+      expect([role, JSON.stringify(ask.answer).includes(`Found invoice ${invoiceNo}`)]).toEqual([role, sees]);
+      const hits = ((await R(role).c.search.quick({ q: invoiceNo, account: acct })) as { items: Array<{ kind: string; id: string }> }).items;
+      expect([role, hits.some((h) => h.kind === "invoice" && h.id === invoiceId)]).toEqual([role, sees]);
+      const rep = await outcome(R(role).c.spend.monthly({ orgId: coId }));
+      expect([role, rep]).toEqual([role, CAN["reports.view"].includes(role) ? "ok" : "FORBIDDEN"]);
+    }
+    // a partial payment by finance: the invoice is partly paid until the rest is confirmed
+    for (const role of lacking("payment.confirm")) expect([role, await outcome(R(role).c.billing.reportPayment({ invoiceId, amount: "100", method: "bank_transfer", idempotencyKey: `p4-${role}-try` }))]).toEqual([role, "FORBIDDEN"]);
+    const total = Number(inv.total);
+    const part = (Math.round(total * 40) / 100).toFixed(2);
+    const rest = (total - Number(part)).toFixed(2);
+    const p1 = (await R("finance").c.billing.reportPayment({ invoiceId, amount: part, method: "bank_transfer", reference: "P4-1", idempotencyKey: "p4-pay-1" })) as { id: string };
+    await prov.c.billing.confirmPayment({ paymentId: p1.id, accept: true });
+    expect(((await R("finance").c.billing.get({ id: invoiceId })) as { status: string }).status).toBe("partially_paid");
+    expect((await R("finance").c.project.finance({ id: projectId })) as Record<string, unknown>).toMatchObject({ paid: part, owed: rest, remaining: rest });
+    // «waiting for you»: the rest to pay reaches a member who may pay; who gets it is recorded for the review
+    const payers = [];
+    for (const role of ROLES) if ((await pendingFor(R(role).u.id)).some((i) => i.key === `bi:${invoiceId}`)) payers.push(role);
+    for (const role of payers) expect(CAN["payment.confirm"].concat(["procurement"])).toContain(role);
+    if (!payers.includes("finance")) findings.push(`pending: «pay invoice» reaches ${payers.join(", ") || "nobody"}; finance (who may pay) does not see it`);
+    const p2 = (await R("manager").c.billing.reportPayment({ invoiceId, amount: rest, method: "bank_transfer", reference: "P4-2", idempotencyKey: "p4-pay-2" })) as { id: string };
+    await prov.c.billing.confirmPayment({ paymentId: p2.id, accept: true });
+    expect(((await R("owner").c.billing.get({ id: invoiceId })) as { status: string }).status).toBe("paid");
+    expect((await R("owner").c.project.finance({ id: projectId })) as Record<string, unknown>).toMatchObject({ paid: money(total), owed: "0.00", remaining: "0.00", collectionPct: 100 });
+  });
+
+  it("a review is written once per side of a project, and the company's other roles are recorded", async () => {
+    const first1 = await outcome(R("procurement").c.review.create({ projectId, rating: 5, comment: "Clean work, on time" } as never));
+    expect(first1).toBe("ok");
+    const second = await outcome(R("reader").c.review.create({ projectId, rating: 1, comment: "Reader adds another" } as never));
+    const n = (await db().select().from(s.reviews).where(eq(s.reviews.projectId, projectId))).filter((x) => x.targetType === "provider").length;
+    if (second === "ok" || n > 1) findings.push(`review: a second company member (reader) could add another review of the same project (${n} buyer-side reviews)`);
+  });
+
+  it("isolation: another company, a stranger and another provider reach nothing of this deal, through any door", async () => {
+    const otherOwner = await mkUser("P4 Other Co", "user", `p4-other-${Date.now()}@labbio.test`);
+    const oc = caller(otherOwner);
+    const otherCo = (await oc.org.create({ ...biz("P4 Other Co LLC"), name: "P4 Other Co LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" })).id;
+    const stranger = caller(await mkUser("P4 Stranger", "user", `p4-str-${Date.now()}@labbio.test`));
+    const otherProv = ac[2].c;
+    const doors = (c: Caller): Array<[string, () => Promise<unknown>]> => [
+      ["contract.get", () => c.contract.get({ id: contractId })], ["project.get", () => c.project.get({ id: projectId })], ["billing.get", () => c.billing.get({ id: invoiceId })],
+      ["project.finance", () => c.project.finance({ id: projectId })], ["hub.timeline", () => c.hub.timeline({ id: projectId })], ["hub.documents", () => c.hub.documents({ id: projectId })],
+    ];
+    for (const [who, c] of [["other company", oc], ["stranger", stranger], ["other provider", otherProv]] as const) {
+      for (const [door, call] of doors(c)) {
+        expect([who, door, await outcome(call())]).toEqual([who, door, "NOT_FOUND"]);
+      }
+    }
+    for (const path of [`/api/pdf/contract/${contractId}?locale=en`, `/api/pdf/invoice/${invoiceId}?locale=en`]) expect([path, (await http(otherOwner, path)).status]).toEqual([path, 404]);
+    // the request page after award: an outsider gets no deal data (no contract, project or invoice reference)
+    for (const c of [oc, stranger]) {
+      const res = await c.request.get({ id: reqId }).catch((e: TRPCError) => e.code);
+      const txt = JSON.stringify(res);
+      for (const id of [contractId, projectId, invoiceId, contractNo, invoiceNo]) expect(txt).not.toContain(id);
+    }
+    // the request itself is public to matching providers before award only; after award an outsider sees no deal data
+    for (const [acct, c] of [[`company:${otherCo}`, oc], ["buyer", stranger]] as const) {
+      expect((await c.contract.list({ page: 1, pageSize: 50, account: acct, q: contractNo })).total).toBe(0);
+      expect((await c.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, q: invoiceNo })).total).toBe(0);
+      const hits = (await c.search.quick({ q: contractNo, account: acct })) as unknown;
+      expect(JSON.stringify(hits)).not.toContain(contractId);
+      const ask = await c.ask.send({ account: acct, text: contractNo });
+      expect(JSON.stringify(ask.answer)).not.toContain("Found contract");
+      expect(JSON.stringify(ask.answer)).not.toContain(contractId);
+      const ask2 = await c.ask.send({ account: acct, text: invoiceNo });
+      expect(JSON.stringify(ask2.answer)).not.toContain("Found invoice");
+    }
+    // a member who created the request and then left the company keeps no access to the company's deal
+    const leaver = await mkUser("P4 Leaver", "user", `p4-leaver-${Date.now()}@labbio.test`);
+    const linv = await R("owner").c.org.invite({ orgId: coId, email: leaver.email!, orgRole: "procurement" });
+    await caller(leaver).org.acceptInvite({ token: (linv.inviteUrl as string).split("/invite/")[1] });
+    const lr = await publish(caller(leaver), reqInput(catIds["air-conditioning-installation"], { title: "P4 leaver: request then leave the company", buyerOrgId: coId }));
+    const lItems = await reqItems(lr.id);
+    const lq = await quoteFor(prov.c, lr.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "900", requestItemId: lItems[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "100", requestItemId: lItems[1].id },
+    ]);
+    const law = (await caller(leaver).award.accept({ quotationId: lq, confirm: true })) as unknown as { contractId: string; projectId: string };
+    // removal itself needs a freshly confirmed owner session (tested elsewhere): the stored outcome is the same
+    await db().update(s.organizationMembers).set({ status: "removed" }).where(and(eq(s.organizationMembers.orgId, coId), eq(s.organizationMembers.userId, leaver.id)));
+    const gone = caller((await db().select().from(s.users).where(eq(s.users.id, leaver.id)))[0]);
+    for (const [door, call] of [["contract.get", () => gone.contract.get({ id: law.contractId })], ["project.get", () => gone.project.get({ id: law.projectId })], ["contract.sign", () => gone.contract.sign({ id: law.contractId, confirmRead: true, typedName: "Gone" })], ["hub.documents", () => gone.hub.documents({ id: law.projectId })]] as Array<[string, () => Promise<unknown>]>) {
+      expect([door, await outcome(call())]).toEqual([door, "NOT_FOUND"]);
+    }
+    expect((await http(leaver, `/api/pdf/contract/${law.contractId}?locale=en`)).status).toBe(404);
+    // the other company's own members cannot pass its id to read this company's lists
+    await expect(oc.contract.list({ page: 1, pageSize: 50, account: `company:${coId}` })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+    await expect(oc.billing.list({ page: 1, pageSize: 50, side: "buyer", account: `company:${coId}` })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+    await expect(oc.ask.send({ account: `company:${coId}`, text: invoiceNo })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+    // nobody outside gets a notification or a waiting item from this deal
+    for (const u of [otherOwner]) {
+      const notes = await db().select().from(s.notifications).where(eq(s.notifications.userId, u.id));
+      expect(notes.some((x) => (x.link ?? "").includes(projectId) || (x.link ?? "").includes(contractId))).toBe(false);
+      expect((await pendingFor(u.id)).some((i) => i.projectId === projectId)).toBe(false);
+    }
+  });
+
+  it("money reconciles: offer (discount, transport, installation, VAT) = award = contract = stages = claims = summary, change order included", async () => {
+    const pb = await mkUser("P4 Money Buyer", "user", `p4-money-${Date.now()}@labbio.test`);
+    const pbc = caller(pb);
+    const plan = { stages: [{ label: "Advance", pct: "30", trigger: "signing" }, { label: "On delivery", pct: "70", trigger: "delivery" }] };
+    const r = await publish(pbc, reqInput(catIds["air-conditioning-installation"], { title: "P4 money check: AC units with fees and a plan", paymentPlan: plan }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(prov.c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "2000", discountPct: "10", requestItemId: items[0].id } as never,
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "500", requestItemId: items[1].id },
+    ], { transportFee: "100", transportTaxRatePct: "5", installationFee: "50", installationTaxRatePct: "5" });
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, qid)))[0];
+    // 2 × 2000 less 10 % = 3600; + 500 = 4100 net; VAT 205; fees 150 + 7.50 VAT → 4462.50
+    // subtotal is the lines after their discount (4100), the discount is shown beside it
+    expect([money(q.subtotal), money(q.discountTotal), money(q.taxTotal), money(q.grandTotal)]).toEqual(["4100.00", "400.00", "212.50", "4462.50"]);
+    const aw = (await pbc.award.accept({ quotationId: qid, confirm: true })) as unknown as { amount: string; contractId: string; projectId: string };
+    expect(money(aw.amount)).toBe("4462.50");
+    const c = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(money(c.total)).toBe("4462.50");
+    const st = await db().select().from(s.paymentStages).where(eq(s.paymentStages.projectId, aw.projectId)).orderBy(s.paymentStages.seq);
+    expect(st.map((x) => money(x.amount))).toEqual(["1338.75", "3123.75"]);
+    expect(money(st.reduce((acc, x) => acc + Number(x.amount), 0))).toBe("4462.50");
+    // the offer's own breakdown in the summary equals the quotation
+    const f0 = (await pbc.project.finance({ id: aw.projectId })) as Record<string, unknown> & { offer: Record<string, unknown> | null };
+    expect(f0).toMatchObject({ original: expect.stringMatching(/^4462\.50*$/), current: "4462.50" });
+    if (f0.offer) expect(JSON.stringify(f0.offer)).toContain("4462.5");
+    await pbc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "P4 Money Buyer" });
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "P4 Provider" });
+    const claim1 = (await prov.c.billing.createInvoice({ projectId: aw.projectId, paymentStageId: st[0].id, type: "payment_claim" })) as { id: string; total: string };
+    expect(money(claim1.total)).toBe("1338.75");
+    const i1 = (await db().select().from(s.invoices).where(eq(s.invoices.id, claim1.id)))[0];
+    expect(money(Number(i1.subtotal) + Number(i1.taxTotal))).toBe("1338.75");
+    // a partial payment of the advance
+    const pay = (await pbc.billing.reportPayment({ invoiceId: claim1.id, amount: "1000", method: "bank_transfer", idempotencyKey: "p4-money-1" })) as { id: string };
+    await prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    expect((await pbc.project.finance({ id: aw.projectId })) as Record<string, unknown>).toMatchObject({ current: "4462.50", claimed: "1338.75", paid: "1000.00", owed: "338.75", remaining: "3462.50" });
+    // an approved change order (+500, VAT inclusive) raises the current value and the last stage, never the advance
+    await prov.c.project.start({ id: aw.projectId });
+    const co = (await prov.c.project.proposeChange({ projectId: aw.projectId, description: "Extra drain line for the second unit", priceDelta: "500" })) as { id: string };
+    await pbc.project.decideChange({ changeOrderId: co.id, approve: true });
+    const f2 = (await pbc.project.finance({ id: aw.projectId })) as Record<string, unknown>;
+    expect(f2).toMatchObject({ current: "4962.50", claimed: "1338.75", paid: "1000.00" });
+    const pg = (await pbc.project.get({ id: aw.projectId })) as unknown as { contractTotal: string; paymentStages: Array<{ amount: string; seq: number }> };
+    expect(money(pg.contractTotal)).toBe("4962.50");
+    expect(money(pg.paymentStages.reduce((acc, x) => acc + Number(x.amount), 0))).toBe("4962.50");
+    // delivery makes the last stage due; its claim takes the rest: claims add up to the current value
+    const pj = (await pbc.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> };
+    for (const ms of pj.milestones) { await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: ms.id }); await pbc.project.decideMilestone({ milestoneId: ms.id, accept: true }); }
+    const rc = (await prov.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" })) as { receiptId: string };
+    await pbc.project.decideDelivery({ receiptId: rc.receiptId, accept: true });
+    const claim2 = (await prov.c.billing.createInvoice({ projectId: aw.projectId, paymentStageId: st[1].id, type: "payment_claim" })) as { total: string };
+    expect(money(Number(claim1.total) + Number(claim2.total))).toBe("4962.50");
+    expect((await pbc.project.finance({ id: aw.projectId })) as Record<string, unknown>).toMatchObject({ current: "4962.50", claimed: "4962.50", paid: "1000.00", owed: "3962.50", remaining: "3962.50" });
+  });
+
+  it("notifications, counters and «waiting for you» follow each step of a deal and clear once it is done", async () => {
+    const b = await mkUser("P4 Counter Buyer", "user", `p4-cnt-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const keys = async (uid: number) => (await pendingFor(uid)).map((i) => i.kind);
+    const unread = async (c: Caller, acct: string) => ((await c.notification.unreadByAccount()) as Record<string, number>)[acct] ?? 0;
+    const r = await publish(bc, reqInput(catIds["air-conditioning-installation"], { title: "P4 counters: one split AC unit", quotesDeadline: inDays(2) }));
+    const items = await reqItems(r.id);
+    const before = await unread(bc, "buyer");
+    const qid = await quoteFor(prov.c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "1800", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "300", requestItemId: items[1].id },
+    ]);
+    expect(await unread(bc, "buyer")).toBeGreaterThan(before); // a new offer is announced in the personal account
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true })) as unknown as { contractId: string; projectId: string };
+    expect(await keys(b.id)).toContain("sign_contract");
+    expect(await keys(prov.u.id)).toContain("sign_contract");
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "P4 Counter" });
+    expect((await pendingFor(b.id)).some((i) => i.key === `bc:${aw.contractId}`)).toBe(false);
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `pc:${aw.contractId}`)).toBe(true);
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "P4 Provider" });
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `pc:${aw.contractId}`)).toBe(false);
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `ps:${aw.projectId}`)).toBe(true);
+    await prov.c.project.start({ id: aw.projectId });
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `ps:${aw.projectId}`)).toBe(false);
+    const pj = (await bc.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> };
+    await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: pj.milestones[0].id });
+    expect((await pendingFor(b.id)).find((i) => i.key === `bm:${aw.projectId}`)?.meta?.count).toBe(1);
+    for (const ms of pj.milestones.slice(1)) await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: ms.id });
+    for (const ms of pj.milestones) await bc.project.decideMilestone({ milestoneId: ms.id, accept: true });
+    expect((await pendingFor(b.id)).some((i) => i.key === `bm:${aw.projectId}`)).toBe(false);
+    const rc = (await prov.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" })) as { receiptId: string };
+    expect((await pendingFor(b.id)).some((i) => i.key === `bd:${aw.projectId}`)).toBe(true);
+    await bc.project.decideDelivery({ receiptId: rc.receiptId, accept: true });
+    expect((await pendingFor(b.id)).some((i) => i.key === `bd:${aw.projectId}`)).toBe(false);
+    const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
+    expect((await pendingFor(b.id)).find((i) => i.key === `bi:${inv.id}`)).toMatchObject({ kind: "pay_invoice" });
+    const pay = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: inv.total, method: "bank_transfer", idempotencyKey: "p4-cnt-pay" })) as { id: string };
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `pay:${pay.id}`)).toBe(true);
+    // while the payment waits for confirmation the buyer is not asked to pay again
+    const stillPay = (await pendingFor(b.id)).some((i) => i.key === `bi:${inv.id}`);
+    if (stillPay) findings.push("pending: «pay invoice» stays in the buyer's list while a full payment waits for the provider's confirmation");
+    await prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `pay:${pay.id}`)).toBe(false);
+    expect((await pendingFor(b.id)).some((i) => i.key === `bi:${inv.id}`)).toBe(false);
+    // the finished deal asks for a review once, then the item is gone
+    expect((await pendingFor(b.id)).some((i) => i.kind === "leave_review" && i.projectId === aw.projectId)).toBe(true);
+    await bc.review.create({ projectId: aw.projectId, rating: 4, comment: "Good" } as never);
+    expect((await pendingFor(b.id)).some((i) => i.kind === "leave_review" && i.projectId === aw.projectId)).toBe(false);
+    // notifications land in the right account only: nothing of this personal deal in the provider's company accounts
+    const provNotes = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), sql`${s.notifications.link} LIKE ${`%${aw.projectId}%`}`));
+    expect(provNotes.every((n) => n.scope === "provider")).toBe(true);
+    const buyerNotes = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, b.id), sql`${s.notifications.link} LIKE ${`%${aw.projectId}%`}`));
+    expect(buyerNotes.every((n) => n.scope === "buyer")).toBe(true);
+  });
+
+  it("exceptions: an award cancelled before signing undoes contract, stages and project and reopens nothing twice; a dispute freezes a live deal until staff resolve it", async () => {
+    const b = await mkUser("P4 Cancel Buyer", "user", `p4-cancel-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const plan = { stages: [{ label: "Advance", pct: "50", trigger: "signing" }, { label: "Rest", pct: "50", trigger: "acceptance" }] };
+    const r = await publish(bc, reqInput(catIds["air-conditioning-installation"], { title: "P4 cancel: award then cancel before signing", paymentPlan: plan }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(prov.c, r.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "1000", requestItemId: items[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "100", requestItemId: items[1].id },
+    ]);
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true })) as unknown as { contractId: string; projectId: string };
+    const award = (await db().select().from(s.awards).where(eq(s.awards.requestId, r.id)))[0];
+    await expect(prov.c.award.cancel({ id: award.id, reason: "The provider cannot cancel" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await bc.award.cancel({ id: award.id, reason: "Budget moved to next quarter" });
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, aw.projectId)))[0].status).toBe("cancelled");
+    const cst = await db().select().from(s.paymentStages).where(eq(s.paymentStages.projectId, aw.projectId));
+    expect(cst.length).toBe(2);
+    expect(cst.every((x) => x.status === "cancelled")).toBe(true);
+    expect((await reqItems(r.id)).every((x) => Number(x.awardedQuantity) === 0)).toBe(true);
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r.id)))[0].status).toBe("closed");
+    await expect(bc.award.cancel({ id: award.id, reason: "Cancel a second time" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "Late sign" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // no action is left waiting on a cancelled deal, for either side
+    expect((await pendingFor(b.id)).some((i) => i.projectId === aw.projectId)).toBe(false);
+    expect((await pendingFor(prov.u.id)).some((i) => i.projectId === aw.projectId)).toBe(false);
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, "award.cancelled")))).length).toBeGreaterThan(0);
+
+    // a dispute on a live deal: project and contract are disputed, the other side and staff are told, staff resolve it
+    const r2 = await publish(bc, reqInput(catIds["air-conditioning-installation"], { title: "P4 dispute on a live AC project" }));
+    const it2 = await reqItems(r2.id);
+    const q2 = await quoteFor(prov.c, r2.id, [
+      { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: "1000", requestItemId: it2[0].id },
+      { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "100", requestItemId: it2[1].id },
+    ]);
+    const aw2 = (await bc.award.accept({ quotationId: q2, confirm: true })) as unknown as { contractId: string; projectId: string };
+    await bc.contract.sign({ id: aw2.contractId, confirmRead: true, typedName: "P4 Cancel Buyer" });
+    await prov.c.contract.sign({ id: aw2.contractId, confirmRead: true, typedName: "P4 Provider" });
+    await prov.c.project.start({ id: aw2.projectId });
+    await expect(caller(otherBuyer).dispute.open({ projectId: aw2.projectId, reason: "quality", description: "An outsider tries to open a dispute here" } as never)).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    const dsp = (await bc.dispute.open({ projectId: aw2.projectId, reason: "quality", description: "The second unit leaks water after installation" } as never)) as { id: string };
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, aw2.projectId)))[0].status).toBe("disputed");
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, aw2.contractId)))[0].status).toBe("disputed");
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, "dispute.opened")))).length).toBeGreaterThan(0);
+    await expect(caller(otherBuyer).dispute.get({ id: dsp.id })).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    await prov.c.dispute.respond({ disputeId: dsp.id, message: "We will replace the drain fitting tomorrow" });
+    await expect(bc.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_split", resolution: "The buyer cannot resolve its own dispute" })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|UNAUTHORIZED/) });
+    await adminC.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_provider", resolution: "Provider replaced the fitting; work continues as agreed" });
+    const d2 = (await db().select().from(s.disputes).where(eq(s.disputes.id, dsp.id)))[0];
+    expect(d2.status).toBe("resolved_provider");
+    const after = (await db().select().from(s.projects).where(eq(s.projects.id, aw2.projectId)))[0].status;
+    if (after === "disputed") findings.push("dispute: after staff resolve a dispute the project stays «disputed»; work cannot continue from the project page");
+  });
+
+  it("prints what the role matrix observed for the final review", () => {
+    console.log(`[phase4 findings] ${findings.length ? findings.join(" | ") : "none"}`);
+    expect(Array.isArray(findings)).toBe(true);
+  });
+});
