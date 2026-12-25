@@ -692,6 +692,75 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await expect(orgC.billing.requestRefund({ paymentId: p1.id, amount: "10", reason: "Test refund" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("documents security: invoices, contracts, receipts and proof files follow company roles and stay inside the deal", async () => {
+    const pid = award!.projectId;
+    const stranger = await mkUser("Doc Stranger", "user", `doc-stranger-${Date.now()}@labbio.test`);
+    // a member of another buyer company (account isolation: a company role never reaches another company's deal)
+    const otherOrgOwner = await mkUser("Other Co Owner", "user", `other-co-${Date.now()}@labbio.test`);
+    await caller(otherOrgOwner).org.create({ ...biz("Other Tower Co LLC"), name: "Other Tower Co LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" });
+    const pdf = (u: User | null, path: string) => http(u, path).then((r) => r.status);
+
+    // invoice PDF: the parties and company roles with invoice.view; an approver (no invoice.view) is refused; outsiders get 404
+    expect(await pdf(orgOwner, `/api/pdf/invoice/${invoiceId}?locale=en`)).toBe(200);
+    expect(await pdf(finance, `/api/pdf/invoice/${invoiceId}?locale=en`)).toBe(200);
+    expect(await pdf(scaffold.u, `/api/pdf/invoice/${invoiceId}?locale=ar`)).toBe(200);
+    expect(await pdf(approver, `/api/pdf/invoice/${invoiceId}?locale=en`)).toBe(403);
+    for (const u of [otherBuyer, stranger, otherOrgOwner, ac[0].u]) expect(await pdf(u, `/api/pdf/invoice/${invoiceId}?locale=en`)).toBe(404);
+    expect(await pdf(null, `/api/pdf/invoice/${invoiceId}`)).toBe(401);
+    // the invoice page applies the same rule
+    await expect(approverC.billing.get({ id: invoiceId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(otherOrgOwner).billing.get({ id: invoiceId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // the transaction itself: an approver sees the project but no invoices, claims or payment state
+    type P = { invoices: unknown[]; invoicesRestricted: boolean; paymentStages: Array<{ invoice: unknown; state: string }> | null };
+    const asApprover = (await approverC.project.get({ id: pid })) as unknown as P;
+    expect(asApprover.invoicesRestricted).toBe(true);
+    expect(asApprover.invoices).toHaveLength(0);
+    expect(JSON.stringify(asApprover)).not.toContain(invoiceId);
+    for (const st of asApprover.paymentStages ?? []) { expect(st.invoice).toBeNull(); expect(["waiting", "due"]).toContain(st.state); }
+    const asFinance = (await financeC.project.get({ id: pid })) as unknown as P;
+    expect(asFinance.invoicesRestricted).toBe(false);
+    expect(asFinance.invoices.length).toBeGreaterThan(0);
+    expect(((await scaffold.c.project.get({ id: pid })) as unknown as P).invoices.length).toBeGreaterThan(0);
+    await expect(caller(otherOrgOwner).project.get({ id: pid })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // contract and delivery receipt PDFs: every member who sees the project; nobody outside it
+    expect(await pdf(approver, `/api/pdf/contract/${award!.contractId}?locale=en`)).toBe(200);
+    expect(await pdf(scaffold.u, `/api/pdf/contract/${award!.contractId}?locale=en`)).toBe(200);
+    expect(await pdf(approver, `/api/pdf/receipt/${receiptId}?locale=en`)).toBe(200);
+    for (const u of [otherBuyer, stranger, otherOrgOwner, ac[0].u]) {
+      expect(await pdf(u, `/api/pdf/contract/${award!.contractId}?locale=en`)).toBe(404);
+      expect(await pdf(u, `/api/pdf/receipt/${receiptId}?locale=en`)).toBe(404);
+    }
+    expect(await pdf(null, `/api/pdf/contract/${award!.contractId}`)).toBe(401);
+    expect(await pdf(null, `/api/pdf/receipt/${receiptId}`)).toBe(401);
+    // made-up ids confirm nothing
+    expect(await pdf(orgOwner, `/api/pdf/invoice/01ZZZZZZZZZZZZZZZZZZZZZZZZ`)).toBe(404);
+
+    // proof files (direct file access): the deal's parties only; a provider's unattached draft is its own
+    const ms = (await db().select().from(s.milestones).where(eq(s.milestones.projectId, pid)))[0];
+    const proofId = newId();
+    const draftId = newId();
+    await db().insert(s.attachments).values([
+      { id: proofId, ownerUserId: scaffold.u.id, projectId: pid, milestoneId: ms.id, context: "delivery", storageKey: `it/proof-${proofId}.pdf`, displayName: "proof.pdf", mime: "application/pdf", size: 10, scanStatus: "clean" },
+      { id: draftId, ownerUserId: scaffold.u.id, projectId: pid, context: "delivery", storageKey: `it/draft-${draftId}.pdf`, displayName: "draft.pdf", mime: "application/pdf", size: 10, scanStatus: "clean" },
+    ]);
+    const file = (u: User | null, id: string) => http(u, `/api/files/${id}`, { redirect: "manual" }).then((r) => r.status);
+    for (const u of [orgOwner, approver, finance, scaffold.u]) expect(await file(u, proofId)).toBe(302);
+    for (const u of [otherBuyer, stranger, otherOrgOwner, ac[0].u]) expect(await file(u, proofId)).toBe(403);
+    expect(await file(null, proofId)).toBe(401);
+    expect(await file(scaffold.u, draftId)).toBe(302);
+    expect(await file(orgOwner, draftId)).toBe(403);
+    // the stored file itself needs a valid, unexpired signature: a guessed or altered link is refused
+    if (process.env.LOCAL_STORAGE_DIR) {
+      const loc = (await http(orgOwner, `/api/files/${proofId}`, { redirect: "manual" })).headers.get("location") ?? "";
+      expect(loc).toContain("&s=");
+      expect((await fetch(`${base}${loc.replace(/s=[^&]+/, "s=forged")}`)).status).toBe(403);
+      expect((await fetch(`${base}/api/files/it/proof-${proofId}.pdf`)).status).toBe(403);
+      expect((await fetch(`${base}${loc.replace(/e=\d+/, "e=1")}`)).status).toBe(403);
+    }
+  });
+
   it("refunds: provider requests, buyer confirms; payment/invoice change only on confirmation (labbio holds no funds)", async () => {
     const pay = (await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId)))[0];
     expect(pay.status).toBe("confirmed");

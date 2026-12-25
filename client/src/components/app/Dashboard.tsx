@@ -85,7 +85,7 @@ export function PendingPreview({ ws, title, only }: { ws: Workspace; title?: str
                     <span className="flex flex-wrap items-center gap-2 text-sm font-medium">{k.label(L, i)}{count > 1 && <span className="num rounded-full bg-muted px-2 text-xs leading-5">×<Num>{count}</Num></span>}{i.priority === "high" && <Tag tone="urgent">{L("عاجل", "Urgent")}</Tag>}</span>
                     <span className="block truncate text-xs text-muted-foreground">{count > 1 ? L(`${i.title} و${count - 1} غيره`, `${i.title} and ${count - 1} more`) : <>{i.title}{i.ref && i.ref !== i.title ? <> · <Num>{i.ref}</Num></> : null}</>}</span>
                   </span>
-                  <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-primary sm:flex">{k.action(L)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
+                  <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-primary sm:flex">{k.action(L, i)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
                 </Link>
               </li>
             );

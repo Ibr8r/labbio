@@ -80,7 +80,7 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     const due = invoiceBalance(i, bCredited.get(i.id)).balanceDue;
     if (Number(due) <= 0) continue;
     const overdue = i.status === "overdue" || (i.dueDate != null && i.dueDate.getTime() < now.getTime());
-    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, projectId: i.projectId, meta: { amount: due, currency: i.currency, overdue } });
+    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, projectId: i.projectId, meta: { amount: due, currency: i.currency, overdue, docType: i.type } });
   }
   for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}`, projectId: c.pid });
   for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}`, projectId: p.id });

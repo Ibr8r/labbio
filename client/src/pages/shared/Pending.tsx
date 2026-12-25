@@ -12,14 +12,15 @@ import type { RouterOutputs } from "../buyer/_shared";
 type Item = RouterOutputs["pending"]["list"]["items"][number];
 type L = (ar: string, en: string) => string;
 
-export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => string; action: (L: L) => string }> = {
+export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => string; action: (L: L, i?: Item) => string }> = {
   sign_contract: { icon: FileSignature, label: (L) => L("عقد بانتظار توقيعك", "Contract awaiting your signature"), action: (L) => L("مراجعة وتوقيع", "Review & sign") },
   decide_offers: { icon: Gavel, label: (L, i) => L(`انتهى استقبال العروض — بانتظار قرارك (${i.meta?.offers ?? ""})`, `Offers closed — awaiting your decision (${i.meta?.offers ?? ""})`), action: (L) => L("مقارنة وترسية", "Compare & award") },
   accept_delivery: { icon: PackageCheck, label: (L) => L("سلّم المزود العمل — راجع واقبل", "Work delivered — review and accept"), action: (L) => L("مراجعة التسليم", "Review delivery") },
   accept_milestone: { icon: ListChecks, label: (L, i) => L(`أنجز المزود مرحلة من العمل — راجعها واقبلها (${i.meta?.count ?? ""})`, `The provider finished a milestone — review and accept it (${i.meta?.count ?? ""})`), action: (L) => L("مراجعة المرحلة", "Review milestone") },
   approve_plan: { icon: Wrench, label: (L) => L("خطة صيانة بانتظار موافقتك", "Maintenance plan awaiting approval"), action: (L) => L("مراجعة الخطة", "Review plan") },
   confirm_visit: { icon: ClipboardCheck, label: (L, i) => L(`زيارة الصيانة #${i.meta?.seq ?? ""} تمت — أكّدها`, `Maintenance visit #${i.meta?.seq ?? ""} done — confirm it`), action: (L) => L("تأكيد", "Confirm") },
-  pay_invoice: { icon: Receipt, label: (L, i) => i.meta?.overdue ? L("فاتورة متأخرة", "Overdue invoice") : L("فاتورة بانتظار الدفع", "Invoice to pay"), action: (L) => L("عرض الفاتورة", "View invoice") },
+  // a payment claim (LAB-PAY) is not a tax invoice (LAB-INV): each is named for what it is
+  pay_invoice: { icon: Receipt, label: (L, i) => i.meta?.docType === "payment_claim" ? (i.meta?.overdue ? L("مطالبة دفع متأخرة", "Overdue payment claim") : L("مطالبة دفع بانتظار السداد", "Payment claim to pay")) : i.meta?.overdue ? L("فاتورة متأخرة", "Overdue invoice") : L("فاتورة بانتظار الدفع", "Invoice to pay"), action: (L, i) => i?.meta?.docType === "payment_claim" ? L("عرض المطالبة", "View claim") : L("عرض الفاتورة", "View invoice") },
   final_offer: { icon: Trophy, label: (L) => L("دعوة لتقديم عرض نهائي", "Invited to give a final offer"), action: (L) => L("تقديم العرض النهائي", "Give final offer") },
   warranty_claim: { icon: ShieldCheck, label: (L, i) => i.meta?.status === "accepted" ? L("طلب ضمان قبلته ينتظر المعالجة", "A warranty claim you accepted awaits the fix") : L("العميل أبلغ عن مشكلة ضمن الضمان", "The client reported a problem under warranty"), action: (L) => L("فتح طلب الضمان", "Open warranty claim") },
   confirm_warranty_fix: { icon: ShieldCheck, label: (L) => L("المزوّد عالج مشكلة الضمان — أكّد من فضلك", "The provider fixed a warranty problem — please confirm"), action: (L) => L("تأكيد المعالجة", "Confirm the fix") },
@@ -89,7 +90,7 @@ export default function Pending() {
                     {i.meta?.amount != null && <Money value={String(i.meta.amount)} currency={String(i.meta.currency ?? "AED")} className="font-semibold text-foreground" />}
                   </span>
                 </span>
-                <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-primary sm:flex">{k.action(L)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
+                <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-primary sm:flex">{k.action(L, i)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
               </Link>
             </li>;
           })}

@@ -1,4 +1,7 @@
 import { routeError } from "../services/monitoring";
+import { TRPCError } from "@trpc/server";
+import { partyAccess } from "../services/deals";
+import type { OrgCapability } from "../domain/permissions";
 import { registerCompanyApi } from "../services/companyApi";
 import { TRIGGER_LABEL } from "../../shared/paymentPlan";
 import { partyProfileIs } from "../services/partyProfile";
@@ -111,6 +114,17 @@ async function isProviderOf(a: Actor, providerUserId: number, providerOrgId: str
   if (providerUserId === a.user.id) return true;
   return Boolean(providerOrgId && orgMembership(a, providerOrgId));
 }
+/**
+ * The same party rule the pages use (partyAccess in deals): the owner, or a company member whose role has the capability.
+ * "deny" for a company member without it (403), "none" for anyone outside the deal (404, nothing is confirmed).
+ */
+function dealAccess(a: Actor, x: { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId?: string | null }, cap: OrgCapability): "ok" | "deny" | "none" {
+  try { partyAccess(a, x, "either", cap); return "ok"; } catch (e) {
+    return e instanceof TRPCError && e.code === "FORBIDDEN" ? "deny" : "none";
+  }
+}
+function sendDealDenied(res: Response, v: "deny" | "none") { return v === "deny" ? deny(res, 403) : deny(res, 404); }
+
 async function isConversationMember(a: Actor, conversationId: string) {
   const m = await db().select({ id: s.conversationMembers.id }).from(s.conversationMembers).where(and(eq(s.conversationMembers.conversationId, conversationId), eq(s.conversationMembers.userId, a.user.id))).limit(1);
   return m.length > 0;
@@ -675,7 +689,8 @@ function registerPdfRoutes(app: Express) {
       const d = db();
       const c = (await d.select().from(s.contracts).where(eq(s.contracts.id, String(req.params.id))).limit(1))[0];
       if (!c) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, c.buyerUserId, c.buyerOrgId)) && !(await isProviderOf(actor, c.providerUserId, c.providerOrgId))) return deny(res, 404);
+      const okC = dealAccess(actor, c, "quote.view");
+      if (okC !== "ok") return sendDealDenied(res, okC);
       const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, c.requestId)).limit(1))[0];
       const p = (await d.select().from(s.projects).where(eq(s.projects.contractId, c.id)).limit(1))[0];
       const signatures = await d.select().from(s.contractSignatures).where(eq(s.contractSignatures.contractId, c.id));
@@ -730,7 +745,9 @@ function registerPdfRoutes(app: Express) {
       const d = db();
       const inv = (await d.select().from(s.invoices).where(eq(s.invoices.id, String(req.params.id))).limit(1))[0];
       if (!inv) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, inv.buyerUserId, inv.buyerOrgId)) && !(await isProviderOf(actor, inv.providerUserId, inv.providerOrgId))) return deny(res, 404);
+      // the same rule as the invoice page: company members need invoice.view (finance, procurement, manager, owner)
+      const okI = dealAccess(actor, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId, providerOrgId: inv.providerOrgId }, "invoice.view");
+      if (okI !== "ok") return sendDealDenied(res, okI);
       const items = await d.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, inv.id));
       const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(inv.providerUserId, inv.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, inv.buyerUserId)).limit(1))[0];
@@ -766,7 +783,8 @@ function registerPdfRoutes(app: Express) {
       if (!rc) return notFoundRes(res);
       const p = (await d.select().from(s.projects).where(eq(s.projects.id, rc.projectId)).limit(1))[0];
       if (!p) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) && !(await isProviderOf(actor, p.providerUserId, p.providerOrgId))) return deny(res, 404);
+      const okR = dealAccess(actor, p, "quote.view");
+      if (okR !== "ok") return sendDealDenied(res, okR);
       const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(p.providerUserId, p.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, p.buyerUserId)).limit(1))[0];
       const buyerOrg = p.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, p.buyerOrgId)).limit(1))[0] : null;

@@ -96,7 +96,7 @@ export function TransactionNextAction({ projectId, base, items, onTab, status, a
     <div className={`rounded-lg p-3 sm:p-4 ${box}`}>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
       <div className="min-w-0 flex-1">
-        <h2 id="hub-next-title" className="flex items-center gap-2 text-base font-bold"><Icon className={`size-5 ${iconTone}`} aria-hidden />{L("الإجراء التالي", "Next action")}{waiting && <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white"><Num>{items.length}</Num></span>}</h2>
+        <h2 id="hub-next-title" className="flex items-center gap-2 text-base font-bold"><Icon className={`size-5 ${iconTone}`} aria-hidden />{waiting || actions ? L("الإجراء التالي", "Next action") : L("حالة المعاملة", "Transaction status")}{waiting && <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white"><Num>{items.length}</Num></span>}</h2>
         {!waiting && <p className="mt-1 text-sm text-muted-foreground" data-testid="execution-note">{status.text}</p>}
       </div>
       {acts}
@@ -117,7 +117,7 @@ export function TransactionNextAction({ projectId, base, items, onTab, status, a
               {i.meta?.days != null && Number(i.meta.days) !== 0 && <span>{L("المدة", "Time")} <Num>{Number(i.meta.days) > 0 ? `+${i.meta.days}` : String(i.meta.days)}</Num> {L("يوم", "days")}</span>}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">{own?.label ?? k.action(L)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">{own?.label ?? k.action(L, i)}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></span>
         </>;
         const cls = "flex w-full items-center gap-3 rounded-lg bg-background p-2.5 text-start transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
         return <li key={i.key} data-testid={`hub-action-${i.kind}`}>
@@ -203,12 +203,17 @@ export function smartCards({ d, base, items, can, L, extras, show }: {
   const planLabel: Record<string, string> = { proposed: L("بانتظار الموافقة", "Awaiting approval"), active: L("ساري", "Active"), declined: L("مرفوض", "Declined"), ended: L("منتهٍ", "Ended"), cancelled: L("ملغى", "Cancelled") };
   const openDisputes = d.disputes.some((x) => ["open", "under_review", "awaiting_response", "escalated"].includes(x.status));
   const dash = "—";
+  const billingDocs = d.invoices.filter((x) => x.type !== "credit_note");
+  const nInv = billingDocs.filter((x) => x.type !== "payment_claim").length;
+  const nClaim = billingDocs.length - nInv;
+  const billingSub = billingDocs.length ? <>{nInv > 0 && <><Num>{nInv}</Num> {L("فاتورة", "inv.")}</>}{nInv > 0 && nClaim > 0 && " · "}{nClaim > 0 && <><Num>{nClaim}</Num> {L("مطالبة", "claim")}</>}</> : undefined;
   const cards: Array<SmartCard | false> = [
     { key: "request", icon: FileText, label: L("الطلب الأصلي", "Original request"), value: <Num>1</Num>, sub: <span dir="ltr">{d.request.requestNo}</span>, subRef: true, tab: "overview" },
     { key: "offer", icon: Handshake, label: L("العرض المعتمد", "Accepted offer"), value: quote ? <Num>1</Num> : dash, sub: quote?.quoteNo ? <span dir="ltr">{quote.quoteNo}</span> : undefined, subRef: true, href: `${base}/contracts/${d.contract.id}` },
     { key: "contract", icon: PenLine, label: isPo ? L("أمر الشراء", "Purchase order") : L("العقد", "Contract"), value: contractLabel[d.contract.status] ?? d.contract.status, text: true, sub: <span dir="ltr">{d.contract.contractNo}</span>, subRef: true, href: `${base}/contracts/${d.contract.id}`, attention: waits("sign_contract") },
     { key: "milestones", icon: ListChecks, label: L("مراحل التنفيذ", "Milestones"), value: d.milestones.length ? <Num>{accepted}/{d.milestones.length}</Num> : <Num>0</Num>, tab: "milestones", attention: waits("accept_milestone") },
-    { key: "invoices", icon: Receipt, label: L("الفواتير", "Invoices"), value: <Num>{d.invoices.length}</Num>, tab: "billing", attention: waits("pay_invoice", "confirm_payment") },
+    // tax invoices (LAB-INV) and payment claims (LAB-PAY) are counted apart; a company role without invoice.view sees none
+    { key: "invoices", icon: Receipt, label: L("الفواتير والمطالبات", "Invoices & claims"), value: d.invoicesRestricted ? dash : <Num>{billingDocs.length}</Num>, sub: d.invoicesRestricted ? L("غير متاحة لدورك", "Not for your role") : billingSub, tab: "billing", attention: !d.invoicesRestricted && waits("pay_invoice", "confirm_payment") },
     { key: "stages", icon: CalendarClock, label: L("خطة الدفعات", "Payment plan"), value: can.paymentsTab && stages.length ? <Num>{stages.filter((x) => x.state === "paid").length}/{stages.length}</Num> : dash, tab: can.paymentsTab && stages.length ? "payments" : "billing", attention: can.paymentsTab && (waits("claim_stage") || stages.some((x) => x.state === "due")) },
     { key: "deliveries", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: <Num>{d.deliveryReceipts.length}</Num>, tab: "delivery", attention: waits("accept_delivery") },
     { key: "changes", icon: FileDiff, label: L("أوامر التغيير", "Change orders"), value: <Num>{d.changeOrders.length}</Num>, sub: openChanges > 0 ? <>{L("مفتوح", "open")} <Num>{openChanges}</Num></> : undefined, tab: "delivery", attention: waits("approve_change") },
@@ -277,7 +282,7 @@ export function RecentActivity({ d }: { d: ProjectData }) {
   for (const m of d.milestones) { add(`mc-${m.id}`, Hammer, `${L("أُنجزت مرحلة", "Milestone completed")}: ${m.title}`, m.completedAt); add(`ma-${m.id}`, CheckCircle2, `${L("قُبلت مرحلة", "Milestone accepted")}: ${m.title}`, m.acceptedAt); }
   for (const c of d.changeOrders) { add(`co-${c.id}`, FileDiff, `${L("طُلب أمر تغيير", "Change order requested")} #${c.changeNo}`, c.createdAt); if (c.status === "approved") add(`coa-${c.id}`, CheckCircle2, `${L("اعتُمد أمر التغيير", "Change order approved")} #${c.changeNo}`, approvedAt(c)); }
   for (const r of d.deliveryReceipts) { add(`dr-${r.id}`, PackageCheck, L("قُدّم مستند تسليم", "Delivery document submitted"), r.createdAt); add(`dra-${r.id}`, CheckCircle2, L("قُبل مستند التسليم", "Delivery document accepted"), r.acceptedAt); }
-  for (const x of d.invoices) add(`inv-${x.id}`, Receipt, `${L("صدر مستند مالي", "Billing document issued")} ${x.invoiceNo}`, x.issuedAt ?? x.createdAt);
+  for (const x of d.invoices) add(`inv-${x.id}`, Receipt, `${x.type === "payment_claim" ? L("صدرت مطالبة دفع", "Payment claim issued") : x.type === "credit_note" ? L("صدر إشعار دائن", "Credit note issued") : L("صدرت فاتورة", "Invoice issued")} ${x.invoiceNo}`, x.issuedAt ?? x.createdAt);
   for (const x of d.reviews) add(`rv-${x.id}`, Star, L("أُضيف تقييم", "Review added"), x.createdAt);
   for (const x of d.disputes) add(`ds-${x.id}`, Scale, `${L("فُتح نزاع", "Dispute opened")} ${x.disputeNo}`, x.createdAt);
   const list = (ev.filter(Boolean) as Act[]).sort((a, b) => b.at.getTime() - a.at.getTime());
@@ -374,5 +379,34 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
       </div>}
     </div>}
     </div>
+  </section>;
+}
+
+
+/** The parties as the contract names them: a company client by its company name (the person who bought is its representative). */
+export function partyNames(d: ProjectData, locale: string) {
+  const org = d.buyerOrg;
+  const orgName = org ? (locale === "ar" ? org.nameAr || org.name : org.nameEn || org.name) : null;
+  return { client: orgName ?? d.buyerUser?.name ?? null, representative: org ? d.buyerUser?.name ?? null : null, provider: d.provider?.displayName ?? null };
+}
+
+/**
+ * A section that is short on a phone: its title, a one-line summary and a button to open it. From the small-tablet
+ * width up it is always open, as before. Nothing inside is removed; it is only folded.
+ */
+export function MobileCollapse({ title, summary, actions, children, testId, defaultOpen = false }: { title: ReactNode; summary?: ReactNode; actions?: ReactNode; children: ReactNode; testId?: string; defaultOpen?: boolean }) {
+  const { L } = useI18n();
+  const [open, setOpen] = useState(defaultOpen);
+  return <section className="surface p-4 sm:p-5" data-testid={testId} data-open={open ? "1" : "0"}>
+    <div className="flex items-center justify-between gap-2">
+      <h2 className="min-w-0 text-base font-semibold">
+        <button type="button" className="flex w-full items-center gap-2 text-start sm:pointer-events-none" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-testid={testId ? `${testId}-toggle` : undefined}>
+          <span>{title}</span><ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform sm:hidden ${open ? "rotate-180" : ""}`} aria-hidden /><span className="sr-only sm:hidden">{open ? L("إخفاء", "Hide") : L("عرض", "Show")}</span>
+        </button>
+      </h2>
+      {actions && <div className="shrink-0">{actions}</div>}
+    </div>
+    {!open && summary && <p className="mt-1 truncate text-xs text-muted-foreground sm:hidden">{summary}</p>}
+    <div className={`mt-3 ${open ? "" : "hidden sm:block"}`}>{children}</div>
   </section>;
 }

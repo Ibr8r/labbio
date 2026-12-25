@@ -68,6 +68,17 @@ const lock = <T>(rows: T[], what: string) => must(rows[0], what);
 
 /* ------------------------------------------------------------------ access */
 
+/** Whether this person sees a deal's invoices and payment claims: the parties themselves, or company members with invoice.view. */
+export function canViewInvoices(a: Actor, x: DealParties): boolean {
+  try { partyAccess(a, x, "either", "invoice.view"); return true; } catch { return false; }
+}
+
+/** The payment plan without its invoices or payment state, for a company role that may not see invoices. */
+function restrictStages<T extends { state: string; invoice: unknown }>(stages: T[] | null, restricted: boolean): T[] | null {
+  if (!stages || !restricted) return stages;
+  return stages.map((st) => ({ ...st, invoice: null, state: st.state === "waiting" ? "waiting" : "due" }));
+}
+
 type DealParties = { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId?: string | null };
 
 /** Buyers: owner, or a buyer-org member with the capability. Providers: the provider user or provider-org member. */
@@ -621,8 +632,11 @@ export const projectRouter = router({
     const a = ctx.actor;
     const d = db();
     const p = await loadProject(d, input.id);
-    const side = partyAccess(a, await projectParties(p), "either", "quote.view");
-    const [ms, contract, req, receipts, changes, invoices, reviewRows, disputesRows, prov, convos] = await Promise.all([
+    const parties = await projectParties(p);
+    const side = partyAccess(a, parties, "either", "quote.view");
+    // invoices, payment claims and their payment state need invoice.view (company roles); the rest of the project does not
+    const invoicesRestricted = !canViewInvoices(a, parties);
+    const [ms, contract, req, receipts, changes, allInvoices, reviewRows, disputesRows, prov, convos] = await Promise.all([
       d.select().from(s.milestones).where(eq(s.milestones.projectId, p.id)).orderBy(asc(s.milestones.sortOrder)),
       loadContract(d, p.contractId),
       loadRequest(d, p.requestId),
@@ -636,6 +650,9 @@ export const projectRouter = router({
     ]);
     const buyerUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, p.buyerUserId)));
     const provUser = await first(d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, p.providerUserId)));
+    const invoices = invoicesRestricted ? [] : allInvoices;
+    // the client as the contract names it: the company when a company bought, otherwise the person
+    const buyerOrg = p.buyerOrgId ? await first(d.select({ name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(eq(s.organizations.id, p.buyerOrgId))) : null;
     const changeTotal = changes.filter((x) => x.status === "approved").reduce((acc, x) => acc.plus(x.priceDelta), D(0));
     const proof = await proofFilesOf(d, p.id);
     const warranty = warrantyOf(p, contract.snapshot);
@@ -650,11 +667,12 @@ export const projectRouter = router({
       disputes: disputesRows.map((x) => ({ id: x.id, disputeNo: x.disputeNo, status: x.status, reason: x.reason, openedByUserId: x.openedByUserId, createdAt: x.createdAt })),
       conversationIds: convos.map((c) => c.id),
       provider: prov ? { profileId: prov.id, userId: prov.userId, displayName: prov.displayName, legalName: prov.legalName, licenseNo: prov.licenseNo, rating: prov.reviewCount ? Math.round((prov.ratingSum / prov.reviewCount) * 10) / 10 : null, reviewCount: prov.reviewCount } : null,
-      buyerUser: buyerUser ?? null, providerUser: provUser ?? null,
+      buyerUser: buyerUser ?? null, providerUser: provUser ?? null, buyerOrg: buyerOrg ?? null,
       partyImages: (await partyImagesFor([p]))[0],
       canStart: side === "provider" && contract.status === "active",
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
-      paymentStages: await stageView(d, p, round2(D(contract.total).plus(changeTotal))),
+      paymentStages: restrictStages(await stageView(d, p, round2(D(contract.total).plus(changeTotal))), invoicesRestricted),
+      invoicesRestricted,
       ownerInfo: await ownerView(d, a, p),
       // a partial award: the other parts of the same request on my side only (a provider never sees another provider's part)
       siblings: (await d.select({ id: s.projects.id, projectNo: s.projects.projectNo, status: s.projects.status }).from(s.projects)
