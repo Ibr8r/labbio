@@ -724,6 +724,18 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(((await scaffold.c.project.get({ id: pid })) as unknown as P).invoices.length).toBeGreaterThan(0);
     await expect(caller(otherOrgOwner).project.get({ id: pid })).rejects.toMatchObject({ code: "NOT_FOUND" });
 
+    // the assistant follows the same rule: an approver neither lists the company's invoices nor confirms an invoice number
+    const invNo0 = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0].invoiceNo;
+    const acct = `company:${orgId}`;
+    const apprAsk = await approverC.ask.send({ account: acct, text: invNo0 });
+    expect(JSON.stringify(apprAsk.answer)).not.toContain(invoiceId);
+    expect(JSON.stringify(apprAsk.answer)).not.toContain("Found invoice");
+    const apprList = await approverC.ask.send({ account: acct, text: "فواتيري" });
+    expect(apprList.answer.items).toHaveLength(0);
+    expect(JSON.stringify(apprList.answer)).not.toContain(invNo0);
+    const finAsk = await financeC.ask.send({ account: acct, text: invNo0 });
+    expect(JSON.stringify(finAsk.answer)).toContain(`Found invoice ${invNo0}`);
+
     // contract and delivery receipt PDFs: every member who sees the project; nobody outside it
     expect(await pdf(approver, `/api/pdf/contract/${award!.contractId}?locale=en`)).toBe(200);
     expect(await pdf(scaffold.u, `/api/pdf/contract/${award!.contractId}?locale=en`)).toBe(200);

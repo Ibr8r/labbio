@@ -1031,7 +1031,7 @@ export const billingRouter = router({
     const a = ctx.actor;
     const d = db();
     const inv = must(await first(d.select().from(s.invoices).where(eq(s.invoices.id, input.id))), "Invoice");
-    const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "invoice.view");
+    const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId, providerOrgId: inv.providerOrgId }, "either", "invoice.view");
     const [items, pays, p] = await Promise.all([
       d.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, inv.id)),
       d.select().from(s.payments).where(eq(s.payments.invoiceId, inv.id)).orderBy(desc(s.payments.createdAt)),

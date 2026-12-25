@@ -12,7 +12,8 @@ import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, flagEnabled, newId, notFound, rateLimit, staffProcedure, type Actor } from "./core";
 import { accountInput, accountSide, parseAccount, partyFilter, type AccountScope } from "./accountScope";
 import { approvalsFor, pendingFor, withAccounts, type PendingItem } from "./pending";
-import { FLAGS, UAE_EMIRATES } from "../domain/constants";
+import { FLAGS, UAE_EMIRATES, type OrgRole } from "../domain/constants";
+import { orgCan } from "../domain/permissions";
 import { understand } from "./intake";
 import { scrubPii } from "../domain/privacy";
 import { ASK_CLAUDE_PROMPT_VERSION, askClaude } from "./askClaude";
@@ -113,8 +114,16 @@ async function contractsAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer
   return answer(toSign ? `لديك عقود بانتظار توقيعك: ${toSign}. راجع العقد قبل التوقيع.` : "هذه آخر عقودك:", toSign ? `Contracts awaiting your signature: ${toSign}. Review before signing.` : "Your latest contracts:", items, [link("كل العقود", "All contracts", `${root}/contracts${q}`)]);
 }
 
+/** A company's invoices (and a merchant's) follow invoice.view, as the invoices list does: other roles see none here either. */
+function invoicesVisible(a: Actor, scope: AccountScope) {
+  if (scope.kind !== "company" && scope.kind !== "supplier") return true;
+  const m = a.memberships.find((x) => x.orgId === scope.orgId);
+  return Boolean(m && orgCan(m.role as OrgRole, "invoice.view"));
+}
+
 async function invoicesAnswer(a: Actor, scope: AccountScope): Promise<AskAnswer> {
   const { root, q, side } = bases(scope);
+  if (!invoicesVisible(a, scope)) return answer("لا تتيح صلاحيتك في هذه الشركة عرض الفواتير ومطالبات الدفع. يراها المالك والمدير والمالية والمشتريات.", "Your role in this company does not show invoices and payment claims. Owners, managers, finance and procurement see them.");
   const rows = await db().select({ id: s.invoices.id, no: s.invoices.invoiceNo, status: s.invoices.status, total: s.invoices.total, dueAt: s.invoices.dueDate })
     .from(s.invoices).where(and(partyFilter(a, scope, s.invoices as never), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"])))
     .orderBy(desc(s.invoices.updatedAt)).limit(LIST);
@@ -279,7 +288,8 @@ async function referenceAnswer(a: Actor, scope: AccountScope, ref: string): Prom
   if (prj) { const [ar, en] = st(PROJECT_STATUS, prj.status); return answer(`وجدت المشروع ${ref}: ${ar}.`, `Found project ${ref}: ${en}.`, [{ title: prj.title, ref, subAr: ar, subEn: en, href: `${root}/projects/${prj.id}${q}` }]); }
   const ctr = await one(d.select({ id: s.contracts.id, status: s.contracts.status }).from(s.contracts).where(and(eq(s.contracts.contractNo, ref), partyFilter(a, scope, s.contracts as never))).limit(1));
   if (ctr) return answer(`وجدت العقد ${ref}.`, `Found contract ${ref}.`, [{ title: ref, ref, subAr: ctr.status, subEn: ctr.status, href: `${root}/contracts/${ctr.id}${q}` }]);
-  const inv = await one(d.select({ id: s.invoices.id, status: s.invoices.status, total: s.invoices.total }).from(s.invoices).where(and(eq(s.invoices.invoiceNo, ref), partyFilter(a, scope, s.invoices as never))).limit(1));
+  // an invoice number reads as not found to a company role without invoice.view (nothing is confirmed)
+  const inv = invoicesVisible(a, scope) ? await one(d.select({ id: s.invoices.id, status: s.invoices.status, total: s.invoices.total }).from(s.invoices).where(and(eq(s.invoices.invoiceNo, ref), partyFilter(a, scope, s.invoices as never))).limit(1)) : undefined;
   if (inv) { const [ar, en] = st(INVOICE_STATUS, inv.status); return answer(`وجدت الفاتورة ${ref}: ${inv.status === "paid" ? "مدفوعة" : ar} · ${inv.total} درهم.`, `Found invoice ${ref}: ${inv.status === "paid" ? "paid" : en} · AED ${inv.total}.`, [], [link("الفواتير", "Invoices", `${root}/invoices${q}`)]); }
   if (side === "provider") {
     const quo = await one(d.select({ requestId: s.quotations.requestId, status: s.quotations.status }).from(s.quotations).where(and(eq(s.quotations.quoteNo, ref), partyFilter(a, scope, { buyerUserId: sql`NULL`, buyerOrgId: sql`NULL`, providerUserId: s.quotations.providerUserId, providerOrgId: s.quotations.providerOrgId } as never))).limit(1));
