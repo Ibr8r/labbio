@@ -19,13 +19,13 @@ type Conversation = Outputs["messaging"]["list"]["items"][number];
 type Message = Outputs["messaging"]["messages"]["items"][number];
 function conversationType(type: string) {
   const { L } = useI18n();
-  return ({ request: L("طلب / توضيح", "Request / clarification"), project: L("مشروع بعد الترسية", "Post-award project"), support: L("دعم لبيبد", "LabiBid support"), dispute: L("نزاع للمراجعة", "Dispute review") }[type] ?? L("محادثة", "Conversation"));
+  return ({ request: L("طلب / توضيح", "Request / clarification"), project: L("مشروع بعد الترسية", "Post-award project"), support: L("دعم لبيبد", "LabiBid support"), dispute: L("نزاع للمراجعة", "Dispute review"), hood: L("سوق الحارة", "Neighbourhood market") }[type] ?? L("محادثة", "Conversation"));
 }
 
 function ConversationRow({ c, selected }: { c: Conversation; selected?: boolean }) {
   const { L, locale } = useI18n();
   const base = useScopeBase();
-  const partner = c.type === "support" ? L("فريق دعم لبيبد", "LabiBid support team") : c.type === "dispute" ? L("الطرف الآخر في النزاع", "Other dispute party") : c.revealed ? L("طرف الاتفاقية", "Agreement party") : c.partnerLabels.length ? c.partnerLabels.map(alias => alias.startsWith("Provider ") ? L(`مقدم خدمة ${alias.slice(9)}`, alias) : alias.startsWith("مقدم خدمة ") ? L(alias, `Provider ${alias.slice(12)}`) : L("مقدم خدمة", "Provider")).join("، ") : L("طرف آخر", "Other party");
+  const partner = c.type === "hood" ? L("جار من حارتك", "A neighbour") : c.type === "support" ? L("فريق دعم لبيبد", "LabiBid support team") : c.type === "dispute" ? L("الطرف الآخر في النزاع", "Other dispute party") : c.revealed ? L("طرف الاتفاقية", "Agreement party") : c.partnerLabels.length ? c.partnerLabels.map(alias => alias.startsWith("Provider ") ? L(`مقدم خدمة ${alias.slice(9)}`, alias) : alias.startsWith("مقدم خدمة ") ? L(alias, `Provider ${alias.slice(12)}`) : L("مقدم خدمة", "Provider")).join("، ") : L("طرف آخر", "Other party");
   return <Link href={`${base}/messages/${c.id}`} aria-current={selected ? "page" : undefined} className={`block border-b border-border p-4 text-start transition-colors last:border-0 ${selected ? "bg-accent/70" : "hover:bg-muted/50"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="flex flex-wrap items-center gap-2 font-semibold"><span>{partner}</span>{c.unread > 0 && <span className="size-2 rounded-full bg-teal" aria-label={L("رسائل غير مقروءة", "Unread messages")} />}</p><p className="mt-0.5 text-xs text-muted-foreground">{conversationType(c.type)}</p></div><span className="shrink-0 text-xs text-muted-foreground">{fmtRel(c.lastMessageAt, locale)}</span></div>{c.request && <p className="mt-2 text-sm"><span className="text-teal" dir="ltr">{c.request.requestNo}</span> · {c.request.title}</p>}{c.lastMessagePreview && <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{c.lastMessagePreview}</p>}<div className="mt-2 flex flex-wrap items-center gap-2">{c.blocked && <Tag>{L("محظورة","Blocked")}</Tag>}{c.unread > 0 && <Tag tone="teal"><Num>{c.unread}</Num> {L("غير مقروءة","unread")}</Tag>}</div></Link>;
 }
 

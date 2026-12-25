@@ -242,7 +242,7 @@ export const messagingRouter = router({
       const revealed = c.type !== "request" && c.type !== "support";
       const partnerIds = mem.filter((m) => m.userId !== a.user.id).map((m) => m.userId);
       const provs = partnerIds.length && !revealed ? await d.select({ alias: s.quotations.alias, requestId: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.providerUserId, partnerIds), eq(s.quotations.requestId, c.requestId ?? "_"))) : [];
-      items.push({ id: c.id, type: c.type, subject: shownSubject(c.subject), lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview, requestId: c.requestId, projectId: c.projectId, request: reqs.find((r) => r.id === c.requestId) ?? null, unread: unreadCount, partnerLabels: revealed ? [] : provs.map((p) => aliasLabel(p.alias, "en")), revealed, blocked: mine?.blocked ?? false });
+      items.push({ id: c.id, type: c.hoodListingId ? ("hood" as const) : c.type, subject: shownSubject(c.subject), lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview, requestId: c.requestId, projectId: c.projectId, request: reqs.find((r) => r.id === c.requestId) ?? null, unread: unreadCount, partnerLabels: revealed ? [] : provs.map((p) => aliasLabel(p.alias, "en")), revealed, blocked: mine?.blocked ?? false });
     }
     return paged(items, total, { ...input, dir: "desc" });
   }),
@@ -261,7 +261,7 @@ export const messagingRouter = router({
     const atts = mids.length
       ? await d.select({ id: s.attachments.id, messageId: s.attachments.messageId, name: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(inArray(s.attachments.messageId, mids), sql`${s.attachments.scanStatus} <> 'rejected'`))
       : [];
-    return { conversation: { id: conv.id, type: conv.type, requestId: conv.requestId, projectId: conv.projectId, revealed, blocked: m.blocked, subject: shownSubject(conv.subject) }, items: rows.reverse().map((r) => ({ id: r.id, senderUserId: r.senderUserId, mine: r.senderUserId === a.user.id, body: r.body, type: r.messageType, contactBlocked: r.contactBlocked, createdAt: r.createdAt, attachments: atts.filter((x) => x.messageId === r.id).map(({ messageId: _m, ...rest }) => rest) })), total, page: input.page, pageSize: input.pageSize };
+    return { conversation: { id: conv.id, type: conv.hoodListingId ? ("hood" as const) : conv.type, requestId: conv.requestId, projectId: conv.projectId, revealed, blocked: m.blocked, subject: shownSubject(conv.subject) }, items: rows.reverse().map((r) => ({ id: r.id, senderUserId: r.senderUserId, mine: r.senderUserId === a.user.id, body: r.body, type: r.messageType, contactBlocked: r.contactBlocked, createdAt: r.createdAt, attachments: atts.filter((x) => x.messageId === r.id).map(({ messageId: _m, ...rest }) => rest) })), total, page: input.page, pageSize: input.pageSize };
   }),
 
   send: actorProcedure.input(z.object({ conversationId: z.string().max(26), body: z.string().max(4000).default(""), attachmentIds: z.array(z.string().max(26)).max(10).default([]) })).mutation(async ({ ctx, input }) => {
