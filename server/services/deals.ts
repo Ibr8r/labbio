@@ -455,9 +455,9 @@ export const contractRouter = router({
       }
     } else return { items: [], total: 0, page: input.page, pageSize: input.pageSize, groups: groupCounts(CONTRACT_GROUPS, []) };
     if (!scope) conds.push(sql`(${sql.join(buyer, sql` OR `)} OR ${sql.join(prov, sql` OR `)})`);
-    // one search box: the agreement number, the request's title or number, the provider's name as written in the agreement
+    // one search box: the agreement number, the request's title or number, the project number, the provider's name as written in the agreement
     const like = likeTerm(input.q);
-    if (like) conds.push(sql`(${s.contracts.contractNo} LIKE ${like} OR ${s.contracts.requestId} IN (SELECT id FROM service_requests WHERE title LIKE ${like} OR requestNo LIKE ${like}) OR JSON_UNQUOTE(JSON_EXTRACT(${s.contracts.snapshot}, '$.provider.displayName')) LIKE ${like})`);
+    if (like) conds.push(sql`(${s.contracts.contractNo} LIKE ${like} OR ${s.contracts.requestId} IN (SELECT id FROM service_requests WHERE title LIKE ${like} OR requestNo LIKE ${like}) OR ${s.contracts.id} IN (SELECT contractId FROM projects WHERE projectNo LIKE ${like}) OR JSON_UNQUOTE(JSON_EXTRACT(${s.contracts.snapshot}, '$.provider.displayName')) LIKE ${like})`);
     if (input.period) conds.push(sql`${s.contracts.issuedAt} >= ${new Date(Date.now() - Number(input.period) * 86_400_000)}`);
     // tab counts follow the search and filters, not the tab itself
     const byStatus = (await d.select({ status: s.contracts.status, c: sql<number>`COUNT(*)` }).from(s.contracts).where(and(...conds)).groupBy(s.contracts.status));

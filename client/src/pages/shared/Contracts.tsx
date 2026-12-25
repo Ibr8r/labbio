@@ -100,7 +100,7 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
   return <div className="space-y-4" data-testid="contracts-board">
     {!embedded && <PageHeader title={t("nav.contracts")} subtitle={L("اتفاقيات المسودة بين العميل ومزود الخدمة. راجع النطاق والشروط قبل قبول التوقيع.","Draft agreements between the client and provider. Review the scope and terms before accepting a signature record.")} />}
     <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف العقود", "Contract groups")} testid="contract" />
-    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في العقود", "Search contracts")} placeholder={L("ابحث برقم العقد أو الطلب أو المزود…", "Search by contract, request or provider…")} testid="contract" filterPanel={filterPanel} activeFilters={activeFilters} allowTable view={view} onView={(v) => { setView(v); reset(); }} />
+    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في العقود", "Search contracts")} placeholder={L("ابحث برقم العقد أو الطلب أو المشروع أو المزود…", "Search by contract, request, project or provider…")} testid="contract" filterPanel={filterPanel} activeFilters={activeFilters} allowTable view={view} onView={(v) => { setView(v); reset(); }} />
     {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {t(`st.contract.${status}`)}</BoardChip>}
     {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
       {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}

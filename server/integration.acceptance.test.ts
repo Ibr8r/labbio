@@ -711,6 +711,8 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     }
     expect((await fin.contract.list({ page: 1, pageSize: 50, account: acct, q: "LAB-NOPE-0000" })).total).toBe(0);
     expect(c0.project?.projectNo).toMatch(/^LAB-/);
+    // the project number shown on the card finds the agreement too
+    expect((await fin.contract.list({ page: 1, pageSize: 50, account: acct, q: c0.project!.projectNo })).items.map((x) => x.id)).toContain(c0.id);
     // a stranger's search never reaches the company's agreements
     const stranger = caller(await mkUser("List Stranger", "user", `list-stranger-${Date.now()}@labbio.test`));
     expect((await stranger.contract.list({ page: 1, pageSize: 50, account: "buyer", q: c0.contractNo })).total).toBe(0);

@@ -634,7 +634,7 @@ const ROWS: Record<string, readonly [string, string]> = {
   "Draft agreements between the client and provider. Review the scope and terms before accepting a signature record.": ["کلائنٹ اور فراہم کنندہ کے درمیان معاہدے۔ دستخط سے پہلے دائرہ کار اور شرائط کا جائزہ لیں۔","ग्राहक और प्रदाता के बीच समझौते। हस्ताक्षर से पहले दायरे और शर्तों की समीक्षा करें।"],
   "Contract groups": ["معاہدوں کی اقسام","अनुबंध समूह"],
   "Search contracts": ["معاہدے تلاش کریں","अनुबंध खोजें"],
-  "Search by contract, request or provider…": ["معاہدہ، درخواست یا فراہم کنندہ سے تلاش کریں…","अनुबंध, अनुरोध या प्रदाता से खोजें…"],
+  "Search by contract, request, project or provider…": ["معاہدہ، درخواست، پروجیکٹ یا فراہم کنندہ سے تلاش کریں…","अनुबंध, अनुरोध, प्रोजेक्ट या प्रदाता से खोजें…"],
   "Invoice / claim": ["انوائس / مطالبہ","चालान / दावा"],
   "Type": ["قسم","प्रकार"],
   "View project": ["پروجیکٹ دیکھیں","प्रोजेक्ट देखें"],
