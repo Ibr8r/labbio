@@ -1519,6 +1519,8 @@ export const conversations = mysqlTable("conversations", {
   projectId: varchar("projectId", { length: 26 }),
   quotationId: varchar("quotationId", { length: 26 }),
   type: mysqlEnum("type", ["request", "project", "support", "dispute"]).default("request").notNull(),
+  /** «سوق الحارة»: a private thread between a listing's owner and one neighbour (no request, no project) */
+  hoodListingId: varchar("hoodListingId", { length: 26 }),
   subject: varchar("subject", { length: 300 }),
   lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
   lastMessagePreview: varchar("lastMessagePreview", { length: 200 }),
@@ -1673,6 +1675,9 @@ export const moderationReports = mysqlTable("moderation_reports", {
   reporterUserId: int("reporterUserId").notNull(),
   targetType: mysqlEnum("targetType", ["message", "review", "quotation", "request", "attachment", "user"]).notNull(),
   targetId: varchar("targetId", { length: 26 }).notNull(),
+  /** a report on «حارتي» content: targetType is "user" (its author) and these name the item itself */
+  subjectType: varchar("subjectType", { length: 30 }),
+  subjectId: varchar("subjectId", { length: 26 }),
   reason: varchar("reason", { length: 120 }).notNull(),
   details: text("details"),
   status: mysqlEnum("status", ["open", "investigating", "actioned", "dismissed"]).default("open").notNull(),
@@ -2441,3 +2446,73 @@ export const emailTemplates = mysqlTable("email_templates", {
   createdAt: created(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (t) => [uniqueIndex("email_templates_type").on(t.type)]);
+
+/**
+ * «حارتي» › «سوق الحارة»: neighbours sell or give away used things (furniture, an old AC, leftover tiles or paint).
+ * Only an approximate point (~100 m) and the area are kept; no phone or address is shown, and contact is through the
+ * site chat only. No money passes through the platform: the price is what the owner asks.
+ */
+export const hoodListings = mysqlTable(
+  "hood_listings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    kind: mysqlEnum("kind", ["sell", "gift"]).notNull(),
+    section: mysqlEnum("section", ["furniture", "appliances", "ac", "electronics", "leftovers", "kids", "other"]).notNull(),
+    title: varchar("title", { length: 120 }).notNull(),
+    description: text("description"),
+    priceAed: decimal("priceAed", { precision: 10, scale: 2 }),
+    itemCondition: mysqlEnum("itemCondition", ["new", "good", "used", "needs_repair"]).default("used").notNull(),
+    /** up to 4 private storage keys (images), served only to signed-in users through the listing */
+    photoKeys: json("photoKeys").$type<string[]>(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    status: mysqlEnum("status", ["active", "reserved", "done", "removed"]).default("active").notNull(),
+    removedReason: varchar("removedReason", { length: 200 }),
+    expiresAt: timestamp("expiresAt").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("hl_live").on(t.status, t.emirateCode, t.expiresAt), byUser: index("hl_user").on(t.userId, t.status) }),
+);
+
+/**
+ * «حارتي» › «اسأل جيرانك»: a question to nearby neighbours («who knows a good satellite technician?»). Answers show
+ * no names; the asker can turn the question into a request in one step. Questions close by themselves.
+ */
+export const hoodQuestions = mysqlTable(
+  "hood_questions",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 500 }).notNull(),
+    categoryId: varchar("categoryId", { length: 26 }),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    status: mysqlEnum("status", ["open", "closed", "removed"]).default("open").notNull(),
+    removedReason: varchar("removedReason", { length: 200 }),
+    expiresAt: timestamp("expiresAt").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("hq_live").on(t.status, t.emirateCode, t.expiresAt), byUser: index("hq_user").on(t.userId, t.status) }),
+);
+
+export const hoodAnswers = mysqlTable(
+  "hood_answers",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    questionId: varchar("questionId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 1000 }).notNull(),
+    status: mysqlEnum("status", ["shown", "removed"]).default("shown").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byQuestion: index("ha_question").on(t.questionId, t.status) }),
+);

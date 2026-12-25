@@ -206,7 +206,7 @@ export function cmsKindLabel(kind: string, L: (ar: string, en: string) => string
 }
 
 export function moderationTargetLabel(type: string, L: (ar: string, en: string) => string): string {
-  return L({ message: "رسالة", review: "تقييم", quotation: "عرض سعر", request: "طلب خدمة", attachment: "مرفق", user: "مستخدم" }[type] ?? type, { message: "Message", review: "Review", quotation: "Quotation", request: "Request", attachment: "Attachment", user: "User" }[type] ?? type);
+  return L({ message: "رسالة", review: "تقييم", quotation: "عرض سعر", request: "طلب خدمة", attachment: "مرفق", user: "مستخدم", hood_listing: "إعلان في سوق الحارة", hood_question: "سؤال للجيران", hood_answer: "ردّ على سؤال جيران" }[type] ?? type, { message: "Message", review: "Review", quotation: "Quotation", request: "Request", attachment: "Attachment", user: "User", hood_listing: "Neighbourhood market listing", hood_question: "Neighbours' question", hood_answer: "Answer to a neighbours' question" }[type] ?? type);
 }
 
 /** Upload security check result (server/services/fileScan.ts), for staff. */

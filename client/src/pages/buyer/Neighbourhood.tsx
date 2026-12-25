@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { BadgePercent, Building, Building2, Clock, LocateFixed, MapPin, Pencil, Plus, ShieldCheck, Sun, Users, UsersRound, X } from "lucide-react";
+import { BadgePercent, Building, Building2, Clock, LocateFixed, MapPin, MessageSquareText, Pencil, Plus, ShieldCheck, Store, Sun, Users, UsersRound, X } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EMIRATE_PLACES } from "@shared/places";
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,12 @@ import { fmtRel } from "@/lib/format";
 import { emirateLabel } from "./Sites";
 import { HoodOffers } from "./HoodOffers";
 import { BuildingTab } from "./BuildingTab";
+import { HoodMarket } from "./HoodMarket";
+import { HoodAsk } from "./HoodAsk";
 
 type Point = { lat: number; lng: number };
-type HoodTab = "groups" | "offers" | "building" | "campaigns";
-const TABS: HoodTab[] = ["groups", "offers", "building", "campaigns"];
+type HoodTab = "groups" | "offers" | "market" | "ask" | "building" | "campaigns";
+const TABS: HoodTab[] = ["groups", "offers", "market", "ask", "building", "campaigns"];
 const KEY = "labbio.nearby.v1";
 /** The last search is remembered on this device only (rounded point, never sent anywhere else). */
 const loadPrefs = (): { near: Point | null; emirate: string; area: string; community: string; radius: 1 | 2 | 5 } => {
@@ -70,7 +72,7 @@ export default function Neighbourhood() {
     <div className="space-y-5" data-testid="neighbourhood-page">
       <PageHeader
         title={<span className="flex items-center gap-2"><UsersRound className="size-6 text-teal" aria-hidden />{L("حارتي", "My neighbourhood")}</span>}
-        subtitle={L("ما يجري حولك في مكان واحد: طلبات جماعية مع جيرانك، وعروض المزوّدين القادمين إلى حارتك بخصم، وطلبات بنايتك، وحملات الموسم.", "What is happening around you, in one place: group requests with your neighbours, discounted offers from providers coming to your neighbourhood, your building's requests, and seasonal campaigns.")}
+        subtitle={L("ما يجري حولك في مكان واحد: طلبات جماعية مع جيرانك، وعروض المزوّدين القادمين إلى حارتك بخصم، وسوق الحارة، وأسئلة الجيران، وطلبات بنايتك، وحملات الموسم.", "What is happening around you, in one place: group requests with your neighbours, discounted offers from providers coming to your neighbourhood, the neighbourhood market, neighbours' questions, your building's requests, and seasonal campaigns.")}
         actions={<Button asChild><Link href="/request?for=me&card=service"><Plus className="size-4" aria-hidden />{L("ابدأ طلباً جماعياً", "Start a group request")}</Link></Button>}
       />
 
@@ -116,6 +118,8 @@ export default function Neighbourhood() {
         <TabsList className="max-w-full overflow-x-auto">
           <TabsTrigger value="groups" data-testid="hood-tab-groups"><Users className="size-4" aria-hidden /><span className="sm:hidden">{L("الطلبات", "Requests")}</span><span className="hidden sm:inline">{L("طلبات الجيران", "Neighbours' requests")}</span></TabsTrigger>
           <TabsTrigger value="offers" data-testid="hood-tab-offers"><BadgePercent className="size-4" aria-hidden /><span className="sm:hidden">{L("العروض", "Offers")}</span><span className="hidden sm:inline">{L("عروض المزوّدين", "Provider offers")}</span></TabsTrigger>
+          <TabsTrigger value="market" data-testid="hood-tab-market"><Store className="size-4" aria-hidden /><span className="sm:hidden">{L("السوق", "Market")}</span><span className="hidden sm:inline">{L("سوق الحارة", "Neighbourhood market")}</span></TabsTrigger>
+          <TabsTrigger value="ask" data-testid="hood-tab-ask"><MessageSquareText className="size-4" aria-hidden /><span className="sm:hidden">{L("اسأل", "Ask")}</span><span className="hidden sm:inline">{L("اسأل جيرانك", "Ask your neighbours")}</span></TabsTrigger>
           <TabsTrigger value="building" data-testid="hood-tab-building"><Building className="size-4" aria-hidden /><span className="sm:hidden">{L("بنايتي", "Building")}</span><span className="hidden sm:inline">{L("بنايتي", "My building")}</span></TabsTrigger>
           <TabsTrigger value="campaigns" data-testid="hood-tab-campaigns"><Sun className="size-4" aria-hidden /><span className="sm:hidden">{L("الحملات", "Campaigns")}</span><span className="hidden sm:inline">{L("حملات الموسم", "Seasonal campaigns")}</span>{(campaigns.data?.length ?? 0) > 0 && <span className="ms-1 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{campaigns.data!.length}</span>}</TabsTrigger>
         </TabsList>
@@ -125,6 +129,10 @@ export default function Neighbourhood() {
         <BuildingTab joinCode={joinCode} onJoined={() => { setJoinCode(null); const u = new URL(window.location.href); u.searchParams.delete("join"); window.history.replaceState(null, "", u); }} />
       ) : tab === "offers" ? (
         <HoodOffers where={{ near: prefs.near, radius: prefs.radius, emirate: prefs.emirate, area: prefs.area, community: prefs.community }} ready={ready} dist={dist} />
+      ) : tab === "market" ? (
+        <HoodMarket where={{ near: prefs.near, radius: prefs.radius, emirate: prefs.emirate, area: prefs.area, community: prefs.community }} ready={ready} dist={dist} />
+      ) : tab === "ask" ? (
+        <HoodAsk where={{ near: prefs.near, radius: prefs.radius, emirate: prefs.emirate, area: prefs.area, community: prefs.community }} ready={ready} dist={dist} />
       ) : tab === "campaigns" ? (
         <div className="space-y-3" data-testid="hood-campaigns">
           {campaigns.isLoading ? <SkeletonRows rows={2} /> : !(campaigns.data ?? []).length ? (

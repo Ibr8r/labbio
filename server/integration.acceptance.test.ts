@@ -7196,6 +7196,110 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await expect(c2.hoodOffer.confirm({ offerId: id, addressLine: "Villa 3" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("حارتي market: neighbours list and give away things nearby, contact through the site chat only, reports hide abuse", async () => {
+    const seller = await mkUser("Hood seller");
+    const sc = caller(seller);
+    const nb = caller(await mkUser("Hood neighbour"));
+    const far = caller(await mkUser("Hood far"));
+    const near = { lat: 25.0802, lng: 55.1403 };
+    const place = { near, community: "Marina Gate 2" };
+    // rules: a place, a price to sell, no contact details, own photo keys only
+    await expect(sc.hoodMarket.create({ kind: "sell", section: "furniture", title: "Grey sofa", priceAed: 300, place: {} })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/approximate location/) });
+    await expect(sc.hoodMarket.create({ kind: "sell", section: "furniture", title: "Grey sofa", place })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/price/) });
+    await expect(sc.hoodMarket.create({ kind: "gift", section: "furniture", title: "Sofa, call 0501234567", place })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/site chat/) });
+    await expect(sc.hoodMarket.create({ kind: "gift", section: "furniture", title: "Grey sofa", photoKeys: ["hood/1/someone-else.png"], place })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // a photo is uploaded first under the seller's own prefix (images only)
+    const fd = new FormData();
+    fd.append("context", "hood_photo");
+    fd.append("files", new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])], { type: "image/png" }), "sofa.png");
+    const up = await http(seller, "/api/files", { method: "POST", body: fd });
+    expect(up.status).toBe(200);
+    const key = ((await up.json()) as { files: Array<{ id: string }> }).files[0].id;
+    expect(key).toMatch(new RegExp(`(^|/)hood/${seller.id}/`));
+    const { id } = await sc.hoodMarket.create({ kind: "sell", section: "furniture", title: "Grey three-seat sofa", description: "Clean, no pets.", priceAed: 350, condition: "good", photoKeys: [key], place });
+    const { id: giftId } = await sc.hoodMarket.create({ kind: "gift", section: "leftovers", title: "12 m² grey tiles 60×60", place: { emirateCode: "DXB", area: "Dubai Marina" } });
+    // neighbours nearby see them with a distance only; far away and the seller do not
+    const list = await nb.hoodMarket.nearby({ near: { lat: 25.0811, lng: 55.1410 }, radiusKm: 1, community: "marina gate" });
+    const seen = list.find((x) => x.id === id)!;
+    expect(seen).toMatchObject({ distance: "same", priceAed: "350.00", photos: [`/api/hood-photos/${id}/0`], mine: false });
+    expect(JSON.stringify(seen)).not.toMatch(/userId|nearLat|Hood seller/);
+    expect((await nb.hoodMarket.nearby({ emirateCode: "DXB", area: "Marina", section: "leftovers" })).find((x) => x.id === giftId)).toMatchObject({ kind: "gift", priceAed: null });
+    expect((await far.hoodMarket.nearby({ near: { lat: 24.4539, lng: 54.3773 }, radiusKm: 5 })).some((x) => x.id === id)).toBe(false);
+    expect((await sc.hoodMarket.nearby({ near, radiusKm: 2 })).some((x) => x.id === id)).toBe(false);
+    // photo: signed-in users while the listing is up
+    expect((await http(seller, `/api/hood-photos/${id}/0`, { redirect: "manual" })).status).toBe(302);
+    expect((await http(null, `/api/hood-photos/${id}/0`, { redirect: "manual" })).status).toBe(401);
+    // contact: a private thread per neighbour; phone numbers are removed; the owner replies in that thread
+    await expect(sc.hoodMarket.contact({ id, body: "hi" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/own listing/) });
+    const c1 = await nb.hoodMarket.contact({ id, body: "Is it still available? my number 0501234567" });
+    expect(c1.blocked).toBe(true);
+    const c2 = await far.hoodMarket.contact({ id, body: "Can I see it tomorrow?" });
+    expect(c2.conversationId).not.toBe(c1.conversationId);
+    expect((await nb.hoodMarket.contact({ id, body: "Hello again" })).conversationId).toBe(c1.conversationId);
+    const thread = await sc.messaging.messages({ conversationId: c1.conversationId });
+    expect(thread.items.map((m) => m.body).join(" ")).not.toMatch(/0501234567/);
+    await sc.messaging.send({ conversationId: c2.conversationId, body: "Yes, after 6 pm" });
+    expect((await far.messaging.messages({ conversationId: c2.conversationId })).items.some((m) => m.body === "Yes, after 6 pm")).toBe(true);
+    expect((await nb.messaging.messages({ conversationId: c1.conversationId })).items.some((m) => m.body === "Yes, after 6 pm")).toBe(false);
+    await expect(nb.messaging.messages({ conversationId: c2.conversationId })).rejects.toBeTruthy();
+    expect((await sc.hoodMarket.mine()).find((x) => x.id === id)).toMatchObject({ chats: 2, status: "active" });
+    // owner marks it reserved, then sold: it leaves the list; others cannot change it
+    await expect(nb.hoodMarket.setStatus({ id, action: "done" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await sc.hoodMarket.setStatus({ id, action: "reserve" });
+    expect((await nb.hoodMarket.nearby({ near, radiusKm: 1 })).find((x) => x.id === id)?.status).toBe("reserved");
+    await sc.hoodMarket.setStatus({ id, action: "done" });
+    expect((await nb.hoodMarket.nearby({ near, radiusKm: 1 })).some((x) => x.id === id)).toBe(false);
+    // a new neighbour cannot start a chat on a finished listing; existing chats go on (to arrange the hand-over)
+    const late = caller(await mkUser("Hood late"));
+    await expect(late.hoodMarket.contact({ id, body: "still there?" })).rejects.toMatchObject({ message: expect.stringMatching(/no longer available/) });
+    expect((await nb.hoodMarket.contact({ id, body: "When can I pick it up?" })).conversationId).toBe(c1.conversationId);
+    // reports: the third different neighbour hides it; the report reaches moderation naming the item; dismissing brings it back
+    const r1 = caller(await mkUser("Hood r1")), r2 = caller(await mkUser("Hood r2"));
+    await expect(sc.hoodMarket.report({ id: giftId, reason: "spam test" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await nb.hoodMarket.report({ id: giftId, reason: "Scam or deception" })).hidden).toBe(false);
+    expect((await nb.hoodMarket.report({ id: giftId, reason: "Scam or deception" })).hidden).toBe(false);
+    await r1.hoodMarket.report({ id: giftId, reason: "Scam or deception" });
+    expect((await r2.hoodMarket.report({ id: giftId, reason: "Scam or deception" })).hidden).toBe(true);
+    expect((await nb.hoodMarket.nearby({ emirateCode: "DXB" })).some((x) => x.id === giftId)).toBe(false);
+    const admin = caller(await mkUser("Hood mod", "admin", `hood-mod-${Date.now()}@labbio.test`));
+    const queue = (await admin.admin.moderation({ status: "open", page: 1, pageSize: 100 })).items.filter((r) => r.subject?.id === giftId);
+    expect(queue).toHaveLength(3);
+    expect(queue[0]).toMatchObject({ targetType: "user", targetId: String(seller.id), subject: { type: "hood_listing", found: true } });
+    expect(queue[0].target.excerpt).toMatch(/grey tiles/);
+    for (const r of queue) await admin.admin.resolveModeration({ reportId: r.id, action: "dismiss", resolution: "Looks fine" });
+    expect((await nb.hoodMarket.nearby({ emirateCode: "DXB" })).some((x) => x.id === giftId)).toBe(true);
+    await admin.hoodMarket.moderate({ kind: "hood_listing", id: giftId, action: "remove", reason: "Commercial seller" });
+    expect((await sc.hoodMarket.mine()).find((x) => x.id === giftId)).toMatchObject({ status: "removed", removedReason: "Commercial seller" });
+    await expect(nb.hoodMarket.moderate({ kind: "hood_listing", id: giftId, action: "restore", reason: "xx test" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("حارتي ask your neighbours: nearby only, answers without names, the asker is notified and closes it; abuse can be reported", async () => {
+    const asker = await mkUser("Ask asker");
+    const ac = caller(asker);
+    const nb = caller(await mkUser("Ask neighbour"));
+    const far = caller(await mkUser("Ask far"));
+    const near = { lat: 25.2048, lng: 55.2708 };
+    await expect(ac.hoodAsk.ask({ body: "Who knows a good satellite technician? call 0509998877", place: { near } })).rejects.toMatchObject({ message: expect.stringMatching(/site chat/) });
+    const { id } = await ac.hoodAsk.ask({ body: "Who knows a good satellite technician near Downtown?", place: { near } });
+    const q = (await nb.hoodAsk.nearby({ near: { lat: 25.2055, lng: 55.2712 }, radiusKm: 1 })).find((x) => x.id === id)!;
+    expect(q).toMatchObject({ mine: false, status: "open", answers: [] });
+    expect(JSON.stringify(q)).not.toMatch(/userId|Ask asker/);
+    expect((await far.hoodAsk.nearby({ near: { lat: 24.4539, lng: 54.3773 }, radiusKm: 5 })).some((x) => x.id === id)).toBe(false);
+    const { id: ansId } = await nb.hoodAsk.answer({ questionId: id, body: "The provider we used last month was quick and careful." });
+    await ac.hoodAsk.answer({ questionId: id, body: "Thanks! Was it expensive?" });
+    const mine = (await ac.hoodAsk.mine()).find((x) => x.id === id)!;
+    expect(mine.answers.map((a) => [a.mine, a.byAsker])).toEqual([[false, false], [true, true]]);
+    const notes = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, asker.id), eq(s.notifications.type, "hood.answer")));
+    expect(notes).toHaveLength(1);
+    expect(notes[0].link).toBe("/app/neighbourhood?tab=ask");
+    // report an answer; only the asker closes the question; a closed one takes no answers
+    expect((await ac.hoodAsk.report({ kind: "answer", id: ansId, reason: "Commercial or repeated post" })).ok).toBe(true);
+    await expect(nb.hoodAsk.close({ id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await ac.hoodAsk.close({ id });
+    await expect(nb.hoodAsk.answer({ questionId: id, body: "late answer" })).rejects.toMatchObject({ message: expect.stringMatching(/closed/) });
+    expect((await nb.hoodAsk.nearby({ near, radiusKm: 1 })).some((x) => x.id === id)).toBe(false);
+  });
+
   it("حارتي building account: the manager shares requests with the residents, who follow them, join group ones and write notes", async () => {
     const cat = catIds["hvac-maintenance-cleaning"];
     const mgr = await mkUser("Building Manager Salem"), r1 = await mkUser("Resident Noura Ali"), r2 = await mkUser("Resident Omar"), out = await mkUser("Not a resident");

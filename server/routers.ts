@@ -24,6 +24,7 @@ import { siteVisitRouter } from "./services/siteVisits";
 import { groupRequestRouter } from "./services/groupRequests";
 import { campaignRouter } from "./services/campaigns";
 import { neighbourhoodOfferRouter } from "./services/neighbourhoodOffers";
+import { hoodAskRouter, hoodMarketRouter } from "./services/hoodMarket";
 import { buildingRouter } from "./services/buildings";
 import { packageRouter } from "./services/packages";
 import { maintenanceRouter } from "./services/maintenance";
@@ -105,6 +106,8 @@ export const appRouter = router({
   groupRequest: groupRequestRouter,
   campaign: campaignRouter,
   hoodOffer: neighbourhoodOfferRouter,
+  hoodMarket: hoodMarketRouter,
+  hoodAsk: hoodAskRouter,
   building: buildingRouter,
   servicePackage: packageRouter,
   maintenance: maintenanceRouter,

@@ -5,6 +5,19 @@
 type L = (ar: string, en: string) => string;
 
 const EXACT: Record<string, [string, string]> = {
+  "hood.listing.create": ["إعلان جديد في سوق الحارة", "Neighbourhood market listing created"],
+  "hood.listing.reserve": ["إعلان سوق الحارة: محجوز", "Market listing reserved"],
+  "hood.listing.available": ["إعلان سوق الحارة: متاح مجدداً", "Market listing available again"],
+  "hood.listing.done": ["إعلان سوق الحارة: تم", "Market listing done"],
+  "hood.listing.renew": ["تجديد إعلان سوق الحارة", "Market listing renewed"],
+  "hood.listing.remove": ["حذف إعلان سوق الحارة", "Market listing removed"],
+  "hood.photo.upload": ["رفع صورة لسوق الحارة", "Market photo uploaded"],
+  "hood.question.create": ["سؤال جديد للجيران", "Neighbours' question asked"],
+  "hood.question.close": ["إغلاق سؤال للجيران", "Neighbours' question closed"],
+  "hood.answer.create": ["ردّ على سؤال جيران", "Neighbours' question answered"],
+  "hood.auto_hidden": ["إخفاء تلقائي بعد بلاغات الجيران", "Hidden automatically after neighbours' reports"],
+  "hood.remove": ["إزالة منشور من حارتي", "«My neighbourhood» post removed"],
+  "hood.restore": ["إعادة منشور في حارتي", "«My neighbourhood» post restored"],
   "account.data_export": ["تنزيل بيانات الحساب", "Account data downloaded"],
   "account.deletion_requested": ["طلب حذف الحساب", "Account deletion requested"],
   "account.deletion_cancelled": ["إلغاء طلب حذف الحساب", "Account deletion cancelled"],

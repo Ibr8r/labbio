@@ -206,6 +206,24 @@ async function uploadUserAvatar(res: Response, actor: Actor, files: Express.Mult
   return res.json({ files: [{ id: String(actor.user.id), name: "avatar", mime: sniff.kind.mime, size: f.buffer.length }] });
 }
 
+/** «سوق الحارة»: one listing photo (images only), kept under the uploader's prefix until a listing names it. */
+async function uploadHoodPhoto(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  if (files.length > 4) return res.status(400).json({ error: "Upload up to 4 photos" });
+  const out: Array<{ id: string; name: string; mime: string; size: number }> = [];
+  for (const f of files) {
+    const sniff = sniffFile(f.buffer, f.originalname);
+    if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "The photo must be a PNG, JPEG or WebP image" });
+    if (f.buffer.length > 5 * 1024 * 1024) return res.status(400).json({ error: "Each photo must be 5 MB or smaller" });
+  }
+  for (const f of files) {
+    const sniff = sniffFile(f.buffer, f.originalname) as { kind: Kind };
+    const stored = await storagePutPrivate(`hood/${actor.user.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+    out.push({ id: stored.key, name: "photo", mime: sniff.kind.mime, size: f.buffer.length });
+  }
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "hood.photo.upload", entityType: "user", entityId: String(actor.user.id), after: { count: files.length } });
+  return res.json({ files: out });
+}
+
 async function uploadProviderLogo(res: Response, actor: Actor, files: Express.Multer.File[]) {
   const p = actor.serviceProvider;
   if (!p || p.orgId) return deny(res, 404);
@@ -315,6 +333,24 @@ export function registerAppRoutes(app: Express) {
     }
   });
 
+  /** «سوق الحارة» listing photos: any signed-in user while the listing is up; its owner and moderators always. */
+  app.get("/api/hood-photos/:id/:idx", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const l = (await db().select().from(s.hoodListings).where(eq(s.hoodListings.id, String(req.params.id).slice(0, 26))).limit(1))[0];
+      const key = l?.photoKeys?.[Number(req.params.idx)];
+      if (!l || !key) return notFoundRes(res);
+      const live = ["active", "reserved"].includes(l.status) && l.expiresAt > new Date();
+      if (!live && l.userId !== actor.user.id && !isStaffFor(actor, "moderation.manage")) return deny(res, 404);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(key, 300));
+    } catch (e) {
+      console.error("[hood-photo] failed", (e as Error).message); void routeError(req, e, "hood-photo");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
   /** The person removes their own photo (the stored file is kept, as for every other upload; only the link is cleared). */
   app.delete("/api/users/me/avatar", async (req, res) => {
     try {
@@ -378,6 +414,8 @@ export function registerAppRoutes(app: Express) {
         if ((context as string) === "avatar") return await uploadUserAvatar(res, actor, files);
         // "provider_logo" is an independent provider's own logo, stored on its profile
         if ((context as string) === "provider_logo") return await uploadProviderLogo(res, actor, files);
+        // "hood_photo" is a «سوق الحارة» listing photo, kept under the uploader's own prefix
+        if ((context as string) === "hood_photo") return await uploadHoodPhoto(res, actor, files);
         // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
         const tenderUpload = (context as string) === "tender";
         const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio", "delivery"];

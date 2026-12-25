@@ -140,8 +140,20 @@ async function withActorNames<T extends { actorUserId: number | null }>(rows: T[
  * What was reported, so staff judge without hunting for it: a short excerpt, its owner, and where it lives
  * (request number, conversation). Only staff with moderation rights read this list.
  */
-async function withModerationTargets<T extends { reporterUserId: number; targetType: string; targetId: string }>(rows: T[]) {
+async function withModerationTargets<T extends { reporterUserId: number; targetType: string; targetId: string; subjectType?: string | null; subjectId?: string | null }>(rows: T[]) {
   const d = db();
+  // «حارتي» items (reported as their author, with the item named in subjectType/subjectId)
+  const sub = (k: string) => [...new Set(rows.filter((r) => r.subjectType === k && r.subjectId).map((r) => r.subjectId!))];
+  const [hl, hq, ha] = await Promise.all([
+    sub("hood_listing").length ? d.select({ id: s.hoodListings.id, body: s.hoodListings.title, more: s.hoodListings.description, status: s.hoodListings.status }).from(s.hoodListings).where(inArray(s.hoodListings.id, sub("hood_listing"))) : [],
+    sub("hood_question").length ? d.select({ id: s.hoodQuestions.id, body: s.hoodQuestions.body, status: s.hoodQuestions.status }).from(s.hoodQuestions).where(inArray(s.hoodQuestions.id, sub("hood_question"))) : [],
+    sub("hood_answer").length ? d.select({ id: s.hoodAnswers.id, body: s.hoodAnswers.body, status: s.hoodAnswers.status }).from(s.hoodAnswers).where(inArray(s.hoodAnswers.id, sub("hood_answer"))) : [],
+  ]);
+  const subject = (r: T) => {
+    if (!r.subjectType || !r.subjectId) return null;
+    const x = (r.subjectType === "hood_listing" ? hl : r.subjectType === "hood_question" ? hq : ha).find((y) => y.id === r.subjectId) as { body: string; more?: string | null; status: string } | undefined;
+    return { type: r.subjectType, id: r.subjectId, found: Boolean(x), excerpt: x ? [x.body, x.more].filter(Boolean).join(" — ").slice(0, 280) : null, status: x?.status ?? null };
+  };
   const ids = (t: string) => [...new Set(rows.filter((r) => r.targetType === t).map((r) => r.targetId))];
   const [msgs, revs, quotes, reqs, files] = await Promise.all([
     ids("message").length ? d.select({ id: s.messages.id, body: s.messages.body, owner: s.messages.senderUserId, conversationId: s.messages.conversationId }).from(s.messages).where(inArray(s.messages.id, ids("message"))) : [],
@@ -168,7 +180,9 @@ async function withModerationTargets<T extends { reporterUserId: number; targetT
     else if (r.targetType === "request") { const m = reqs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), requestNo: m.ref } : none; }
     else if (r.targetType === "attachment") { const m = files.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: m.body, owner: person(m.owner), requestNo: reqNo(m.requestId) } : none; }
     else { const u = person(Number(r.targetId)); target = u ? { ...none, found: true, owner: u } : none; }
-    return { ...r, reporter: person(r.reporterUserId), target };
+    const subj = subject(r);
+    if (subj?.excerpt) target = { ...target, excerpt: subj.excerpt };
+    return { ...r, reporter: person(r.reporterUserId), target, subject: subj };
   });
 }
 
@@ -897,6 +911,17 @@ export const adminRouter = router({
           }
           targetUserId = rv.authorUserId;
         }
+      } else if (r.subjectType && r.subjectId && (input.action === "hide" || input.action === "remove")) {
+        // a «حارتي» item: taken down (its author is the report's target user)
+        if (r.subjectType === "hood_listing") await tx.update(s.hoodListings).set({ status: "removed", removedReason: input.resolution.slice(0, 200) }).where(eq(s.hoodListings.id, r.subjectId));
+        else if (r.subjectType === "hood_question") await tx.update(s.hoodQuestions).set({ status: "removed", removedReason: input.resolution.slice(0, 200) }).where(eq(s.hoodQuestions.id, r.subjectId));
+        else if (r.subjectType === "hood_answer") await tx.update(s.hoodAnswers).set({ status: "removed" }).where(eq(s.hoodAnswers.id, r.subjectId));
+        targetUserId = Number(r.targetId) || null;
+      } else if (r.subjectType && r.subjectId && input.action === "dismiss") {
+        // reports dismissed: an item hidden only because of reports comes back
+        const AUTO = "Hidden after neighbours' reports, until the team reviews it";
+        if (r.subjectType === "hood_listing") await tx.update(s.hoodListings).set({ status: "active", removedReason: null }).where(and(eq(s.hoodListings.id, r.subjectId), eq(s.hoodListings.removedReason, AUTO)));
+        else if (r.subjectType === "hood_question") await tx.update(s.hoodQuestions).set({ status: "open", removedReason: null }).where(and(eq(s.hoodQuestions.id, r.subjectId), eq(s.hoodQuestions.removedReason, AUTO)));
       } else if (r.targetType === "message") {
         const m = (await tx.select().from(s.messages).where(eq(s.messages.id, r.targetId)).limit(1))[0];
         if (m) {

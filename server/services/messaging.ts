@@ -12,7 +12,7 @@ import { FLAGS } from "../domain/constants";
 import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type Db, type DbOrTx } from "./core";
 import { filterContactInfo, aliasLabel } from "../domain/privacy";
 
-type ConvTarget = { requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
+type ConvTarget = { conversationId?: string | null; hoodListingId?: string | null; requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
 
 async function one<T>(p: Promise<T[]>): Promise<T | null> {
   return (await p)[0] ?? null;
@@ -32,6 +32,13 @@ async function pairRevealed(tx: DbOrTx, conv: typeof s.conversations.$inferSelec
 }
 
 async function resolveMembers(tx: DbOrTx, t: ConvTarget, actorUserId: number): Promise<{ type: "request" | "project" | "support" | "dispute"; memberIds: Array<{ userId: number; role: "buyer" | "provider" | "support" }>; requestId: string | null; projectId: string | null; subject?: string }> {
+  if (t.hoodListingId) {
+    // «سوق الحارة»: one private thread per neighbour and listing; the owner answers in the threads neighbours start
+    const l = must(await one(tx.select().from(s.hoodListings).where(eq(s.hoodListings.id, t.hoodListingId))), "Listing");
+    if (l.userId === actorUserId) throw badRequest("This is your own listing");
+    if (!["active", "reserved"].includes(l.status) || l.expiresAt < new Date()) throw badRequest("This listing is no longer available");
+    return { type: "request", requestId: null, projectId: null, subject: l.title, memberIds: [{ userId: l.userId, role: "buyer" }, { userId: actorUserId, role: "buyer" }] };
+  }
   if (t.projectId) {
     const p = must(await one(tx.select().from(s.projects).where(eq(s.projects.id, t.projectId))), "Project");
     return { type: "project", requestId: p.requestId, projectId: p.id, memberIds: [{ userId: p.buyerUserId, role: "buyer" }, { userId: p.providerUserId, role: "provider" }] };
@@ -72,6 +79,14 @@ async function resolveMembers(tx: DbOrTx, t: ConvTarget, actorUserId: number): P
 
 async function findConversation(tx: DbOrTx, t: ConvTarget, actorUserId: number) {
   const conds = [];
+  if (t.hoodListingId) {
+    // a reply goes to the exact thread it was written in (a listing owner has one thread per neighbour)
+    if (t.conversationId) return one(tx.select().from(s.conversations).where(and(eq(s.conversations.id, t.conversationId), eq(s.conversations.hoodListingId, t.hoodListingId))).limit(1));
+    const mine = await tx.select({ id: s.conversationMembers.conversationId }).from(s.conversationMembers).where(eq(s.conversationMembers.userId, actorUserId));
+    const ids = mine.map((m) => m.id);
+    if (!ids.length) return null;
+    return one(tx.select().from(s.conversations).where(and(eq(s.conversations.hoodListingId, t.hoodListingId), inArray(s.conversations.id, ids))).orderBy(asc(s.conversations.createdAt)).limit(1));
+  }
   if (t.projectId) conds.push(eq(s.conversations.projectId, t.projectId));
   else if (t.requestId && t.quotationId) conds.push(and(eq(s.conversations.requestId, t.requestId), eq(s.conversations.quotationId, t.quotationId)));
   else if (t.requestId) {
@@ -107,7 +122,7 @@ export async function openConversation(tx: DbOrTx, actor: Actor, t: ConvTarget):
   if (!meta.memberIds.some((m) => m.userId === actor.user.id)) throw forbidden("You are not a participant in this conversation");
   const id = newId();
   const subject = t.disputeId ? `dispute:${t.disputeId}` : t.ticketId ? `ticket:${t.ticketId}` : (meta.subject ?? t.subject ?? null);
-  await tx.insert(s.conversations).values({ id, requestId: meta.requestId, projectId: meta.projectId, quotationId: t.quotationId ?? null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
+  await tx.insert(s.conversations).values({ id, hoodListingId: t.hoodListingId ?? null, requestId: meta.requestId, projectId: meta.projectId, quotationId: t.quotationId ?? null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
   const seen = new Set<number>();
   for (const m of meta.memberIds) {
     if (seen.has(m.userId)) continue;
@@ -271,7 +286,7 @@ export const messagingRouter = router({
     const body = input.body.trim();
     const ids = [...new Set(input.attachmentIds)];
     if (!body && !ids.length) throw badRequest("Write a message or attach a file");
-    const target: ConvTarget = conv.projectId ? { projectId: conv.projectId } : conv.requestId ? { requestId: conv.requestId, quotationId: conv.quotationId } : conv.type === "dispute" ? { disputeId: conv.subject?.replace("dispute:", "") ?? "_" } : { ticketId: conv.subject?.replace("ticket:", "") ?? "_" };
+    const target: ConvTarget = conv.hoodListingId ? { hoodListingId: conv.hoodListingId, conversationId: conv.id } : conv.projectId ? { projectId: conv.projectId } : conv.requestId ? { requestId: conv.requestId, quotationId: conv.quotationId } : conv.type === "dispute" ? { disputeId: conv.subject?.replace("dispute:", "") ?? "_" } : { ticketId: conv.subject?.replace("ticket:", "") ?? "_" };
     const r = await d.transaction(async (tx) => {
       const members = await tx.select().from(s.conversationMembers).where(eq(s.conversationMembers.conversationId, conv.id));
       const drafts = ids.length
