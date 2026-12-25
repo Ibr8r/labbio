@@ -12,6 +12,8 @@ const SRC = path.resolve(__dirname, "..");
 export const EXTRA_FILES = [
   ...["_shared", "Dashboard", "Opportunities", "OpportunityDetail", "QuoteEditor", "Quotes", "ExtendValidityCard", "FinalOfferCard", "Auctions"].map((f) => `pages/provider/${f}.tsx`),
   "components/app/ExtraLangPicker.tsx",
+  // the transaction hub, shared by every account
+  ...["TransactionHub", "TransactionHubViews", "ProjectStage"].map((f) => `pages/shared/${f}.tsx`),
 ];
 
 function englishTexts(file: string): string[] {

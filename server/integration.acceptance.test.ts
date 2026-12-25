@@ -761,6 +761,68 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     }
   });
 
+  it("transaction hub: the timeline and documents center show each person only what their role may see", async () => {
+    const pid = award!.projectId;
+    const outsider = await mkUser("Hub Outsider", "user", `hub-out-${Date.now()}@labbio.test`);
+    const otherCo = await mkUser("Hub Other Co", "user", `hub-co-${Date.now()}@labbio.test`);
+    await caller(otherCo).org.create({ ...biz("Hub Other Co LLC"), name: "Hub Other Co LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" });
+    type TL = { events: Array<{ kind: string; ref?: string | null; actor: { side: string; name: string | null } }>; restricted: { invoices: boolean } };
+    type DC = { documents: Array<{ category: string; kind: string; fileId?: string | null; ref?: string | null }>; restricted: { invoices: boolean }; counts: { approvals: number | null } };
+    const moneyKinds = ["invoice_issued", "claim_issued", "credit_issued", "payment_reported", "payment_confirmed", "payment_rejected", "refund_requested"];
+
+    // the client company's owner: the whole record, payments recorded and confirmed included
+    const own = (await orgC.hub.timeline({ id: pid })) as TL;
+    expect(own.restricted.invoices).toBe(false);
+    const kinds = own.events.map((e) => e.kind);
+    for (const k of ["award", "contract_issued", "payment_reported", "payment_confirmed"]) expect(kinds).toContain(k);
+    expect(kinds.some((k) => k === "invoice_issued" || k === "claim_issued")).toBe(true);
+    // newest first, each with a time
+    const times = own.events.map((e) => new Date((e as unknown as { at: string }).at).getTime());
+    expect([...times].sort((x, y) => y - x)).toEqual(times);
+    // a company role without invoice.view: no invoice, claim or payment event, and no invoice number anywhere
+    const appr = (await approverC.hub.timeline({ id: pid })) as TL;
+    expect(appr.restricted.invoices).toBe(true);
+    expect(appr.events.filter((e) => moneyKinds.includes(e.kind))).toHaveLength(0);
+    expect(JSON.stringify(appr)).not.toContain(invoiceId);
+    const invNo = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0].invoiceNo;
+    expect(JSON.stringify(appr)).not.toContain(invNo);
+    // the provider sees the money of its own deal but never the client's internal approvals
+    const prov = (await scaffold.c.hub.timeline({ id: pid })) as TL;
+    expect(prov.events.some((e) => e.kind === "payment_confirmed")).toBe(true);
+    expect(prov.events.filter((e) => e.kind.startsWith("approval_"))).toHaveLength(0);
+    // the other side is named by its party name, never by a member's personal name
+    const client = prov.events.find((e) => e.actor.side === "buyer");
+    if (client) expect(client.actor.name).not.toBe(orgOwner.name);
+    // nobody outside the deal reaches either view (another company included)
+    for (const u of [outsider, otherCo, otherBuyer, ac[0].u]) {
+      await expect(caller(u).hub.timeline({ id: pid })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller(u).hub.documents({ id: pid })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+
+    // documents center: one list from the existing records (no copies), filtered by the same rules
+    const dOwn = (await orgC.hub.documents({ id: pid })) as DC;
+    const cats = new Set(dOwn.documents.map((x) => x.category));
+    for (const c of ["request", "offer_contract", "billing", "delivery"]) expect(cats.has(c)).toBe(true);
+    expect(dOwn.documents.some((x) => x.ref === invNo)).toBe(true);
+    const dAppr = (await approverC.hub.documents({ id: pid })) as DC;
+    expect(dAppr.restricted.invoices).toBe(true);
+    expect(dAppr.documents.filter((x) => x.category === "billing")).toHaveLength(0);
+    expect(JSON.stringify(dAppr)).not.toContain(invNo);
+    // proof files: the attached proof is listed to both parties; the provider's unattached draft to nobody
+    const proofs = (await db().select().from(s.attachments).where(and(eq(s.attachments.projectId, pid), eq(s.attachments.context, "delivery"))));
+    const attached = proofs.filter((f) => f.milestoneId).map((f) => f.id);
+    const drafts = proofs.filter((f) => !f.milestoneId && !f.warrantyClaimId).map((f) => f.id);
+    const dProv = (await scaffold.c.hub.documents({ id: pid })) as DC;
+    for (const list of [dOwn, dProv]) {
+      const ids = list.documents.map((x) => x.fileId).filter(Boolean);
+      for (const id of attached) expect(ids).toContain(id);
+      for (const id of drafts) expect(ids).not.toContain(id);
+    }
+    // internal approvals: counted for the client company's members only
+    expect(dProv.counts.approvals).toBeNull();
+    expect(dOwn.counts.approvals).not.toBeNull();
+  });
+
   it("refunds: provider requests, buyer confirms; payment/invoice change only on confirmation (labbio holds no funds)", async () => {
     const pay = (await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId)))[0];
     expect(pay.status).toBe("confirmed");

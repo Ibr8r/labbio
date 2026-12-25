@@ -59,6 +59,31 @@ export function BackLink({ href, label }: { href: string; label: string }) {
   return <Link href={href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{label}</Link>;
 }
 
+/** The transaction hub remembers its open section per project (this tab only), so a way back reopens it. */
+export const hubTabKey = (projectId: string) => `labbio.hubTab.${projectId}`;
+export function rememberHubTab(projectId: string, tab: string) { try { sessionStorage.setItem(hubTabKey(projectId), tab); } catch { /* storage off */ } }
+function lastHubTab(projectId: string) { try { return sessionStorage.getItem(hubTabKey(projectId)); } catch { return null; } }
+
+/**
+ * Way back from a contract, invoice, claim or dispute to its transaction, in the same workspace (base) and to the
+ * section that was open; the list link stays beside it.
+ */
+export function BackLinks({ list, project, base }: { list: { href: string; label: string }; project?: { id: string; projectNo?: string | null } | null; base: string }) {
+  const { L } = useI18n();
+  if (!project?.id) return <BackLink href={list.href} label={list.label} />;
+  const tab = lastHubTab(project.id);
+  // the company account in the address stays with the way back (no switch of account on the way)
+  const q = new URLSearchParams();
+  const org = new URLSearchParams(window.location.search).get("org");
+  if (org) q.set("org", org);
+  if (tab) q.set("tab", tab);
+  const qs = q.toString();
+  return <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <Link href={`${base}/projects/${project.id}${qs ? `?${qs}` : ""}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" data-testid="back-to-transaction"><ArrowLeft className="size-4 rtl:rotate-180" />{L("العودة إلى المعاملة", "Back to the transaction")}{project.projectNo && <span dir="ltr" className="num text-xs text-muted-foreground">{project.projectNo}</span>}</Link>
+    <BackLink href={list.href} label={list.label} />
+  </span>;
+}
+
 export function StatusFilter({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }) {
   const { L } = useI18n();
   return <div className="sm:w-52"><SimpleSelect value={value} onChange={onChange} options={options.some(o => o.value === "") ? options : [{ value: "", label: L("كل الحالات","All statuses") }, ...options]} placeholder={L("كل الحالات","All statuses")} ariaLabel={L("تصفية حسب الحالة","Filter by status")} /></div>;

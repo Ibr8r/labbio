@@ -7,7 +7,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { Wallet, Activity, AlertTriangle, Building2, Clock, CreditCard, Download, FolderOpen, Handshake, Hammer, PenLine, UserRound, Zap, ArrowRight, ArrowUpRight, BellRing, CheckCircle2, ChevronDown, FileSignature, FileText, Info, ListChecks, FileDiff, PackageCheck, PackageSearch, CalendarClock, Receipt, ShieldCheck, Star, Scale, MessageSquare, Layers, Wrench, type LucideIcon } from "lucide-react";
+import { Wallet, Activity, AlertTriangle, Building2, Clock, CreditCard, Download, FolderOpen, Handshake, Hammer, PenLine, UserRound, Zap, ArrowRight, ArrowUpRight, BellRing, CheckCircle2, ChevronDown, FileSignature, FileText, Info, ListChecks, FileDiff, PackageCheck, PackageSearch, CalendarClock, Receipt, ShieldCheck, Star, Scale, MessageSquare, Layers, Wrench, History, ClipboardCheck, RotateCcw, type LucideIcon } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { Money, Num, Tag } from "@/components/app/ui";
@@ -184,13 +184,15 @@ export function useHubExtras(projectId: string, opts: { maintenance: boolean; ma
 }
 
 /** Builds the smart cards of a project from what project.get already returns (real counts only). */
-export function smartCards({ d, base, items, can, L, extras, show }: {
+export function smartCards({ d, base, items, can, L, extras, show, hub }: {
   d: ProjectData; base: string; items: PendingItem[]; L: (ar: string, en: string) => string;
   /** an action is available on this part, so its card stays even when it holds nothing yet */
   can: { change: boolean; delivery: boolean; invoice: boolean; review: boolean; warrantyTab: boolean; paymentsTab: boolean };
   extras: ReturnType<typeof useHubExtras>;
   /** sections this account has: maintenance for buyers/companies/providers, materials for the provider */
   show: { maintenance: boolean; materials: boolean };
+  /** the documents center's count and the counts project.get does not carry (hub.documents; loads with the page) */
+  hub?: { documents: number; returns: number; approvals: number | null; pendingApprovals: number; supplierOrder: boolean };
 }): SmartCard[] {
   const waits = (...kinds: string[]) => items.some((i) => kinds.includes(i.kind));
   const accepted = d.milestones.filter((m) => m.status === "accepted").length;
@@ -217,7 +219,12 @@ export function smartCards({ d, base, items, can, L, extras, show }: {
     { key: "stages", icon: CalendarClock, label: L("خطة الدفعات", "Payment plan"), value: can.paymentsTab && stages.length ? <Num>{stages.filter((x) => x.state === "paid").length}/{stages.length}</Num> : dash, tab: can.paymentsTab && stages.length ? "payments" : "billing", attention: can.paymentsTab && (waits("claim_stage") || stages.some((x) => x.state === "due")) },
     { key: "deliveries", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: <Num>{d.deliveryReceipts.length}</Num>, tab: "delivery", attention: waits("accept_delivery") },
     { key: "changes", icon: FileDiff, label: L("أوامر التغيير", "Change orders"), value: <Num>{d.changeOrders.length}</Num>, sub: openChanges > 0 ? <>{L("مفتوح", "open")} <Num>{openChanges}</Num></> : undefined, tab: "delivery", attention: waits("approve_change") },
-    { key: "documents", icon: FolderOpen, label: L("المستندات", "Documents"), value: <Num>{projectDocuments(d, base, L).length}</Num>, tab: "documents" },
+    { key: "documents", icon: FolderOpen, label: L("المستندات", "Documents"), value: hub ? <Num>{hub.documents}</Num> : dash, tab: "documents" },
+    { key: "timeline", icon: History, label: L("الخط الزمني", "Timeline"), value: L("السجل الكامل", "Full record"), text: true, tab: "timeline" },
+    // a company's own approvals of this transaction (its members only; the provider never gets this card)
+    hub != null && hub.approvals != null && (hub.approvals > 0 || hub.pendingApprovals > 0) && { key: "approvals", icon: ClipboardCheck, label: L("الموافقات الداخلية", "Internal approvals"), value: <Num>{hub.approvals}</Num>, sub: hub.pendingApprovals ? <>{L("بانتظار", "pending")} <Num>{hub.pendingApprovals}</Num></> : undefined, tab: "approvals", attention: hub.pendingApprovals > 0 },
+    // goods returns: the buyer can ask for one on a merchant's order (card stays at zero), the merchant decides on its returns page
+    Boolean(hub?.supplierOrder) && { key: "returns", icon: RotateCcw, label: L("المرتجعات", "Returns"), value: <Num>{hub!.returns}</Num>, ...(base === "/supplier" ? { href: "/supplier/returns" } : { tab: "delivery" }) },
     { key: "messages", icon: MessageSquare, label: L("المحادثات", "Conversations"), value: <Num>{d.conversationIds.length}</Num>, tab: "discussion" },
     show.materials && { key: "materials", icon: PackageSearch, label: L("المواد والتوريد", "Materials & sourcing"), value: extras.materials ? <Num>{extras.materials.requests.length}</Num> : dash, tab: "materials" },
     { key: "disputes", icon: Scale, label: L("النزاعات", "Disputes"), value: <Num>{d.disputes.length}</Num>, href: `${base}/disputes?project=${d.id}`, attention: openDisputes },
@@ -271,7 +278,7 @@ export function DocumentsList({ d, base }: { d: ProjectData; base: string }) {
 type Act = { key: string; icon: LucideIcon; text: string; at: Date };
 
 /** Recent activity, from the dates the project already carries (nothing here is guessed or stored again). */
-export function RecentActivity({ d }: { d: ProjectData }) {
+export function RecentActivity({ d, onTimeline }: { d: ProjectData; onTimeline?: () => void }) {
   const { L, locale } = useI18n();
   const [all, setAll] = useState(false);
   const ev: Array<Act | null> = [];
@@ -295,6 +302,7 @@ export function RecentActivity({ d }: { d: ProjectData }) {
         <span className="min-w-0 flex-1"><span className="block text-sm font-semibold leading-snug">{x.text}</span><span className="text-xs text-muted-foreground">{fmtDateTime(x.at, locale)}</span></span>
       </li>; })}
     </ul>
+    {onTimeline && <button type="button" className="mt-1 me-4 inline-flex items-center gap-1 text-sm font-medium text-primary" onClick={onTimeline} data-testid="hub-activity-timeline"><History className="size-4" aria-hidden />{L("الخط الزمني الكامل", "Full timeline")}</button>}
     {list.length > 4 && <button type="button" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-primary" aria-expanded={all} onClick={() => setAll((v) => !v)} data-testid="hub-activity-more">{all ? L("عرض أقل", "Show less") : <>{L("عرض الكل", "Show all")} (<Num>{list.length}</Num>)</>}<ChevronDown className={`size-4 transition-transform ${all ? "rotate-180" : ""}`} aria-hidden /></button>}
   </section>;
 }
