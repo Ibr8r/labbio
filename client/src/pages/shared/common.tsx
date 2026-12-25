@@ -61,7 +61,7 @@ export function BackLink({ href, label }: { href: string; label: string }) {
 
 export function StatusFilter({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }) {
   const { L } = useI18n();
-  return <div className="sm:w-52"><SimpleSelect value={value} onChange={onChange} options={options} placeholder={L("كل الحالات","All statuses")} ariaLabel={L("تصفية حسب الحالة","Filter by status")} /></div>;
+  return <div className="sm:w-52"><SimpleSelect value={value} onChange={onChange} options={options.some(o => o.value === "") ? options : [{ value: "", label: L("كل الحالات","All statuses") }, ...options]} placeholder={L("كل الحالات","All statuses")} ariaLabel={L("تصفية حسب الحالة","Filter by status")} /></div>;
 }
 
 /** Exact non-negative server decimal format. Never use float arithmetic for a submitted money value. */

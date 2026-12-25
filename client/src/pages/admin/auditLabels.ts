@@ -22,6 +22,7 @@ const EXACT: Record<string, [string, string]> = {
   "account.deletion_requested": ["طلب حذف الحساب", "Account deletion requested"],
   "account.deletion_cancelled": ["إلغاء طلب حذف الحساب", "Account deletion cancelled"],
   "account.deleted": ["حذف الحساب", "Account deleted"],
+  "account.name_changed": ["تغيير الاسم", "Name changed"],
   "admin.broadcast": ["إرسال إشعار جماعي", "Broadcast sent"],
   "admin.supplier_product.archive": ["أرشفة منتج مورّد من الإدارة", "Supplier product archived by staff"],
   "auth.bootstrap_admin": ["تعيين أول مدير", "First admin set"],

@@ -17,7 +17,7 @@ type Tab = { to: string; ar: string; en: string; icon?: LucideIcon; hintAr?: str
  */
 export const SETTINGS: Record<Exclude<Workspace, "admin">, Tab[]> = {
   // the personal account photo; company, merchant and provider accounts set their logo in their own profile
-  buyer: [{ to: "/account/photo", ar: "صورتك الشخصية", en: "Your photo", icon: Camera, hintAr: "لحسابك الشخصي فقط", hintEn: "Your personal account only" }],
+  buyer: [{ to: "/account/photo", ar: "اسمك وصورتك", en: "Your name and photo", icon: Camera, hintAr: "لحسابك الشخصي فقط", hintEn: "Your personal account only" }],
   provider: [
     { to: "/provider/profile", ar: "الملف التعريفي", en: "Public profile", icon: Store, hintAr: "ما يراه العملاء عنك", hintEn: "What clients see about you" },
     { to: "/provider/specialties", ar: "التخصصات والتغطية", en: "Specialties & coverage", icon: Tags, hintAr: "ما تقدّمه وأين", hintEn: "What you offer and where" },

@@ -194,13 +194,16 @@ export const phoneAuthRouter = router({
     return { ok: true as const, isNew: created, needsProfile: !user.name };
   }),
 
-  /** Phone accounts have no name from an identity provider: the person types it once after sign-up. */
+  /** The person's own name: typed once after sign-up and changed later from «Your name and photo» in settings. */
   setName: actorProcedure.input(z.object({ name: z.string().trim().min(2).max(120) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
-    if (a.user.loginMethod !== "phone" && a.user.loginMethod !== "email") throw forbidden("Your name comes from your sign-in provider");
+    if (a.user.loginMethod === "deleted") throw forbidden("Your name comes from your sign-in provider");
     const name = input.name.replace(/[\u0000-\u001f\u007f]/g, "").trim();
     if (name.length < 2) throw badRequest("Enter your name");
-    await db().update(s.users).set({ name }).where(eq(s.users.id, a.user.id));
+    if (name === a.user.name) return { ok: true as const };
+    const d = db();
+    await d.update(s.users).set({ name }).where(eq(s.users.id, a.user.id));
+    await audit(d, { actorUserId: a.user.id, action: "account.name_changed", entityType: "user", entityId: String(a.user.id), before: { name: a.user.name ?? null }, after: { name }, ip: clientIp(ctx.req) });
     return { ok: true as const };
   }),
 

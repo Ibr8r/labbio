@@ -1814,7 +1814,14 @@ suite("scenario 12: phone sign-in with SMS codes", () => {
     await me.auth.phone.setName({ name: "  Mariam Al Ali  " });
     expect((await userByPhone(p.e164)).name).toBe("Mariam Al Ali");
     expect((await me.me.bootstrap()).user.phone).toBe(p.e164);
-    await expect(adminC.auth.phone.setName({ name: "Someone else" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // the name can be changed later from settings, and each change is audited
+    const fresh = await userByPhone(p.e164);
+    await caller(fresh).auth.phone.setName({ name: "Mariam Ali" });
+    expect((await userByPhone(p.e164)).name).toBe("Mariam Ali");
+    const renamed = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, String(u.id)), eq(s.auditLogs.action, "account.name_changed")));
+    expect(renamed.length).toBe(2);
+    await expect(caller(fresh).auth.phone.setName({ name: " x " })).rejects.toBeTruthy();
+    await expect(caller({ ...fresh, loginMethod: "deleted" }).auth.phone.setName({ name: "Someone else" })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const again = await signIn(p.e164, p.local);
     expect(again).toEqual({ ok: true, isNew: false, needsProfile: false });
