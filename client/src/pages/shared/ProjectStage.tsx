@@ -64,16 +64,16 @@ export function ProjectStageBar({ info, side, actions }: { info: StageInfo; side
   // step's name beside its circle
   return <section className="surface px-3 py-3 sm:px-5 sm:py-4" aria-label={L("مرحلة المشروع", "Project stage")} data-testid="project-stage" data-stage={info.stage}>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <ol className="flex min-w-0 flex-1 items-center" aria-label="progress">
+      <ol className="flex flex-1 items-center" aria-label="progress">
         {steps.map((st, i) => {
           const Icon = ICON[st];
           const done = i < current;
           const active = i === current;
-          return <li key={st} className={`flex items-center ${i < steps.length - 1 ? (active ? "flex-[1_0_auto]" : "flex-1") : ""}`} aria-current={active ? "step" : undefined} title={label(st)}>
+          return <li key={st} className={`flex items-center ${i < steps.length - 1 ? "flex-auto" : ""}`} aria-current={active ? "step" : undefined} title={label(st)}>
             <span className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ring-1 sm:size-8 ${done ? "bg-teal text-white ring-teal" : active ? "bg-navy text-white ring-navy dark:bg-white dark:text-navy" : "bg-card text-muted-foreground ring-border"}`}>
               {done ? <CheckCircle2 className="size-4" aria-hidden /> : <span className="num">{i + 1}</span>}
             </span>
-            <span className={`ms-1.5 shrink-0 items-center gap-1 whitespace-nowrap text-sm ${active ? "inline-flex font-bold text-foreground" : "sr-only text-muted-foreground lg:not-sr-only lg:inline-flex"}`}>
+            <span className={`ms-1.5 shrink-0 items-center gap-1 whitespace-nowrap text-sm ${active ? "inline-flex font-bold text-foreground" : "sr-only text-muted-foreground xl:not-sr-only xl:inline-flex"}`}>
               <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden />{label(st)}
             </span>
             {i < steps.length - 1 && <span className="mx-1.5 h-px min-w-3 flex-1 bg-border sm:mx-3" aria-hidden />}
