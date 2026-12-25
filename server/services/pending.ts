@@ -21,7 +21,8 @@ export type PendingKind =
   | "sign_contract" | "decide_offers" | "accept_delivery" | "accept_milestone" | "approve_plan" | "confirm_visit" | "pay_invoice"
   | "final_offer" | "reconfirm_quote" | "extend_quote" | "warranty_claim" | "confirm_warranty_fix" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period" | "claim_stage"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
-  | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due";
+  | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due"
+  | "approve_change" | "confirm_payment" | "leave_review" | "decide_return";
 
 export type PendingItem = {
   key: string;
@@ -36,11 +37,16 @@ export type PendingItem = {
   href?: string;
   /** The account it belongs to, keyed like notifications: "buyer", "company:<org>", "provider" or "supplier:<org>". */
   account?: string;
+  /** The project (transaction) the item belongs to, when it has one: the project page lists its own items from this. */
+  projectId?: string | null;
   /** small kind-specific facts for the label (counts, amounts) */
   meta?: Record<string, string | number | boolean | null>;
 };
 
 const ACTIVE_Q = sql`('submitted','revised','shortlisted')`;
+const PROJECT_OF_CONTRACT = sql<string | null>`(SELECT pr.id FROM projects pr WHERE pr.contractId = contracts.id LIMIT 1)`;
+/** A completed transaction stays "to review" for this long, so old finished work does not fill the list. */
+export const REVIEW_WINDOW_DAYS = 60;
 const LIMIT = 50;
 
 export async function pendingFor(userId: number, now = new Date()): Promise<PendingItem[]> {
@@ -49,35 +55,35 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   const soon = new Date(now.getTime() + 7 * 86400_000);
 
   const [bContracts, bRequests, bDeliveries, bInvoices, pContracts, pStart, pReconfirm] = await Promise.all([
-    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.buyerUserId, userId), inArray(s.contracts.status, ["issued", "signed_provider"]))).limit(LIMIT),
+    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title, pid: PROJECT_OF_CONTRACT }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.buyerUserId, userId), inArray(s.contracts.status, ["issued", "signed_provider"]))).limit(LIMIT),
     d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, closedAt: s.serviceRequests.closedAt, offers: sql<number>`(SELECT COUNT(*) FROM quotations q WHERE q.requestId = service_requests.id AND q.status IN ${ACTIVE_Q})`, liveRound: sql<number>`(SELECT COUNT(*) FROM final_offer_rounds f WHERE f.requestId = service_requests.id AND f.status = 'open' AND f.deadline > ${now})` })
       .from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.serviceRequests.status, "closed"))).limit(LIMIT),
     d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, at: s.projects.updatedAt }).from(s.projects).where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "awaiting_acceptance"))).limit(LIMIT),
     d.select().from(s.invoices).where(and(eq(s.invoices.buyerUserId, userId), inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"]))).limit(LIMIT),
-    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.providerUserId, userId), inArray(s.contracts.status, ["issued", "signed_buyer"]))).limit(LIMIT),
+    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title, pid: PROJECT_OF_CONTRACT }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.providerUserId, userId), inArray(s.contracts.status, ["issued", "signed_buyer"]))).limit(LIMIT),
     d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, start: s.projects.startDate }).from(s.projects).where(and(eq(s.projects.providerUserId, userId), eq(s.projects.status, "scheduled"))).limit(LIMIT),
     d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, deadline: s.serviceRequests.quotesDeadline }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
       .where(and(eq(s.quotations.providerUserId, userId), eq(s.quotations.needsReconfirmation, true), sql`${s.quotations.status} IN ${ACTIVE_Q}`, inArray(s.serviceRequests.status, ["published", "closed"]))).limit(LIMIT),
   ]);
 
-  for (const c of bContracts) items.push({ key: `bc:${c.id}`, kind: "sign_contract", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}` });
+  for (const c of bContracts) items.push({ key: `bc:${c.id}`, kind: "sign_contract", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}`, projectId: c.pid });
   for (const r of bRequests) if (Number(r.offers) > 0 && Number(r.liveRound) === 0) items.push({ key: `br:${r.id}`, kind: "decide_offers", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}`, meta: { offers: Number(r.offers) } });
-  for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}` });
+  for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id });
   // milestones the provider reported done, waiting for the buyer to accept or send back (one item per project)
   const bMilestones = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, n: sql<number>`COUNT(${s.milestones.id})`, at: sql<Date>`MAX(${s.milestones.completedAt})` })
     .from(s.milestones).innerJoin(s.projects, eq(s.projects.id, s.milestones.projectId))
     .where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
     .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
-  for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, meta: { count: Number(p.n) } });
+  for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id, meta: { count: Number(p.n) } });
   const bCredited = await creditedFor(d, bInvoices.map((i) => i.id));
   for (const i of bInvoices) {
     const due = invoiceBalance(i, bCredited.get(i.id)).balanceDue;
     if (Number(due) <= 0) continue;
     const overdue = i.status === "overdue" || (i.dueDate != null && i.dueDate.getTime() < now.getTime());
-    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, meta: { amount: due, currency: i.currency, overdue } });
+    items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, projectId: i.projectId, meta: { amount: due, currency: i.currency, overdue } });
   }
-  for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}` });
-  for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}` });
+  for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}`, projectId: c.pid });
+  for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}`, projectId: p.id });
   // the buyer asked to keep an offer valid for longer (or to bring a lapsed one back)
   const pExtend = await d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, until: s.quotations.validUntil }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
     .where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.extensionRequestedAt} IS NOT NULL`, sql`${s.quotations.status} IN ('submitted','revised','shortlisted','expired')`, inArray(s.serviceRequests.status, ["published", "closed", "partially_awarded"]))).limit(LIMIT);
@@ -88,8 +94,8 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     d.select({ id: s.warrantyClaims.id, no: s.warrantyClaims.claimNo, projectId: s.projects.id, title: s.projects.title }).from(s.warrantyClaims).innerJoin(s.projects, eq(s.projects.id, s.warrantyClaims.projectId))
       .where(and(eq(s.projects.buyerUserId, userId), eq(s.warrantyClaims.status, "fixed"))).limit(LIMIT),
   ]);
-  for (const c of pClaims) items.push({ key: `pw:${c.id}`, kind: "warranty_claim", side: "provider", priority: c.status === "open" ? "high" : "normal", title: c.title, ref: c.no, dueAt: c.visitAt, path: `projects/${c.projectId}`, meta: { status: c.status } });
-  for (const c of bFixed) items.push({ key: `bw:${c.id}`, kind: "confirm_warranty_fix", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `projects/${c.projectId}` });
+  for (const c of pClaims) items.push({ key: `pw:${c.id}`, kind: "warranty_claim", side: "provider", priority: c.status === "open" ? "high" : "normal", title: c.title, ref: c.no, dueAt: c.visitAt, path: `projects/${c.projectId}`, projectId: c.projectId, meta: { status: c.status } });
+  for (const c of bFixed) items.push({ key: `bw:${c.id}`, kind: "confirm_warranty_fix", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `projects/${c.projectId}`, projectId: c.projectId });
   for (const q of pExtend) items.push({ key: `px:${q.id}`, kind: "extend_quote", side: "provider", priority: "high", title: q.title, ref: q.no, dueAt: q.until, path: `quotes?quote=${q.id}` });
   for (const q of pReconfirm) items.push({ key: `pq:${q.id}`, kind: "reconfirm_quote", side: "provider", priority: "high", title: q.title, ref: q.no, dueAt: q.deadline, path: `quotes?quote=${q.id}` });
 
@@ -115,7 +121,7 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .where(and(eq(s.projects.providerUserId, userId), eq(s.serviceRequests.requestType, "recurring"), inArray(s.projects.status, ["awaiting_confirmation", "scheduled", "in_progress"]),
       sql`NOT EXISTS (SELECT 1 FROM maintenance_plans mp WHERE mp.projectId = ${s.projects.id} AND mp.status IN ('proposed','active','declined'))`))
     .limit(LIMIT);
-  for (const p of pRecurring) items.push({ key: `pp:${p.id}`, kind: "propose_plan", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}?tab=maintenance` });
+  for (const p of pRecurring) items.push({ key: `pp:${p.id}`, kind: "propose_plan", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}?tab=maintenance`, projectId: p.id });
 
   // final-offer invitations still unanswered
   const myQuotes = await d.select({ id: s.quotations.id, requestId: s.quotations.requestId, no: s.quotations.quoteNo }).from(s.quotations).where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.status} IN ${ACTIVE_Q}`)).limit(500);
@@ -141,14 +147,14 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     for (const pl of plans) {
       const p = projects.find((x) => x.id === pl.projectId)!;
       const asBuyer = p.buyerUserId === userId, asProvider = p.providerUserId === userId;
-      if (pl.status === "proposed" && asBuyer) items.push({ key: `ma:${pl.id}`, kind: "approve_plan", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=maintenance` });
-      if (pl.status === "declined" && asProvider && !plans.some((x) => x.projectId === pl.projectId && x.createdAt > pl.createdAt)) items.push({ key: `md:${pl.id}`, kind: "plan_declined", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=maintenance`, meta: { note: pl.decisionNote } });
+      if (pl.status === "proposed" && asBuyer) items.push({ key: `ma:${pl.id}`, kind: "approve_plan", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=maintenance`, projectId: p.id });
+      if (pl.status === "declined" && asProvider && !plans.some((x) => x.projectId === pl.projectId && x.createdAt > pl.createdAt)) items.push({ key: `md:${pl.id}`, kind: "plan_declined", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=maintenance`, projectId: p.id, meta: { note: pl.decisionNote } });
       if (pl.status !== "active") continue;
       for (const v of visits.filter((x) => x.planId === pl.id)) {
-        if (v.status === "done" && asBuyer) items.push({ key: `mc:${v.id}`, kind: "confirm_visit", side: "buyer", priority: "normal", title: p.title, ref: p.no, dueAt: v.doneAt, path: `projects/${p.id}?tab=maintenance`, meta: { seq: v.seq } });
+        if (v.status === "done" && asBuyer) items.push({ key: `mc:${v.id}`, kind: "confirm_visit", side: "buyer", priority: "normal", title: p.title, ref: p.no, dueAt: v.doneAt, path: `projects/${p.id}?tab=maintenance`, projectId: p.id, meta: { seq: v.seq } });
         if (asProvider && (v.status === "missed" || (v.status === "scheduled" && v.dueDate <= soon))) {
           const call = v.kind === "callout";
-          items.push({ key: `mv:${v.id}`, kind: call ? "callout" : "visit_due", side: "provider", priority: call || v.status === "missed" || v.buyerNote ? "high" : "normal", title: p.title, ref: p.no, dueAt: v.dueDate, path: `projects/${p.id}?tab=maintenance`, meta: { seq: v.seq, missed: v.status === "missed", returned: Boolean(v.buyerNote) } });
+          items.push({ key: `mv:${v.id}`, kind: call ? "callout" : "visit_due", side: "provider", priority: call || v.status === "missed" || v.buyerNote ? "high" : "normal", title: p.title, ref: p.no, dueAt: v.dueDate, path: `projects/${p.id}?tab=maintenance`, projectId: p.id, meta: { seq: v.seq, missed: v.status === "missed", returned: Boolean(v.buyerNote) } });
         }
       }
       if (asProvider && ["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) {
@@ -157,7 +163,7 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
         const done = new Set((await d.select({ n: s.invoices.maintenancePeriod }).from(s.invoices).where(and(eq(s.invoices.projectId, p.id), sql`${s.invoices.maintenancePeriod} IS NOT NULL`, sql`${s.invoices.status} <> 'cancelled'`))).map((x) => x.n));
         for (const b of billingSchedule(pl, contract.total)) {
           if (!periodStarted(b.from, now) || done.has(b.period)) continue;
-          items.push({ key: `mi:${pl.id}:${b.period}`, kind: "invoice_period", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: b.from, path: `projects/${p.id}?tab=maintenance`, meta: { period: b.period, amount: b.amount, currency: contract.currency } });
+          items.push({ key: `mi:${pl.id}:${b.period}`, kind: "invoice_period", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: b.from, path: `projects/${p.id}?tab=maintenance`, projectId: p.id, meta: { period: b.period, amount: b.amount, currency: contract.currency } });
         }
       }
     }
@@ -167,10 +173,81 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   const dueStages = await d.select({ id: s.paymentStages.id, seq: s.paymentStages.seq, label: s.paymentStages.label, amount: s.paymentStages.amount, dueAt: s.paymentStages.dueAt, pid: s.projects.id, no: s.projects.projectNo, title: s.projects.title })
     .from(s.paymentStages).innerJoin(s.projects, eq(s.projects.id, s.paymentStages.projectId))
     .where(and(eq(s.projects.providerUserId, userId), eq(s.paymentStages.status, "active"), sql`${s.paymentStages.dueAt} IS NOT NULL`, sql`NOT EXISTS (SELECT 1 FROM invoices i WHERE i.paymentStageId = ${s.paymentStages.id} AND i.status <> 'cancelled')`)).limit(LIMIT);
-  for (const st of dueStages) items.push({ key: `pst:${st.id}`, kind: "claim_stage", side: "provider", priority: "normal", title: st.title, ref: st.no, dueAt: st.dueAt, path: `projects/${st.pid}?tab=payments`, meta: { seq: st.seq, label: st.label, amount: st.amount } });
+  for (const st of dueStages) items.push({ key: `pst:${st.id}`, kind: "claim_stage", side: "provider", priority: "normal", title: st.title, ref: st.no, dueAt: st.dueAt, path: `projects/${st.pid}?tab=payments`, projectId: st.pid, meta: { seq: st.seq, label: st.label, amount: st.amount } });
+
+  items.push(...(await transactionPendingFor(userId, now)));
 
   const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
   return items.sort((a, b) => rank(a) - rank(b) || (a.dueAt?.getTime() ?? Infinity) - (b.dueAt?.getTime() ?? Infinity));
+}
+
+/**
+ * Transaction decisions that only the other party can take, read from the existing rows (no new state):
+ * a change order waiting for my side's agreement, a payment the other side reported that I must confirm,
+ * a review of a transaction completed recently, and a supplier's return request. Each one disappears as soon as
+ * the existing action is taken (the row's status moves on), so the list and its counter never need clearing.
+ */
+export async function transactionPendingFor(userId: number, now = new Date()): Promise<PendingItem[]> {
+  const d = db();
+  const out: PendingItem[] = [];
+  // which side a person is on: the party account itself, or a colleague in that side's company
+  const myOrgs = new Set((await d.select({ orgId: s.organizationMembers.orgId }).from(s.organizationMembers).where(eq(s.organizationMembers.userId, userId))).map((m) => m.orgId));
+  const orgsOf = new Map<number, Set<string>>();
+  const orgsFor = async (uid: number) => {
+    if (uid === userId) return myOrgs;
+    if (!orgsOf.has(uid)) orgsOf.set(uid, new Set((await d.select({ orgId: s.organizationMembers.orgId }).from(s.organizationMembers).where(eq(s.organizationMembers.userId, uid))).map((m) => m.orgId)));
+    return orgsOf.get(uid)!;
+  };
+  type Parties = { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId: string | null };
+  const sideOf = async (p: Parties, uid: number): Promise<"buyer" | "provider" | null> => {
+    if (uid === p.buyerUserId) return "buyer";
+    if (uid === p.providerUserId) return "provider";
+    const o = await orgsFor(uid);
+    if (p.buyerOrgId && o.has(p.buyerOrgId)) return "buyer";
+    if (p.providerOrgId && o.has(p.providerOrgId)) return "provider";
+    return null;
+  };
+  const mine = (t: typeof s.projects | typeof s.invoices) => sql`(${t.buyerUserId} = ${userId} OR ${t.providerUserId} = ${userId})`;
+
+  // change orders: the other side proposed (or one side already agreed) and my side's yes is missing;
+  // a company's own approval chain, once opened, is shown to its approvers instead (approve_request)
+  const changes = await d.select({ co: s.changeOrders, pid: s.projects.id, no: s.projects.projectNo, title: s.projects.title, buyerUserId: s.projects.buyerUserId, buyerOrgId: s.projects.buyerOrgId, providerUserId: s.projects.providerUserId, providerOrgId: s.projects.providerOrgId, currency: s.contracts.currency })
+    .from(s.changeOrders).innerJoin(s.projects, eq(s.projects.id, s.changeOrders.projectId)).innerJoin(s.contracts, eq(s.contracts.id, s.projects.contractId))
+    .where(and(mine(s.projects), inArray(s.changeOrders.status, ["pending", "buyer_approved", "provider_approved"]), sql`${s.changeOrders.requestedByUserId} <> ${userId}`,
+      inArray(s.projects.status, ["scheduled", "in_progress", "awaiting_acceptance"]),
+      sql`NOT EXISTS (SELECT 1 FROM approval_requests ar WHERE ar.entityType = 'change_order' AND ar.entityId = ${s.changeOrders.id} AND ar.status = 'pending')`)).limit(LIMIT);
+  for (const c of changes) {
+    const me = c.buyerUserId === userId ? "buyer" : "provider";
+    const proposer = await sideOf(c, c.co.requestedByUserId);
+    const waitsForMe = c.co.status === "pending" ? proposer !== me : c.co.status === (me === "buyer" ? "provider_approved" : "buyer_approved");
+    if (!waitsForMe) continue;
+    out.push({ key: `co:${c.co.id}`, kind: "approve_change", side: me, priority: "high", title: c.title, ref: c.no, dueAt: null, path: `projects/${c.pid}?tab=delivery`, projectId: c.pid, meta: { changeNo: c.co.changeNo, amount: c.co.priceDelta, currency: c.currency, days: c.co.timeDeltaDays } });
+  }
+
+  // payments the other side reported: the counterparty confirms (or rejects) them; LabiBid holds no money
+  const reported = await d.select({ pay: s.payments, inv: s.invoices })
+    .from(s.payments).innerJoin(s.invoices, eq(s.invoices.id, s.payments.invoiceId))
+    .where(and(mine(s.invoices), eq(s.payments.status, "reported"), sql`${s.payments.reportedByUserId} <> ${userId}`)).limit(LIMIT);
+  for (const r of reported) {
+    const me = r.inv.buyerUserId === userId ? "buyer" : "provider";
+    if ((await sideOf(r.inv, r.pay.reportedByUserId)) === me) continue; // a colleague's own report waits for the other party
+    out.push({ key: `pay:${r.pay.id}`, kind: "confirm_payment", side: me, priority: "high", title: r.inv.invoiceNo, ref: r.pay.paymentNo, dueAt: null, path: `invoices/${r.inv.id}`, projectId: r.inv.projectId, meta: { amount: r.pay.amount, currency: r.pay.currency } });
+  }
+
+  // a review of each transaction completed recently, until I leave one (one review per person per project)
+  const since = new Date(now.getTime() - REVIEW_WINDOW_DAYS * 86400_000);
+  const toReview = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, buyerUserId: s.projects.buyerUserId, at: s.projects.updatedAt })
+    .from(s.projects)
+    .where(and(mine(s.projects), eq(s.projects.status, "completed"), sql`${s.projects.updatedAt} >= ${since}`,
+      sql`NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.projectId = ${s.projects.id} AND rv.authorUserId = ${userId})`)).limit(LIMIT);
+  for (const p of toReview) out.push({ key: `rv:${p.id}`, kind: "leave_review", side: p.buyerUserId === userId ? "buyer" : "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=billing`, projectId: p.id });
+
+  // goods return requests on a merchant's orders: the merchant decides them (in the merchant's account)
+  const returns = await d.select({ id: s.supplierReturns.id, no: s.supplierReturns.returnNo, orgId: s.supplierReturns.orgId, at: s.supplierReturns.createdAt, pid: s.projects.id, title: s.projects.title })
+    .from(s.supplierReturns).innerJoin(s.projects, eq(s.projects.id, s.supplierReturns.projectId))
+    .where(and(eq(s.projects.providerUserId, userId), eq(s.supplierReturns.status, "requested"))).limit(LIMIT);
+  for (const r of returns) out.push({ key: `rma:${r.id}`, kind: "decide_return", side: "provider", priority: "high", title: r.title, ref: r.no, dueAt: null, path: `returns?return=${r.id}`, projectId: r.pid, account: `supplier:${r.orgId}` });
+  return out;
 }
 
 /**
@@ -231,6 +308,7 @@ export async function withAccounts(userId: number, items: PendingItem[]): Promis
   const cache = new Map();
   const out: PendingItem[] = [];
   for (const i of items) {
+    if (i.account) { out.push(i); continue; } // the item already names its account (a merchant's return)
     // provider work: the account that owns the offer, contract or project (a merchant's stays in that merchant)
     const sc = i.side === "buyer" ? await scopeFor(d, userId, `/app/${i.path}`, cache) : (await providerLinkFor(d, userId, `/provider/${i.path}`, cache)).scope;
     out.push({ ...i, account: sc === "all" ? (i.side === "buyer" ? "buyer" : "provider") : sc });

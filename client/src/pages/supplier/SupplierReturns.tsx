@@ -28,7 +28,7 @@ export default function SupplierReturns() {
   const [receive, setReceive] = useState<Ret | null>(null);
   const [wh, setWh] = useState("");
   const done = () => { void utils.supplier.returns.invalidate(); void utils.supplier.dashboard.invalidate(); void utils.supplier.list.invalidate(); };
-  const decideM = trpc.supplier.decideReturn.useMutation({ onSuccess: (r) => { const cn = r.creditNotes?.[0]; toast.success(cn ? L(`تم الاعتماد وصدر الإشعار الدائن ${cn.invoiceNo} على ${cn.forInvoiceNo}`, `Approved; credit note ${cn.invoiceNo} issued against ${cn.forInvoiceNo}`) : L("تم حفظ القرار وإبلاغ المشتري", "Decision saved and buyer notified")); setDecide(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
+  const decideM = trpc.supplier.decideReturn.useMutation({ onSuccess: (r) => { void utils.pending.invalidate(); const cn = r.creditNotes?.[0]; toast.success(cn ? L(`تم الاعتماد وصدر الإشعار الدائن ${cn.invoiceNo} على ${cn.forInvoiceNo}`, `Approved; credit note ${cn.invoiceNo} issued against ${cn.forInvoiceNo}`) : L("تم حفظ القرار وإبلاغ المشتري", "Decision saved and buyer notified")); setDecide(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const receiveM = trpc.supplier.receiveReturn.useMutation({ onSuccess: () => { toast.success(L("تم استلام المرتجع", "Return received")); setReceive(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const closeM = trpc.supplier.closeReturn.useMutation({ onSuccess: done, onError: (e) => toast.error(errMsg(e)) });
   if (org.orgs.isLoading) return <PageSkeleton />;

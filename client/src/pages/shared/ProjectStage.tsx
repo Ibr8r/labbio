@@ -69,7 +69,8 @@ export function ProjectStageBar({ info, side, actions }: { info: StageInfo; side
     </div>
     <div className="scroll-x pb-1"><Stepper className="flex-nowrap gap-x-1 sm:flex-wrap" steps={steps.map((st) => {
       const Icon = ICON[st];
-      return { key: st, label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Icon className="size-4" aria-hidden />{label(st)}</span> };
+      // on a phone each step shows its icon only (the current step's name is the tag above); names return from sm up
+      return { key: st, label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={label(st)}><Icon className="size-4" aria-hidden /><span className="sr-only sm:not-sr-only">{label(st)}</span></span> };
     })} current={current} /></div>
     {hint[info.stage] && <p className="text-xs text-muted-foreground" data-testid="project-stage-hint">{hint[info.stage]}</p>}
   </section>;

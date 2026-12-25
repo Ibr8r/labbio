@@ -26,13 +26,12 @@ import { invalidateMatchCache } from "./services/requests";
 import { setIntakeAiForTests } from "./services/intake";
 import { sweepWarrantyEnding } from "./services/warranty";
 import { processOutbox, sweepInvoiceDue, sweepDeadlines, sweepNoOffers, sweepQuoteReminders, sweepTenderReminders, sweepVerificationExpiry, sweepVerificationLate } from "./services/workers";
-import { pendingFor } from "./services/pending";
+import { pendingFor, withAccounts } from "./services/pending";
 import { issueReturnCredits } from "./services/credits";
 import { applyBrandRename, seedCms } from "./seed";
 import { CMS_TERMS_REVISIONS } from "./seedCmsContent";
 import { pendingTerms } from "./services/legal";
 import { sweepPaymentStages } from "./services/paymentStages";
-import { pendingFor } from "./services/pending";
 import { recordError, trpcError } from "./services/monitoring";
 import { TRPCError } from "@trpc/server";
 import { matchProviders } from "./services/requests";
@@ -667,7 +666,26 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     const payments = await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId));
     expect(payments).toHaveLength(1);
     await expect(orgC.billing.confirmPayment({ paymentId: p1.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // «waiting for you»: the provider confirms the payment the client reported; the client who reported it does not
+    expect((await pendingFor(scaffold.u.id)).find((i) => i.key === `pay:${p1.id}`)).toMatchObject({ kind: "confirm_payment", side: "provider", projectId: award!.projectId, path: `invoices/${invoiceId}`, meta: { amount: expect.stringMatching(/^252\.0+$/) } });
+    expect((await pendingFor(orgOwner.id)).some((i) => i.key === `pay:${p1.id}`)).toBe(false);
+    // the transaction's financial summary: a reported payment is not paid yet; the claim is counted once
+    type Fin = { restricted: boolean; original?: string; current?: string; claimed?: string; paid?: string; awaitingConfirmation?: string; owed?: string; remaining?: string; collectionPct?: number; offer?: unknown };
+    const f0 = (await orgC.project.finance({ id: award!.projectId })) as Fin;
+    expect(f0).toMatchObject({ restricted: false, current: "252.00", claimed: "252.00", paid: "0.00", awaitingConfirmation: "252.00", owed: "252.00", remaining: "252.00", collectionPct: 0 });
+    expect(f0.offer).toBeNull(); // a partial award: the offer's own breakdown belongs to the whole offer, not this part
+    expect((await scaffold.c.project.finance({ id: award!.projectId })) as Fin).toMatchObject({ claimed: "252.00", awaitingConfirmation: "252.00" });
+    // outsiders cannot read it by changing the id; a company role without invoice.view sees only the contract value
+    await expect(otherC.project.finance({ id: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(ac[0].c.project.finance({ id: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const fr = (await approverC.project.finance({ id: award!.projectId })) as Fin;
+    expect(fr).toMatchObject({ restricted: true, current: "252.00" });
+    expect(fr).not.toHaveProperty("paid");
+    expect(fr).not.toHaveProperty("claimed");
+    expect(((await financeC.project.finance({ id: award!.projectId })) as Fin).restricted).toBe(false);
     await scaffold.c.billing.confirmPayment({ paymentId: p1.id, accept: true });
+    expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `pay:${p1.id}`)).toBe(false);
+    expect((await orgC.project.finance({ id: award!.projectId })) as Fin).toMatchObject({ paid: "252.00", awaitingConfirmation: "0.00", owed: "0.00", remaining: "0.00", collectionPct: 100 });
     const g2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string };
     expect(g2.status).toBe("paid");
     expect(money(g2.amountPaid)).toBe("252.00");
@@ -703,8 +721,13 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
   });
 
   it("review after completion: buyer rates the provider, provider replies", async () => {
+    // «waiting for you»: both parties are asked to review the completed transaction until each one does
+    expect((await pendingFor(orgOwner.id)).find((i) => i.key === `rv:${award!.projectId}`)).toMatchObject({ kind: "leave_review", side: "buyer", projectId: award!.projectId });
+    expect((await pendingFor(scaffold.u.id)).find((i) => i.key === `rv:${award!.projectId}`)).toMatchObject({ kind: "leave_review", side: "provider" });
     const r = (await orgC.review.create({ projectId: award!.projectId, rating: 5, quality: 5, commitment: 5, comment: "Excellent scaffolding work" })) as { id: string };
     await expect(orgC.review.create({ projectId: award!.projectId, rating: 4 })).rejects.toBeTruthy();
+    expect((await pendingFor(orgOwner.id)).some((i) => i.key === `rv:${award!.projectId}`)).toBe(false);
+    expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `rv:${award!.projectId}`)).toBe(true);
     await scaffold.c.review.reply({ reviewId: r.id, text: "Thank you!" });
     const proj = (await orgC.project.get({ id: award!.projectId })) as { reviews: Array<{ rating: number; replyText: string | null }> };
     expect(proj.reviews[0].rating).toBe(5);
@@ -2126,12 +2149,21 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     await expect(otherC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "1" }], reason: "Not my order" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     const r = await buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC 1.5 ton", quantity: "1" }], reason: "Unit arrived with a cracked panel" });
     expect(r.returnNo).toMatch(/^LAB-RMA-/);
+    // «waiting for you»: the merchant decides the return, in the merchant's account
+    const projRow = (await db().select().from(s.projects).where(eq(s.projects.id, award!.projectId)))[0];
+    expect((await withAccounts(projRow.providerUserId, await pendingFor(projRow.providerUserId))).find((i) => i.key === `rma:${r.id}`)).toMatchObject({ kind: "decide_return", side: "provider", projectId: award!.projectId, account: `supplier:${sOrg}`, path: `returns?return=${r.id}` });
+    expect((await pendingFor(projRow.buyerUserId)).some((i) => i.key === `rma:${r.id}`)).toBe(false);
     await expect(warehouseC.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // not approved yet
     await expect(financeC2.supplier.receiveReturn({ orgId: sOrg, id: r.id, restockWarehouseId: w2 })).rejects.toMatchObject({ code: "FORBIDDEN" }); // restocking needs stock rights
     await expect(ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: false })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // rejection needs a reason
     const before13 = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoice13.id)))[0];
     const dec = await ownerC.supplier.decideReturn({ orgId: sOrg, id: r.id, approve: true, note: "Replacement panel unavailable; refund" });
     expect(dec.amount).toBe("900.00");
+    expect((await pendingFor(projRow.providerUserId)).some((i) => i.key === `rma:${r.id}`)).toBe(false);
+    // the summary takes the credit note off what is claimed and left, not off the issued invoice
+    const finR = (await buyerC.project.finance({ id: award!.projectId })) as { claimed: string; credited: string; claimedNet: string };
+    expect(finR.credited).toBe(money(dec.creditNotes[0].total)); // the credit note's total (with its tax)
+    expect(money(finR.claimedNet)).toBe(((Math.round(Number(finR.claimed) * 100) - Math.round(Number(dec.creditNotes[0].total) * 100)) / 100).toFixed(2));
     // B8: one credit note, linked to the original invoice and to the return; the original invoice is not edited
     expect(dec.creditNotes).toHaveLength(1);
     expect(dec.creditNotes[0]).toMatchObject({ forInvoiceNo: invoice13.invoiceNo, invoiceNo: expect.stringMatching(/^LAB-CRN-/) });
@@ -5972,7 +6004,12 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     // 4) a price increase proposed by the provider: the company's yes waits for its approver
     const co = await prov.c.project.proposeChange({ projectId: proj.id, description: "Extra copper piping run of 6 metres", priceDelta: "800", timeDeltaDays: 1 });
     await expect(prov.c.project.decideChange({ changeOrderId: co.id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // «waiting for you»: the client decides the provider's change; the provider who proposed it waits
+    expect((await pendingFor(owner.id)).find((i) => i.key === `co:${co.id}`)).toMatchObject({ kind: "approve_change", side: "buyer", projectId: proj.id, path: `projects/${proj.id}?tab=delivery`, meta: { changeNo: 1, amount: expect.stringMatching(/^800\.0+$/), days: 1 } });
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `co:${co.id}`)).toBe(false);
     const held = await oc.project.decideChange({ changeOrderId: co.id, approve: true });
+    // the company's own approval now holds it: the approver is asked (approve_request), the owner's item is gone
+    expect((await pendingFor(owner.id)).some((i) => i.key === `co:${co.id}`)).toBe(false);
     expect(held).toMatchObject({ pendingApproval: true, status: "pending" });
     const coAr = (await db().select().from(s.approvalRequests).where(and(eq(s.approvalRequests.entityType, "change_order"), eq(s.approvalRequests.entityId, co.id))))[0];
     expect(coAr).toMatchObject({ status: "pending", amount: expect.stringMatching(/^800\.0+$/) });
@@ -5985,7 +6022,14 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     // 5) a reduction proposed by the client: the provider's yes approves it at once (no company policy on reductions)
     const red = await oc.project.proposeChange({ projectId: proj.id, description: "Skip the second indoor unit bracket", priceDelta: "150", timeDeltaDays: 0 });
     await expect(oc.project.decideChange({ changeOrderId: red.id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await pendingFor(prov.u.id)).find((i) => i.key === `co:${red.id}`)).toMatchObject({ kind: "approve_change", side: "provider", projectId: proj.id });
+    expect((await pendingFor(owner.id)).some((i) => i.key === `co:${red.id}`)).toBe(false);
     expect(await prov.c.project.decideChange({ changeOrderId: red.id, approve: true })).toMatchObject({ status: "approved", pendingApproval: false });
+    expect((await pendingFor(prov.u.id)).some((i) => i.key === `co:${red.id}`)).toBe(false);
+    // the summary keeps the original value and the approved changes apart (+800 − 150)
+    const fin = (await oc.project.finance({ id: proj.id })) as { original: string; approvedChanges: string; current: string };
+    expect(fin.approvedChanges).toBe("650.00");
+    expect(money(fin.current)).toBe((Math.round(Number(fin.original) * 100 + 65000) / 100).toFixed(2));
 
     // 6) invoice due dates: a reminder 3 days before, overdue once passed (both sides hear once), later reminders, part payment
     const inv = (await prov.c.billing.createInvoice({ projectId: proj.id, type: "invoice", dueInDays: 10 })) as { id: string };

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { AlertTriangle, ListChecks, ArrowLeftRight, ShieldCheck, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2, ClipboardCheck, FileSignature, Gavel, Hammer, PackageCheck, Receipt, RefreshCcw, Siren, Trophy, Wrench, type LucideIcon, SearchX, MessageCircleQuestion, Landmark, Scale, Users, FileWarning } from "lucide-react";
+import { FileDiff, Wallet, Star, Undo2, AlertTriangle, ListChecks, ArrowLeftRight, ShieldCheck, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2, ClipboardCheck, FileSignature, Gavel, Hammer, PackageCheck, Receipt, RefreshCcw, Siren, Trophy, Wrench, type LucideIcon, SearchX, MessageCircleQuestion, Landmark, Scale, Users, FileWarning } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { providerBase, workspaceOf } from "@/lib/me";
@@ -40,6 +40,10 @@ export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L
   tender_bond_due: { icon: Landmark, label: (L) => L("المناقصة تتطلب ضمان عطاء قبل إرسال العرض", "The tender needs a bid bond before you submit"), action: (L) => L("تسجيل الضمان", "Record bond") },
   approve_request: { icon: ShieldCheck, label: (L) => L("طلب بانتظار موافقتك", "Request awaiting your approval"), action: (L) => L("مراجعة والموافقة", "Review & approve") },
   invoice_period: { icon: BadgeCheck, label: (L, i) => L(`فترة الصيانة #${i.meta?.period ?? ""} جاهزة للفوترة`, `Maintenance period #${i.meta?.period ?? ""} ready to invoice`), action: (L) => L("إصدار الفاتورة", "Issue invoice") },
+  approve_change: { icon: FileDiff, label: (L) => L("أمر تغيير بانتظار موافقتك", "A change order awaits your approval"), action: (L) => L("مراجعة التغيير", "Review change") },
+  confirm_payment: { icon: Wallet, label: (L) => L("دفعة أبلغ عنها الطرف الآخر — أكّد استلامها", "A payment was reported — confirm it"), action: (L) => L("تأكيد الدفعة", "Confirm payment") },
+  leave_review: { icon: Star, label: (L) => L("اكتملت المعاملة — شاركنا تقييمك", "Transaction completed — leave your review"), action: (L) => L("التقييم", "Review") },
+  decide_return: { icon: Undo2, label: (L) => L("طلب إرجاع بانتظار قرارك", "A return request awaits your decision"), action: (L) => L("مراجعة الإرجاع", "Review return") },
   claim_stage: { icon: BadgeCheck, label: (L, i) => L(`الدفعة ${i.meta?.seq ?? ""} «${i.meta?.label ?? ""}» مستحقة: أصدر مطالبتها`, `Payment stage ${i.meta?.seq ?? ""} "${i.meta?.label ?? ""}" is due: claim it`), action: (L) => L("إصدار المطالبة", "Issue claim") },
 };
 

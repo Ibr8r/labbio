@@ -46,6 +46,7 @@ import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../do
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
+import { projectFinance } from "./projectFinance";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
@@ -655,7 +656,30 @@ export const projectRouter = router({
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
       paymentStages: await stageView(d, p, round2(D(contract.total).plus(changeTotal))),
       ownerInfo: await ownerView(d, a, p),
+      // a partial award: the other parts of the same request on my side only (a provider never sees another provider's part)
+      siblings: (await d.select({ id: s.projects.id, projectNo: s.projects.projectNo, status: s.projects.status }).from(s.projects)
+        .where(and(eq(s.projects.requestId, p.requestId), side === "buyer" ? eq(s.projects.buyerUserId, p.buyerUserId) : eq(s.projects.providerUserId, p.providerUserId)))
+        .orderBy(asc(s.projects.createdAt))).map((x) => ({ ...x, current: x.id === p.id })),
     };
+  }),
+
+  /**
+   * The transaction's financial summary (read only), computed on the server from the existing rows. The contract's
+   * own value is visible to every party who sees the project; payment figures need the company role that sees
+   * invoices (invoice.view), otherwise only the contract value is returned and the rest is marked as restricted.
+   */
+  finance: actorProcedure.input(idIn).query(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    const d = db();
+    const p = await loadProject(d, input.id);
+    const parties = await projectParties(p);
+    partyAccess(a, parties, "either", "quote.view");
+    let restricted = false;
+    try { partyAccess(a, parties, "either", "invoice.view"); } catch (e) { if (e instanceof TRPCError && e.code === "FORBIDDEN") restricted = true; else throw e; }
+    const contract = await loadContract(d, p.contractId);
+    const f = await projectFinance(d, p, contract);
+    if (!restricted) return { restricted: false as const, ...f };
+    return { restricted: true as const, currency: f.currency, original: f.original, approvedChanges: f.approvedChanges, current: f.current };
   }),
 
   /** Provider starts work (contract must be active). */
