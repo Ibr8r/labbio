@@ -6,7 +6,7 @@ import type { AppRouter } from "../../../../server/routers";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Num, SimpleSelect, Spinner } from "@/components/app/ui";
+import { Field, Num, SimpleSelect, Spinner } from "@/components/app/ui";
 import { useI18n } from "@/i18n";
 
 export type Scope = "buyer" | "provider";
@@ -82,6 +82,12 @@ export function BackLinks({ list, project, base }: { list: { href: string; label
     <Link href={`${base}/projects/${project.id}${qs ? `?${qs}` : ""}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" data-testid="back-to-transaction"><ArrowLeft className="size-4 rtl:rotate-180" />{L("العودة إلى المعاملة", "Back to the transaction")}{project.projectNo && <span dir="ltr" className="num text-xs text-muted-foreground">{project.projectNo}</span>}</Link>
     <BackLink href={list.href} label={list.label} />
   </span>;
+}
+
+/** «Issued within» filter of the contracts and invoices lists (the last 30, 90 or 365 days). */
+export function PeriodField({ value, onChange, label }: { value: "" | "30" | "90" | "365"; onChange: (v: "" | "30" | "90" | "365") => void; label: string }) {
+  const { L } = useI18n();
+  return <Field label={label}><SimpleSelect value={value} onChange={(v) => onChange(v as "" | "30" | "90" | "365")} ariaLabel={label} options={[{ value: "", label: L("أي وقت", "Any time") }, { value: "30", label: L("آخر 30 يوماً", "Last 30 days") }, { value: "90", label: L("آخر 3 أشهر", "Last 3 months") }, { value: "365", label: L("آخر سنة", "Last year") }]} /></Field>;
 }
 
 export function StatusFilter({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }) {

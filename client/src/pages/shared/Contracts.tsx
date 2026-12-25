@@ -4,20 +4,23 @@ import type { PaymentPlan } from "@shared/paymentPlan";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
-import { FileText, PenLine, Star, X } from "lucide-react";
+import { ArrowRight, FileText, PenLine, Star, X } from "lucide-react";
+import { BoardChip, BoardClear, BoardPager, BoardTabs, BoardToolbar, useBoardView, type BoardTab } from "@/components/app/ListBoard";
+import { CONTRACT_GROUPS, DEAL_PERIODS, type ContractGroup } from "@shared/dealGroups";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, PrivacyNote, EmptyState, ErrorState, PageSkeleton, Spinner, Field, Tag, ConfirmDialog } from "@/components/app/ui";
+import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, PrivacyNote, EmptyState, ErrorState, PageSkeleton, Spinner, Field, Tag, ConfirmDialog, SimpleSelect, SkeletonRows } from "@/components/app/ui";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
 import { openPdf, pdfUrl } from "@/lib/upload";
 import { orgName } from "@/lib/orgName";
-import { BackLink, BackLinks, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type ContractData, useCanonicalArea } from "./common";
+import { useDebounced } from "../buyer/_shared";
+import { BackLink, BackLinks, PeriodField, QueryErrorRetry, useScopeBase, type Scope, type Outputs, type ContractData, useCanonicalArea } from "./common";
 
 type ContractRow = Outputs["contract"]["list"]["items"][number];
 type Snapshot = {
@@ -30,16 +33,29 @@ type Snapshot = {
 };
 function snapshotOf(c: { snapshot: unknown }): Snapshot { return (c.snapshot && typeof c.snapshot === "object" ? c.snapshot : {}) as Snapshot; }
 
+type ContractTab = ContractGroup | "all";
+const CONTRACT_STATUSES = ["draft", "issued", "signed_buyer", "signed_provider", "active", "completed", "cancelled", "disputed"];
+
+/** Contracts and purchase orders in the «My requests» style: tabs with counts, one search, «Filter», cards or table (remembered). */
 export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?: string; embedded?: boolean }) {
   const { t, L, locale } = useI18n();
   const base = useScopeBase(scope);
   const [, nav] = useLocation();
-  const { page, pageSize, setPage } = usePageState();
-  const [status, setStatus] = useState("");
+  const params = new URLSearchParams(window.location.search);
+  const [tab, setTab] = useState<ContractTab>(() => { const v = params.get("tab"); return v && v in CONTRACT_GROUPS ? (v as ContractGroup) : "all"; });
+  // an older dashboard link opens the list on one status (?status=active): kept as a removable chip
+  const [status, setStatus] = useState(() => { const v = params.get("status") ?? ""; return CONTRACT_STATUSES.includes(v) ? v : ""; });
+  const [search, setSearch] = useState("");
+  const qText = useDebounced(search);
   const [docType, setDocType] = useState<"" | "contract" | "lpo">("");
+  const [period, setPeriod] = useState<"" | (typeof DEAL_PERIODS)[number]>("");
+  const [page, setPage] = useState(1);
+  const [view, setView] = useBoardView(`labbio-contracts-view-${scope}`, true, orgId || scope === "provider" ? "table" : "cards");
+  const pageSize = view === "table" ? 25 : 24;
   const account = useAccountKey();
-  const q = trpc.contract.list.useQuery({ page, pageSize, status: status || undefined, orgId, docType: docType || undefined, account }, { retry: 1, enabled: Boolean(orgId || account) });
+  const q = trpc.contract.list.useQuery({ page, pageSize, status: status || undefined, orgId, docType: docType || undefined, account, group: tab === "all" ? undefined : tab, q: qText.trim() || undefined, period: period || undefined }, { retry: 1, enabled: Boolean(orgId || account), placeholderData: (prev) => prev });
   const qError = q.data ? (q.error as Error | null) : null;
+  const reset = () => setPage(1);
   const typeLabel = (type: string) => type === "purchase_order" || type === "lpo" ? L("أمر شراء محلي (LPO)", "Local purchase order (LPO)") : type === "rental_agreement" ? L("عقد إيجار", "Rental agreement") : L("عقد خدمات", "Service contract");
   const columns: Column<ContractRow>[] = [
     { key: "number", header: L("العقد / أمر الشراء", "Contract / PO"), cell: r => <span className="font-semibold text-teal" dir="ltr">{r.contractNo}</span>, searchValue: r => r.contractNo, sortValue: r => r.contractNo },
@@ -50,7 +66,49 @@ export function ContractsList({ scope, orgId, embedded }: { scope: Scope; orgId?
     { key: "status", header: t("a.status"), cell: r => <StatusBadge kind="contract" status={r.status} />, searchValue: r => t(`st.contract.${r.status}`), sortValue: r => r.status },
     { key: "date", header: t("a.date"), cell: r => fmtDate(r.issuedAt, locale), sortValue: r => r.issuedAt.getTime(), hideOnMobile: true },
   ];
-  return <div className="space-y-5">{!embedded && <PageHeader title={t("nav.contracts")} subtitle={L("اتفاقيات المسودة بين العميل ومزود الخدمة. راجع النطاق والشروط قبل قبول التوقيع.","Draft agreements between the client and provider. Review the scope and terms before accepting a signature record.")} />}<div className="flex flex-wrap items-center gap-2"><StatusFilter value={status} onChange={v => { setStatus(v); setPage(1); }} options={["issued", "signed_buyer", "signed_provider", "active", "completed", "cancelled", "disputed"].map(v => ({ value: v, label: t(`st.contract.${v}`) }))} /><div role="group" aria-label={L("نوع المستند", "Document type")} className="flex flex-wrap gap-1" data-testid="contract-doc-type">{([["", L("الكل", "All")], ["contract", L("عقود", "Contracts")], ["lpo", L("أوامر الشراء (LPO)", "Purchase orders (LPO)")]] as const).map(([v, label]) => <Button key={v || "all"} size="sm" variant={docType === v ? "default" : "outline"} aria-pressed={docType === v} onClick={() => { setDocType(v); setPage(1); }}>{label}</Button>)}</div></div>{q.isLoading ? <PageSkeleton /> : q.error && !q.data ? <ErrorState error={qError} onRetry={() => void q.refetch()} /> : <>{qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}<DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} error={q.data ? undefined : q.error} onRetry={() => void q.refetch()} pageSizeOptions={[25]} initialPageSize={25} onRowClick={r => nav(`${base}/contracts/${r.id}`)} exportName="labibid-contracts" empty={L("تنشأ العقود بعد ترسية عرض.","Contracts are created after an offer is awarded.")} /><ListPager page={page} pageSize={pageSize} total={q.data?.total ?? 0} onPage={setPage} pending={q.isFetching} /></>}</div>;
+  const groups = q.data?.groups;
+  const total = q.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const tabs: Array<BoardTab<ContractTab>> = [
+    { key: "sign", label: L("بانتظار التوقيع", "Awaiting signature"), count: groups?.sign, tone: "amber" },
+    { key: "active", label: L("سارية", "In force"), count: groups?.active },
+    { key: "done", label: L("مكتملة", "Completed"), count: groups?.done },
+    { key: "ended", label: L("ملغاة", "Cancelled"), count: groups?.ended, hideWhenEmpty: true },
+    { key: "all", label: L("الكل", "All"), count: groups?.all },
+  ];
+  const activeFilters = [docType, period].filter(Boolean).length;
+  const filterPanel = <div className="grid gap-3 sm:grid-cols-2">
+    <Field label={L("نوع المستند", "Document type")}><SimpleSelect value={docType} onChange={(v) => { setDocType(v as typeof docType); reset(); }} ariaLabel={L("نوع المستند", "Document type")} options={[{ value: "", label: L("الكل", "All") }, { value: "contract", label: L("عقود", "Contracts") }, { value: "lpo", label: L("أوامر الشراء (LPO)", "Purchase orders (LPO)") }]} /></Field>
+    <PeriodField value={period} onChange={(v) => { setPeriod(v); reset(); }} label={L("تاريخ الإصدار", "Issued")} />
+    {activeFilters > 0 && <BoardClear onClick={() => { setDocType(""); setPeriod(""); reset(); }} />}
+  </div>;
+  const href = (r: ContractRow) => `${base}/contracts/${r.id}`;
+  function nextStep(r: ContractRow): { label: string; to: string; primary?: boolean } {
+    if (r.mySignatureDue) return { label: L("راجع ووقّع", "Review & sign"), to: href(r), primary: true };
+    if (["issued", "signed_buyer", "signed_provider"].includes(r.status)) return { label: L("بانتظار توقيع الطرف الآخر", "Awaiting the other party"), to: href(r) };
+    if (r.project && ["active", "disputed"].includes(r.status)) return { label: L("تابع المعاملة", "Follow the transaction"), to: `${base}/projects/${r.project.id}` };
+    return { label: L("عرض المستند", "View document"), to: href(r) };
+  }
+  const list = q.isLoading ? <SkeletonRows rows={4} /> : !(q.data?.items.length)
+    ? <EmptyState title={L("لا توجد عقود هنا", "No contracts here")} hint={search || activeFilters || status ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : L("تنشأ العقود بعد ترسية عرض.", "Contracts are created after an offer is awarded.")} />
+    : <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="contract-cards">{q.data.items.map((r) => { const n = nextStep(r); const prov = snapshotOf(r).provider?.displayName; return <li key={r.id} className="surface flex flex-col gap-3 p-4" data-testid="contract-card">
+      <div className="flex items-start justify-between gap-2"><Link href={href(r)} className="min-w-0 font-semibold leading-snug text-foreground hover:text-teal">{r.request?.title ?? typeLabel(r.type)}</Link><StatusBadge kind="contract" status={r.status} /></div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs"><Tag>{typeLabel(r.type)}</Tag>{r.side === "buyer" && prov && <span className="text-muted-foreground">{prov}</span>}<span className="num ms-auto text-muted-foreground" dir="ltr">{r.contractNo}</span></div>
+      <div className="space-y-1 text-sm"><Money value={r.total} currency={r.currency} className="font-semibold" /><p className="text-xs text-muted-foreground">{L("صدر في", "Issued")} {fmtDate(r.issuedAt, locale)}{r.project && <> · <span className="num" dir="ltr">{r.project.projectNo}</span></>}</p></div>
+      <div className="mt-auto"><Button size="sm" variant={n.primary ? "default" : "outline"} className="w-full" asChild><Link href={n.to}>{n.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button></div>
+    </li>; })}</ul>;
+  return <div className="space-y-4" data-testid="contracts-board">
+    {!embedded && <PageHeader title={t("nav.contracts")} subtitle={L("اتفاقيات المسودة بين العميل ومزود الخدمة. راجع النطاق والشروط قبل قبول التوقيع.","Draft agreements between the client and provider. Review the scope and terms before accepting a signature record.")} />}
+    <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف العقود", "Contract groups")} testid="contract" />
+    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في العقود", "Search contracts")} placeholder={L("ابحث برقم العقد أو الطلب أو المزود…", "Search by contract, request or provider…")} testid="contract" filterPanel={filterPanel} activeFilters={activeFilters} allowTable view={view} onView={(v) => { setView(v); reset(); }} />
+    {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {t(`st.contract.${status}`)}</BoardChip>}
+    {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
+      {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
+      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} exportName="labibid-contracts" empty={L("تنشأ العقود بعد ترسية عرض.","Contracts are created after an offer is awarded.")} /></div>}
+      <div className={view === "table" ? "md:hidden" : undefined}>{list}</div>
+    </>}
+    <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} />
+  </div>;
 }
 
 function SignDialog({ contract, onClose }: { contract: ContractData; onClose: () => void }) {

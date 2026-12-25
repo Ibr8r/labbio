@@ -29,6 +29,7 @@ import {
   orgMembership,
   pageInput,
   paged,
+  likeTerm,
   rateLimit,
   requireOrgCap,
   staffProcedure,
@@ -38,6 +39,7 @@ import {
 import { loadActor } from "./core";
 import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
+import { CONTRACT_GROUPS, DEAL_PERIODS, INVOICE_GROUPS, groupCounts, type ContractGroup, type InvoiceGroup } from "../../shared/dealGroups";
 import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
@@ -429,7 +431,8 @@ function contractTypeLabel(t: string) {
 }
 
 export const contractRouter = router({
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), orgId: z.string().max(26).optional(), docType: z.enum(["contract", "lpo"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), orgId: z.string().max(26).optional(), docType: z.enum(["contract", "lpo"]).optional(), account: accountInput,
+    group: z.enum(Object.keys(CONTRACT_GROUPS) as [ContractGroup, ...ContractGroup[]]).optional(), q: z.string().trim().max(120).optional(), period: z.enum(DEAL_PERIODS).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
@@ -450,15 +453,31 @@ export const contractRouter = router({
         buyer.push(inArray(s.contracts.buyerOrgId, orgIds));
         prov.push(inArray(s.contracts.providerOrgId, orgIds));
       }
-    } else return { items: [], total: 0, page: input.page, pageSize: input.pageSize };
+    } else return { items: [], total: 0, page: input.page, pageSize: input.pageSize, groups: groupCounts(CONTRACT_GROUPS, []) };
     if (!scope) conds.push(sql`(${sql.join(buyer, sql` OR `)} OR ${sql.join(prov, sql` OR `)})`);
+    // one search box: the agreement number, the request's title or number, the provider's name as written in the agreement
+    const like = likeTerm(input.q);
+    if (like) conds.push(sql`(${s.contracts.contractNo} LIKE ${like} OR ${s.contracts.requestId} IN (SELECT id FROM service_requests WHERE title LIKE ${like} OR requestNo LIKE ${like}) OR JSON_UNQUOTE(JSON_EXTRACT(${s.contracts.snapshot}, '$.provider.displayName')) LIKE ${like})`);
+    if (input.period) conds.push(sql`${s.contracts.issuedAt} >= ${new Date(Date.now() - Number(input.period) * 86_400_000)}`);
+    // tab counts follow the search and filters, not the tab itself
+    const byStatus = (await d.select({ status: s.contracts.status, c: sql<number>`COUNT(*)` }).from(s.contracts).where(and(...conds)).groupBy(s.contracts.status));
+    const groups = groupCounts(CONTRACT_GROUPS, byStatus);
+    if (input.group) conds.push(inArray(s.contracts.status, [...CONTRACT_GROUPS[input.group]]));
     if (input.status) conds.push(eq(s.contracts.status, input.status as never));
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM contracts WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.contracts).where(where).orderBy(desc(s.contracts.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const reqIds = [...new Set(rows.map((r) => r.requestId))];
     const reqs = reqIds.length ? await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
-    return paged(rows.map((c) => ({ ...c, request: reqs.find((r) => r.id === c.requestId) ?? null, side: c.buyerUserId === a.user.id || a.memberships.some((m) => m.orgId === c.buyerOrgId) ? "buyer" : "provider" })), total, input);
+    const ctrIds = rows.map((r) => r.id);
+    const projs = ctrIds.length ? await d.select({ id: s.projects.id, projectNo: s.projects.projectNo, contractId: s.projects.contractId }).from(s.projects).where(inArray(s.projects.contractId, ctrIds)) : [];
+    return { ...paged(rows.map((c) => {
+      const side = c.buyerUserId === a.user.id || a.memberships.some((m) => m.orgId === c.buyerOrgId) ? "buyer" : "provider";
+      const p = projs.find((x) => x.contractId === c.id);
+      // whether this side has still to sign (the card's next step); the signing rules themselves are unchanged
+      const mySignatureDue = ["issued", "signed_buyer", "signed_provider"].includes(c.status) && (side === "buyer" ? !c.buyerSignedAt : !c.providerSignedAt);
+      return { ...c, request: reqs.find((r) => r.id === c.requestId) ?? null, side, project: p ? { id: p.id, projectNo: p.projectNo } : null, mySignatureDue };
+    }), total, input), groups };
   }),
 
   get: actorProcedure.input(idIn).query(async ({ ctx, input }) => {
@@ -1003,7 +1022,9 @@ export const billingRouter = router({
     });
   }),
 
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(20).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput,
+    group: z.enum(Object.keys(INVOICE_GROUPS) as [InvoiceGroup, ...InvoiceGroup[]]).optional(), q: z.string().trim().max(120).optional(), period: z.enum(DEAL_PERIODS).optional(),
+    type: z.enum(["invoice", "payment_claim", "receipt", "credit_note"]).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const scope = parseAccount(a, input.account);
@@ -1015,16 +1036,25 @@ export const billingRouter = router({
     const conds = [input.side === "buyer" ? sql`(${sql.join(b, sql` OR `)})` : input.side === "provider" ? sql`(${sql.join(p, sql` OR `)})` : sql`((${sql.join(b, sql` OR `)}) OR (${sql.join(p, sql` OR `)}))`];
     if (scope) {
       // one account only, still within what the person may see (a company's invoices need invoice.view)
-      if (scope.kind === "company" && !viewOrgIds.includes(scope.orgId)) return paged([], 0, input);
+      if (scope.kind === "company" && !viewOrgIds.includes(scope.orgId)) return { ...paged([], 0, input), groups: groupCounts(INVOICE_GROUPS, []) };
       conds.push(partyFilter(a, scope, s.invoices));
     }
+    // one search box: the document number, the project number, the request's title or number
+    const like = likeTerm(input.q);
+    if (like) conds.push(sql`(${s.invoices.invoiceNo} LIKE ${like} OR ${s.invoices.projectId} IN (SELECT id FROM projects WHERE projectNo LIKE ${like}) OR ${s.invoices.requestId} IN (SELECT id FROM service_requests WHERE title LIKE ${like} OR requestNo LIKE ${like}))`);
+    if (input.type) conds.push(eq(s.invoices.type, input.type));
+    if (input.period) conds.push(sql`COALESCE(${s.invoices.issuedAt}, ${s.invoices.createdAt}) >= ${new Date(Date.now() - Number(input.period) * 86_400_000)}`);
+    // tab counts follow the search and filters, not the tab itself
+    const byStatus = await d.select({ status: s.invoices.status, c: sql<number>`COUNT(*)` }).from(s.invoices).where(and(...conds)).groupBy(s.invoices.status);
+    const groups = groupCounts(INVOICE_GROUPS, byStatus);
+    if (input.group) conds.push(inArray(s.invoices.status, [...INVOICE_GROUPS[input.group]]));
     if (input.status) conds.push(eq(s.invoices.status, input.status as never));
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM invoices WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.invoices).where(where).orderBy(desc(s.invoices.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const projIds = [...new Set(rows.map((r) => r.projectId).filter(Boolean))] as string[];
     const projs = projIds.length ? await d.select({ id: s.projects.id, projectNo: s.projects.projectNo }).from(s.projects).where(inArray(s.projects.id, projIds)) : [];
-    return paged(rows.map((x) => ({ ...x, projectNo: projs.find((q) => q.id === x.projectId)?.projectNo ?? null, side: x.providerUserId === a.user.id || orgIds.includes(x.providerOrgId ?? "") ? "provider" : "buyer" })), total, input);
+    return { ...paged(rows.map((x) => ({ ...x, projectNo: projs.find((q) => q.id === x.projectId)?.projectNo ?? null, side: x.providerUserId === a.user.id || orgIds.includes(x.providerOrgId ?? "") ? "provider" : "buyer" })), total, input), groups };
   }),
 
   get: actorProcedure.input(idIn).query(async ({ ctx, input }) => {

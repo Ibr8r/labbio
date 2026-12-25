@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowRight, ChevronLeft, ChevronRight, Clock3, LayoutGrid, Rows3, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, Clock3 } from "lucide-react";
+import { BoardChip, BoardClear, BoardPager, BoardTabs, BoardToolbar, useBoardView } from "@/components/app/ListBoard";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtDate, fmtRel } from "@/lib/format";
 import { requestKindLabel } from "@/lib/requestKind";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Field, Money, Num, SimpleSelect, SkeletonRows, StatusBadge, Tag } from "@/components/app/ui";
 import { REPEATABLE_STATUSES, RepeatRequestButton } from "./RepeatRequest";
@@ -50,7 +49,7 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
   const [branchId, setBranchId] = useState("");
   const [costCenterId, setCostCenterId] = useState("");
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<"cards" | "table">(() => allowTable && localStorage.getItem("labbio-requests-view") !== "cards" ? "table" : "cards");
+  const [view, setView] = useBoardView("labbio-requests-view", allowTable);
   const pageSize = view === "table" ? 50 : 24;
   const prevOrg = useRef(orgId);
   useEffect(() => { if (prevOrg.current === orgId) return; prevOrg.current = orgId; setPage(1); setSearch(""); setStatus(""); setBranchId(""); setCostCenterId(""); }, [orgId]);
@@ -120,24 +119,13 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
     <Field label={L("آلية المنافسة", "Competition mode")}><SimpleSelect value={mode} onChange={(v) => { setMode(v as typeof mode); reset(); }} ariaLabel={L("آلية المنافسة", "Competition mode")} options={[{ value: "", label: L("كل الآليات", "All modes") }, ...(["rfq", "auction", "sealed"] as const).map((m) => ({ value: m, label: t(`mode.${m}`) }))]} /></Field>
     {orgId && <Field label={L("الفرع", "Branch")}><SimpleSelect value={branchId} onChange={(v) => { setBranchId(v); reset(); }} ariaLabel={L("الفرع", "Branch")} options={[{ value: "", label: L("كل الفروع", "All branches") }, ...(branches.data ?? []).map((b) => ({ value: b.id, label: b.name }))]} /></Field>}
     {orgId && <Field label={L("مركز التكلفة", "Cost center")}><SimpleSelect value={costCenterId} onChange={(v) => { setCostCenterId(v); reset(); }} ariaLabel={L("مركز التكلفة", "Cost center")} options={[{ value: "", label: L("كل المراكز", "All cost centers") }, ...(costCenters.data ?? []).map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))]} /></Field>}
-    {activeFilters > 0 && <Button variant="ghost" size="sm" className="justify-self-start sm:col-span-2" onClick={clearFilters}><X className="size-4" aria-hidden />{L("مسح التصفية", "Clear filters")}</Button>}
+    {activeFilters > 0 && <BoardClear onClick={clearFilters} />}
   </div>;
 
   return <div className="space-y-4" data-testid="requests-board">
-    <div className="scroll-x -mx-1 px-1 pb-1" role="tablist" aria-label={L("تصنيف الطلبات", "Request groups")}>
-      <div className="flex w-max gap-1.5">{tabs.map((x) => <button key={x.key} type="button" role="tab" aria-selected={tab === x.key} data-testid={`req-tab-${x.key}`} onClick={() => { setTab(x.key); reset(); }} className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${tab === x.key ? "border-teal bg-teal text-white" : "border-border bg-background text-foreground hover:border-teal/50"}`}>
-        {x.label}{x.count !== undefined && <span className={`num rounded-full px-1.5 text-xs ${tab === x.key ? "bg-white/20" : x.tone === "amber" && x.count > 0 ? "bg-amber-500 text-white" : "bg-muted text-muted-foreground"}`}>{x.count}</span>}
-      </button>)}</div>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="relative min-w-0 flex-1 sm:max-w-sm"><Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground" aria-hidden /><Input aria-label={L("ابحث في الطلبات", "Search requests")} placeholder={L("ابحث بالعنوان أو الرقم…", "Search by title or number…")} value={search} onChange={(e) => { setSearch(e.target.value); reset(); }} className="ps-9" maxLength={120} data-testid="req-search" /></div>
-      <Popover><PopoverTrigger asChild><Button variant="outline" data-testid="req-filter"><SlidersHorizontal className="size-4" aria-hidden />{L("تصفية", "Filter")}{activeFilters > 0 && <span className="num rounded-full bg-teal px-1.5 text-xs text-white">{activeFilters}</span>}</Button></PopoverTrigger><PopoverContent align="end" className="w-[min(92vw,30rem)]">{filterPanel}</PopoverContent></Popover>
-      {allowTable && <div className="hidden items-center rounded-lg border border-border p-0.5 md:flex" role="group" aria-label={L("طريقة العرض", "View")}>
-        <Button size="sm" variant={view === "cards" ? "secondary" : "ghost"} aria-pressed={view === "cards"} onClick={() => { setView("cards"); localStorage.setItem("labbio-requests-view", "cards"); reset(); }}><LayoutGrid className="size-4" aria-hidden />{L("بطاقات", "Cards")}</Button>
-        <Button size="sm" variant={view === "table" ? "secondary" : "ghost"} aria-pressed={view === "table"} onClick={() => { setView("table"); localStorage.setItem("labbio-requests-view", "table"); reset(); }}><Rows3 className="size-4" aria-hidden />{L("جدول", "Table")}</Button>
-      </div>}
-    </div>
-    {status && <div><Tag tone="teal">{t("a.status")}: {t(`st.request.${status}`)}<button type="button" className="ms-1" aria-label={L("إزالة", "Remove")} onClick={() => { setStatus(""); reset(); }}><X className="size-3.5" aria-hidden /></button></Tag></div>}
+    <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف الطلبات", "Request groups")} testid="req" />
+    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في الطلبات", "Search requests")} placeholder={L("ابحث بالعنوان أو الرقم…", "Search by title or number…")} testid="req" filterPanel={filterPanel} activeFilters={activeFilters} allowTable={allowTable} view={view} onView={(v) => { setView(v); reset(); }} />
+    {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {t(`st.request.${status}`)}</BoardChip>}
     {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       : allowTable && view === "table"
         ? <div className="hidden md:block"><DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} onRowClick={(r) => nav(href(r))} exportName={exportName} initialPageSize={pageSize} pageSizeOptions={[pageSize]} emptyTitle={L("لا توجد طلبات هنا", "No requests here")} /></div>
@@ -151,6 +139,6 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
           <div className="mt-auto">{n.repeat ? <RepeatRequestButton id={r.id} className="w-full" /> : <Button size="sm" variant={["decide"].includes(tab) || (r.quotesCount > 0 && ["published", "closed"].includes(r.status)) ? "default" : "outline"} className="w-full" asChild><Link href={n.to!}>{n.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}</div>
         </li>; })}</ul>}
     </div>}
-    {pages > 1 && <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span><Num>{total}</Num> {t("a.results")}</span><div className="flex items-center gap-2"><Button size="icon" variant="outline" className="size-8" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || query.isFetching} aria-label={t("a.prev")}><ChevronLeft className="size-4 rtl:rotate-180" aria-hidden /></Button><span className="num">{page} / {pages}</span><Button size="icon" variant="outline" className="size-8" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={page >= pages || query.isFetching} aria-label={t("a.next")}><ChevronRight className="size-4 rtl:rotate-180" aria-hidden /></Button></div></div>}
+    <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={query.isFetching} />
   </div>;
 }

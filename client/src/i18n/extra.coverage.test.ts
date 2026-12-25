@@ -14,6 +14,8 @@ export const EXTRA_FILES = [
   "components/app/ExtraLangPicker.tsx",
   // the transaction hub, shared by every account
   ...["TransactionHub", "TransactionHubViews", "ProjectStage"].map((f) => `pages/shared/${f}.tsx`),
+  // the contracts and invoices lists share these pieces
+  "components/app/ListBoard.tsx",
 ];
 
 function englishTexts(file: string): string[] {

@@ -2,19 +2,22 @@ import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
-import { FileText, CreditCard, Check, X, RefreshCw, Plus } from "lucide-react";
+import { ArrowRight, FileText, CreditCard, Check, X, RefreshCw, Plus } from "lucide-react";
+import { BoardChip, BoardClear, BoardPager, BoardTabs, BoardToolbar, useBoardView, type BoardTab } from "@/components/app/ListBoard";
+import { DEAL_PERIODS, INVOICE_GROUPS, type InvoiceGroup } from "@shared/dealGroups";
+import { useDebounced } from "../buyer/_shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, EmptyState, ErrorState, PageSkeleton, Spinner, Field, SimpleSelect, Tag } from "@/components/app/ui";
+import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, EmptyState, ErrorState, PageSkeleton, Spinner, Field, SimpleSelect, SkeletonRows, Tag } from "@/components/app/ui";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
 import { openPdf, pdfUrl } from "@/lib/upload";
 import { useMe } from "@/lib/me";
-import { amountWithin, decimalValid, positiveMoney, remainingMoney, BackLink, BackLinks, ListPager, QueryErrorRetry, StatusFilter, usePageState, useScopeBase, type Scope, type Outputs, type InvoiceData, useCanonicalArea } from "./common";
+import { amountWithin, decimalValid, positiveMoney, remainingMoney, BackLink, BackLinks, PeriodField, QueryErrorRetry, useScopeBase, type Scope, type Outputs, type InvoiceData, useCanonicalArea } from "./common";
 
 type InvoiceRow = Outputs["billing"]["list"]["items"][number];
 type Payment = InvoiceData["payments"][number];
@@ -33,16 +36,36 @@ function BillingDialog({ title, description, children, onClose, onSubmit, pendin
   return <Dialog open onOpenChange={v => { if (!v && !pending) onClose(); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription>{description}</DialogDescription>}</DialogHeader><form className="space-y-4" onSubmit={e => { e.preventDefault(); onSubmit(); }}>{children}<div className="flex justify-end gap-2 border-t border-border pt-4"><Button type="button" variant="outline" disabled={pending} onClick={onClose}>{t("a.cancel")}</Button><Button type="submit" disabled={pending}>{pending && <Spinner />}{submitLabel ?? t("a.confirm")}</Button></div></form></DialogContent></Dialog>;
 }
 
-export function InvoicesList({ scope }: { scope: Scope }) {
+type InvoiceTab = InvoiceGroup | "all";
+const INVOICE_STATUSES = ["draft", "issued", "pending", "partially_paid", "paid", "overdue", "failed", "refunded", "cancelled"];
+const INVOICE_TYPES = ["invoice", "payment_claim", "credit_note", "receipt"] as const;
+
+/**
+ * Invoices, payment claims, credit notes and receipts in the «My requests» style: tabs with counts, one search,
+ * «Filter», cards or table (remembered). Company pages pass their account and keep their own header.
+ */
+export function InvoicesList({ scope, account: accountProp, embedded }: { scope: Scope; account?: string; embedded?: boolean }) {
   const { t, L, locale } = useI18n();
   const base = useScopeBase(scope);
   const [, nav] = useLocation();
-  const { page, pageSize, setPage } = usePageState();
-  const [status, setStatus] = useState("");
-  const account = useAccountKey();
-  const q = trpc.billing.list.useQuery({ page, pageSize, status: status || undefined, side: scope, account }, { retry: 1, enabled: Boolean(account) });
+  const params = new URLSearchParams(window.location.search);
+  const [tab, setTab] = useState<InvoiceTab>(() => { const v = params.get("tab"); return v && v in INVOICE_GROUPS ? (v as InvoiceGroup) : "all"; });
+  // an older dashboard link opens the list on one status (?status=overdue): kept as a removable chip
+  const [status, setStatus] = useState(() => { const v = params.get("status") ?? ""; return INVOICE_STATUSES.includes(v) ? v : ""; });
+  const [search, setSearch] = useState("");
+  const qText = useDebounced(search);
+  const [type, setType] = useState<"" | (typeof INVOICE_TYPES)[number]>("");
+  const [period, setPeriod] = useState<"" | (typeof DEAL_PERIODS)[number]>("");
+  const [page, setPage] = useState(1);
+  const company = Boolean(accountProp);
+  const [view, setView] = useBoardView(`labbio-invoices-view-${company ? "company" : scope}`, true, company || scope === "provider" ? "table" : "cards");
+  const pageSize = view === "table" ? 25 : 24;
+  const current = useAccountKey();
+  const account = accountProp ?? current;
+  const q = trpc.billing.list.useQuery({ page, pageSize, status: status || undefined, side: scope, account, group: tab === "all" ? undefined : tab, q: qText.trim() || undefined, type: type || undefined, period: period || undefined }, { retry: 1, enabled: Boolean(account), placeholderData: (prev) => prev });
   const qError = q.data ? (q.error as Error | null) : null;
   const labels = useBillingLabels();
+  const reset = () => setPage(1);
   const columns: Column<InvoiceRow>[] = [
     { key: "no", header: L("الفاتورة / المطالبة","Invoice / claim"), cell: r => <div className={r.status === "overdue" ? "font-semibold text-destructive" : "font-semibold text-teal"} dir="ltr">{r.invoiceNo}</div>, searchValue: r => r.invoiceNo, sortValue: r => r.invoiceNo },
     { key: "type", header: L("النوع","Type"), cell: r => labels.type(r.type), searchValue: r => labels.type(r.type), hideOnMobile: true },
@@ -53,7 +76,54 @@ export function InvoicesList({ scope }: { scope: Scope }) {
     { key: "due", header: L("الاستحقاق","Due"), cell: r => fmtDate(r.dueDate, locale), sortValue: r => r.dueDate?.getTime(), hideOnMobile: true },
     { key: "issued", header: L("الإصدار","Issued"), cell: r => fmtDate(r.issuedAt, locale), sortValue: r => r.issuedAt?.getTime(), hideOnMobile: true },
   ];
-  return <div className="space-y-5"><PageHeader title={t("nav.invoices")} subtitle={L("الفواتير والمطالبات الصادرة عن المزود والمدفوعات المبلّغ عنها أو المؤكدة بين الطرفين.","Invoices and payment claims issued by the provider, with payments reported or confirmed between the parties.")} actions={<Button asChild variant="outline"><Link href={`${base}/projects`}><Plus className="size-4" />{scope === "provider" ? L("إنشاء فاتورة من مشروع","Create from project") : L("عرض المشاريع","View projects")}</Link></Button>} /><Note tone="warn" title={t("m.noFunds")}>{L("تسجّل هذه الصفحة سجلات الاتفاق والتأكيد؛ لا تنفّذ تحويلاً بنكياً ولا تحتجز المال.","This page records agreement and confirmation only. It does not transfer money or hold funds.")}</Note><StatusFilter value={status} onChange={v => { setStatus(v); setPage(1); }} options={["issued", "pending", "partially_paid", "paid", "overdue", "failed", "refunded", "cancelled"].map(v => ({ value: v, label: labels.invoiceStatus(v) }))} />{q.isLoading ? <PageSkeleton /> : q.error && !q.data ? <ErrorState error={qError} onRetry={() => void q.refetch()} /> : <>{qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}<DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} error={q.data ? undefined : q.error} onRetry={() => void q.refetch()} exportName="labibid-invoices" pageSizeOptions={[25]} initialPageSize={25} onRowClick={r => nav(`${base}/invoices/${r.id}`)} empty={L("ستظهر الفواتير بعد إصدارها من صفحة المشروع.","Invoices appear here after they are issued from a project.")} /><ListPager page={page} pageSize={pageSize} total={q.data?.total ?? 0} onPage={setPage} pending={q.isFetching} /></>}</div>;
+  const groups = q.data?.groups;
+  const total = q.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const tabs: Array<BoardTab<InvoiceTab>> = [
+    { key: "overdue", label: L("متأخرة", "Overdue"), count: groups?.overdue, tone: "amber" },
+    { key: "due", label: L("مستحقة", "Due"), count: groups?.due },
+    { key: "paid", label: L("مدفوعة", "Paid"), count: groups?.paid },
+    { key: "drafts", label: L("مسودات", "Drafts"), count: groups?.drafts, hideWhenEmpty: true },
+    { key: "ended", label: L("ملغاة أو مستردة", "Cancelled or refunded"), count: groups?.ended, hideWhenEmpty: true },
+    { key: "all", label: L("الكل", "All"), count: groups?.all },
+  ];
+  const activeFilters = [type, period].filter(Boolean).length;
+  const filterPanel = <div className="grid gap-3 sm:grid-cols-2">
+    <Field label={L("نوع المستند", "Document type")}><SimpleSelect value={type} onChange={(v) => { setType(v as typeof type); reset(); }} ariaLabel={L("نوع المستند", "Document type")} options={[{ value: "", label: L("الكل", "All") }, ...INVOICE_TYPES.map((x) => ({ value: x, label: labels.type(x) }))]} /></Field>
+    <PeriodField value={period} onChange={(v) => { setPeriod(v); reset(); }} label={L("تاريخ الإصدار", "Issued")} />
+    {activeFilters > 0 && <BoardClear onClick={() => { setType(""); setPeriod(""); reset(); }} />}
+  </div>;
+  const href = (r: InvoiceRow) => `${base}/invoices/${r.id}`;
+  function nextStep(r: InvoiceRow): { label: string; primary?: boolean } {
+    const open = ["issued", "pending", "partially_paid", "overdue"].includes(r.status) && (r.type === "invoice" || r.type === "payment_claim");
+    if (r.side === "buyer" && open) return { label: L("سجّل دفعة", "Record a payment"), primary: true };
+    if (r.side === "provider" && r.status === "draft") return { label: L("أكمل وأصدر", "Finish & issue"), primary: true };
+    if (r.side === "provider" && open) return { label: L("تابع الدفع", "Follow the payment") };
+    return { label: L("عرض المستند", "View document") };
+  }
+  const emptyHint = search || activeFilters || status ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : tab === "overdue" ? L("لا شيء متأخر الآن.", "Nothing is overdue now.") : L("ستظهر الفواتير بعد إصدارها من صفحة المشروع.","Invoices appear here after they are issued from a project.");
+  const list = q.isLoading ? <SkeletonRows rows={4} /> : !(q.data?.items.length)
+    ? <EmptyState title={L("لا توجد مستندات هنا", "No documents here")} hint={emptyHint} />
+    : <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="invoice-cards">{q.data.items.map((r) => { const n = nextStep(r); const overdue = r.status === "overdue"; return <li key={r.id} className={`surface flex flex-col gap-3 p-4 ${overdue ? "border-destructive/40" : ""}`} data-testid="invoice-card">
+      <div className="flex items-start justify-between gap-2"><Link href={href(r)} className={`num min-w-0 font-semibold leading-snug hover:underline ${overdue ? "text-destructive" : "text-foreground"}`} dir="ltr">{r.invoiceNo}</Link><StatusBadge kind="invoice" status={r.status} /></div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs"><Tag>{labels.type(r.type)}</Tag>{r.projectId && <Link href={`${base}/projects/${r.projectId}`} className="num ms-auto text-teal" dir="ltr">{r.projectNo ?? L("عرض المشروع", "View project")}</Link>}</div>
+      <div className="space-y-1 text-sm"><p className="flex flex-wrap items-baseline gap-x-2"><Money value={r.total} currency={r.currency} className="font-semibold" />{Number(r.amountPaid) > 0 && <span className="text-xs text-muted-foreground">{L("المدفوع المؤكد", "Confirmed paid")} <Money value={r.amountPaid} currency={r.currency} /></span>}</p>
+        <p className={`text-xs ${overdue ? "font-medium text-destructive" : "text-muted-foreground"}`}>{r.dueDate ? <>{L("الاستحقاق", "Due")} {fmtDate(r.dueDate, locale)}</> : <>{L("الإصدار", "Issued")} {fmtDate(r.issuedAt ?? r.createdAt, locale)}</>}</p></div>
+      <div className="mt-auto"><Button size="sm" variant={n.primary ? "default" : "outline"} className="w-full" asChild><Link href={href(r)}>{n.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button></div>
+    </li>; })}</ul>;
+  const board = <div className="space-y-4" data-testid="invoices-board">
+    <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف الفواتير", "Invoice groups")} testid="invoice" />
+    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في الفواتير", "Search invoices")} placeholder={L("ابحث برقم المستند أو المشروع أو الطلب…", "Search by document, project or request…")} testid="invoice" filterPanel={filterPanel} activeFilters={activeFilters} allowTable view={view} onView={(v) => { setView(v); reset(); }} />
+    {status && <BoardChip onRemove={() => { setStatus(""); reset(); }}>{t("a.status")}: {labels.invoiceStatus(status)}</BoardChip>}
+    {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
+      {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
+      {view === "table" && <div className="hidden md:block"><DataTable data={q.data?.items} columns={columns} rowKey={r => r.id} isLoading={q.isLoading} exportName={company ? "company-invoices" : "labibid-invoices"} pageSizeOptions={[pageSize]} initialPageSize={pageSize} onRowClick={r => nav(href(r))} empty={L("ستظهر الفواتير بعد إصدارها من صفحة المشروع.","Invoices appear here after they are issued from a project.")} /></div>}
+      <div className={view === "table" ? "md:hidden" : undefined}>{list}</div>
+    </>}
+    <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} />
+  </div>;
+  if (embedded) return board;
+  return <div className="space-y-5"><PageHeader title={t("nav.invoices")} subtitle={L("الفواتير والمطالبات الصادرة عن المزود والمدفوعات المبلّغ عنها أو المؤكدة بين الطرفين.","Invoices and payment claims issued by the provider, with payments reported or confirmed between the parties.")} actions={<Button asChild variant="outline"><Link href={`${base}/projects`}><Plus className="size-4" />{scope === "provider" ? L("إنشاء فاتورة من مشروع","Create from project") : L("عرض المشاريع","View projects")}</Link></Button>} /><Note tone="warn" title={t("m.noFunds")}>{L("تسجّل هذه الصفحة سجلات الاتفاق والتأكيد؛ لا تنفّذ تحويلاً بنكياً ولا تحتجز المال.","This page records agreement and confirmation only. It does not transfer money or hold funds.")}</Note>{board}</div>;
 }
 
 function ReportPaymentDialog({ invoice, onClose }: { invoice: InvoiceData; onClose: () => void }) {

@@ -692,6 +692,48 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await expect(orgC.billing.requestRefund({ paymentId: p1.id, amount: "10", reason: "Test refund" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("contracts and invoices lists: tabs count by status, one search box and filters, within each role's rights", async () => {
+    const acct = `company:${orgId}`;
+    const fin = caller(finance);
+    // contracts: «all» equals the unfiltered total, each tab holds only its statuses, search finds by number and request title
+    const all = await fin.contract.list({ page: 1, pageSize: 50, account: acct });
+    expect(all.groups.all).toBe(all.total);
+    expect(all.groups.sign + all.groups.active + all.groups.done + all.groups.ended).toBe(all.total);
+    const c0 = all.items[0];
+    expect(c0).toBeTruthy();
+    const byNo = await fin.contract.list({ page: 1, pageSize: 50, account: acct, q: c0.contractNo });
+    expect(byNo.items.map((x) => x.id)).toEqual([c0.id]);
+    expect(byNo.groups.all).toBe(1);
+    if (c0.request?.title) expect((await fin.contract.list({ page: 1, pageSize: 50, account: acct, q: c0.request.title.slice(0, 12) })).items.some((x) => x.id === c0.id)).toBe(true);
+    for (const g of ["sign", "active", "done", "ended"] as const) {
+      const r = await fin.contract.list({ page: 1, pageSize: 50, account: acct, group: g });
+      expect(r.total).toBe(all.groups[g]);
+    }
+    expect((await fin.contract.list({ page: 1, pageSize: 50, account: acct, q: "LAB-NOPE-0000" })).total).toBe(0);
+    expect(c0.project?.projectNo).toMatch(/^LAB-/);
+    // a stranger's search never reaches the company's agreements
+    const stranger = caller(await mkUser("List Stranger", "user", `list-stranger-${Date.now()}@labbio.test`));
+    expect((await stranger.contract.list({ page: 1, pageSize: 50, account: "buyer", q: c0.contractNo })).total).toBe(0);
+
+    // invoices: finance finds the invoice by number and by project number; the tabs add up; a type filter narrows
+    const inv = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0];
+    const iAll = await fin.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct });
+    expect(iAll.groups.all).toBe(iAll.total);
+    expect(iAll.groups.overdue + iAll.groups.due + iAll.groups.paid + iAll.groups.drafts + iAll.groups.ended).toBe(iAll.total);
+    expect((await fin.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, q: inv.invoiceNo })).items.map((x) => x.id)).toEqual([invoiceId]);
+    const prjNo = (await db().select().from(s.projects).where(eq(s.projects.id, inv.projectId!)))[0].projectNo;
+    expect((await fin.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, q: prjNo })).items.some((x) => x.id === invoiceId)).toBe(true);
+    const typed = await fin.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, type: inv.type });
+    expect(typed.items.every((x) => x.type === inv.type)).toBe(true);
+    expect(typed.items.some((x) => x.id === invoiceId)).toBe(true);
+    const paidTab = await fin.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, group: "paid" });
+    expect(paidTab.items.every((x) => x.status === "paid")).toBe(true);
+    // an approver (no invoice.view) gets an empty list and zero counts, also when searching the number
+    const appr = await approverC.billing.list({ page: 1, pageSize: 50, side: "buyer", account: acct, q: inv.invoiceNo });
+    expect(appr.total).toBe(0);
+    expect(appr.groups.all).toBe(0);
+  });
+
   it("documents security: invoices, contracts, receipts and proof files follow company roles and stay inside the deal", async () => {
     const pid = award!.projectId;
     const stranger = await mkUser("Doc Stranger", "user", `doc-stranger-${Date.now()}@labbio.test`);
