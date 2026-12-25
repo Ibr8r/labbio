@@ -36,6 +36,8 @@ fi
 # LABBIO_DEMO_PRUNE_KEEP=<db1,db2>: remove older backup copies (keeps the named ones) to free disk, before a new backup
 node scripts/demo-prune-backups.mjs
 node scripts/demo-backup.mjs
+# LABBIO_DEMO_RESTORE_DRILL=<label>: restore that backup into a throwaway database, compare, remove it (once per label)
+node scripts/demo-restore-drill.mjs
 echo "[demo] applying migrations..."
 node scripts/demo-migrate.mjs
 # LABBIO_DEMO_RESET_ACCOUNTS=<new token>: one-time fresh start (backup first; keeps the admin and platform setup)
