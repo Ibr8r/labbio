@@ -24,7 +24,13 @@ export type RenderInput = {
   category: EmailCategory;
   unsubscribeUrl: string | null;
   settingsPath: string;
+  /** Staff wording for this notification type (admin «قوالب البريد»); null keeps the built-in wording. */
+  override?: EmailTemplateOverride | null;
 };
+
+/** Placeholders: {title} {body} {brand}. Every value is still HTML-escaped after filling. */
+export type EmailTemplateOverride = { subject: string | null; intro: string | null; button: string | null; footer: string | null };
+const fill = (tpl: string, v: { title: string; body: string; brand: string }) => tpl.replace(/\{(title|body|brand)\}/g, (_m, k: "title" | "body" | "brand") => v[k]);
 
 export type RenderedEmail = { subject: string; html: string; text: string };
 
@@ -72,16 +78,23 @@ export function renderNotificationEmail(input: RenderInput): RenderedEmail {
   const body = BODY_STAYS_IN_APP.has(n.type) ? t.newMessage : ((rtl ? n.bodyAr : n.bodyEn) ?? (rtl ? n.bodyEn : n.bodyAr) ?? "").trim();
   const url = appUrl(baseUrl, n.link);
   const settingsUrl = appUrl(baseUrl, input.settingsPath);
-  const subject = `${title} · ${brand}`.slice(0, 200);
+  const o = input.override;
+  const vars = { title, body, brand };
+  const subject = (o?.subject ? oneLine(fill(o.subject, vars)) : `${title} · ${brand}`).slice(0, 200);
+  const intro = o?.intro ? fill(o.intro, vars).trim() : "";
+  const button = o?.button ? oneLine(fill(o.button, vars)) : t.open;
+  const footer = o?.footer ? oneLine(fill(o.footer, vars)) : "";
 
   const text = [
     title,
     "",
+    ...(intro ? [intro, ""] : []),
     body,
     "",
-    `${t.open}: ${url}`,
+    `${button}: ${url}`,
     "",
     "—",
+    ...(footer ? [footer] : []),
     t.noReply,
     t.why(brand),
     `${t.manage}: ${settingsUrl}`,
@@ -103,11 +116,12 @@ export function renderNotificationEmail(input: RenderInput): RenderedEmail {
 <tr><td style="padding:20px 24px;border-bottom:1px solid #E2E8F0;font-size:20px;font-weight:800;color:#13294B;">${baseUrl ? `<img src="${escapeHtml(baseUrl)}/labibid-logo.png" alt="${escapeHtml(brand)}" width="117" height="48" style="display:block;border:0;height:48px;width:auto;">` : escapeHtml(brand)}</td></tr>
 <tr><td style="padding:24px;">
 <h1 style="margin:0 0 12px;font-size:18px;line-height:1.5;color:#13294B;">${escapeHtml(title)}</h1>
+${intro ? `<p style="margin:0 0 12px;font-size:15px;line-height:1.8;white-space:pre-line;">${escapeHtml(intro)}</p>` : ""}
 ${body ? `<p style="margin:0 0 20px;font-size:15px;line-height:1.8;white-space:pre-line;">${escapeHtml(body)}</p>` : ""}
-<a href="${escapeHtml(url)}" style="display:inline-block;background:#0D9488;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;">${escapeHtml(t.open)}</a>
+<a href="${escapeHtml(url)}" style="display:inline-block;background:#0D9488;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;">${escapeHtml(button)}</a>
 </td></tr>
 <tr><td style="padding:16px 24px;border-top:1px solid #E2E8F0;font-size:12px;line-height:1.7;color:#64748B;">
-${escapeHtml(t.noReply)}<br>${escapeHtml(t.why(brand))}<br>
+${footer ? `${escapeHtml(footer)}<br>` : ""}${escapeHtml(t.noReply)}<br>${escapeHtml(t.why(brand))}<br>
 <a href="${escapeHtml(settingsUrl)}" style="color:#0D9488;">${escapeHtml(t.manage)}</a>${input.unsubscribeUrl ? ` · <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#64748B;">${escapeHtml(t.unsubscribe)}</a>` : ""}
 </td></tr>
 </table>

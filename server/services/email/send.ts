@@ -105,7 +105,9 @@ export async function deliverNotificationEmail(payload: Record<string, unknown>)
   const locale = settings?.locale === "en" ? "en" : "ar";
   const brand = String(((await getSettings()).brand?.name as string | undefined) ?? "LabiBid");
   const unsub = category === "account" || n.priority === "security" ? null : unsubscribeUrl(ENV.appBaseUrl, ENV.emailLinkSecret, user.id, category);
-  const mail = renderNotificationEmail({ locale, brand, baseUrl: ENV.appBaseUrl, notification: n, category, unsubscribeUrl: unsub, settingsPath: EMAIL_SETTINGS_PATH });
+  const { emailOverrideFor } = await import("../emailTemplates");
+  const override = await emailOverrideFor(n.type, locale);
+  const mail = renderNotificationEmail({ locale, brand, baseUrl: ENV.appBaseUrl, notification: n, category, unsubscribeUrl: unsub, settingsPath: EMAIL_SETTINGS_PATH, override });
 
   const headers: Record<string, string> = { "X-Labbio-Notification": n.type, "Auto-Submitted": "auto-generated" };
   if (unsub) {

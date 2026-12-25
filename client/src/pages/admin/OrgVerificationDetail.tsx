@@ -10,6 +10,7 @@ import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
+import { StaffNotes } from "./StaffNotes";
 import { ErrorState, Field, KV, Note, PageHeader, PageSkeleton, RefNo, Section, StatusBadge } from "@/components/app/ui";
 import { CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, DocExpiryField, useCan, type AdminOutputs, type AuditRow } from "./_shared";
 import { auditActionLabel } from "./auditLabels";
@@ -109,6 +110,7 @@ function OrgVerificationContent() {
     <Section title={L("المستندات المرفقة", "Submitted documents")} description={L("تنزيل الملفات مسموح لدور مراجع التوثيق ويُسجَّل في التدقيق.", "Download is authorized for the verification reviewer and recorded in audit.")}>
       <DataTable data={documents} columns={docColumns} rowKey={(r) => r.id} initialPageSize={10} exportName="org-verification-documents" empty={L("لم يُرفع أي مستند لهذه المنشأة.", "No documents have been uploaded for this company.")} />
     </Section>
+    <Section title={L("ملاحظات الفريق", "Staff notes")}><StaffNotes entityType="organization" entityId={org.id} /></Section>
     <Section title={L("قرار التوثيق", "Verification decision")} description={L("كل قرار يُسجَّل في التدقيق ويصل إشعار به لمالك المنشأة.", "Every decision is audited and the company owner is notified.")}>
       <div className="flex flex-wrap gap-2" data-testid="org-verification-actions">
         {!verificationSource && <>

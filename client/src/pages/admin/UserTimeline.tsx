@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
-import { ClipboardList, KeyRound, LogIn, LogOut, PenLine, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react";
+import { toast } from "sonner";
+import { Eye, ClipboardList, KeyRound, LogIn, LogOut, PenLine, ShieldAlert, UserPlus, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { fmtDate } from "@/lib/format";
+import { errMsg, fmtDate } from "@/lib/format";
+import { startViewAs } from "@/lib/viewAs";
+import { ReasonDialog, useCan } from "./_shared";
+import { StaffNotes } from "./StaffNotes";
 import { parseUserAgent } from "@shared/userAgent";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -61,6 +65,7 @@ export function UserTimelineDialog({ userId, name, onClose }: { userId: number; 
   const [before, setBefore] = useState<Date | undefined>(undefined);
   const [rows, setRows] = useState<Ev[]>([]);
   const q = trpc.admin.userTimeline.useQuery({ userId, before });
+  const canViewAs = useCan("users.manage");
   useEffect(() => {
     if (!q.data) return;
     setRows((prev) => (before ? [...prev, ...(q.data.items as Ev[])] : (q.data.items as Ev[])));
@@ -97,11 +102,36 @@ export function UserTimelineDialog({ userId, name, onClose }: { userId: number; 
             {!rows.length && <li className="py-4 text-sm text-muted-foreground">{L("لا نشاط مسجّل بعد.", "No activity yet.")}</li>}
           </ol>
         )}
+        <div className="border-t pt-4"><StaffNotes entityType="user" entityId={String(userId)} compact /></div>
         <DialogFooter className="gap-2">
+          {canViewAs && <ViewAsButton userId={userId} name={name} accountNo={q.data?.user.accountNo ?? null} />}
           {q.data?.nextBefore && <Button variant="outline" disabled={q.isFetching} onClick={() => setBefore(new Date(q.data!.nextBefore!))} data-testid="timeline-older">{L("أقدم", "Older")}</Button>}
           <Button variant="ghost" onClick={onClose}>{L("إغلاق", "Close")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Read-only «view as»: asks why (audited), then opens the platform as this person sees it, in this tab only. */
+function ViewAsButton({ userId, name, accountNo }: { userId: number; name: string | null; accountNo: string | null }) {
+  const { t, L } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const m = trpc.adminTools.startViewAs.useMutation({
+    onSuccess: (r) => startViewAs({ userId: r.userId, name: r.name, accountNo: r.accountNo }),
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  return <>
+    <Button variant="outline" onClick={() => setOpen(true)} data-testid="view-as-start"><Eye className="size-4" />{L("عرض كأنني هذا المستخدم", "View as this user")}</Button>
+    <ReasonDialog
+      open={open} onOpenChange={setOpen}
+      title={L(`عرض المنصة كما يراها ${name ?? accountNo ?? ""}`, `View the platform as ${name ?? accountNo ?? ""}`)}
+      description={L("للقراءة فقط: ترى ما يراه المستخدم ولا يمكنك حفظ أي تغيير. يُسجَّل في التدقيق مع السبب.", "Read only: you see what they see and cannot save anything. Recorded in the audit log with the reason.")}
+      confirmLabel={L("بدء العرض", "Start viewing")}
+      pending={m.isPending}
+      reason={reason} setReason={setReason}
+      onConfirm={() => m.mutate({ userId, reason: reason.trim() })}
+    />
+  </>;
 }

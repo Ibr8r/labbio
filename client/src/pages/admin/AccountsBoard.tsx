@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Note, Num, PageHeader, RefNo, SimpleSelect, StatCard, StatusBadge } from "@/components/app/ui";
+import { ConfirmDialog, ErrorState, Note, Num, PageHeader, RefNo, SimpleSelect, StatCard, StatusBadge } from "@/components/app/ui";
 import { CapGate, accountTypeLabel, compactTime } from "./_shared";
 
 type Stage = "documents" | "review" | "info" | "renewal";
@@ -39,6 +39,11 @@ function BoardContent() {
       else toast.info(L("لا يحتاج هذا الحساب إلى تذكير الآن.", "This account does not need a reminder now."));
       void utils.admin.accountsBoard.invalidate();
     },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const bulk = trpc.adminTools.remindStuckAtDocuments.useMutation({
+    onSuccess: (r) => { setBulkOpen(false); toast.success(L(`أُرسل ${r.sent} تذكيراً${r.skipped ? `، وتُرك ${r.skipped} (ذُكّر اليوم أو بلا مالك)` : ""}.`, `${r.sent} reminders sent${r.skipped ? `, ${r.skipped} skipped (reminded today or no owner)` : ""}.`)); void utils.admin.accountsBoard.invalidate(); },
     onError: (e) => toast.error(errMsg(e)),
   });
   const s = query.data?.summary;
@@ -76,8 +81,19 @@ function BoardContent() {
         <span className="grid size-9 place-items-center rounded-lg bg-teal/10 text-teal-600"><UserPlus className="size-5" /></span>
         <p className="text-sm">{s ? L(`فُتح ${s.opened} حساباً خلال آخر ${days} يوماً، وُثّق منها ${s.openedVerified}، وتوقف ${s.stuckAtDocuments} عند الوثائق لأكثر من يوم.`, `${s.opened} accounts opened in the last ${days} days: ${s.openedVerified} verified, ${s.stuckAtDocuments} stopped at documents for over a day.`) : "…"}</p>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" disabled={bulk.isPending} onClick={() => setBulkOpen(true)} data-testid="remind-all-documents"><BellRing className="size-4" />{L("تذكير كل من توقف عند الوثائق", "Remind everyone stuck at documents")}</Button>
       <div className="w-44"><SimpleSelect value={String(days)} onChange={(v) => setDays(Number(v) as 7 | 30 | 90)} ariaLabel={L("الفترة", "Period")} options={[{ value: "7", label: L("آخر 7 أيام", "Last 7 days") }, { value: "30", label: L("آخر 30 يوماً", "Last 30 days") }, { value: "90", label: L("آخر 90 يوماً", "Last 90 days") }]} /></div>
+      </div>
     </section>
+    <ConfirmDialog
+      open={bulkOpen} onOpenChange={setBulkOpen}
+      title={L("تذكير كل الحسابات المتوقفة عند الوثائق؟", "Remind every account stuck at documents?")}
+      description={L("يصل تذكير لكل حساب فُتح قبل أكثر من يوم ولم يرفع وثائقه بعد. الحساب الذي ذُكّر اليوم لا يُذكَّر مرة ثانية. يُسجَّل في التدقيق.", "Every account opened over a day ago without documents gets a reminder. An account already reminded today is skipped. Recorded in the audit log.")}
+      confirmLabel={L("إرسال التذكيرات", "Send reminders")}
+      pending={bulk.isPending}
+      onConfirm={() => bulk.mutate()}
+    />
 
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="tablist" aria-label={L("المراحل", "Stages")}>
       {(Object.keys(stageInfo) as Stage[]).map((key) => (

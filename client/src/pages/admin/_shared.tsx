@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ErrorState, Field, Note, PageSkeleton, Section, Spinner, Tag, Num, ConfirmDialog } from "@/components/app/ui";
+import { ErrorState, Field, Note, PageSkeleton, Section, Spinner, Tag, Num, ConfirmDialog, SimpleSelect } from "@/components/app/ui";
 import { fileUrl } from "@/lib/upload";
 
 export type AdminOutputs = inferRouterOutputs<AppRouter>;
@@ -318,7 +318,7 @@ export function StaffMessageThread({ target, closed, allowed = true, onSent }: {
         <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{L("المحادثة المفتوحة","Opened conversation")} · <Num>{conversationId}</Num></p><Button variant="ghost" size="sm" disabled={thread.isFetching} onClick={() => void thread.refetch()}>{t("a.retry")}</Button></div>
         {thread.error ? <ErrorState error={thread.error} onRetry={() => void thread.refetch()} /> : thread.isLoading ? <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Spinner />{t("a.loading")}</div> : !thread.data?.items.length ? <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">{t("a.noData")}</p> : <ol className="max-h-[28rem] space-y-3 overflow-y-auto rounded-lg bg-canvas/70 p-3 dark:bg-navy-900/40" aria-label={L("رسائل المحادثة","Conversation messages")}>{thread.data.items.map((m) => <li key={m.id} className={cn("rounded-xl border border-border p-3", m.mine ? "ms-auto max-w-[90%] bg-teal/10" : "me-auto max-w-[95%] bg-card")}><div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{m.mine ? L("أنت","You") : m.type === "system" ? L("النظام","System") : <>{L("المستخدم","User")} <Num>{m.senderUserId ?? "—"}</Num></>}</span><span>{fmtDateTime(m.createdAt, locale)}</span></div><p dir="auto" className="whitespace-pre-wrap break-words text-sm leading-6">{m.body}</p>{m.contactBlocked && <p className="mt-2 text-xs text-destructive">{L("حُجب محتوى من الرسالة بسبب معلومات اتصال قبل الترسية.","Content was blocked because it contained contact information before award.")}</p>}</li>)}</ol>}
         {pages > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{L("الأحدث أولاً في هذه الصفحة.","Newest first within this page.")} <Num>{total}</Num></span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page <= 1 || thread.isFetching} onClick={() => setPage(page - 1)}>{L("أحدث","Newer")}</Button><Button size="sm" variant="outline" disabled={page >= pages || thread.isFetching} onClick={() => setPage(page + 1)}>{L("أقدم","Older")}</Button></div></div>}
-        <div className="space-y-2 border-t border-border pt-4"><Field label={L("رد الموظف","Staff reply")} htmlFor={inputId} hint={closed ? L("التذكرة أو النزاع مغلق؛ لا يمكن إرسال رد جديد.","This ticket or dispute is closed; no new reply can be sent.") : L("الإرسال من حسابك الموظفي. قد يحجب الخادم بيانات الاتصال قبل الترسية.","Sent from your staff account. The server may remove contact information before award.")}><Textarea id={inputId} value={body} minLength={1} maxLength={4000} onChange={(e) => setBody(e.target.value)} disabled={closed || send.isPending || thread.isLoading} /></Field><div className="flex flex-wrap items-center gap-3"><Button disabled={closed || !body.trim() || send.isPending || thread.isLoading || !allowed} title={closed ? L("التذكرة أو النزاع مغلق.","The ticket or dispute is closed.") : !allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : undefined} onClick={() => { if (!closed && allowed && body.trim()) send.mutate({ conversationId: conversationId, body: body.trim() }); }}>{send.isPending && <Spinner />}{t("a.send")}</Button>{!me.data && <span className="text-xs text-muted-foreground">{t("a.loading")}</span>}</div></div>
+        <div className="space-y-2 border-t border-border pt-4"><Field label={L("رد الموظف","Staff reply")} htmlFor={inputId} hint={closed ? L("التذكرة أو النزاع مغلق؛ لا يمكن إرسال رد جديد.","This ticket or dispute is closed; no new reply can be sent.") : L("الإرسال من حسابك الموظفي. قد يحجب الخادم بيانات الاتصال قبل الترسية.","Sent from your staff account. The server may remove contact information before award.")}><Textarea id={inputId} value={body} minLength={1} maxLength={4000} onChange={(e) => setBody(e.target.value)} disabled={closed || send.isPending || thread.isLoading} /></Field><div className="flex flex-wrap items-center gap-3">{"ticketId" in target && !closed && <CannedReplyPicker onPick={(text) => setBody((b) => (b.trim() ? `${b.trim()}\n\n${text}` : text))} />}<Button disabled={closed || !body.trim() || send.isPending || thread.isLoading || !allowed} title={closed ? L("التذكرة أو النزاع مغلق.","The ticket or dispute is closed.") : !allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : undefined} onClick={() => { if (!closed && allowed && body.trim()) send.mutate({ conversationId: conversationId, body: body.trim() }); }}>{send.isPending && <Spinner />}{t("a.send")}</Button>{!me.data && <span className="text-xs text-muted-foreground">{t("a.loading")}</span>}</div></div>
       </>}
     </div>
   </Section>;
@@ -381,6 +381,25 @@ export function VerificationWaitSummary({ className }: { className?: string }) {
       {item(L("أطول انتظار", "Longest wait"), w.oldestHours == null ? "—" : fmt(w.oldestHours), w.oldestHours != null && w.oldestHours >= w.lateHours ? "late" : undefined)}
       {item(L(`متأخر (أكثر من ${w.lateHours} ساعة)`, `Overdue (over ${w.lateHours} h)`), <Link href="/admin/verification?late=1" className="hover:underline" data-testid="wait-late-link"><Num>{w.late}</Num></Link>, w.late ? "late" : undefined)}
       {item(L("مدة المراجعة المعتادة (30 يوماً)", "Usual review time (30 days)"), w.typicalHours == null ? <span className="text-sm font-medium text-muted-foreground">{L(`مراجعات غير كافية (${w.samples})`, `Too few reviews (${w.samples})`)}</span> : fmt(w.typicalHours))}
+    </div>
+  );
+}
+
+/** Saved replies for tickets: inserts the reply in the conversation's language (the staff member can edit it before sending). */
+export function CannedReplyPicker({ onPick }: { onPick: (text: string) => void }) {
+  const { L, locale } = useI18n();
+  const q = trpc.adminTools.cannedReplies.useQuery(undefined, { staleTime: 60_000 });
+  const list = q.data ?? [];
+  if (!list.length) return null;
+  return (
+    <div className="w-56" data-testid="canned-reply-picker">
+      <SimpleSelect
+        value=""
+        onChange={(id) => { const r = list.find((x) => x.id === id); if (r) onPick(locale === "ar" ? r.bodyAr : r.bodyEn); }}
+        ariaLabel={L("ردود جاهزة", "Saved replies")}
+        placeholder={L("إدراج رد جاهز…", "Insert a saved reply…")}
+        options={list.map((r) => ({ value: r.id, label: locale === "ar" ? r.titleAr : r.titleEn }))}
+      />
     </div>
   );
 }

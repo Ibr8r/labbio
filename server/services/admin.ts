@@ -28,7 +28,7 @@ const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string,
 const BROADCAST_SEGMENTS = ["all_active", "buyers", "providers_all", "providers_verified", "providers_unverified", "suppliers"] as const;
 type BroadcastSegment = (typeof BROADCAST_SEGMENTS)[number];
 
-async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: BroadcastSegment, emirateCode?: string): Promise<number[]> {
+export async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: BroadcastSegment, emirateCode?: string): Promise<number[]> {
   const activeUsers = await d.select({ id: s.users.id }).from(s.users).where(eq(s.users.status, "active"));
   const activeSet = new Set(activeUsers.map((u) => u.id));
   if (!activeSet.size) return [];

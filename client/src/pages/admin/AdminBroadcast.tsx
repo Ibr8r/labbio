@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bell, Megaphone, Save, Send, Users } from "lucide-react";
+import { Bell, CalendarClock, Megaphone, Save, Send, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -38,6 +38,7 @@ function BroadcastContent() {
   const [bodyEn, setBodyEn] = useState("");
   const [link, setLink] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [sendAt, setSendAt] = useState("");
 
   /* ---------------- banner form state ---------------- */
   const [annEnabled, setAnnEnabled] = useState(false);
@@ -80,6 +81,15 @@ function BroadcastContent() {
       setBodyEn("");
       setLink("");
       await Promise.all([utils.admin.broadcastHistory.invalidate(), utils.admin.audit.invalidate(), utils.notification.list.invalidate()]);
+    },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+
+  const scheduleMut = trpc.adminTools.scheduleBroadcast.useMutation({
+    onSuccess: async () => {
+      toast.success(L("تمت جدولة الرسالة، وستُرسل في موعدها.", "Broadcast scheduled; it goes out at the chosen time."));
+      setTitleAr(""); setTitleEn(""); setBodyAr(""); setBodyEn(""); setLink(""); setSendAt("");
+      await utils.adminTools.scheduledBroadcasts.invalidate();
     },
     onError: (e) => toast.error(errMsg(e, t)),
   });
@@ -233,14 +243,31 @@ function BroadcastContent() {
               />
             </Field>
 
+            <Field label={L("موعد الإرسال (اختياري)", "Send time (optional)")} hint={L("اتركه فارغاً للإرسال الآن، أو اختر وقتاً لاحقاً خلال 90 يوماً فيُرسل تلقائياً.", "Leave empty to send now, or pick a later time within 90 days and it goes out by itself.")}>
+              <Input type="datetime-local" value={sendAt} onChange={(e) => setSendAt(e.target.value)} data-testid="broadcast-send-at" />
+            </Field>
+
             <div className="flex justify-end pt-2">
+              {sendAt ? (
+                <Button disabled={!broadcastValid || scheduleMut.isPending} data-testid="broadcast-schedule" onClick={() => {
+                  const at = fromLocalInput(sendAt);
+                  if (!at) return;
+                  scheduleMut.mutate({ segment, ...(emirateCode ? { emirateCode } : {}), titleAr: titleAr.trim(), titleEn: titleEn.trim(), bodyAr: bodyAr.trim(), bodyEn: bodyEn.trim(), ...(link.trim() ? { link: link.trim() } : {}), priority, sendAt: at });
+                }}>
+                  {scheduleMut.isPending ? <Spinner /> : <CalendarClock className="size-4" aria-hidden />}
+                  {L("جدولة الإرسال", "Schedule broadcast")}
+                </Button>
+              ) : (
               <Button disabled={!broadcastValid || sendMut.isPending} onClick={() => setConfirmOpen(true)}>
                 {sendMut.isPending ? <Spinner /> : <Send className="size-4" aria-hidden />}
                 {L("معاينة وتأكيد الإرسال", "Review & send broadcast")}
               </Button>
+              )}
             </div>
           </div>
         </Section>
+
+        <ScheduledBroadcasts />
 
         {/* Section 2: Top announcement banner */}
         <Section
@@ -444,5 +471,46 @@ export default function AdminBroadcast() {
     <CapGate cap="settings.manage">
       <BroadcastContent />
     </CapGate>
+  );
+}
+
+/** Broadcasts waiting for their time, and those already sent from the schedule. */
+function ScheduledBroadcasts() {
+  const { t, L } = useI18n();
+  const utils = trpc.useUtils();
+  const q = trpc.adminTools.scheduledBroadcasts.useQuery();
+  const cancel = trpc.adminTools.cancelScheduledBroadcast.useMutation({
+    onSuccess: async () => { toast.success(L("أُلغيت الرسالة المجدولة.", "Scheduled broadcast cancelled.")); await utils.adminTools.scheduledBroadcasts.invalidate(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  const statusText: Record<string, { l: string; tone: "teal" | "neutral" | "gold" | "red" }> = {
+    scheduled: { l: L("بانتظار موعده", "Waiting"), tone: "gold" },
+    sending: { l: L("قيد الإرسال", "Sending"), tone: "gold" },
+    sent: { l: L("أُرسلت", "Sent"), tone: "teal" },
+    cancelled: { l: L("ملغاة", "Cancelled"), tone: "neutral" },
+    failed: { l: L("تعذّر الإرسال", "Failed"), tone: "red" },
+  };
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  const rows = q.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <Section title={L("الرسائل المجدولة", "Scheduled broadcasts")} description={L("تُرسل تلقائياً في موعدها إلى الشريحة المختارة وقت الإرسال.", "Sent automatically at their time, to the chosen group as it is then.")}>
+      <ul className="divide-y" data-testid="scheduled-broadcasts">
+        {rows.map((b) => {
+          const p = b.payload as { titleAr?: string; titleEn?: string };
+          const st = statusText[b.status] ?? statusText.scheduled;
+          return (
+            <li key={b.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{L(p.titleAr ?? "", p.titleEn ?? "")}</span>
+                <span className="block text-xs text-muted-foreground">{compactTime(b.sendAt)}{b.createdByName ? ` · ${b.createdByName}` : ""}{b.status === "sent" && b.recipientCount != null ? ` · ${L(`${b.recipientCount} مستلم`, `${b.recipientCount} recipients`)}` : ""}</span>
+              </span>
+              <Tag tone={st.tone}>{st.l}</Tag>
+              {b.status === "scheduled" && <Button variant="outline" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate({ id: b.id })}><X className="size-4" />{L("إلغاء", "Cancel")}</Button>}
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }

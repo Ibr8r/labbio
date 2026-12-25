@@ -47,7 +47,7 @@ import {
   Undo2,
   BarChart3,
   type LucideIcon,
-  BellRing, FileSignature, UserPlus, Tags, UsersRound, KeyRound } from "lucide-react";
+  BellRing, FileSignature, UserPlus, Tags, UsersRound, KeyRound, ShieldAlert, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -58,6 +58,7 @@ import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Worksp
 import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
+import { ViewAsBanner } from "./ViewAsBanner";
 import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu, useAccountKey, useCurrentAccount } from "./HeaderMenus";
 import { WorkspaceTour } from "./Tour";
@@ -126,6 +127,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/campaigns", labelKey: "nav.campaigns", icon: Sun },
     { to: "/admin/accounts", labelKey: "nav.newAccounts", icon: UserPlus },
     { to: "/admin/verification", labelKey: "nav.verification", icon: ShieldCheck },
+    { to: "/admin/suspicious", labelKey: "nav.suspicious", icon: ShieldAlert },
     { to: "/admin/disputes", labelKey: "nav.disputes", icon: Scale },
     { to: "/admin/tickets", labelKey: "nav.tickets", icon: Ticket },
     { to: "/admin/moderation", labelKey: "nav.moderation", icon: Flag },
@@ -136,6 +138,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/errors", labelKey: "nav.errors", icon: AlertOctagon },
     { to: "/admin/flags", labelKey: "nav.flags", icon: Gavel },
     { to: "/admin/settings", labelKey: "nav.settings", icon: Settings },
+    { to: "/admin/email-templates", labelKey: "nav.emailTemplates", icon: Mail },
     { to: "/admin/security", labelKey: "nav.staffSecurity", icon: KeyRound },
     { to: "/admin/ai", labelKey: "nav.aiAdmin", icon: Sparkles },
   ],
@@ -479,6 +482,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-h-screen min-w-0 flex-col lg:ps-64">
         {/* the account's colour: a thin line above every page, so you always know which account you are in */}
         <div aria-hidden className="h-[3px] shrink-0 bg-[var(--acc)]" data-testid="account-line" />
+        <ViewAsBanner />
         <AnnouncementBanner />
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur sm:px-6">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">

@@ -9,6 +9,7 @@ import { getQueryKey } from "@trpc/react-query";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
+import { viewAsHeader } from "./lib/viewAs";
 import { I18nProvider, useI18n } from "./i18n";
 import { Toaster } from "./components/ui/sonner";
 import "./index.css";
@@ -64,7 +65,7 @@ const trpcClient = trpc.createClient({
       transformer: superjson,
       headers() {
         const acc = requestAccountHeader();
-        return acc;
+        return { ...acc, ...viewAsHeader() };
       },
       fetch(input, init) {
         return globalThis.fetch(input, { ...(init ?? {}), credentials: "include" });

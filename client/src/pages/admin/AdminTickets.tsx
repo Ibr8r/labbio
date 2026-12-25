@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatusBadge, Tag } from "@/components/app/ui";
 import { useMe } from "@/lib/me";
-import { Age, CapGate, ServerPager, StaffMessageThread, compactTime, priorityLabel, priorityTone, ticketCategoryLabel, TICKET_CATEGORIES, type AdminOutputs, type PagedRow } from "./_shared";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useCan, Age, CapGate, ServerPager, StaffMessageThread, compactTime, priorityLabel, priorityTone, ticketCategoryLabel, TICKET_CATEGORIES, type AdminOutputs, type PagedRow } from "./_shared";
 
 type TicketRow = PagedRow<"tickets">;
 type TicketDetailData = AdminOutputs["support"]["get"];
@@ -51,7 +53,8 @@ function TicketsList() {
     </form>
     <DataTable mobileCards data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(`/admin/tickets/${r.id}`)} exportName="support-tickets-page" initialPageSize={pageSize} pageSizeOptions={[pageSize]} empty={L("لا توجد تذاكر بهذه الحالة.","No tickets match this status.")} />
     {query.data && <ServerPager total={query.data.total} page={page} pageSize={pageSize} onPage={setPage} busy={query.isFetching} />}
-    <p className="text-xs text-muted-foreground">{L("مربع البحث أعلاه يبحث في كل التذاكر. موعد الرد: ساعتان للعاجلة، 8 ساعات للعالية، 24 ساعة لغيرها.","The search box above searches every ticket. Reply deadline: 2 hours for urgent, 8 for high, 24 otherwise.")}</p>
+    <p className="text-xs text-muted-foreground">{L("مربع البحث أعلاه يبحث في كل التذاكر. موعد الرد: ساعتان للعاجلة، 8 ساعات للعالية، 24 ساعة لغيرها.","The search box above searches every ticket. Reply deadline: 2 hours for urgent, 8 for high, 24 otherwise.")} {L("عند تجاوز موعد الرد يصل تنبيه للموظف المسند، أو للمشرفين إن لم تُسند.", "When a ticket passes its deadline, its assignee is alerted, or the supervisors when it has none.")}</p>
+    <CannedRepliesManager />
   </div>;
 }
 
@@ -149,4 +152,50 @@ function TicketsContent() {
 
 export default function AdminTickets() {
   return <CapGate cap="support.manage"><TicketsContent /></CapGate>;
+}
+
+type Canned = { id?: string; titleAr: string; titleEn: string; bodyAr: string; bodyEn: string; isActive: boolean };
+const EMPTY_CANNED: Canned = { titleAr: "", titleEn: "", bodyAr: "", bodyEn: "", isActive: true };
+
+/** Saved replies staff insert into a ticket reply; supervisors keep them. */
+function CannedRepliesManager() {
+  const { t, L } = useI18n();
+  const canManage = useCan("moderation.manage");
+  const utils = trpc.useUtils();
+  const q = trpc.adminTools.cannedReplies.useQuery({ all: true }, { enabled: canManage });
+  const [edit, setEdit] = useState<Canned | null>(null);
+  const save = trpc.adminTools.saveCannedReply.useMutation({
+    onSuccess: async () => { toast.success(L("حُفظ الرد الجاهز.", "Saved reply stored.")); setEdit(null); await utils.adminTools.cannedReplies.invalidate(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  if (!canManage) return null;
+  const valid = edit && edit.titleAr.trim().length >= 2 && edit.titleEn.trim().length >= 2 && edit.bodyAr.trim().length >= 2 && edit.bodyEn.trim().length >= 2;
+  return (
+    <Section title={L("الردود الجاهزة", "Saved replies")} description={L("تظهر للموظفين عند الرد على تذكرة، بلغة المحادثة، ويمكن تعديلها قبل الإرسال.", "Shown to staff when replying to a ticket, in the conversation's language, and editable before sending.")} actions={!edit && <Button size="sm" variant="outline" onClick={() => setEdit({ ...EMPTY_CANNED })} data-testid="canned-new">{L("رد جديد", "New reply")}</Button>}>
+      {edit ? (
+        <div className="grid gap-3 sm:grid-cols-2" data-testid="canned-form">
+          <Field label={L("العنوان بالعربية", "Title (Arabic)")}><Input value={edit.titleAr} maxLength={120} onChange={(e) => setEdit({ ...edit, titleAr: e.target.value })} /></Field>
+          <Field label={L("العنوان بالإنجليزية", "Title (English)")}><Input dir="ltr" value={edit.titleEn} maxLength={120} onChange={(e) => setEdit({ ...edit, titleEn: e.target.value })} /></Field>
+          <Field label={L("النص بالعربية", "Text (Arabic)")}><Textarea rows={4} value={edit.bodyAr} maxLength={4000} onChange={(e) => setEdit({ ...edit, bodyAr: e.target.value })} /></Field>
+          <Field label={L("النص بالإنجليزية", "Text (English)")}><Textarea dir="ltr" rows={4} value={edit.bodyEn} maxLength={4000} onChange={(e) => setEdit({ ...edit, bodyEn: e.target.value })} /></Field>
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={edit.isActive} onCheckedChange={(v) => setEdit({ ...edit, isActive: Boolean(v) })} />{L("مفعّل", "Active")}</label>
+          <div className="flex justify-end gap-2 sm:col-span-2">
+            <Button variant="ghost" onClick={() => setEdit(null)}>{L("إلغاء", "Cancel")}</Button>
+            <Button disabled={!valid || save.isPending} onClick={() => edit && save.mutate({ ...edit, titleAr: edit.titleAr.trim(), titleEn: edit.titleEn.trim(), bodyAr: edit.bodyAr.trim(), bodyEn: edit.bodyEn.trim() })}>{L("حفظ", "Save")}</Button>
+          </div>
+        </div>
+      ) : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : (
+        <ul className="divide-y">
+          {(q.data ?? []).map((r) => (
+            <li key={r.id} className="flex items-center gap-3 py-2.5 text-sm">
+              <span className="min-w-0 flex-1"><span className="block truncate font-medium">{L(r.titleAr, r.titleEn)}</span><span className="block truncate text-xs text-muted-foreground">{L(r.bodyAr, r.bodyEn)}</span></span>
+              {!r.isActive && <Tag tone="neutral">{L("موقوف", "Off")}</Tag>}
+              <Button size="sm" variant="ghost" onClick={() => setEdit({ id: r.id, titleAr: r.titleAr, titleEn: r.titleEn, bodyAr: r.bodyAr, bodyEn: r.bodyEn, isActive: r.isActive })}>{L("تعديل", "Edit")}</Button>
+            </li>
+          ))}
+          {!q.data?.length && <li className="py-2 text-sm text-muted-foreground">{L("لا ردود جاهزة بعد.", "No saved replies yet.")}</li>}
+        </ul>
+      )}
+    </Section>
+  );
 }

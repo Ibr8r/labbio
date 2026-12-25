@@ -13,7 +13,9 @@ const t = initTRPC.context<TrpcContext>().create({
 export const router = t.router;
 
 /** Maintenance (read-only) mode: refuses changes while it is on (services/readOnly.ts). */
-const readOnlyGuard = t.middleware(async ({ type, path, next }) => {
+const readOnlyGuard = t.middleware(async ({ ctx, type, path, next }) => {
+  // «view as» is read-only: nothing is changed in the viewed account
+  if (type === "mutation" && ctx.viewAsBy) throw new TRPCError({ code: "FORBIDDEN", message: "VIEW_AS_READ_ONLY" });
   if (type === "mutation") {
     const { writeAllowed, READ_ONLY_ERROR } = await import("../services/readOnly");
     if (!(await writeAllowed(path))) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: READ_ONLY_ERROR });

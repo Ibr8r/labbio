@@ -107,6 +107,8 @@ const AdminErrors = lazy(() => import("./pages/admin/AdminErrors"));
 const Flags = lazy(() => import("./pages/admin/Flags"));
 const AdminSettings = lazy(() => import("./pages/admin/Settings"));
 const AdminSecurity = lazy(() => import("./pages/admin/StaffSecurity"));
+const AdminSuspicious = lazy(() => import("./pages/admin/Suspicious"));
+const AdminEmailTemplates = lazy(() => import("./pages/admin/EmailTemplates"));
 const AdminAI = lazy(() => import("./pages/admin/AI"));
 
 /* shared post-award views (both workspaces): loaded on demand, not in the first bundle */
@@ -431,6 +433,8 @@ const AdminArea = area(function AdminRoutes() {
       <Route path="/admin/flags" component={Flags} />
       <Route path="/admin/settings" component={AdminSettings} />
       <Route path="/admin/security" component={AdminSecurity} />
+      <Route path="/admin/suspicious" component={AdminSuspicious} />
+      <Route path="/admin/email-templates" component={AdminEmailTemplates} />
       <Route path="/admin/ai" component={AdminAI} />
       <Route>
         <Redirect to="/admin" />

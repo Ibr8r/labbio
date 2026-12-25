@@ -43,6 +43,7 @@ import { favoritesRouter } from "./services/favorites";
 import { phoneAuthRouter } from "./services/auth/phoneOtp";
 import { reauthRouter } from "./services/auth/reauth";
 import { totpRouter } from "./services/auth/totp";
+import { adminToolsRouter } from "./services/adminTools";
 import { emailAuthRouter } from "./services/auth/emailOtp";
 import { endCurrentSession, sessionsRouter } from "./services/auth/sessions";
 import { privacyRouter } from "./services/privacy";
@@ -93,6 +94,7 @@ export const appRouter = router({
   messaging: messagingRouter,
   notification: notificationRouter,
   admin: adminRouter,
+  adminTools: adminToolsRouter,
   favorites: favoritesRouter,
   ai: aiRouter,
   supplier: supplierRouter,

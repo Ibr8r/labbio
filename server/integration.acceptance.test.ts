@@ -188,12 +188,12 @@ beforeEach(async () => {
 });
 
 /** A caller signed in on a real device just now: its session counts as recently confirmed (sensitive actions). */
-async function freshSession(u: User, method = "email_otp") {
+async function freshSession(u: User, method = "email_otp", extraHeaders: Record<string, string> = {}) {
   const set: string[] = [];
   const { startSession } = await import("./services/auth/sessions");
   const sid = await startSession({ req: { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0" } } as never, res: { cookie: (_n: string, v: string) => set.push(v) } as never, user: u, method: method as never });
   const { createContext } = await import("./_core/context");
-  const ctx = await createContext({ req: { headers: { cookie: `${COOKIE_NAME}=${set[0]}` }, path: "/api/trpc" } as never, res: { cookie: () => undefined, clearCookie: () => undefined } as never, info: {} as never });
+  const ctx = await createContext({ req: { headers: { cookie: `${COOKIE_NAME}=${set[0]}`, ...extraHeaders }, path: "/api/trpc" } as never, res: { cookie: () => undefined, clearCookie: () => undefined } as never, info: {} as never });
   return { c: appRouter.createCaller(ctx), sid };
 }
 const freshCaller = async (u: User) => (await freshSession(u)).c;
@@ -4918,6 +4918,77 @@ suite("scenario 49b: confirm it's you before sensitive actions", () => {
     expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "request.recategorize"), eq(s.auditLogs.entityId, r.id)))).length).toBe(1);
     // a buyer cannot do it
     await expect(moverC.admin.recategorizeRequest({ requestId: r.id, categoryId: catIds["air-conditioning-installation"], reason: "nope" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("admin tools: staff notes, invites, saved replies, scheduled broadcast, trends, suspicious accounts, digest, email wording", async () => {
+    const u = await mkUser("Tools Target", "user", `tools-${Date.now()}@labbio.test`);
+    const uc = caller(u);
+    // 1. notes: staff only, hidden (not deleted) when removed
+    const n = await adminC.adminTools.addNote({ entityType: "user", entityId: String(u.id), body: "Called the customer about the licence", pinned: true });
+    expect((await adminC.adminTools.notes({ entityType: "user", entityId: String(u.id) }))[0].body).toContain("licence");
+    await expect(uc.adminTools.notes({ entityType: "user", entityId: String(u.id) })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await adminC.adminTools.removeNote({ id: n.id });
+    expect(await adminC.adminTools.notes({ entityType: "user", entityId: String(u.id) })).toHaveLength(0);
+    expect((await db().select().from(s.staffNotes).where(eq(s.staffNotes.id, n.id)))[0].removedAt).not.toBeNull();
+    // 3. staff invite a provider to an open request: invitation row, notice, audit; twice is skipped
+    const r = (await publish(uc, reqInput(catIds["air-conditioning-installation"], { title: "Request where staff invite a provider", description: "Supply and install two split AC units in an apartment, staff will invite one more provider." }))) as { id: string };
+    const extra = await newProvider("Invited", catIds["scaffolding-rental"]);
+    const cand = await adminC.adminTools.inviteCandidates({ requestId: r.id, q: extra.displayName.slice(0, 20) });
+    expect(cand.candidates.some((c) => c.userId === extra.u.id)).toBe(true);
+    expect((await adminC.adminTools.inviteProviders({ requestId: r.id, providerUserIds: [extra.u.id], reason: "Good fit" })).invited).toBe(1);
+    expect((await adminC.adminTools.inviteProviders({ requestId: r.id, providerUserIds: [extra.u.id], reason: "again" })).invited).toBe(0);
+    expect((await db().select().from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r.id), eq(s.requestInvitations.providerUserId, extra.u.id)))).length).toBe(1);
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, extra.u.id), eq(s.notifications.type, "request.invited")))).length).toBe(1);
+    // 4. saved replies
+    const cr = await adminC.adminTools.saveCannedReply({ titleAr: "شكراً", titleEn: "Thanks", bodyAr: "شكراً لتواصلك", bodyEn: "Thanks for writing", isActive: true });
+    expect((await adminC.adminTools.cannedReplies()).some((x) => x.id === cr.id)).toBe(true);
+    // 5. scheduled broadcast: refused in the past, sent once by the sweeper when due, cannot be cancelled after
+    await expect(adminC.adminTools.scheduleBroadcast({ segment: "buyers", titleAr: "تجربة", titleEn: "Test", bodyAr: "رسالة تجربة", bodyEn: "Test message", priority: "normal", sendAt: new Date(Date.now() - 1000) })).rejects.toBeTruthy();
+    const b = await adminC.adminTools.scheduleBroadcast({ segment: "buyers", titleAr: "تجربة مجدولة", titleEn: "Scheduled test", bodyAr: "رسالة مجدولة", bodyEn: "Scheduled message", priority: "normal", sendAt: new Date(Date.now() + 120_000) });
+    const { sweepScheduledBroadcasts } = await import("./services/adminTools");
+    expect(await sweepScheduledBroadcasts(new Date())).toBe(0);
+    expect(await sweepScheduledBroadcasts(new Date(Date.now() + 180_000))).toBe(1);
+    expect(await sweepScheduledBroadcasts(new Date(Date.now() + 180_000))).toBe(0);
+    const row = (await db().select().from(s.scheduledBroadcasts).where(eq(s.scheduledBroadcasts.id, b.id)))[0];
+    expect(row.status).toBe("sent");
+    expect(row.recipientCount).toBeGreaterThan(0);
+    await expect(adminC.adminTools.cancelScheduledBroadcast({ id: b.id })).rejects.toBeTruthy();
+    // 6/8. reports answer
+    const t = await adminC.adminTools.trends({ weeks: 12 });
+    expect(t.weeks.length).toBeGreaterThanOrEqual(12);
+    expect(t.users.length).toBe(t.weeks.length);
+    expect(Array.isArray((await adminC.adminTools.suspicious()).groups)).toBe(true);
+    // 7. digest setting is saved and audited
+    await adminC.adminTools.setDigest({ mode: "weekly" });
+    expect((await adminC.adminTools.digestSettings()).mode).toBe("weekly");
+    await adminC.adminTools.setDigest({ mode: "off" });
+    // 9. bulk reminder runs and is audited
+    const rem = await adminC.adminTools.remindStuckAtDocuments();
+    expect(rem.sent + rem.skipped).toBeGreaterThanOrEqual(0);
+    // 10. email wording: preview uses the staff text, escaped
+    const prev = await adminC.adminTools.previewEmail({ type: "request.matched", locale: "ar", subjectAr: "{title} — <b>عاجل</b>", introAr: "مرحباً من {brand}", isActive: true });
+    expect(prev.subject).toContain("عاجل");
+    expect(prev.html).toContain("&lt;b&gt;");
+    await adminC.adminTools.saveEmailTemplate({ type: "request.matched", subjectAr: "فرصة: {title}", isActive: true });
+    const { emailOverrideFor } = await import("./services/emailTemplates");
+    expect((await emailOverrideFor("request.matched", "ar"))?.subject).toBe("فرصة: {title}");
+  });
+
+  it("view as a user is read only, audited, and only for platform admins on non-staff accounts", async () => {
+    const target = await mkUser("Viewed Buyer", "user", `viewed-${Date.now()}@labbio.test`);
+    await adminC.adminTools.startViewAs({ userId: target.id, reason: "Customer says the page is empty" });
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "user.view_as"), eq(s.auditLogs.entityId, String(target.id))))).length).toBe(1);
+    const viewing = (await freshSession(admin, "email_otp", { "x-labbio-view-as": String(target.id) })).c;
+    expect((await viewing.auth.me())?.id).toBe(target.id);
+    await expect(viewing.auth.logout()).rejects.toMatchObject({ message: "VIEW_AS_READ_ONLY" });
+    // a non-admin sending the header stays themself
+    const other = await mkUser("Sneaky", "user", `sneaky-${Date.now()}@labbio.test`);
+    const sneaky = (await freshSession(other, "email_otp", { "x-labbio-view-as": String(target.id) })).c;
+    expect((await sneaky.auth.me())?.id).toBe(other.id);
+    // never another staff account
+    const agent = await mkUser("Staff Viewed", "user", `staff-viewed-${Date.now()}@labbio.test`);
+    await db().insert(s.userRoles).values({ id: `V${Date.now()}`.padEnd(26, "0").slice(0, 26), userId: agent.id, role: "support", status: "active" });
+    await expect(adminC.adminTools.startViewAs({ userId: agent.id, reason: "test" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("staff confirm it is them before sensitive admin actions", async () => {

@@ -7,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { fmtNum } from "@/lib/format";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Money, Note, Num, RefNo, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
+import { WeeklyTrends } from "./WeeklyTrends";
 import { CapGate, Age, StaffSectionLink, VerificationWaitSummary, WaitBadge, accountTypeLabel, roleListLabel, compactTime, useCan, type PagedRow } from "./_shared";
 import { auditActionLabel } from "./auditLabels";
 
@@ -46,6 +47,7 @@ function FindByNumber() {
 function DashboardContent() {
   const { t, L } = useI18n();
   const canReview = useCan("verification.review");
+  const canReports = useCan("reports.view");
   const canDisputes = useCan("disputes.manage");
   const canSupport = useCan("support.manage");
   const canAudit = useCan("audit.view");
@@ -107,6 +109,7 @@ function DashboardContent() {
       <StatCard label={L("ملفات انتظار توثيق", "Verification profiles waiting")} value={<Num>{fmtNum(d.pendingVerif)}</Num>} hint={L("بانتظار المراجعة أو معلومات إضافية.","Pending review or additional information.")} icon={<ShieldCheck className="size-5" />} tone="gold" />
       <StatCard label={L("أحداث إشعارات فاشلة", "Failed notification events")} value={<Num>{fmtNum(d.outboxFailed)}</Num>} hint={L("أحداث صندوق الإرسال ذات الحالة failed. ليست تأكيداً بأن قناة الإرسال مفعّلة.","Outbox events with status failed, not proof that a notification channel is enabled.")} icon={<Flag className="size-5" />} tone={d.outboxFailed ? "danger" : "default"} />
     </div>
+    {canReports && <WeeklyTrends />}
     <div className="grid min-w-0 gap-6 xl:grid-cols-2">
       <Section title={L("قائمة انتظار التوثيق", "Verification queue")} actions={canReview && <StaffSectionLink href="/admin/verification">{t("nav.verification")}</StaffSectionLink>}>
         {canReview && <VerificationWaitSummary className="mb-4" />}
