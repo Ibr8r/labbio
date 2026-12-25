@@ -451,6 +451,20 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     // "my requests only" keeps the ones this person raised
     const own = (await buyerC.request.mine({ page: 1, pageSize: 100, createdByMe: true })) as { items: Array<{ id: string }> };
     expect(own.items.map((x) => x.id)).toContain(reqId);
+    // "my requests" tabs: the awarded request sits in "in progress" (not "needs your decision"), and each count matches its list
+    type Mine = { items: Array<{ id: string; status: string; lowestOffer: string | null }>; total: number; groups: Record<"all" | "decide" | "open" | "progress" | "drafts" | "ended", number> };
+    const allMine = (await buyerC.request.mine({ page: 1, pageSize: 100 })) as Mine;
+    expect(allMine.groups.all).toBe(allMine.total);
+    for (const g of ["decide", "open", "progress", "drafts", "ended"] as const) {
+      const part = (await buyerC.request.mine({ page: 1, pageSize: 100, group: g })) as Mine;
+      expect(part.total).toBe(allMine.groups[g]);
+      expect(part.groups).toEqual(allMine.groups);
+    }
+    const progress = (await buyerC.request.mine({ page: 1, pageSize: 100, group: "progress" })) as Mine;
+    expect(progress.items.map((x) => x.id)).toContain(reqId);
+    expect(((await buyerC.request.mine({ page: 1, pageSize: 100, group: "decide" })) as Mine).items.map((x) => x.id)).not.toContain(reqId);
+    // no offer is open any more, so there is no lowest price to show
+    expect(progress.items.find((x) => x.id === reqId)!.lowestOffer).toBeNull();
     // quick search: by request number, within the account's own records only
     const reqNo = (await buyerC.request.get({ id: reqId }))!.requestNo as string;
     const kinds = (r: { items: Array<{ kind: string; id: string }> }) => r.items.map((x) => `${x.kind}:${x.id}`);

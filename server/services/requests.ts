@@ -728,6 +728,20 @@ function assertOwnerOrOrg(actor: Actor, r: typeof s.serviceRequests.$inferSelect
   throw notFound("Request");
 }
 
+/** The tabs of "my requests" as SQL over service_requests (a request can sit in "decide" and "open" at once). */
+function myRequestGroups() {
+  const hasOffers = sql`EXISTS (SELECT 1 FROM quotations q WHERE q.requestId = ${s.serviceRequests.id} AND q.status IN ('submitted','revised','shortlisted'))`;
+  const st = s.serviceRequests.status;
+  return {
+    // offers to choose from, a closed request waiting for award or re-opening, or items still to award
+    decide: sql`((${st} = 'published' AND ${hasOffers}) OR ${st} IN ('closed','partially_awarded'))`,
+    open: sql`${st} = 'published'`,
+    progress: sql`${st} IN ('awarded','partially_awarded','in_progress','disputed')`,
+    drafts: sql`${st} IN ('draft','pending_approval')`,
+    ended: sql`${st} IN ('completed','cancelled','expired','no_award')`,
+  };
+}
+
 export const requestRouter = router({
   saveDraft: actorProcedure.input(saveInput.omit({ id: true }).extend({ id: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
     rateLimit(`req-save:${ctx.actor.user.id}`, 120, 60_000);
@@ -881,7 +895,14 @@ export const requestRouter = router({
   }),
 
   /** List requests the actor owns (or the org owns). */
-  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput, createdByMe: z.boolean().optional() })).query(async ({ ctx, input }) => {
+  mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput, createdByMe: z.boolean().optional(),
+    /** a tab of "my requests": what needs the buyer's decision, open, in progress, drafts, ended */
+    group: z.enum(["decide", "open", "progress", "drafts", "ended"]).optional(),
+    requestType: z.enum(REQUEST_TYPES as unknown as [string, ...string[]]).optional(),
+    emirateCode: z.string().max(10).optional(),
+    branchId: z.string().max(26).optional(),
+    costCenterId: z.string().max(26).optional(),
+  })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const orgIds = a.memberships.map((m) => m.orgId);
@@ -903,8 +924,25 @@ export const requestRouter = router({
     if (input.categoryId) conds.push(eq(s.serviceRequests.categoryId, input.categoryId));
     if (input.mode) conds.push(eq(s.serviceRequests.competitionMode, input.mode));
     if (input.q) conds.push(textMatch(input.q, s.serviceRequests.searchText, s.serviceRequests.requestNo));
+    if (input.requestType) conds.push(eq(s.serviceRequests.requestType, input.requestType as never));
+    if (input.emirateCode) conds.push(eq(s.serviceRequests.emirateCode, input.emirateCode));
+    if (input.branchId) conds.push(eq(s.serviceRequests.branchId, input.branchId));
+    if (input.costCenterId) conds.push(eq(s.serviceRequests.costCenterId, input.costCenterId));
+    // the tab counts follow the search and filters, but not the tab or status picked
+    const base = and(...conds);
+    const groupSql = myRequestGroups();
+    if (input.group) conds.push(groupSql[input.group]);
     const where = and(...conds);
     const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
+    const gc = (await d.select({
+      all: sql<number>`COUNT(*)`,
+      decide: sql<number>`SUM(CASE WHEN ${groupSql.decide} THEN 1 ELSE 0 END)`,
+      open: sql<number>`SUM(CASE WHEN ${groupSql.open} THEN 1 ELSE 0 END)`,
+      progress: sql<number>`SUM(CASE WHEN ${groupSql.progress} THEN 1 ELSE 0 END)`,
+      drafts: sql<number>`SUM(CASE WHEN ${groupSql.drafts} THEN 1 ELSE 0 END)`,
+      ended: sql<number>`SUM(CASE WHEN ${groupSql.ended} THEN 1 ELSE 0 END)`,
+    }).from(s.serviceRequests).where(base))[0];
+    const groups = { all: Number(gc?.all ?? 0), decide: Number(gc?.decide ?? 0), open: Number(gc?.open ?? 0), progress: Number(gc?.progress ?? 0), drafts: Number(gc?.drafts ?? 0), ended: Number(gc?.ended ?? 0) };
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     // quotesCount: offers still in play (drives "compare offers" and "no offers" hints);
@@ -913,9 +951,13 @@ export const requestRouter = router({
       requestId: s.quotations.requestId,
       open: sql<number>`SUM(${s.quotations.status} IN ('submitted','revised','shortlisted'))`,
       all: sql<number>`SUM(${s.quotations.status} NOT IN ('draft','withdrawn'))`,
+      lowest: sql<string | null>`MIN(CASE WHEN ${s.quotations.status} IN ('submitted','revised','shortlisted') THEN ${s.quotations.grandTotal} END)`,
     }).from(s.quotations).where(inArray(s.quotations.requestId, ids)).groupBy(s.quotations.requestId) : [];
-    const cMap = new Map(counts.map((c) => [c.requestId, { open: Number(c.open ?? 0), all: Number(c.all ?? 0) }]));
-    return paged(rows.map((r) => ({ ...buyerView(r), quotesCount: cMap.get(r.id)?.open ?? 0, offersReceived: cMap.get(r.id)?.all ?? 0 })), total, input);
+    const cMap = new Map(counts.map((c) => [c.requestId, { open: Number(c.open ?? 0), all: Number(c.all ?? 0), lowest: c.lowest }]));
+    // the lowest price only where the buyer may already compare prices: not sealed before closing, not a tender, not a live auction (bids move)
+    const tenderIds = new Set(ids.length ? (await d.select({ id: s.tenders.requestId }).from(s.tenders).where(inArray(s.tenders.requestId, ids))).map((x) => x.id) : []);
+    const lowestFor = (r: typeof rows[number]) => { const v = cMap.get(r.id)?.lowest; return v != null && !tenderIds.has(r.id) && r.competitionMode !== "auction" && sealedBidsOpen(r) ? String(v) : null; };
+    return { ...paged(rows.map((r) => ({ ...buyerView(r), quotesCount: cMap.get(r.id)?.open ?? 0, offersReceived: cMap.get(r.id)?.all ?? 0, lowestOffer: lowestFor(r) })), total, input), groups };
   }),
 
   /** Buyer detail view. */
