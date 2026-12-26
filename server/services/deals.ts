@@ -82,7 +82,7 @@ function restrictStages<T extends { state: string; invoice: unknown }>(stages: T
   return stages.map((st) => ({ ...st, invoice: null, state: st.state === "waiting" ? "waiting" : "due" }));
 }
 
-type DealParties = { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId?: string | null };
+export type DealParties = { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId?: string | null };
 
 /** Buyers: owner, or a buyer-org member with the capability. Providers: the provider user or provider-org member. */
 export function partyAccess(a: Actor, x: DealParties, side: "buyer" | "provider" | "either", cap?: OrgCapability): "buyer" | "provider" {
@@ -513,6 +513,8 @@ export const contractRouter = router({
     const providerOrg = orgs.find((o) => o.id === c.providerOrgId) ?? null;
     return {
       ...c, side, requestNo: r.requestNo, project: p, changeOrders: changes,
+      // R2: the sign button follows the same rule as contract.sign (state, my side's signature, company capability)
+      canSign: (await import("./availableActions")).canSignContract(a, c),
       signatures: signatures.map((signature) => ({ ...signature, documentHash: signature.documentHash })),
       total: round2(D(c.total).plus(changes.filter((x) => x.status === "approved").reduce((acc, x) => acc.plus(x.priceDelta), D(0)))),
       typeLabel: contractTypeLabel(c.type),
@@ -561,6 +563,8 @@ export const contractRouter = router({
 
 /* --------------------------------------------------------------- projects */
 
+/** Project states the project machine lets move to "disputed" (PROJECT_SM). */
+export const DISPUTABLE_PROJECT: string[] = ["in_progress", "awaiting_acceptance", "completed"];
 const PROJECT_SIDE_CAP = { update: "project.update" as OrgCapability, accept: "project.accept" as OrgCapability };
 
 async function projectParties(p: typeof s.projects.$inferSelect): Promise<DealParties> {
@@ -703,6 +707,8 @@ export const projectRouter = router({
       buyerUser: buyerUser ?? null, providerUser: provUser ?? null, buyerOrg: buyerOrg ?? null,
       partyImages: (await partyImagesFor([p]))[0],
       canStart: side === "provider" && contract.status === "active",
+      // R2 (A3/V13): what this person may do now, from the procedures' own checks (side, company capability, state)
+      actions: await (await import("./availableActions")).projectActions(d, a, p),
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
       paymentStages: restrictStages(await stageView(d, p, round2(D(contract.total).plus(changeTotal))), invoicesRestricted),
       invoicesRestricted,
@@ -1152,6 +1158,8 @@ export const billingRouter = router({
       const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "payment.confirm");
       if (pay.status !== "reported") throw badRequest(`Payment is ${pay.status}`);
       if (pay.reportedByUserId === a.user.id) throw forbidden("The party that reported a payment cannot confirm it; the counterparty must confirm");
+      // a colleague of the person who reported it is the same party: the other side confirms (R2)
+      if (inv.projectId && (await partySideOf(tx, await loadProject(tx, inv.projectId), pay.reportedByUserId)) === side) throw forbidden("The party that reported a payment cannot confirm it; the counterparty must confirm");
       if (!input.accept) {
         await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "failed", by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { note: input.note ?? pay.note } });
       } else {
@@ -1232,9 +1240,12 @@ export const reviewRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const p = await loadProject(tx, input.projectId);
+      // locked: one review per side of the project, whoever in the company writes it (H1); two colleagues at once get one
+      const p = must(await first(tx.select().from(s.projects).where(eq(s.projects.id, input.projectId)).for("update")), "Project");
       const side = partyAccess(a, await projectParties(p), "either", "quote.view");
       if (p.status !== "completed") throw badRequest("You can review only after the project is completed and accepted");
+      const sideDone = await first(tx.select({ id: s.reviews.id }).from(s.reviews).where(and(eq(s.reviews.projectId, p.id), eq(s.reviews.targetType, side === "buyer" ? "provider" : "buyer"))));
+      if (sideDone) throw badRequest("Your side already reviewed this project");
       const target = side === "buyer" ? p.providerUserId : p.buyerUserId;
       const filt = input.comment ? filterContactInfo(input.comment).clean : null;
       const id = newId();
@@ -1297,9 +1308,13 @@ export const disputeRouter = router({
       let against: number;
       let openerSide: "buyer" | "provider" = "buyer";
       if (input.projectId) {
-        project = await loadProject(tx, input.projectId);
+        // locked: one open dispute per project, and only on a project whose state may become disputed (R2)
+        project = must(await first(tx.select().from(s.projects).where(eq(s.projects.id, input.projectId)).for("update")), "Project");
         const side = partyAccess(a, await projectParties(project), "either");
         openerSide = side;
+        if (!DISPUTABLE_PROJECT.includes(project.status)) throw badRequest(`Project is ${project.status}`);
+        const live = await first(tx.select({ id: s.disputes.id }).from(s.disputes).where(and(eq(s.disputes.projectId, project.id), sql`${s.disputes.status} NOT IN ('resolved_buyer','resolved_provider','resolved_split','cancelled')`)));
+        if (live) throw badRequest("A dispute is already open on this project");
         against = side === "buyer" ? project.providerUserId : project.buyerUserId;
         requestId = project.requestId;
         contractId = project.contractId;

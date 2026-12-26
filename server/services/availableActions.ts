@@ -1,0 +1,104 @@
+/**
+ * R2 (A3/V13): one server answer to "what may this person do now in this transaction".
+ * Each action repeats the procedure's own checks — the side and company capability (partyAccess) and the state the
+ * procedure requires — so a button shown from this list is a button the server accepts, and «بانتظارك», the hub and
+ * the lists can read the same answer instead of each screen computing its own rule.
+ * It only reads; it changes no state and grants nothing the procedures do not already allow.
+ */
+import { TRPCError } from "@trpc/server";
+import { and, eq, inArray } from "drizzle-orm";
+import * as s from "../../drizzle/schema";
+import type { OrgCapability } from "../domain/permissions";
+import type { Actor, DbOrTx } from "./core";
+import { DISPUTABLE_PROJECT, first, partyAccess, type DealParties } from "./deals";
+
+export type ActionKey =
+  | "contract.sign" | "project.start" | "milestone.complete" | "milestone.accept" | "delivery.submit" | "delivery.accept"
+  | "invoice.create" | "change.propose" | "change.decide" | "payment.confirm" | "dispute.open" | "review.leave";
+
+export type AvailableAction = { key: ActionKey; targetId?: string };
+
+type Side = "buyer" | "provider";
+
+/** The side the actor acts for with this capability, or null when the procedure would refuse (FORBIDDEN/NOT_FOUND). */
+export function sideWith(a: Actor, parties: DealParties, side: Side | "either", cap?: OrgCapability): Side | null {
+  try { return partyAccess(a, parties, side, cap); } catch (e) {
+    if (e instanceof TRPCError && (e.code === "FORBIDDEN" || e.code === "NOT_FOUND")) return null;
+    throw e;
+  }
+}
+
+async function sideOfUser(d: DbOrTx, p: DealParties, userId: number): Promise<Side | null> {
+  if (userId === p.buyerUserId) return "buyer";
+  if (userId === p.providerUserId) return "provider";
+  const orgs = await d.select({ orgId: s.organizationMembers.orgId }).from(s.organizationMembers).where(eq(s.organizationMembers.userId, userId));
+  if (p.buyerOrgId && orgs.some((o) => o.orgId === p.buyerOrgId)) return "buyer";
+  if (p.providerOrgId && orgs.some((o) => o.orgId === p.providerOrgId)) return "provider";
+  return null;
+}
+
+/** Whether the actor may sign this contract now (contract.sign). */
+export function canSignContract(a: Actor, c: typeof s.contracts.$inferSelect): boolean {
+  const side = sideWith(a, { buyerUserId: c.buyerUserId, buyerOrgId: c.buyerOrgId, providerUserId: c.providerUserId, providerOrgId: c.providerOrgId }, "either", "contract.sign");
+  if (!side || !["issued", "signed_buyer", "signed_provider"].includes(c.status)) return false;
+  return side === "buyer" ? !c.buyerSignedAt : !c.providerSignedAt;
+}
+
+/** The actions open to the actor on one project, with the row each one applies to. */
+export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$inferSelect): Promise<AvailableAction[]> {
+  const parties: DealParties = { buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId };
+  const out: AvailableAction[] = [];
+  const c = await first(d.select().from(s.contracts).where(eq(s.contracts.id, p.contractId)));
+  if (!c) return out;
+  if (canSignContract(a, c)) out.push({ key: "contract.sign", targetId: c.id });
+
+  const provUpdate = sideWith(a, parties, "provider", "project.update");
+  const buyerAccept = sideWith(a, parties, "buyer", "project.accept");
+  if (provUpdate && c.status === "active" && p.status === "scheduled") out.push({ key: "project.start", targetId: p.id });
+
+  const [ms, receipts, changes, invoices, reviews, disputes] = await Promise.all([
+    d.select({ id: s.milestones.id, status: s.milestones.status }).from(s.milestones).where(eq(s.milestones.projectId, p.id)),
+    d.select({ id: s.deliveryReceipts.id, status: s.deliveryReceipts.status }).from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, p.id)),
+    d.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), inArray(s.changeOrders.status, ["pending", "buyer_approved", "provider_approved"]))),
+    d.select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.projectId, p.id)),
+    d.select({ authorUserId: s.reviews.authorUserId, targetType: s.reviews.targetType }).from(s.reviews).where(eq(s.reviews.projectId, p.id)),
+    d.select({ status: s.disputes.status }).from(s.disputes).where(eq(s.disputes.projectId, p.id)),
+  ]);
+
+  if (provUpdate && p.status === "in_progress") for (const m of ms) if (m.status === "pending" || m.status === "in_progress") out.push({ key: "milestone.complete", targetId: m.id });
+  if (buyerAccept && p.status === "in_progress") for (const m of ms) if (m.status === "completed") out.push({ key: "milestone.accept", targetId: m.id });
+  const waitingReceipt = receipts.find((r) => r.status === "submitted");
+  if (provUpdate && ["scheduled", "in_progress"].includes(p.status) && !waitingReceipt) out.push({ key: "delivery.submit", targetId: p.id });
+  if (buyerAccept && waitingReceipt) out.push({ key: "delivery.accept", targetId: waitingReceipt.id });
+
+  // invoicing: the contract is signed and the work has started (agreed stages may fall due earlier: the stage card offers those)
+  if (sideWith(a, parties, "provider", "invoice.create") && ["active", "signed_buyer", "signed_provider", "completed", "disputed"].includes(c.status) && ["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) {
+    out.push({ key: "invoice.create", targetId: p.id });
+  }
+
+  const updater = sideWith(a, parties, "either", "project.update");
+  if (updater && ["scheduled", "in_progress", "awaiting_acceptance"].includes(p.status)) out.push({ key: "change.propose", targetId: p.id });
+  // a change order: the side that did not propose it decides; after one side agreed, the other side's yes is missing
+  if (updater) for (const co of changes) {
+    if (co.requestedByUserId === a.user.id) continue;
+    const proposer = await sideOfUser(d, parties, co.requestedByUserId);
+    const mine = co.status === "pending" ? proposer !== updater : co.status === (updater === "buyer" ? "provider_approved" : "buyer_approved");
+    if (mine) out.push({ key: "change.decide", targetId: co.id });
+  }
+
+  // payments reported by the other side: the counterparty confirms them
+  const payer = sideWith(a, parties, "either", "payment.confirm");
+  if (payer && invoices.length) {
+    const reported = await d.select({ id: s.payments.id, by: s.payments.reportedByUserId }).from(s.payments).where(and(inArray(s.payments.invoiceId, invoices.map((i) => i.id)), eq(s.payments.status, "reported")));
+    for (const r of reported) if (r.by !== a.user.id && (await sideOfUser(d, parties, r.by)) !== payer) out.push({ key: "payment.confirm", targetId: r.id });
+  }
+
+  const either = sideWith(a, parties, "either");
+  const openDispute = disputes.some((x) => !["resolved_buyer", "resolved_provider", "resolved_split", "cancelled"].includes(x.status));
+  if (either && !openDispute && DISPUTABLE_PROJECT.includes(p.status)) out.push({ key: "dispute.open", targetId: p.id });
+
+  // one review per side of a completed project (H1)
+  const reviewer = sideWith(a, parties, "either", "quote.view");
+  if (reviewer && p.status === "completed" && !reviews.some((r) => r.targetType === (reviewer === "buyer" ? "provider" : "buyer"))) out.push({ key: "review.leave", targetId: p.id });
+  return out;
+}

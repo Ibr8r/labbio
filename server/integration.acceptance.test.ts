@@ -9277,6 +9277,78 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     expect(await trailOf(inv.id, "invoice.status")).toEqual(["issued>partially_paid"]);
   });
 
+  it("availableActions match the procedures per company role; one review per side (H1); a colleague cannot confirm a payment; one open dispute; a reported payment leaves «pay» (M2)", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("R2 owner", "user", `r2-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    const fin = await mkUser("R2 finance", "user", `r2-f-${Date.now()}@labbio.test`);
+    const rdr = await mkUser("R2 reader", "user", `r2-r-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: fin.id, orgRole: "finance", status: "active" } as never);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: rdr.id, orgRole: "reader", status: "active" } as never);
+    const fc = caller(fin), rc = caller(rdr);
+    const prov = await newProvider("R2co", cat);
+    const req = await publish(oc, reqInput(cat, { buyerOrgId: orgId }));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "1000" }]);
+    await oc.quote.close({ requestId: req.id });
+    const aw = (await oc.award.accept({ quotationId: qid, confirm: true } as never)) as unknown as { contractId: string; projectId: string };
+    type G = { actions: Array<{ key: string; targetId?: string }> };
+    const keys = async (c: Caller) => ((await c.project.get({ id: aw.projectId })) as unknown as G).actions.map((x) => x.key).sort();
+
+    // signing: the owner may sign, a reader may not; the contract page says the same as the server
+    expect(await keys(oc)).toContain("contract.sign");
+    expect(await keys(rc)).not.toContain("contract.sign");
+    expect(((await rc.contract.get({ id: aw.contractId })) as { canSign: boolean }).canSign).toBe(false);
+    await expect(rc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Reader" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(((await oc.contract.get({ id: aw.contractId })) as { canSign: boolean }).canSign).toBe(true);
+    await oc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Owner" });
+    expect(((await oc.contract.get({ id: aw.contractId })) as { canSign: boolean }).canSign).toBe(false);
+    expect(await keys(prov.c)).toEqual(["contract.sign"]);
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Provider" });
+    expect(await keys(prov.c)).toEqual(expect.arrayContaining(["project.start", "delivery.submit"]));
+    expect(await keys(prov.c)).not.toContain("invoice.create"); // not before the work starts
+    await prov.c.project.start({ id: aw.projectId });
+    expect(await keys(prov.c)).toEqual(expect.arrayContaining(["invoice.create", "milestone.complete", "change.propose", "dispute.open"]));
+    expect(await keys(rc)).toEqual(["dispute.open"]); // M3 is a pending decision: today any member may open one
+
+    // payments: the finance colleague reports, the owner (same company) cannot confirm, the provider can
+    const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
+    const pendingPay = async (u: User) => (await pendingFor(u.id)).some((i) => i.key === `bi:${inv.id}`);
+    expect(await pendingPay(owner)).toBe(true);
+    const pay = (await fc.billing.reportPayment({ invoiceId: inv.id, amount: inv.total, method: "bank_transfer", idempotencyKey: `r2co-${Date.now()}` })) as { id: string };
+    expect(await pendingPay(owner)).toBe(false); // M2: reported in full, waiting for the provider, not asked again
+    await expect(oc.billing.confirmPayment({ paymentId: pay.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await keys(oc)).not.toContain("payment.confirm");
+    expect((await prov.c.project.get({ id: aw.projectId }) as unknown as G).actions).toContainEqual({ key: "payment.confirm", targetId: pay.id });
+    await prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+
+    // finish the work, then one review per side whoever writes it
+    for (const m of await db().select().from(s.milestones).where(eq(s.milestones.projectId, aw.projectId))) {
+      await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id });
+      expect(await keys(oc)).toContain("milestone.accept");
+      await oc.project.decideMilestone({ milestoneId: m.id, accept: true });
+    }
+    const rcpt = (await prov.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt" } as never)) as { receiptId: string };
+    expect(await keys(oc)).toContain("delivery.accept");
+    await oc.project.decideDelivery({ receiptId: rcpt.receiptId, accept: true });
+    expect(await keys(fc)).toContain("review.leave");
+    const both = await Promise.allSettled([
+      oc.review.create({ projectId: aw.projectId, rating: 5 } as never),
+      fc.review.create({ projectId: aw.projectId, rating: 1 } as never),
+    ]);
+    expect(both.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect((await db().select().from(s.reviews).where(and(eq(s.reviews.projectId, aw.projectId), eq(s.reviews.targetType, "provider"))))).toHaveLength(1);
+    expect(await keys(oc)).not.toContain("review.leave");
+    expect((await pendingFor(owner.id)).some((i) => i.key === `rv:${aw.projectId}`)).toBe(false);
+    expect((await pendingFor(fin.id)).some((i) => i.key === `rv:${aw.projectId}`)).toBe(false);
+    expect(await keys(prov.c)).toContain("review.leave"); // the provider's side still reviews the client
+
+    // one open dispute at a time; not on a project that cannot become disputed
+    await oc.dispute.open({ projectId: aw.projectId, reason: "quality", description: "The unit is noisy after handover, please review." } as never);
+    await expect(prov.c.dispute.open({ projectId: aw.projectId, reason: "payment", description: "Second dispute on the same project." } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/Project is disputed|already open/) });
+    expect(await keys(oc)).not.toContain("dispute.open");
+  });
+
   it("the state machines refuse skipped and reversed moves", async () => {
     const { canTransition, CONTRACT_SM, PAYMENT_SM, CHANGE_ORDER_SM, WARRANTY_CLAIM_SM, DISPUTE_SM } = await import("./domain/statemachine");
     expect(canTransition(CONTRACT_SM, "issued", "completed", "buyer")).toBe(false); // skipping signature and work

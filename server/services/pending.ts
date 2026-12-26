@@ -76,9 +76,14 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
   for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id, meta: { count: Number(p.n) } });
   const bCredited = await creditedFor(d, bInvoices.map((i) => i.id));
+  // M2: a payment already reported and waiting for the provider's confirmation is not asked for again
+  const bReported = new Map<string, number>();
+  if (bInvoices.length) for (const r of await d.select({ inv: s.payments.invoiceId, a: sql<string>`SUM(${s.payments.amount})` }).from(s.payments)
+    .where(and(inArray(s.payments.invoiceId, bInvoices.map((i) => i.id)), eq(s.payments.status, "reported"))).groupBy(s.payments.invoiceId)) bReported.set(r.inv, Number(r.a));
   for (const i of bInvoices) {
     const due = invoiceBalance(i, bCredited.get(i.id)).balanceDue;
     if (Number(due) <= 0) continue;
+    if (Number(due) - (bReported.get(i.id) ?? 0) <= 0.004) continue;
     const overdue = i.status === "overdue" || (i.dueDate != null && i.dueDate.getTime() < now.getTime());
     items.push({ key: `bi:${i.id}`, kind: "pay_invoice", side: "buyer", priority: overdue ? "high" : "normal", title: i.invoiceNo, ref: i.invoiceNo, dueAt: i.dueDate, path: `invoices/${i.id}`, projectId: i.projectId, meta: { amount: due, currency: i.currency, overdue, docType: i.type } });
   }
@@ -239,7 +244,8 @@ export async function transactionPendingFor(userId: number, now = new Date()): P
   const toReview = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, buyerUserId: s.projects.buyerUserId, at: s.projects.updatedAt })
     .from(s.projects)
     .where(and(mine(s.projects), eq(s.projects.status, "completed"), sql`${s.projects.updatedAt} >= ${since}`,
-      sql`NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.projectId = ${s.projects.id} AND rv.authorUserId = ${userId})`)).limit(LIMIT);
+      // H1: one review per side — gone once anyone on my side reviewed it
+      sql`NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.projectId = ${s.projects.id} AND (rv.authorUserId = ${userId} OR rv.targetType = IF(${s.projects.buyerUserId} = ${userId}, 'provider', 'buyer')))`)).limit(LIMIT);
   for (const p of toReview) out.push({ key: `rv:${p.id}`, kind: "leave_review", side: p.buyerUserId === userId ? "buyer" : "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=billing`, projectId: p.id });
 
   // goods return requests on a merchant's orders: the merchant decides them (in the merchant's account)

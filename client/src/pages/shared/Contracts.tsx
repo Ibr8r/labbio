@@ -159,8 +159,9 @@ export function ContractDetail({ id, scope }: { id: string; scope: Scope }) {
   const snap = snapshotOf(c);
   const items = snap.items ?? [];
   const signed = c.side === "buyer" ? c.buyerSignedAt : c.providerSignedAt;
-  const canSign = !signed && ["issued", "signed_buyer", "signed_provider"].includes(c.status);
-  const signReason = signed ? L("وقّعت هذا العقد بالفعل.","You already signed this contract.") : !["issued", "signed_buyer", "signed_provider"].includes(c.status) ? L("العقد لم يعد بانتظار التوقيع.","The contract is no longer awaiting signatures.") : undefined;
+  // R2: the server's answer (state, my side's signature and the company role that may sign)
+  const canSign = Boolean(c.canSign);
+  const signReason = !signed && !canSign && ["issued", "signed_buyer", "signed_provider"].includes(c.status) ? L("دورك في الشركة لا يسمح بتوقيع العقود.","Your company role cannot sign contracts.") : signed ? L("وقّعت هذا العقد بالفعل.","You already signed this contract.") : !["issued", "signed_buyer", "signed_provider"].includes(c.status) ? L("العقد لم يعد بانتظار التوقيع.","The contract is no longer awaiting signatures.") : undefined;
   const canCancel = c.side === "buyer" && !c.buyerSignedAt && !c.providerSignedAt && c.project?.status === "awaiting_confirmation" && c.status === "issued" && !!c.award;
   const cancelReason = c.side !== "buyer" ? L("يلغي العميل أو فريق الدعم فقط الترسية غير الموقعة.","Only the client or staff can cancel an unsigned award.") : c.buyerSignedAt || c.providerSignedAt ? L("لا يمكن إلغاء عقد موقّع من هنا. استخدم الدعم أو النزاع.","A signed contract cannot be cancelled here; use support or a dispute.") : c.project?.status !== "awaiting_confirmation" ? L("بدأ التنفيذ؛ استخدم الدعم أو النزاع.","Work has started; use support or a dispute.") : L("يتطلب الإلغاء ترسية نشطة وعقداً صادراً قبل التوقيع.","Cancellation requires an active award and an issued, unsigned contract.");
   const typeLabel = c.type === "purchase_order" || c.type === "lpo" ? L("أمر شراء محلي (LPO)", "Local purchase order (LPO)") : c.type === "rental_agreement" ? L("عقد إيجار", "Rental agreement") : L("عقد خدمات", "Service contract");

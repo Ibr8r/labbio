@@ -562,6 +562,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "You already declared for this tender": "سبق أن أفصحت في هذه المناقصة",
   "You already gave your final offer in this round": "قدّمت عرضك النهائي في هذه الجولة بالفعل",
   "You already reviewed this project": "قيّمت هذا المشروع بالفعل",
+  "Your side already reviewed this project": "قُيّم هذا المشروع من جهتكم بالفعل",
+  "A dispute is already open on this project": "يوجد نزاع مفتوح على هذا المشروع بالفعل",
   "You already signed this contract": "وقّعت هذا العقد بالفعل",
   "This record was changed by another action; reload and try again": "تغيّر هذا السجل بإجراء آخر في اللحظة نفسها؛ حدّث الصفحة وأعد المحاولة",
   "You are already prequalified for this tender": "أنت مؤهَّل مسبقاً لهذه المناقصة بالفعل",
