@@ -103,6 +103,26 @@ export function hasValidCronSecret(req: Request): boolean {
   return expectedBytes.length === suppliedBytes.length && crypto.timingSafeEqual(expectedBytes, suppliedBytes);
 }
 
+/** Express write routes that rely on the session cookie (the others use a signed link, a secret or an API key). */
+export const COOKIE_WRITE_PATHS = ["/api/files", "/api/intake/transcribe", "/api/users/me/avatar", "/api/providers/mine/logo"];
+
+/**
+ * True when a browser sent this write from another site. A browser always sends Origin on a cross-site POST or DELETE;
+ * no Origin means a non-browser client (it holds the cookie itself), and "null" (sandboxed frames, some redirects) is refused.
+ */
+export function crossSiteWrite(origin: string | undefined, allowedHosts: string[]): boolean {
+  if (origin === undefined || origin === "") return false;
+  let host: string;
+  try { host = new URL(origin).host.toLowerCase(); } catch { return true; }
+  return !allowedHosts.includes(host);
+}
+
+function allowedWriteHosts(req: Request): string[] {
+  const hosts = [req.get("host"), req.get("x-forwarded-host")?.split(",")[0]?.trim()];
+  try { if (ENV.appBaseUrl) hosts.push(new URL(ENV.appBaseUrl).host); } catch { /* not a URL: ignored */ }
+  return hosts.filter((h): h is string => Boolean(h)).map((h) => h.toLowerCase());
+}
+
 /* ---------------------------------------------------------------- authorization */
 
 /**
@@ -198,6 +218,13 @@ export function registerAppRoutes(app: Express) {
     res.setHeader("Retry-After", "300");
     if (req.accepts(["json", "html"]) === "html") return res.status(503).type("text/plain; charset=utf-8").send("الموقع في وضع الصيانة ولا يمكن حفظ التغيير الآن. حاول لاحقاً.\nThe site is under maintenance: the change cannot be saved now. Please try again later.");
     return res.status(503).json({ error: READ_ONLY_ERROR });
+  });
+  // S4: the session cookie is SameSite=None outside localhost, so a form on another site could upload in the signed-in
+  // person's name. Writes that authenticate with the cookie outside tRPC (tRPC only accepts JSON) must come from this site.
+  app.use(COOKIE_WRITE_PATHS, (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method) || !crossSiteWrite(req.get("origin"), allowedWriteHosts(req))) return next();
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(403).json({ error: "Cross-site request refused" });
   });
   // «ربط الأنظمة»: read-only company API with company keys (services/companyApi)
   registerCompanyApi(app);

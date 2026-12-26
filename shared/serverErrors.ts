@@ -613,6 +613,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Attachments can only be added while the offer is a draft": "تُضاف المرفقات والعرض مسودة فقط",
   "Audio file exceeds maximum size limit": "الملف الصوتي أكبر من الحد المسموح",
   "Authentication required": "سجّل الدخول أولاً",
+  "Cross-site request refused": "رُفض الطلب لأنه أُرسل من موقع آخر. أعد المحاولة من صفحة لبيبد نفسها",
   "Consent is required to send the recording for transcription": "يلزم موافقتك لإرسال التسجيل لتحويله إلى نص",
   "Could not generate document": "تعذّر إنشاء المستند",
   "Demo user not found": "لم يُعثر على المستخدم التجريبي",

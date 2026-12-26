@@ -1338,6 +1338,29 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
     expect((await http(buyer, "/api/files", { method: "POST", body: badCtx })).status).toBe(400);
   });
 
+  it("S4: cookie-authenticated uploads and removals refuse another site's form (cross-site request forgery)", async () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const form = () => { const f = new FormData(); f.append("context", "avatar"); f.append("files", new Blob([PNG], { type: "image/png" }), "me.png"); return f; };
+    const before = (await db().select({ k: s.users.avatarKey }).from(s.users).where(eq(s.users.id, buyer.id)))[0].k;
+    for (const origin of ["https://evil.example", "null"]) {
+      const r = await http(buyer, "/api/files", { method: "POST", body: form(), headers: { origin } });
+      expect(r.status).toBe(403);
+      expect((await http(buyer, "/api/users/me/avatar", { method: "DELETE", headers: { origin } })).status).toBe(403);
+      expect((await http(buyer, "/api/intake/transcribe", { method: "POST", body: new FormData(), headers: { origin } })).status).toBe(403);
+    }
+    // nothing changed on the person's account
+    expect((await db().select({ k: s.users.avatarKey }).from(s.users).where(eq(s.users.id, buyer.id)))[0].k).toBe(before);
+    // the platform's own page (same host) and non-browser clients (no Origin) are unaffected
+    const host = new URL(base).host;
+    const same = await http(buyer, "/api/files", { method: "POST", body: form(), headers: { origin: `http://${host}` } });
+    expect(same.status).not.toBe(403);
+    const { crossSiteWrite } = await import("./http/app");
+    expect(crossSiteWrite(undefined, [host])).toBe(false);
+    expect(crossSiteWrite(`http://${host}`, [host])).toBe(false);
+    expect(crossSiteWrite("https://labbio-demo.up.railway.app.evil.example", ["labbio-demo.up.railway.app"])).toBe(true);
+    expect(crossSiteWrite("not a url", [host])).toBe(true);
+  });
+
   it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
     const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
     const victim = (await publish(buyerC, reqInput(catIds["air-conditioning-installation"], { title: "Victim request for injection test", description: "A buyer request whose attachment list must only contain the buyer's own files." }))) as { id: string };
