@@ -11,7 +11,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, db, type Actor } from "./core";
-import { orgCan } from "../domain/permissions";
+import { orgCan, type OrgCapability } from "../domain/permissions";
+import type { AnyColumn } from "drizzle-orm";
 import { decidesAs } from "./approvalDelegation";
 import { billingSchedule, periodStarted } from "./maintenance";
 import { providerLinkFor, scopeFor } from "./notifyScope";
@@ -53,13 +54,22 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   const d = db();
   const items: PendingItem[] = [];
   const soon = new Date(now.getTime() + 7 * 86400_000);
+  // M1: a company's deal waits for whoever holds the right in that company (the same rule as partyAccess), not only for
+  // the person who created the request; a personal deal stays with its owner
+  const roles = await d.select({ orgId: s.organizationMembers.orgId, role: s.organizationMembers.orgRole }).from(s.organizationMembers)
+    .innerJoin(s.organizations, eq(s.organizations.id, s.organizationMembers.orgId))
+    .where(and(eq(s.organizationMembers.userId, userId), eq(s.organizationMembers.status, "active"), eq(s.organizations.type, "buyer_company")));
+  const buyerWith = (userCol: AnyColumn, orgCol: AnyColumn, cap: OrgCapability) => {
+    const orgs = roles.filter((r) => orgCan(r.role as never, cap)).map((r) => r.orgId);
+    return orgs.length ? sql`((${orgCol} IS NULL AND ${userCol} = ${userId}) OR ${orgCol} IN ${orgs})` : sql`(${orgCol} IS NULL AND ${userCol} = ${userId})`;
+  };
 
   const [bContracts, bRequests, bDeliveries, bInvoices, pContracts, pStart, pReconfirm] = await Promise.all([
-    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title, pid: PROJECT_OF_CONTRACT }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.buyerUserId, userId), inArray(s.contracts.status, ["issued", "signed_provider"]))).limit(LIMIT),
+    d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title, pid: PROJECT_OF_CONTRACT }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(buyerWith(s.contracts.buyerUserId, s.contracts.buyerOrgId, "contract.sign"), inArray(s.contracts.status, ["issued", "signed_provider"]))).limit(LIMIT),
     d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title, closedAt: s.serviceRequests.closedAt, offers: sql<number>`(SELECT COUNT(*) FROM quotations q WHERE q.requestId = service_requests.id AND q.status IN ${ACTIVE_Q})`, liveRound: sql<number>`(SELECT COUNT(*) FROM final_offer_rounds f WHERE f.requestId = service_requests.id AND f.status = 'open' AND f.deadline > ${now})` })
-      .from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, userId), eq(s.serviceRequests.status, "closed"))).limit(LIMIT),
-    d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, at: s.projects.updatedAt }).from(s.projects).where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "awaiting_acceptance"))).limit(LIMIT),
-    d.select().from(s.invoices).where(and(eq(s.invoices.buyerUserId, userId), inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"]))).limit(LIMIT),
+      .from(s.serviceRequests).where(and(buyerWith(s.serviceRequests.buyerUserId, s.serviceRequests.buyerOrgId, "quote.decide"), eq(s.serviceRequests.status, "closed"))).limit(LIMIT),
+    d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, at: s.projects.updatedAt }).from(s.projects).where(and(buyerWith(s.projects.buyerUserId, s.projects.buyerOrgId, "project.accept"), eq(s.projects.status, "awaiting_acceptance"))).limit(LIMIT),
+    d.select().from(s.invoices).where(and(buyerWith(s.invoices.buyerUserId, s.invoices.buyerOrgId, "payment.confirm"), inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, ["issued", "pending", "partially_paid", "overdue"]))).limit(LIMIT),
     d.select({ id: s.contracts.id, no: s.contracts.contractNo, at: s.contracts.issuedAt, title: s.serviceRequests.title, pid: PROJECT_OF_CONTRACT }).from(s.contracts).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.contracts.requestId)).where(and(eq(s.contracts.providerUserId, userId), inArray(s.contracts.status, ["issued", "signed_buyer"]))).limit(LIMIT),
     d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, start: s.projects.startDate }).from(s.projects).where(and(eq(s.projects.providerUserId, userId), eq(s.projects.status, "scheduled"))).limit(LIMIT),
     d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, deadline: s.serviceRequests.quotesDeadline }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
@@ -72,7 +82,7 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   // milestones the provider reported done, waiting for the buyer to accept or send back (one item per project)
   const bMilestones = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, n: sql<number>`COUNT(${s.milestones.id})`, at: sql<Date>`MAX(${s.milestones.completedAt})` })
     .from(s.milestones).innerJoin(s.projects, eq(s.projects.id, s.milestones.projectId))
-    .where(and(eq(s.projects.buyerUserId, userId), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
+    .where(and(buyerWith(s.projects.buyerUserId, s.projects.buyerOrgId, "project.accept"), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
     .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
   for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id, meta: { count: Number(p.n) } });
   const bCredited = await creditedFor(d, bInvoices.map((i) => i.id));

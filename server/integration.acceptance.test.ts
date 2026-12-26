@@ -9298,6 +9298,9 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     // signing: the owner may sign, a reader may not; the contract page says the same as the server
     expect(await keys(oc)).toContain("contract.sign");
     expect(await keys(rc)).not.toContain("contract.sign");
+    // M1: «بانتظارك» follows the same right: the reader is not asked to sign
+    expect((await pendingFor(owner.id)).some((i) => i.key === `bc:${aw.contractId}`)).toBe(true);
+    expect((await pendingFor(rdr.id)).some((i) => i.key === `bc:${aw.contractId}`)).toBe(false);
     expect(((await rc.contract.get({ id: aw.contractId })) as { canSign: boolean }).canSign).toBe(false);
     await expect(rc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Reader" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(((await oc.contract.get({ id: aw.contractId })) as { canSign: boolean }).canSign).toBe(true);
@@ -9315,6 +9318,9 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
     const pendingPay = async (u: User) => (await pendingFor(u.id)).some((i) => i.key === `bi:${inv.id}`);
     expect(await pendingPay(owner)).toBe(true);
+    expect(await pendingPay(fin)).toBe(true); // M1: finance, who pays, now sees the invoice too
+    expect(await pendingPay(rdr)).toBe(false);
+    expect((await withAccounts(fin.id, await pendingFor(fin.id))).find((i) => i.key === `bi:${inv.id}`)?.account).toBe(`company:${orgId}`);
     const pay = (await fc.billing.reportPayment({ invoiceId: inv.id, amount: inv.total, method: "bank_transfer", idempotencyKey: `r2co-${Date.now()}` })) as { id: string };
     expect(await pendingPay(owner)).toBe(false); // M2: reported in full, waiting for the provider, not asked again
     await expect(oc.billing.confirmPayment({ paymentId: pay.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
