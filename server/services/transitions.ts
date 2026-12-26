@@ -1,0 +1,48 @@
+/**
+ * R2: one way to change the state of a contract, invoice, payment, change order, dispute or warranty claim.
+ * - the move must be allowed by the document's state machine (domain/statemachine.ts) for that side;
+ * - the row changes only if it is still in the state it was read in, so a concurrent or repeated request fails
+ *   with CONFLICT instead of overwriting (no double execution, no approve-then-reject flip);
+ * - every change of state is written to the audit log (`<entity>.status`, before/after).
+ * Callers lock the row (SELECT … FOR UPDATE) when the decision depends on other rows too.
+ */
+import { TRPCError } from "@trpc/server";
+import { and, eq } from "drizzle-orm";
+import type { MySqlColumn } from "drizzle-orm/mysql-core";
+import { assertTransition, TransitionError, type Actor, type SM } from "../domain/statemachine";
+import { audit, type DbOrTx } from "./core";
+
+type StatusTable = { id: MySqlColumn; status: MySqlColumn };
+
+export const STATUS_CONFLICT = "This record was changed by another action; reload and try again";
+
+export async function moveStatus<S extends string>(tx: DbOrTx, o: {
+  sm: SM<S>;
+  table: StatusTable;
+  entityType: string;
+  id: string;
+  from: S;
+  to: S;
+  by: Actor;
+  set?: Record<string, unknown>;
+  actorUserId?: number | null;
+  requestId?: string | null;
+  reason?: string | null;
+  /** the audit log's role label when it says more than the side (e.g. a company role) */
+  auditRole?: string;
+}) {
+  if (o.from !== o.to) {
+    try { assertTransition(o.sm, o.from, o.to, o.by); } catch (e) {
+      if (e instanceof TransitionError) throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+      throw e;
+    }
+  }
+  const res = await (tx as unknown as { update: (t: unknown) => { set: (v: unknown) => { where: (w: unknown) => Promise<unknown> } } })
+    .update(o.table).set({ ...(o.set ?? {}), status: o.to }).where(and(eq(o.table.id, o.id), eq(o.table.status, o.from)));
+  // mysql2 reports matched rows (FOUND_ROWS): 0 means the row left the expected state meanwhile
+  const header = (Array.isArray(res) ? res[0] : res) as { affectedRows?: number } | undefined;
+  if (header && typeof header.affectedRows === "number" && header.affectedRows === 0) throw new TRPCError({ code: "CONFLICT", message: STATUS_CONFLICT });
+  if (o.from !== o.to) {
+    await audit(tx, { actorUserId: o.actorUserId ?? null, actorRole: o.auditRole ?? o.by, action: `${o.entityType}.status`, entityType: o.entityType, entityId: o.id, requestId: o.requestId ?? null, reason: o.reason ?? null, before: { status: o.from }, after: { status: o.to } });
+  }
+}

@@ -12,6 +12,8 @@ import { actorProcedure, audit, badRequest, db, newId, notFound, notify, type Db
 import { accountInput, parseAccount, partyFilter } from "./accountScope";
 import { partyAccess } from "./deals";
 import { nextDocNo } from "../domain/docnum";
+import { WARRANTY_CLAIM_SM } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 
 export const MAX_PROOF_FILES = 10;
 const MAX_OPEN_CLAIMS = 5;
@@ -157,7 +159,7 @@ export const warrantyRouter = router({
       if (c.status !== "open") throw badRequest(`Claim is ${c.status}`);
       if (!input.accept && (!input.note || input.note.length < 5)) throw badRequest("Explain why the claim is not covered");
       if (input.visitAt && input.visitAt.getTime() < Date.now() - DAY) throw badRequest("The visit date is in the past");
-      await tx.update(s.warrantyClaims).set({ status: input.accept ? "accepted" : "declined", providerNote: input.note ? clean(input.note) : null, visitAt: input.accept ? input.visitAt ?? null : null, respondedAt: new Date() }).where(eq(s.warrantyClaims.id, c.id));
+      await moveStatus(tx, { sm: WARRANTY_CLAIM_SM, table: s.warrantyClaims, entityType: "warranty_claim", id: c.id, from: c.status, to: input.accept ? "accepted" : "declined", by: "provider", actorUserId: a.user.id, requestId: p.requestId, set: { providerNote: input.note ? clean(input.note) : null, visitAt: input.accept ? input.visitAt ?? null : null, respondedAt: new Date() } });
       await notify(tx, withOwner(p, "buyer"), input.accept
         ? { type: "warranty.claim_accepted", titleAr: "المزوّد قبل طلب الضمان", titleEn: "Warranty claim accepted", bodyAr: `${c.claimNo}: سيعالج المزوّد المشكلة.`, bodyEn: `${c.claimNo}: the provider will fix it.`, link: `/app/projects/${p.id}`, dedupeKey: `wcl-acc:${c.id}` }
         : { type: "warranty.claim_declined", titleAr: "المزوّد اعتذر عن طلب الضمان", titleEn: "Warranty claim declined", bodyAr: `${c.claimNo}: ${clean(input.note!).slice(0, 160)}`, bodyEn: `${c.claimNo}: ${clean(input.note!).slice(0, 160)}`, link: `/app/projects/${p.id}`, priority: "high", dedupeKey: `wcl-dec:${c.id}` });
@@ -173,7 +175,7 @@ export const warrantyRouter = router({
       const { c, p } = await loadClaim(tx, input.claimId, true);
       partyAccess(a, parties(p), "provider", "project.update");
       if (!["open", "accepted"].includes(c.status)) throw badRequest(`Claim is ${c.status}`);
-      await tx.update(s.warrantyClaims).set({ status: "fixed", fixedAt: new Date(), respondedAt: c.respondedAt ?? new Date(), providerNote: input.note ? clean(input.note) : c.providerNote }).where(eq(s.warrantyClaims.id, c.id));
+      await moveStatus(tx, { sm: WARRANTY_CLAIM_SM, table: s.warrantyClaims, entityType: "warranty_claim", id: c.id, from: c.status, to: "fixed", by: "provider", actorUserId: a.user.id, requestId: p.requestId, set: { fixedAt: new Date(), respondedAt: c.respondedAt ?? new Date(), providerNote: input.note ? clean(input.note) : c.providerNote } });
       await linkProofFiles(tx, a.user.id, p.id, input.attachmentIds, { warrantyClaimId: c.id });
       await notify(tx, withOwner(p, "buyer"), { type: "warranty.claim_fixed", titleAr: "عولجت مشكلة الضمان، أكّد من فضلك", titleEn: "Warranty fix ready for your confirmation", bodyAr: `${c.claimNo}: يقول المزوّد إن المشكلة عولجت.`, bodyEn: `${c.claimNo}: the provider says it is fixed.`, link: `/app/projects/${p.id}`, priority: "high", dedupeKey: `wcl-fix:${c.id}:${Date.now()}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "warranty.claim_fixed", entityType: "warranty_claim", entityId: c.id, requestId: p.requestId, after: { files: input.attachmentIds.length } });
@@ -189,7 +191,7 @@ export const warrantyRouter = router({
       partyAccess(a, parties(p), "buyer", "project.accept");
       if (c.status !== "fixed") throw badRequest(`Claim is ${c.status}`);
       if (!input.resolved && (!input.comment || input.comment.length < 5)) throw badRequest("Say what is still wrong");
-      await tx.update(s.warrantyClaims).set(input.resolved ? { status: "closed", closedAt: new Date() } : { status: "accepted", fixedAt: null, description: `${c.description}\n\n— ${clean(input.comment!)}` }).where(eq(s.warrantyClaims.id, c.id));
+      await moveStatus(tx, { sm: WARRANTY_CLAIM_SM, table: s.warrantyClaims, entityType: "warranty_claim", id: c.id, from: c.status, to: input.resolved ? "closed" : "accepted", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, set: input.resolved ? { closedAt: new Date() } : { fixedAt: null, description: `${c.description}\n\n— ${clean(input.comment!)}` } });
       await notify(tx, withOwner(p, "provider"), input.resolved
         ? { type: "warranty.claim_closed", titleAr: "أكّد العميل معالجة طلب الضمان", titleEn: "Client confirmed the warranty fix", bodyAr: c.claimNo, bodyEn: c.claimNo, link: `/provider/projects/${p.id}`, dedupeKey: `wcl-close:${c.id}` }
         : { type: "warranty.claim_reopened", titleAr: "المشكلة لم تُحل بعد", titleEn: "The problem is not fixed yet", bodyAr: `${c.claimNo}: ${clean(input.comment!).slice(0, 160)}`, bodyEn: `${c.claimNo}: ${clean(input.comment!).slice(0, 160)}`, link: `/provider/projects/${p.id}`, priority: "high", dedupeKey: `wcl-reo:${c.id}:${Date.now()}` });

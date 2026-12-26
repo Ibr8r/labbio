@@ -44,7 +44,8 @@ import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
-import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
+import { assertTransition, CHANGE_ORDER_SM, CONTRACT_SM, DISPUTE_SM, INVOICE_SM, PAYMENT_SM, PROJECT_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
@@ -412,7 +413,7 @@ export const awardRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const x = must(await first(tx.select().from(s.awards).where(eq(s.awards.id, input.id))), "Award");
+      const x = must(await first(tx.select().from(s.awards).where(eq(s.awards.id, input.id)).for("update")), "Award");
       // undoing the award is the company's decision again: the same right as making it (quote.decide)
       const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either", "quote.decide");
       if (x.status !== "active") throw badRequest("Award is not active");
@@ -422,7 +423,7 @@ export const awardRouter = router({
       if (p && p.status !== "awaiting_confirmation") throw badRequest("Work has started; use the dispute or support flow");
       if (side === "provider") throw forbidden("Only the buyer or staff can cancel an award");
       await tx.update(s.awards).set({ status: "cancelled", reason: input.reason }).where(eq(s.awards.id, x.id));
-      if (c) await tx.update(s.contracts).set({ status: "cancelled" }).where(eq(s.contracts.id, c.id));
+      if (c) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.reason });
       if (c) await cancelStages(tx, c.id);
       if (p) await tx.update(s.projects).set({ status: "cancelled" }).where(eq(s.projects.id, p.id));
       // restore items
@@ -526,7 +527,8 @@ export const contractRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const c = must(await first(tx.select().from(s.contracts).where(eq(s.contracts.id, input.id))), "Contract");
+      // locked: the buyer and the provider signing at the same moment must end in "active", not in one side's state (R2)
+      const c = must(await first(tx.select().from(s.contracts).where(eq(s.contracts.id, input.id)).for("update")), "Contract");
       const side = partyAccess(a, { buyerUserId: c.buyerUserId, buyerOrgId: c.buyerOrgId, providerUserId: c.providerUserId, providerOrgId: c.providerOrgId }, "either", "contract.sign");
       if (!["issued", "signed_buyer", "signed_provider"].includes(c.status)) throw badRequest(`Contract is ${c.status}`);
       const now = new Date();
@@ -536,12 +538,12 @@ export const contractRouter = router({
         const signedAt = now;
         const documentHash = createHash("sha256").update(JSON.stringify({ contractId: c.id, contractNo: c.contractNo, version: c.version, snapshot: c.snapshot, total: c.total, currency: c.currency })).digest("hex");
         await tx.insert(s.contractSignatures).values({ id: newId(), contractId: c.id, side, signerUserId: a.user.id, typedName: input.typedName.trim(), documentHash, signedAt, ipAddress: reqIp, userAgent: reqUa });
-        await tx.update(s.contracts).set({ buyerSignedAt: signedAt, buyerSignedBy: a.user.id, status: c.providerSignedAt ? "active" : "signed_buyer" }).where(eq(s.contracts.id, c.id));
+        await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: c.providerSignedAt ? "active" : "signed_buyer", by: "buyer", actorUserId: a.user.id, requestId: c.requestId, set: { buyerSignedAt: signedAt, buyerSignedBy: a.user.id } });
       } else if (side === "provider" && !c.providerSignedAt) {
         const signedAt = now;
         const documentHash = createHash("sha256").update(JSON.stringify({ contractId: c.id, contractNo: c.contractNo, version: c.version, snapshot: c.snapshot, total: c.total, currency: c.currency })).digest("hex");
         await tx.insert(s.contractSignatures).values({ id: newId(), contractId: c.id, side, signerUserId: a.user.id, typedName: input.typedName.trim(), documentHash, signedAt, ipAddress: reqIp, userAgent: reqUa });
-        await tx.update(s.contracts).set({ providerSignedAt: signedAt, providerSignedBy: a.user.id, status: c.buyerSignedAt ? "active" : "signed_provider" }).where(eq(s.contracts.id, c.id));
+        await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: c.buyerSignedAt ? "active" : "signed_provider", by: "provider", actorUserId: a.user.id, requestId: c.requestId, set: { providerSignedAt: signedAt, providerSignedBy: a.user.id } });
       } else throw badRequest("You already signed this contract");
       const updated = await loadContract(tx, c.id);
       if (updated.status === "active") {
@@ -866,7 +868,7 @@ export const projectRouter = router({
       const handover = new Date();
       const warrantyMonths = agreedWarrantyMonths(c.snapshot);
       await tx.update(s.projects).set({ progress: 100, endDate: handover, warrantyMonths, warrantyEndsAt: warrantyMonths ? addMonths(handover, warrantyMonths) : null }).where(eq(s.projects.id, p.id));
-      await tx.update(s.contracts).set({ status: "completed" }).where(eq(s.contracts.id, c.id));
+      await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "completed", by: "buyer", actorUserId: a.user.id, requestId: p.requestId });
       await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(partyProfileIs(p.providerUserId, p.providerOrgId));
       const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));
       const allDone = siblings.every((x) => x.id === p.id || x.status === "completed");
@@ -917,7 +919,7 @@ async function partySideOf(tx: DbOrTx, p: typeof s.projects.$inferSelect, userId
 
 /** One party's decision on a change order; a company's approval policy may hold the company's agreement first. */
 async function decideChangeTx(tx: DbOrTx, a: Actor, input: { changeOrderId: string; approve: boolean; comment?: string }, approved = false) {
-  const co = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, input.changeOrderId))), "Change order");
+  const co = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, input.changeOrderId)).for("update")), "Change order");
   const p = await loadProject(tx, co.projectId);
   const side = partyAccess(a, await projectParties(p), "either", PROJECT_SIDE_CAP.update);
   if (!["pending", "buyer_approved", "provider_approved"].includes(co.status)) throw badRequest(`Change order is ${co.status}`);
@@ -935,14 +937,15 @@ async function decideChangeTx(tx: DbOrTx, a: Actor, input: { changeOrderId: stri
   // proposing a change is that side's agreement: the other side's yes approves it (a colleague of the proposer cannot)
   const proposerSide = await partySideOf(tx, p, co.requestedByUserId);
   if (side === proposerSide && co.status === "pending") throw forbidden("The other party must decide on this change order");
+  const coMove = (to: ChangeOrderStatus, set?: Record<string, unknown>) => moveStatus(tx, { sm: CHANGE_ORDER_SM, table: s.changeOrders, entityType: "change_order", id: co.id, from: co.status, to, by: side, actorUserId: a.user.id, requestId: p.requestId, set });
   if (!input.approve) {
-    await tx.update(s.changeOrders).set({ status: "rejected" }).where(eq(s.changeOrders.id, co.id));
+    await coMove("rejected");
   } else if (co.status === "pending") {
-    await tx.update(s.changeOrders).set({ status: "approved", ...(side === "buyer" ? { buyerApprovedAt: new Date() } : { providerApprovedAt: new Date() }) }).where(eq(s.changeOrders.id, co.id));
+    await coMove("approved", side === "buyer" ? { buyerApprovedAt: new Date() } : { providerApprovedAt: new Date() });
   } else if (side === "buyer") {
-    await tx.update(s.changeOrders).set({ status: co.status === "provider_approved" ? "approved" : "buyer_approved", buyerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
+    await coMove(co.status === "provider_approved" ? "approved" : "buyer_approved", { buyerApprovedAt: new Date() });
   } else {
-    await tx.update(s.changeOrders).set({ status: co.status === "buyer_approved" ? "approved" : "provider_approved", providerApprovedAt: new Date() }).where(eq(s.changeOrders.id, co.id));
+    await coMove(co.status === "buyer_approved" ? "approved" : "provider_approved", { providerApprovedAt: new Date() });
   }
   const after = must(await first(tx.select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id))), "Change order");
   if (after.status === "approved") {
@@ -1141,18 +1144,21 @@ export const billingRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, input.paymentId))), "Payment");
-      const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, pay.invoiceId))), "Invoice");
+      // the invoice is locked first: two payments of one invoice confirmed together must both count (R2)
+      // locking reads only before the sums (payment, then invoice): a plain read, or FOR UPDATE OF (which reads the other table plainly), would fix the snapshot before the lock wait
+      const invId = lock(await selectForUpdate<{ id: string }>(tx, sql`SELECT i.id FROM invoices i JOIN payments p ON p.invoiceId = i.id WHERE p.id = ${input.paymentId} FOR UPDATE`), "Payment").id;
+      const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, invId)).for("update")), "Invoice");
+      const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, input.paymentId)).for("update")), "Payment");
       const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "payment.confirm");
       if (pay.status !== "reported") throw badRequest(`Payment is ${pay.status}`);
       if (pay.reportedByUserId === a.user.id) throw forbidden("The party that reported a payment cannot confirm it; the counterparty must confirm");
       if (!input.accept) {
-        await tx.update(s.payments).set({ status: "failed", note: input.note ?? pay.note }).where(eq(s.payments.id, pay.id));
+        await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "failed", by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { note: input.note ?? pay.note } });
       } else {
-        await tx.update(s.payments).set({ status: "confirmed", confirmedByUserId: a.user.id }).where(eq(s.payments.id, pay.id));
+        await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "confirmed", by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { confirmedByUserId: a.user.id } });
         const paid = await netPaid(tx, inv.id);
         const st = settledStatus(inv, paid, (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0));
-        await tx.update(s.invoices).set({ amountPaid: round2(paid), status: st }).where(eq(s.invoices.id, inv.id));
+        await moveStatus(tx, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status, to: st, by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { amountPaid: round2(paid) } });
       }
       await notify(tx, [pay.reportedByUserId], { type: input.accept ? "payment.confirmed" : "payment.failed", titleEn: input.accept ? "Payment confirmed" : "Payment not confirmed", titleAr: input.accept ? "تم تأكيد الدفعة" : "لم تُؤكد الدفعة", bodyEn: `${pay.paymentNo} on ${inv.invoiceNo}.`, bodyAr: `الدفعة ${pay.paymentNo} على ${inv.invoiceNo}.`, link: side === "buyer" ? `/provider/invoices/${inv.id}` : `/app/invoices/${inv.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: input.accept ? "payment.confirm" : "payment.reject", entityType: "invoice", entityId: inv.id, after: { paymentId: pay.id } });
@@ -1192,8 +1198,9 @@ export const billingRouter = router({
     const d = db();
     return d.transaction(async (tx) => {
       const rf = must((await selectForUpdate<typeof s.refunds.$inferSelect>(tx, sql`SELECT * FROM refunds WHERE id = ${input.refundId} FOR UPDATE`))[0], "Refund");
-      const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, rf.paymentId))), "Payment");
-      const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, pay.invoiceId))), "Invoice");
+      const invId = lock(await selectForUpdate<{ id: string }>(tx, sql`SELECT i.id FROM invoices i JOIN payments p ON p.invoiceId = i.id WHERE p.id = ${rf.paymentId} FOR UPDATE`), "Payment").id;
+      const inv = must(await first(tx.select().from(s.invoices).where(eq(s.invoices.id, invId)).for("update")), "Invoice");
+      const pay = must(await first(tx.select().from(s.payments).where(eq(s.payments.id, rf.paymentId)).for("update")), "Payment");
       const side = partyAccess(a, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId }, "either", "payment.confirm");
       if (side !== "buyer") throw forbidden("The buyer confirms that a refund was received; the provider requested it");
       if (rf.status !== "pending") throw badRequest(`Refund is ${rf.status}`);
@@ -1204,12 +1211,12 @@ export const billingRouter = router({
         await tx.update(s.refunds).set({ status: "processed", approvedByUserId: a.user.id }).where(eq(s.refunds.id, rf.id));
         // a payment counts as refunded only once its refunds cover all of it; a partial refund leaves it confirmed
         const back = (await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "processed")))).reduce((acc, x) => acc.plus(x.a), D(0));
-        if (back.gte(pay.amount)) await tx.update(s.payments).set({ status: "refunded", note: input.note ?? pay.note }).where(eq(s.payments.id, pay.id));
+        if (back.gte(pay.amount)) await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "refunded", by: "buyer", actorUserId: a.user.id, requestId: inv.requestId, set: { note: input.note ?? pay.note } });
         else if (input.note) await tx.update(s.payments).set({ note: input.note }).where(eq(s.payments.id, pay.id));
         const paid = await netPaid(tx, inv.id);
         const credited = (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0);
         const st = paid.lte(0) && D(inv.total).minus(credited).gt(0) ? "refunded" : settledStatus(inv, paid, credited);
-        await tx.update(s.invoices).set({ amountPaid: round2(paid), status: st }).where(eq(s.invoices.id, inv.id));
+        await moveStatus(tx, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status, to: st, by: "buyer", actorUserId: a.user.id, requestId: inv.requestId, set: { amountPaid: round2(paid) } });
       }
       await notify(tx, [inv.providerUserId], { type: input.accept ? "refund.confirmed" : "refund.rejected", titleEn: input.accept ? "Refund confirmed" : "Refund not confirmed", titleAr: input.accept ? "تم تأكيد الاسترداد" : "لم يُؤكَّد الاسترداد", bodyEn: input.accept ? "The buyer confirmed receiving the refund." : "The buyer has not confirmed the refund.", bodyAr: input.accept ? "أكد المشتري استلام المبلغ المسترد." : "لم يؤكد المشتري استلام المبلغ المسترد.", link: `/provider/invoices/${inv.id}`, dedupeKey: `refund:${input.accept ? "ok" : "no"}:${rf.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: input.accept ? "refund.confirm" : "refund.reject", entityType: "invoice", entityId: inv.id, after: { refundId: rf.id, paymentId: pay.id } });
@@ -1288,9 +1295,11 @@ export const disputeRouter = router({
       let requestId = input.requestId ?? null;
       let contractId: string | null = null;
       let against: number;
+      let openerSide: "buyer" | "provider" = "buyer";
       if (input.projectId) {
         project = await loadProject(tx, input.projectId);
         const side = partyAccess(a, await projectParties(project), "either");
+        openerSide = side;
         against = side === "buyer" ? project.providerUserId : project.buyerUserId;
         requestId = project.requestId;
         contractId = project.contractId;
@@ -1308,7 +1317,8 @@ export const disputeRouter = router({
       await tx.insert(s.disputes).values({ id, disputeNo, requestId, projectId: project?.id ?? null, contractId, openedByUserId: a.user.id, againstUserId: against, reason: input.reason, description: input.description, status: "open", dueAt: new Date(Date.now() + 7 * 86400_000) });
       if (project) {
         await tx.update(s.projects).set({ status: "disputed" }).where(eq(s.projects.id, project.id));
-        await tx.update(s.contracts).set({ status: "disputed" }).where(eq(s.contracts.id, project.contractId));
+        const dc = await loadContract(tx, project.contractId);
+        if (dc.status !== "disputed") await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: dc.id, from: dc.status, to: "disputed", by: openerSide, actorUserId: a.user.id, requestId: project.requestId, reason: input.reason });
         if (["in_progress", "completed", "awarded", "partially_awarded"].includes((await loadRequest(tx, project.requestId)).status)) await tx.update(s.serviceRequests).set({ status: "disputed" }).where(eq(s.serviceRequests.id, project.requestId));
       }
       await notify(tx, [against], { type: "dispute.opened", titleEn: "A dispute was opened on your project", titleAr: "فُتح نزاع على مشروعك", bodyEn: `${disputeNo}: respond with your evidence within 7 days.`, bodyAr: `${disputeNo}: ردّ وأرفق أدلتك خلال 7 أيام.`, link: `/app/disputes/${id}`, priority: "high" });
@@ -1369,7 +1379,7 @@ export const disputeRouter = router({
     const x = must(await first(d.select().from(s.disputes).where(eq(s.disputes.id, input.disputeId))), "Dispute");
     if (x.againstUserId !== a.user.id && x.openedByUserId !== a.user.id) throw notFound("Dispute");
     if (["cancelled", "resolved_buyer", "resolved_provider", "resolved_split"].includes(x.status)) throw badRequest("Dispute is closed");
-    await d.update(s.disputes).set({ status: "under_review" }).where(eq(s.disputes.id, x.id));
+    if (x.status !== "under_review") await moveStatus(d, { sm: DISPUTE_SM, table: s.disputes, entityType: "dispute", id: x.id, from: x.status, to: "under_review", by: x.openedByUserId === a.user.id ? "buyer" : "provider", auditRole: actorLabel(a), actorUserId: a.user.id, requestId: x.requestId });
     const { sendMessage } = await import("./messaging");
     await sendMessage(d, a, { disputeId: x.id }, input.message, "text");
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "dispute.respond", entityType: "dispute", entityId: x.id });
@@ -1380,15 +1390,16 @@ export const disputeRouter = router({
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
-      const x = must(await first(tx.select().from(s.disputes).where(eq(s.disputes.id, input.disputeId))), "Dispute");
+      const x = must(await first(tx.select().from(s.disputes).where(eq(s.disputes.id, input.disputeId)).for("update")), "Dispute");
       if (["cancelled", "resolved_buyer", "resolved_provider", "resolved_split"].includes(x.status)) throw badRequest("Dispute already closed");
-      await tx.update(s.disputes).set({ status: input.outcome, resolution: input.resolution, resolvedByUserId: a.user.id, resolvedAt: new Date() }).where(eq(s.disputes.id, x.id));
+      await moveStatus(tx, { sm: DISPUTE_SM, table: s.disputes, entityType: "dispute", id: x.id, from: x.status, to: input.outcome, by: "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.resolution, set: { resolution: input.resolution, resolvedByUserId: a.user.id, resolvedAt: new Date() } });
       if (x.projectId) {
         const p = await loadProject(tx, x.projectId);
         const projectStatus = input.outcome === "cancelled" ? "cancelled" : input.outcome === "resolved_buyer" ? "completed" : "in_progress";
         await tx.update(s.projects).set({ status: projectStatus }).where(eq(s.projects.id, p.id));
         const c = await loadContract(tx, p.contractId);
-        await tx.update(s.contracts).set({ status: input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active" }).where(eq(s.contracts.id, c.id));
+        const cTo = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active";
+        if (c.status !== cTo) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: cTo, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
         const r = await loadRequest(tx, p.requestId);
         const reqStatus = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "in_progress";
         if (r.status === "disputed") await tx.update(s.serviceRequests).set({ status: reqStatus }).where(eq(s.serviceRequests.id, r.id));

@@ -14,6 +14,8 @@ import { audit, isDup, newId, notify, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { D, round2 } from "../domain/money";
 import { withOwner } from "./projectOwner";
+import { INVOICE_SM } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 
 type Dec = ReturnType<typeof D>;
 type Invoice = typeof s.invoices.$inferSelect;
@@ -55,7 +57,7 @@ async function resettle(tx: DbOrTx, inv: Invoice) {
   if (!["issued", "pending", "partially_paid", "paid", "overdue"].includes(inv.status)) return;
   const credited = (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0);
   const st = settledStatus(inv, D(inv.amountPaid), credited);
-  if (st !== inv.status) await tx.update(s.invoices).set({ status: st }).where(eq(s.invoices.id, inv.id));
+  if (st !== inv.status) await moveStatus(tx, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status, to: st, by: "provider", requestId: inv.requestId, reason: "credit note" });
 }
 
 /**

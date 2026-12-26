@@ -48,6 +48,8 @@ import { dayToStored } from "../shared/dateOnly";
 // LABBIO_INTEGRATION=1
 const ISOLATED = process.env.LABBIO_INTEGRATION === "1";
 const suite = ISOLATED ? describe : describe.skip;
+/** audit_logs.before/after hold JSON text */
+const statusOf = (v: unknown) => (typeof v === "string" ? (JSON.parse(v) as { status?: string }) : (v as { status?: string } | null))?.status;
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 let _db: Db | null = null;
@@ -5983,7 +5985,9 @@ suite("scenario 61: proof photos on milestones, then the warranty: report, answe
     expect(proj.warrantyClaims[0].files.map((f) => f.id).sort()).toEqual([photo, fixedPhoto].sort());
     expect((await bc.pending.list()).items.some((i) => i.key === `bw:${cl.id}`)).toBe(false);
     const trail = await db().select().from(s.auditLogs).where(eq(s.auditLogs.entityId, cl.id));
-    expect(trail.map((x) => x.action).sort()).toEqual(["warranty.claim_accept", "warranty.claim_close", "warranty.claim_fixed", "warranty.claim_fixed", "warranty.claim_open", "warranty.claim_reopen"].sort());
+    // R2: each change of state is also logged as warranty_claim.status (before/after)
+    expect(trail.filter((x) => x.action === "warranty_claim.status").map((x) => `${statusOf(x.before)}>${statusOf(x.after)}`)).toEqual(expect.arrayContaining(["open>accepted", "accepted>fixed", "fixed>accepted", "fixed>closed"]));
+    expect(trail.filter((x) => x.action !== "warranty_claim.status").map((x) => x.action).sort()).toEqual(["warranty.claim_accept", "warranty.claim_close", "warranty.claim_fixed", "warranty.claim_fixed", "warranty.claim_open", "warranty.claim_reopen"].sort());
 
     // a month before the end the buyer hears once; after the end no new claim
     await db().update(s.projects).set({ warrantyEndsAt: inDays(20) }).where(eq(s.projects.id, projectId));
@@ -9210,3 +9214,79 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     expect((q.taxSnapshot as { feeRates?: unknown }).feeRates).toEqual({ transport: "5.0000", installation: "0.0000" });
   });
 });
+
+suite("R2: post-award state machines (concurrency, invalid moves, audit trail)", () => {
+  it("both parties signing at once ends active; double confirmation and approve/reject races leave one result; each move is logged", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const buyer = await mkUser("R2 buyer", "user", `r2-b-${Date.now()}@labbio.test`);
+    const bc = caller(buyer);
+    const prov = await newProvider("R2", cat);
+    const req = await publish(bc, reqInput(cat));
+    const qid = await quoteFor(prov.c, req.id, [{ description: "AC install", quantity: "1", unitPrice: "1000" }]);
+    await bc.quote.close({ requestId: req.id });
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true } as never)) as unknown as { contractId: string; projectId: string };
+    const trailOf = async (id: string, action: string) => (await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, id), eq(s.auditLogs.action, action))))
+      .map((x) => `${statusOf(x.before)}>${statusOf(x.after)}`);
+
+    // contract: the two signatures arrive together; the row lock makes the second see the first
+    const [r1, r2] = await Promise.allSettled([
+      bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Buyer" }),
+      prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Provider" }),
+    ]);
+    expect([r1.status, r2.status]).toEqual(["fulfilled", "fulfilled"]);
+    const c = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(c.status).toBe("active");
+    expect(c.buyerSignedAt && c.providerSignedAt).toBeTruthy();
+    const ct = await trailOf(aw.contractId, "contract.status");
+    expect(ct).toHaveLength(2);
+    expect(ct[1]).toMatch(/>active$/);
+    // a third signature is refused, and the state does not move
+    await expect(bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "R2 Buyer" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // change order: the buyer approves and rejects at the same moment; exactly one decision stands
+    await prov.c.project.start({ id: aw.projectId });
+    const co = await prov.c.project.proposeChange({ projectId: aw.projectId, description: "Extra drain line of four metres", priceDelta: "100", timeDeltaDays: 0 });
+    const race = await Promise.allSettled([
+      bc.project.decideChange({ changeOrderId: co.id, approve: true }),
+      bc.project.decideChange({ changeOrderId: co.id, approve: false }),
+    ]);
+    expect(race.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const coRow = (await db().select().from(s.changeOrders).where(eq(s.changeOrders.id, co.id)))[0];
+    expect(["approved", "rejected"]).toContain(coRow.status);
+    expect(await trailOf(co.id, "change_order.status")).toEqual([`pending>${coRow.status}`]);
+    // a decided change order cannot be decided again
+    await expect(bc.project.decideChange({ changeOrderId: co.id, approve: coRow.status !== "approved" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // payment: the provider confirms the same report twice at once; it counts once
+    const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
+    const pay = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: "100.00", method: "bank_transfer", idempotencyKey: `r2-pay-${Date.now()}` })) as { id: string };
+    const pay2 = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: "100.00", method: "bank_transfer", idempotencyKey: `r2-pay2-${Date.now()}` })) as { id: string };
+    const dbl = await Promise.allSettled([
+      prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true }),
+      prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true }),
+      // a second payment of the same invoice confirmed at the same moment must count too (invoice row lock)
+      prov.c.billing.confirmPayment({ paymentId: pay2.id, accept: true }),
+    ]);
+    const why = (x: PromiseSettledResult<unknown>) => (x.status === "rejected" ? String((x.reason as Error).message) : "ok");
+    expect(why(dbl[2])).toBe("ok");
+    expect([why(dbl[0]), why(dbl[1])].sort()).toEqual(["Payment is confirmed", "ok"]);
+    const invRow = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(money(invRow.amountPaid)).toBe("200.00");
+    expect(invRow.status).toBe("partially_paid");
+    expect(await trailOf(pay.id, "payment.status")).toEqual(["reported>confirmed"]);
+    expect(await trailOf(inv.id, "invoice.status")).toEqual(["issued>partially_paid"]);
+  });
+
+  it("the state machines refuse skipped and reversed moves", async () => {
+    const { canTransition, CONTRACT_SM, PAYMENT_SM, CHANGE_ORDER_SM, WARRANTY_CLAIM_SM, DISPUTE_SM } = await import("./domain/statemachine");
+    expect(canTransition(CONTRACT_SM, "issued", "completed", "buyer")).toBe(false); // skipping signature and work
+    expect(canTransition(CONTRACT_SM, "cancelled", "active", "admin")).toBe(false);
+    expect(canTransition(CONTRACT_SM, "disputed", "active", "buyer")).toBe(false); // only staff end a dispute
+    expect(canTransition(PAYMENT_SM, "failed", "confirmed", "provider")).toBe(false);
+    expect(canTransition(PAYMENT_SM, "confirmed", "refunded", "provider")).toBe(false); // the buyer confirms a refund
+    expect(canTransition(CHANGE_ORDER_SM, "rejected", "approved", "buyer")).toBe(false);
+    expect(canTransition(WARRANTY_CLAIM_SM, "open", "closed", "buyer")).toBe(false); // closed only after a fix
+    expect(canTransition(DISPUTE_SM, "resolved_buyer", "open", "admin")).toBe(false);
+  });
+});
+
