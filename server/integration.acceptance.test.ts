@@ -8482,3 +8482,123 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     await adminC.market.saveSettings({ reason: "Resume the daily build", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
   });
 });
+
+/* ------------------------------------------------------------------------------------------ */
+// P16 (owner decision 26 Dec 2026): VAT counted once through the real flows. Tests only, no money logic changed.
+// Known defects are `it.fails` with their review-file number: expected to FAIL until fixed, never evidence of correct
+// amounts. Auction awards (amount = the winning bid, tax-exclusive) are covered by scenario 3; credit notes from
+// returns by scenario 13 and the unit tests in server/vatOnce.test.ts.
+suite("scenario VAT: tax is counted once — offer, award, contract, invoice, payment, change order, partial award, package (P16)", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  let pv: { u: User; c: Caller; profileId: string; displayName: string };
+  let vb: User, vbc: Caller;
+  let projectId = "", contractTotal = "";
+  const rowsOf = async (requestId: string) => {
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.requestId, requestId)))[0];
+    const aws = await db().select().from(s.awards).where(eq(s.awards.requestId, requestId));
+    const ctrs = await db().select().from(s.contracts).where(eq(s.contracts.requestId, requestId));
+    return { q, aws, ctrs };
+  };
+  const twoItems = [
+    { description: "Split AC unit service", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+    { description: "Drain line flush", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+  ];
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    pv = await newProvider("VAT", cat(), ["DXB"]);
+    vb = await mkUser("VAT buyer", "user", `vat-buyer-${Date.now()}@labbio.test`);
+    vbc = caller(vb);
+  }, 60_000);
+
+  it("tax-exclusive offer with a discount and a taxed fee: award = contract = offer total; invoice splits that total once; paid in full", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(vbc, reqInput(cat(), { items: twoItems }))).id;
+    const it2 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [
+      { description: "Service two units", quantity: "2", unitPrice: "100", requestItemId: it2[0].id, discountPct: "10" } as never,
+      { description: "Flush drain line", quantity: "1", unitPrice: "50", requestItemId: it2[1].id },
+    ], { transportFee: "20", transportTaxRatePct: "5" });
+    const award = (await vbc.award.accept({ quotationId: (await rowsOf(reqId)).q.id, confirm: true })) as unknown as { contractId: string; projectId: string };
+    const { q, aws, ctrs } = await rowsOf(reqId);
+    expect(q.taxInclusive).toBe(false);
+    expect(money(q.subtotal)).toBe("230.00");
+    expect(money(q.taxTotal)).toBe("12.50");
+    expect(money(q.grandTotal)).toBe("262.50");
+    expect(money(aws[0].amount)).toBe(money(q.grandTotal));
+    expect(money(ctrs[0].total)).toBe(money(aws[0].amount));
+    await vbc.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Buyer" });
+    await pv.c.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Provider" });
+    await pv.c.project.start({ id: award.projectId });
+    const inv = (await pv.c.billing.createInvoice({ projectId: award.projectId, type: "invoice", dueInDays: 14 })) as { id: string };
+    const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(money(row.total)).toBe(money(ctrs[0].total));
+    expect(money(Number(row.subtotal) + Number(row.taxTotal))).toBe(money(row.total));
+    expect(money(row.taxTotal)).toBe(money(Number(row.total) - Math.round((Number(row.total) / 1.05) * 100) / 100));
+    const p = (await vbc.billing.reportPayment({ invoiceId: inv.id, amount: money(row.total), method: "bank_transfer", idempotencyKey: `vat-pay-${Date.now()}` })) as { id: string };
+    await pv.c.billing.confirmPayment({ paymentId: p.id, accept: true });
+    const fin = (await vbc.project.finance({ id: award.projectId })) as { current: string; paid: string; remaining: string };
+    expect(money(fin.current)).toBe(money(ctrs[0].total));
+    expect(money(fin.paid)).toBe(money(row.total));
+    expect(money(fin.remaining)).toBe("0.00");
+    projectId = award.projectId; contractTotal = money(ctrs[0].total);
+  });
+
+  it("an approved change order adds its amount once: the next invoice is exactly the change, VAT split inside it", async () => {
+    if (!ISOLATED) return;
+    const co = await pv.c.project.proposeChange({ projectId, description: "Extra drain line run of three metres", priceDelta: "105", timeDeltaDays: 0 });
+    expect(await vbc.project.decideChange({ changeOrderId: co.id, approve: true })).toMatchObject({ status: "approved" });
+    const fin = (await vbc.project.finance({ id: projectId })) as { current: string; approvedChanges: string };
+    expect(money(fin.approvedChanges)).toBe("105.00");
+    expect(money(fin.current)).toBe(money(Number(contractTotal) + 105));
+    const inv = (await pv.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { id: string };
+    const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(money(row.total)).toBe("105.00");
+    expect(money(row.taxTotal)).toBe("5.00");
+    expect(money(row.subtotal)).toBe("100.00");
+  });
+
+  it("a partial award of a tax-exclusive offer: its items' VAT plus its share of the fee and the fee's VAT, each once", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(vbc, reqInput(cat(), { items: twoItems, allowPartialAward: true }))).id;
+    const it2 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [
+      { description: "Service two units", quantity: "2", unitPrice: "120", requestItemId: it2[0].id },
+      { description: "Flush drain line", quantity: "1", unitPrice: "60", requestItemId: it2[1].id },
+    ], { installationFee: "30", installationTaxRatePct: "5" });
+    const qid = (await rowsOf(reqId)).q.id;
+    await vbc.award.accept({ quotationId: qid, confirm: true, itemIds: [it2[0].id] } as never);
+    const { q, aws, ctrs } = await rowsOf(reqId);
+    expect(money(q.grandTotal)).toBe("346.50"); // (240 + 60 + 30) × 1.05
+    // 240 net + 12 VAT, plus 80% of the 30 fee (24) and 80% of its 1.50 VAT (1.20)
+    expect(money(aws[0].amount)).toBe("277.20");
+    expect(money(ctrs[0].total)).toBe("277.20");
+  });
+
+  it("a fixed-price package order: award = contract = units × price + 5% VAT, once", async () => {
+    if (!ISOLATED) return;
+    await pv.c.provider.setPublicProfile({ on: true });
+    const { id: pkgId } = await pv.c.servicePackage.save({ categoryId: cat(), title: "AC service per unit (VAT test)", description: "Service of one split AC unit with coil wash and drain check.", includes: "Coil wash\nDrain check", price: "200", unitLabel: "unit", maxUnits: 5, durationDays: 1, warrantyMonths: 1, emirates: [] });
+    const o = await vbc.servicePackage.order({ packageId: pkgId, units: 3, emirateCode: "DXB", city: "Dubai", area: "Al Barsha", addressLine: "Apartment 12" });
+    const { q, aws, ctrs } = await rowsOf(o.requestId);
+    expect(money(q.grandTotal)).toBe("630.00");
+    expect(money(q.taxTotal)).toBe("30.00");
+    expect(money(aws[0].amount)).toBe("630.00");
+    expect(money(ctrs[0].total)).toBe("630.00");
+  });
+
+  // P3 (review file, high, blocks launch): the award reads the line price as net even when the offer was entered
+  // VAT-inclusive, so VAT is added a second time (105 inclusive becomes 110.25). Expected to FAIL until fixed.
+  it.fails("P3 KNOWN DEFECT (expected to fail until fixed): a VAT-inclusive offer is awarded at its own total", async () => {
+    if (!ISOLATED) throw new Error("needs the isolated database");
+    const reqId = (await publish(vbc, reqInput(cat(), { items: [twoItems[0]] }))).id;
+    const it1 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [{ description: "Service two units", quantity: "2", unitPrice: "105", requestItemId: it1[0].id }], { taxInclusive: true });
+    await vbc.award.accept({ quotationId: (await rowsOf(reqId)).q.id, confirm: true });
+    const { q, aws, ctrs } = await rowsOf(reqId);
+    expect(q.taxInclusive).toBe(true);
+    expect(money(q.grandTotal)).toBe("210.00");
+    expect(money(aws[0].amount)).toBe("210.00");
+    expect(money(ctrs[0].total)).toBe("210.00");
+  });
+});
