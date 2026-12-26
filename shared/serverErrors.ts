@@ -521,6 +521,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This offer was already awarded": "تمت ترسية هذا العرض بالفعل",
   "This offer was already submitted; send a revision instead": "قُدّم هذا العرض بالفعل؛ أرسل تعديلاً بدلاً من ذلك",
   "This product is not on the order": "هذا المنتج ليس ضمن الطلبية",
+  "This item is not on the order": "هذا البند ليس ضمن الطلبية",
+  "Amount cannot be negative": "لا يمكن أن يكون المبلغ سالباً",
   "This project already has a proposed or active maintenance plan": "لهذا المشروع خطة صيانة مقترحة أو نشطة بالفعل",
   "This project has a maintenance plan: invoice one billing period at a time": "لهذا المشروع خطة صيانة: أصدر فاتورة لكل فترة فوترة على حدة",
   "This project has no active maintenance plan": "لا توجد خطة صيانة نشطة لهذا المشروع",
@@ -754,6 +756,9 @@ export const SERVER_ERROR_PATTERNS_AR: readonly Pattern[] = [
   [/^Unverified companies can have up to (\d+) open requests at a time\./, (m) => `يمكن للشركات غير الموثّقة أن يكون لها ${m[1]} طلبات مفتوحة كحد أقصى. وثّق الشركة لإزالة هذا الحد.`],
   [/^You already have (\d+) questions waiting for an answer on this request$/, (m) => `لديك ${m[1]} أسئلة بانتظار الإجابة على هذا الطلب`],
   [/^You can return at most what was dispatched for (.+)$/, (m) => `يمكنك إرجاع ما أُرسل فقط لـ ${m[1]}`],
+  [/^You can return at most (\S+) of (.+)$/, (m) => `أقصى كمية يمكن إرجاعها من «${m[2]}» هي ${m[1]} (المستلم ناقص المرتجعات السابقة والمعلقة)`],
+  [/^Nothing was received yet for (.+)$/, (m) => `لم يُستلم شيء بعد من «${m[1]}»، فلا يمكن إرجاعه`],
+  [/^The refund amount cannot exceed what is left of the order after earlier returns \((.+)\)$/, (m) => `لا يتجاوز مبلغ الاسترداد ما بقي من قيمة الطلبية بعد المرتجعات السابقة (${m[1]})`],
   [/^Your role \((\w+)\) cannot manage this tender$/, (m) => `دورك (${w(m[1])}) لا يسمح بإدارة هذه المناقصة`],
   [/^Your role \((\w+)\) cannot perform this action$/, (m) => `دورك (${w(m[1])}) لا يسمح بهذا الإجراء`],
   // auction bids ("CODE: message")

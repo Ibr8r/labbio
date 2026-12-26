@@ -2388,8 +2388,23 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     expect(info.isSupplierOrder).toBe(true);
     await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "3" }], reason: "Too many returned" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(otherC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "1" }], reason: "Not my order" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // W1: each line shows what was received and what may still be returned; a text item that is not on the order is refused
+    expect(info.canReturn).toBe(true);
+    const line0 = info.lines.find((l) => l.productId === productId)!;
+    expect([Number(line0.received), Number(line0.returnable)]).toEqual([2, 2]);
+    await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ description: "Free gift box", quantity: "1" }], reason: "Not part of this order" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "This item is not on the order" });
+    // the same line twice in one request counts once in total
+    await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "2" }, { productId, description: "Split AC", quantity: "1" }], reason: "Split across two rows" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // two requests for the whole quantity at the same moment: only one is recorded; rejecting it frees the quantity again
+    const race = await Promise.allSettled([1, 2].map((n) => buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "2" }], reason: `Parallel request number ${n}` })));
+    expect(race.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const raced = (race.find((x) => x.status === "fulfilled") as PromiseFulfilledResult<{ id: string }>).value;
+    await ownerC.supplier.decideReturn({ orgId: sOrg, id: raced.id, approve: false, note: "Duplicate request, please send one" });
+    expect(Number((await buyerC.supplier.buyerOrderInfo({ projectId: award!.projectId })).lines.find((l) => l.productId === productId)!.returnable)).toBe(2);
     const r = await buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC 1.5 ton", quantity: "1" }], reason: "Unit arrived with a cracked panel" });
     expect(r.returnNo).toMatch(/^LAB-RMA-/);
+    // a pending return already counts: only one unit is left to ask for
+    await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "2" }], reason: "Both units this time" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/at most 1\.0000 of/) });
     // «waiting for you»: the merchant decides the return, in the merchant's account
     const projRow = (await db().select().from(s.projects).where(eq(s.projects.id, award!.projectId)))[0];
     expect((await withAccounts(projRow.providerUserId, await pendingFor(projRow.providerUserId))).find((i) => i.key === `rma:${r.id}`)).toMatchObject({ kind: "decide_return", side: "provider", projectId: award!.projectId, account: `supplier:${sOrg}`, path: `returns?return=${r.id}` });
@@ -2437,13 +2452,22 @@ suite("scenario 13: merchant & supplier account — catalog, stock ledger, produ
     expect(await stockOf(w2)).toBe(before + 1);
     await ownerC.supplier.closeReturn({ orgId: sOrg, id: r.id });
     const mineAsBuyer = await buyerC.supplier.returns({ side: "buyer", projectId: award!.projectId });
-    expect(mineAsBuyer.map((x) => x.status)).toEqual(["closed"]);
+    expect(mineAsBuyer.map((x) => x.status).sort()).toEqual(["closed", "rejected"]); // the duplicate rejected in the race above
     await expect(otherC.supplier.buyerOrderInfo({ projectId: award!.projectId })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("B8: a return after the invoice is paid leaves a credit owed to the client, refunded once and only once", async () => {
     const r2 = await buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC 1.5 ton", quantity: "1" }], reason: "Second unit noisy compressor" });
+    // W1: all approved returns together never exceed the order total (first return already credited 900)
+    const orderTotal = Number(((await db().select().from(s.projects).where(eq(s.projects.id, award!.projectId)))[0].priceSnapshot as { total: string }).total);
+    await expect(ownerC.supplier.decideReturn({ orgId: sOrg, id: r2.id, approve: true, amount: (orderTotal - 900 + 1).toFixed(2), note: "Too much" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/left of the order/) });
     const dec2 = await ownerC.supplier.decideReturn({ orgId: sOrg, id: r2.id, approve: true, amount: "450", note: "Partial credit agreed" });
+    // both units are now returned: nothing is left, the button is hidden and the server refuses
+    // (the order's text line stays returnable after the accepted full delivery: owner rule 4 covers text lines too)
+    const infoAfter = await buyerC.supplier.buyerOrderInfo({ projectId: award!.projectId });
+    expect(Number(infoAfter.lines.find((l) => l.productId === productId)!.returnable)).toBe(0);
+    expect(infoAfter.canReturn).toBe(infoAfter.lines.some((l) => Number(l.returnable) > 0));
+    await expect(buyerC.supplier.requestReturn({ projectId: award!.projectId, items: [{ productId, description: "Split AC", quantity: "1" }], reason: "A third unit return" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(dec2.creditNotes).toHaveLength(1);
     const g = (await buyerC.billing.get({ id: invoice13.id })) as unknown as { status: string; amountPaid: string; balance: { balanceDue: string; creditOwed: string; netTotal: string }; payments: Array<{ id: string; amount: string; status: string }> };
     expect(g.balance.balanceDue).toBe("0.00");
