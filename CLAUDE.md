@@ -18,5 +18,13 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 - Fix right away only: security holes, and problems that block continuing development.
 - Every new bug or note goes into `docs/review/hub-final-review-ar.md` (with severity, cause, files, proposed fix), kept up to date.
 
+## Rules for the next feature work (owner decision, 26 Dec 2026, after the hub screen-recording review)
+- The review report (V1–V13) and its fix order are approved but NOT to be started: non-security fixes wait until the new features are done.
+- New features must not add their own permission, status or money logic: reuse the existing services and components (`partyAccess`/caps, `pending.ts`, `shared/dealGroups.ts`, `project.finance`, hub components).
+- Do not change the approved transaction hub design. No schema change or code deletion without the owner's approval.
+- A new security hole: fix it at once, document it in the review file and add a test.
+- Test each new feature on the four accounts (individual buyer, company, provider, merchant) and check it does not conflict with existing flows.
+- Every new problem goes into `docs/review/hub-final-review-ar.md` for the final fix round. Deploy to the demo only.
+
 ## Saved for later
 - Ideas the owner asked to keep and run together later: `docs/backlog-ar.md`. Read it when the owner says to implement them.
