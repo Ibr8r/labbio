@@ -1,3 +1,4 @@
+import { LEGACY_REQUEST_TAB, REQUEST_TABS, type RequestTab } from "../../shared/dealGroups";
 import { assertInviteesAllowed, excludedProfileIds, orgsExcluding } from "./exclusions";
 import { dayOffNow, parseSchedule, workingNow } from "../../shared/workSchedule";
 import { TRPCError } from "@trpc/server";
@@ -728,17 +729,20 @@ function assertOwnerOrOrg(actor: Actor, r: typeof s.serviceRequests.$inferSelect
   throw notFound("Request");
 }
 
-/** The tabs of "my requests" as SQL over service_requests (a request can sit in "decide" and "open" at once). */
+/** The tabs of «طلباتي» as SQL over service_requests (shared/dealGroups REQUEST_TABS); the five tabs do not overlap. */
 function myRequestGroups() {
   const hasOffers = sql`EXISTS (SELECT 1 FROM quotations q WHERE q.requestId = ${s.serviceRequests.id} AND q.status IN ('submitted','revised','shortlisted'))`;
   const st = s.serviceRequests.status;
   return {
-    // offers to choose from, a closed request waiting for award or re-opening, or items still to award
-    decide: sql`((${st} = 'published' AND ${hasOffers}) OR ${st} IN ('closed','partially_awarded'))`,
-    open: sql`${st} = 'published'`,
-    progress: sql`${st} IN ('awarded','partially_awarded','in_progress','disputed')`,
     drafts: sql`${st} IN ('draft','pending_approval')`,
-    ended: sql`${st} IN ('completed','cancelled','expired','no_award')`,
+    // published and still without an offer in play
+    published: sql`(${st} = 'published' AND NOT ${hasOffers})`,
+    // published and receiving offers
+    receiving: sql`(${st} = 'published' AND ${hasOffers})`,
+    // offers closed and waiting for the decision, or part of the request still to award (partial award)
+    evaluating: sql`${st} IN ('closed','partially_awarded')`,
+    // the requests cycle is over: awarded (followed in «المشاريع»), cancelled, expired or closed without award
+    ended: sql`${st} IN ('awarded','in_progress','completed','disputed','cancelled','expired','no_award')`,
   };
 }
 
@@ -897,7 +901,7 @@ export const requestRouter = router({
   /** List requests the actor owns (or the org owns). */
   mine: actorProcedure.input(pageInput.extend({ status: z.string().max(30).optional(), orgId: z.string().max(26).optional(), categoryId: z.string().max(26).optional(), mode: z.enum(["rfq", "auction", "sealed"]).optional(), q: z.string().max(120).optional(), account: accountInput, createdByMe: z.boolean().optional(),
     /** a tab of "my requests": what needs the buyer's decision, open, in progress, drafts, ended */
-    group: z.enum(["decide", "open", "progress", "drafts", "ended"]).optional(),
+    group: z.enum([...REQUEST_TABS, ...(Object.keys(LEGACY_REQUEST_TAB) as ["decide", "open", "progress"])]).optional(),
     requestType: z.enum(REQUEST_TYPES as unknown as [string, ...string[]]).optional(),
     emirateCode: z.string().max(10).optional(),
     branchId: z.string().max(26).optional(),
@@ -931,18 +935,14 @@ export const requestRouter = router({
     // the tab counts follow the search and filters, but not the tab or status picked
     const base = and(...conds);
     const groupSql = myRequestGroups();
-    if (input.group) conds.push(groupSql[input.group]);
+    if (input.group) conds.push(groupSql[(LEGACY_REQUEST_TAB[input.group] ?? input.group) as RequestTab]);
     const where = and(...conds);
     const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
     const gc = (await d.select({
       all: sql<number>`COUNT(*)`,
-      decide: sql<number>`SUM(CASE WHEN ${groupSql.decide} THEN 1 ELSE 0 END)`,
-      open: sql<number>`SUM(CASE WHEN ${groupSql.open} THEN 1 ELSE 0 END)`,
-      progress: sql<number>`SUM(CASE WHEN ${groupSql.progress} THEN 1 ELSE 0 END)`,
-      drafts: sql<number>`SUM(CASE WHEN ${groupSql.drafts} THEN 1 ELSE 0 END)`,
-      ended: sql<number>`SUM(CASE WHEN ${groupSql.ended} THEN 1 ELSE 0 END)`,
-    }).from(s.serviceRequests).where(base))[0];
-    const groups = { all: Number(gc?.all ?? 0), decide: Number(gc?.decide ?? 0), open: Number(gc?.open ?? 0), progress: Number(gc?.progress ?? 0), drafts: Number(gc?.drafts ?? 0), ended: Number(gc?.ended ?? 0) };
+      ...Object.fromEntries(REQUEST_TABS.map((k) => [k, sql<number>`SUM(CASE WHEN ${groupSql[k]} THEN 1 ELSE 0 END)`])),
+    } as Record<string, ReturnType<typeof sql<number>>>).from(s.serviceRequests).where(base))[0] as Record<string, unknown> | undefined;
+    const groups = { all: Number(gc?.all ?? 0), ...Object.fromEntries(REQUEST_TABS.map((k) => [k, Number(gc?.[k] ?? 0)])) } as Record<"all" | RequestTab, number>;
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     // quotesCount: offers still in play (drives "compare offers" and "no offers" hints);

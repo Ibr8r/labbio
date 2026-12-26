@@ -19,6 +19,20 @@ export const INVOICE_GROUPS = {
 } as const;
 export type InvoiceGroup = keyof typeof INVOICE_GROUPS;
 
+/**
+ * R3: the tabs of «طلباتي» and «المشاريع». Each tab is computed from the existing statuses (and, for projects, the
+ * contract and invoices); no status is stored or changed to fill a tab. The server filters and counts; the client names.
+ * Requests: an awarded request leaves the requests cycle for the projects list (it is shown under «ended»), but a
+ * partially awarded one stays under «evaluating» while part of it is still to award.
+ */
+export const REQUEST_TABS = ["drafts", "published", "receiving", "evaluating", "ended"] as const;
+export type RequestTab = (typeof REQUEST_TABS)[number];
+/** Older links (?tab=decide|open|progress) keep working. */
+export const LEGACY_REQUEST_TAB: Record<string, RequestTab> = { decide: "evaluating", open: "published", progress: "ended" };
+
+export const PROJECT_TABS = ["sign", "start", "progress", "acceptance", "complete", "closed", "held"] as const;
+export type ProjectTab = (typeof PROJECT_TABS)[number];
+
 /** «Issued within»: the last 30, 90 or 365 days. */
 export const DEAL_PERIODS = ["30", "90", "365"] as const;
 

@@ -10,7 +10,7 @@ import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpack
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -39,7 +39,7 @@ import {
 import { loadActor } from "./core";
 import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
-import { CONTRACT_GROUPS, DEAL_PERIODS, INVOICE_GROUPS, groupCounts, type ContractGroup, type InvoiceGroup } from "../../shared/dealGroups";
+import { CONTRACT_GROUPS, DEAL_PERIODS, INVOICE_GROUPS, groupCounts, PROJECT_TABS, type ProjectTab, type ContractGroup, type InvoiceGroup } from "../../shared/dealGroups";
 import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
@@ -586,9 +586,33 @@ async function refreshProgress(tx: DbOrTx, projectId: string) {
   await tx.update(s.projects).set({ progress: Math.round((done / ms.length) * 100) }).where(eq(s.projects.id, projectId));
 }
 
+/**
+ * R3: the tabs of «المشاريع» as SQL over projects, from the existing statuses of the project, its contract and its
+ * invoices. Nothing is stored or changed to fill a tab. The seven tabs do not overlap.
+ * «مغلقة مالياً»: the work is completed, no billable invoice is still open, and what was paid plus credit notes covers
+ * the contract total. «موقوفة أو ملغاة»: a dispute is open (the platform has no separate «suspended» status) or cancelled.
+ */
+function projectTabSql(): Record<ProjectTab, SQL> {
+  const st = s.projects.status;
+  const cSigned = sql`(SELECT c.status FROM contracts c WHERE c.id = ${s.projects.contractId}) IN ('active','completed','disputed')`;
+  const openBill = sql`EXISTS (SELECT 1 FROM invoices i WHERE i.contractId = ${s.projects.contractId} AND i.type IN ('invoice','payment_claim') AND i.status IN ('draft','issued','pending','partially_paid','overdue'))`;
+  const settled = sql`(SELECT COALESCE(SUM(CASE WHEN i.type IN ('invoice','payment_claim') THEN i.amountPaid WHEN i.type = 'credit_note' THEN i.total ELSE 0 END), 0) FROM invoices i WHERE i.contractId = ${s.projects.contractId} AND i.status <> 'cancelled')
+    >= (SELECT c.total FROM contracts c WHERE c.id = ${s.projects.contractId})`;
+  const closed = sql`(${st} = 'completed' AND NOT ${openBill} AND ${settled})`;
+  return {
+    sign: sql`(${st} IN ('awaiting_confirmation','scheduled') AND NOT ${cSigned})`,
+    start: sql`(${st} IN ('awaiting_confirmation','scheduled') AND ${cSigned})`,
+    progress: sql`${st} = 'in_progress'`,
+    acceptance: sql`${st} = 'awaiting_acceptance'`,
+    complete: sql`(${st} = 'completed' AND NOT ${closed})`,
+    closed,
+    held: sql`${st} IN ('disputed','cancelled')`,
+  };
+}
+
 export const projectRouter = router({
   /** Projects where the caller is buyer or provider. */
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), tab: z.enum(PROJECT_TABS).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
@@ -601,6 +625,12 @@ export const projectRouter = router({
     else if (input.side === "provider") conds.push(sql`(${sql.join(provConds, sql` OR `)})`);
     else conds.push(sql`((${sql.join(buyerConds, sql` OR `)}) OR (${sql.join(provConds, sql` OR `)}))`);
     if (input.status) conds.push(eq(s.projects.status, input.status as never));
+    // the tab counts follow the account and the status filter, not the tab picked
+    const tabSql = projectTabSql();
+    const base = and(...conds);
+    const tc = ((await d.execute(sql`SELECT COUNT(*) AS \`all\`, ${sql.join(PROJECT_TABS.map((k) => sql`SUM(CASE WHEN ${tabSql[k]} THEN 1 ELSE 0 END) AS ${sql.raw(`\`${k}\``)}`), sql`, `)} FROM projects WHERE ${base}`)) as unknown as [Array<Record<string, unknown>>])[0][0] ?? {};
+    const tabs = Object.fromEntries((["all", ...PROJECT_TABS] as const).map((k) => [k, Number(tc[k] ?? 0)])) as Record<"all" | ProjectTab, number>;
+    if (input.tab) conds.push(tabSql[input.tab]);
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM projects WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.projects).where(where).orderBy(desc(s.projects.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
@@ -608,7 +638,7 @@ export const projectRouter = router({
     const reqs = reqIds.length ? await d.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
     const sideOf = (p: (typeof rows)[number]) => (scope ? accountSide(scope) : input.side ?? (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "") ? "buyer" : "provider"));
     const stages = await stagesFor(d, rows, new Set(rows.filter((p) => sideOf(p) === "provider").map((p) => p.id)));
-    return paged(rows.map((p) => ({ ...p, requestNo: reqs.find((r) => r.id === p.requestId)?.requestNo ?? null, side: buyerConds.length && (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "")) ? "buyer" : "provider", stage: stages.get(p.id) ?? null })), total, input);
+    return { ...paged(rows.map((p) => ({ ...p, requestNo: reqs.find((r) => r.id === p.requestId)?.requestNo ?? null, side: buyerConds.length && (p.buyerUserId === a.user.id || orgIds.includes(p.buyerOrgId ?? "")) ? "buyer" : "provider", stage: stages.get(p.id) ?? null })), total, input), tabs };
   }),
 
   /**

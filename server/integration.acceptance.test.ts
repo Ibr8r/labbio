@@ -452,18 +452,22 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
     // "my requests only" keeps the ones this person raised
     const own = (await buyerC.request.mine({ page: 1, pageSize: 100, createdByMe: true })) as { items: Array<{ id: string }> };
     expect(own.items.map((x) => x.id)).toContain(reqId);
-    // "my requests" tabs: the awarded request sits in "in progress" (not "needs your decision"), and each count matches its list
-    type Mine = { items: Array<{ id: string; status: string; lowestOffer: string | null }>; total: number; groups: Record<"all" | "decide" | "open" | "progress" | "drafts" | "ended", number> };
+    // R3 «طلباتي» tabs: the five tabs split every request once; the awarded request has left the requests cycle
+    // (it is followed in «المشاريع») so it sits under «المغلقة والملغاة», not «قيد التقييم»; old tab names still work
+    type Mine = { items: Array<{ id: string; status: string; lowestOffer: string | null }>; total: number; groups: Record<"all" | "drafts" | "published" | "receiving" | "evaluating" | "ended", number> };
     const allMine = (await buyerC.request.mine({ page: 1, pageSize: 100 })) as Mine;
     expect(allMine.groups.all).toBe(allMine.total);
-    for (const g of ["decide", "open", "progress", "drafts", "ended"] as const) {
+    const tabs = ["drafts", "published", "receiving", "evaluating", "ended"] as const;
+    expect(tabs.reduce((n, g) => n + allMine.groups[g], 0)).toBe(allMine.groups.all);
+    for (const g of tabs) {
       const part = (await buyerC.request.mine({ page: 1, pageSize: 100, group: g })) as Mine;
       expect(part.total).toBe(allMine.groups[g]);
       expect(part.groups).toEqual(allMine.groups);
     }
-    const progress = (await buyerC.request.mine({ page: 1, pageSize: 100, group: "progress" })) as Mine;
+    const progress = (await buyerC.request.mine({ page: 1, pageSize: 100, group: "ended" })) as Mine;
     expect(progress.items.map((x) => x.id)).toContain(reqId);
-    expect(((await buyerC.request.mine({ page: 1, pageSize: 100, group: "decide" })) as Mine).items.map((x) => x.id)).not.toContain(reqId);
+    expect(((await buyerC.request.mine({ page: 1, pageSize: 100, group: "evaluating" })) as Mine).items.map((x) => x.id)).not.toContain(reqId);
+    expect(((await buyerC.request.mine({ page: 1, pageSize: 100, group: "progress" })) as Mine).total).toBe(allMine.groups.ended);
     // no offer is open any more, so there is no lowest price to show
     expect(progress.items.find((x) => x.id === reqId)!.lowestOffer).toBeNull();
     // quick search: by request number, within the account's own records only
@@ -617,9 +621,18 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(ctr.status).toBe("issued");
     const awarded = await reqItems(reqId);
     expect(Number(awarded[2].awardedQuantity)).toBe(0);
+    // R3: the part still to award keeps the request in the requests cycle («قيد التقييم») while its project starts
+    const evaluating = (await orgC.request.mine({ page: 1, pageSize: 100, orgId, group: "evaluating" })) as { items: Array<{ id: string }> };
+    expect(evaluating.items.map((x) => x.id)).toContain(reqId);
   });
 
   it("contract signing by both parties makes it active; work then starts, milestones are accepted, delivery completes the project", async () => {
+    const projTab = async (tab: string) => ((await orgC.project.list({ page: 1, pageSize: 100, side: "buyer", account: `company:${orgId}`, tab: tab as never })) as { items: Array<{ id: string }>; tabs: Record<string, number>; total: number });
+    const inTab = async (tab: string) => (await projTab(tab)).items.some((x) => x.id === award!.projectId);
+    // R3 «المشاريع» tabs: before signing the project sits under «بانتظار التوقيع»; the seven tabs split every project once
+    expect(await inTab("sign")).toBe(true);
+    const t0 = (await projTab("sign")).tabs;
+    expect(["sign", "start", "progress", "acceptance", "complete", "closed", "held"].reduce((n, k) => n + t0[k], 0)).toBe(t0.all);
     await expect(scaffold.c.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/sign/i) });
     const a1 = await orgC.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Sara Owner" });
     expect(a1.status).toBe("signed_buyer");
@@ -627,10 +640,12 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     const a2 = await scaffold.c.contract.sign({ id: award!.contractId, confirmRead: true, typedName: "Scaffold Owner" });
     expect(a2.status).toBe("active");
     await expect(orgC.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
+    expect(await inTab("start")).toBe(true);
     await scaffold.c.project.start({ id: award!.projectId });
     let proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
     expect(proj.status).toBe("in_progress");
     expect(proj.milestones).toHaveLength(2);
+    expect(await inTab("progress")).toBe(true);
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[0].id });
     // «waiting for you»: the buyer sees the finished milestone to accept; the provider does not
     const bm = (await pendingFor(orgOwner.id)).find((i) => i.key === `bm:${award!.projectId}`);
@@ -644,10 +659,14 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: true });
     const rc = (await scaffold.c.project.submitDelivery({ projectId: award!.projectId, type: "service_receipt", notes: "All units installed" })) as { receiptId: string; receiptNo: string };
     receiptId = rc.receiptId;
+    expect(await inTab("acceptance")).toBe(true);
     const acc = (await orgC.project.decideDelivery({ receiptId, accept: true })) as { projectStatus: string; requestCompleted: boolean };
     expect(acc.projectStatus).toBe("completed");
     expect(acc.requestCompleted).toBe(true);
     expect((await orgC.request.get({ id: reqId }))!.status).toBe("completed");
+    // completed but not invoiced or paid yet: «مكتملة التنفيذ», not «مغلقة مالياً»
+    expect(await inTab("complete")).toBe(true);
+    expect(await inTab("closed")).toBe(false);
   });
 
   it("invoice (provider issues it; labbio issues none), overpay rejected, idempotent payment, counterparty confirms", async () => {
@@ -690,6 +709,8 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect((await orgC.project.finance({ id: award!.projectId })) as Fin).toMatchObject({ paid: "252.00", awaitingConfirmation: "0.00", owed: "0.00", remaining: "0.00", collectionPct: 100 });
     const g2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string };
     expect(g2.status).toBe("paid");
+    // R3: fully invoiced and paid, nothing open: the project moves to «مغلقة مالياً» (no status was changed for it)
+    expect((await orgC.project.list({ page: 1, pageSize: 100, side: "buyer", account: `company:${orgId}`, tab: "closed" })).items.map((x) => x.id)).toContain(award!.projectId);
     expect(money(g2.amountPaid)).toBe("252.00");
     await expect(orgC.billing.requestRefund({ paymentId: p1.id, amount: "10", reason: "Test refund" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });

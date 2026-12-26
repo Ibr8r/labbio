@@ -9,11 +9,12 @@ import { requestKindLabel } from "@/lib/requestKind";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { EmptyState, ErrorState, Field, Money, Num, SimpleSelect, SkeletonRows, StatusBadge, Tag } from "@/components/app/ui";
+import { LEGACY_REQUEST_TAB, REQUEST_TABS, type RequestTab } from "@shared/dealGroups";
 import { REPEATABLE_STATUSES, RepeatRequestButton } from "./RepeatRequest";
 import { useBuyerCatalog, useDebounced, type RequestRow } from "./_shared";
 
-export const REQUEST_GROUPS = ["decide", "open", "progress", "drafts", "ended"] as const;
-type Group = (typeof REQUEST_GROUPS)[number];
+export const REQUEST_GROUPS = REQUEST_TABS;
+type Group = RequestTab;
 type Tab = Group | "all";
 const REQUEST_TYPES = ["service", "recurring", "supply", "rental", "multiphase", "rfq", "rfp"] as const;
 const STATUSES = ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"];
@@ -37,7 +38,7 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
   const catalog = useBuyerCatalog();
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
   const params = new URLSearchParams(window.location.search);
-  const [tab, setTab] = useState<Tab>(() => { const v = params.get("tab"); return (REQUEST_GROUPS as readonly string[]).includes(v ?? "") ? (v as Group) : "all"; });
+  const [tab, setTab] = useState<Tab>(() => { const raw = params.get("tab") ?? ""; const v = LEGACY_REQUEST_TAB[raw] ?? raw; return (REQUEST_GROUPS as readonly string[]).includes(v) ? (v as Group) : "all"; });
   // an older dashboard link opens the list on one status (?status=published): kept as a removable filter
   const [status, setStatus] = useState(() => { const v = params.get("status") ?? ""; return STATUSES.includes(v) ? v : ""; });
   const [search, setSearch] = useState("");
@@ -80,11 +81,11 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
   const reset = () => setPage(1);
   const href = (r: RequestRow) => `${base}/requests/${r.id}`;
   const tabs: Array<{ key: Tab; label: string; count?: number; tone?: "amber" }> = [
-    { key: "decide", label: L("تحتاج قرارك", "Needs your decision"), count: groups?.decide, tone: "amber" },
-    { key: "open", label: L("مفتوحة", "Open"), count: groups?.open },
-    { key: "progress", label: L("قيد التنفيذ", "In progress"), count: groups?.progress },
-    { key: "drafts", label: L("مسودات", "Drafts"), count: groups?.drafts },
-    { key: "ended", label: L("منتهية", "Ended"), count: groups?.ended },
+    { key: "drafts", label: L("المسودات", "Drafts"), count: groups?.drafts },
+    { key: "published", label: L("منشورة", "Published"), count: groups?.published },
+    { key: "receiving", label: L("تستقبل العروض", "Receiving offers"), count: groups?.receiving },
+    { key: "evaluating", label: L("قيد التقييم", "Evaluating"), count: groups?.evaluating, tone: "amber" },
+    { key: "ended", label: L("المغلقة والملغاة", "Closed & cancelled"), count: groups?.ended },
     { key: "all", label: L("الكل", "All"), count: groups?.all },
   ];
   function nextStep(r: RequestRow): { label: string; to?: string; repeat?: boolean } {
@@ -131,12 +132,12 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
         ? <div className="hidden md:block"><DataTable data={query.data?.items} columns={columns} rowKey={(r) => r.id} isLoading={query.isLoading} onRowClick={(r) => nav(href(r))} exportName={exportName} initialPageSize={pageSize} pageSizeOptions={[pageSize]} emptyTitle={L("لا توجد طلبات هنا", "No requests here")} /></div>
         : null}
     {!query.error && <div className={allowTable && view === "table" ? "md:hidden" : undefined}>
-      {query.isLoading ? <SkeletonRows rows={4} /> : !(query.data?.items.length) ? <EmptyState title={L("لا توجد طلبات هنا", "No requests here")} hint={search || activeFilters || status ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : tab === "decide" ? L("لا شيء ينتظر قرارك الآن.", "Nothing is waiting for your decision now.") : L("ابدأ طلباً جديداً من الزر في الأعلى.", "Start a new request from the button above.")} />
+      {query.isLoading ? <SkeletonRows rows={4} /> : !(query.data?.items.length) ? <EmptyState title={L("لا توجد طلبات هنا", "No requests here")} hint={search || activeFilters || status ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : tab === "evaluating" ? L("لا طلب ينتظر التقييم الآن.", "Nothing is waiting for your decision now.") : L("ابدأ طلباً جديداً من الزر في الأعلى.", "Start a new request from the button above.")} />
         : <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-testid="req-cards">{query.data.items.map((r) => { const n = nextStep(r); return <li key={r.id} className="surface flex flex-col gap-3 p-4" data-testid="req-card">
           <div className="flex items-start justify-between gap-2"><Link href={href(r)} className="min-w-0 font-semibold leading-snug text-foreground hover:text-teal">{r.title}</Link><StatusBadge kind="request" status={r.status} /></div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs"><Tag>{requestKindLabel(r, t, L)}</Tag>{r.emergency && <Tag tone="amber">{L("عاجل", "Urgent")}</Tag>}{categoryName(r.categoryId) && <span className="text-muted-foreground">{categoryName(r.categoryId)}</span>}<span className="num ms-auto text-muted-foreground">{r.requestNo}</span></div>
           <div className="space-y-1 text-sm">{offersLine(r)}<p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 className="size-3.5" aria-hidden />{timeLine(r)}</p>{requester && <p className="text-xs text-muted-foreground">{L("مقدم الطلب:", "Requested by:")} {requester(r.createdByUserId)}</p>}</div>
-          <div className="mt-auto">{n.repeat ? <RepeatRequestButton id={r.id} className="w-full" /> : <Button size="sm" variant={["decide"].includes(tab) || (r.quotesCount > 0 && ["published", "closed"].includes(r.status)) ? "default" : "outline"} className="w-full" asChild><Link href={n.to!}>{n.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}</div>
+          <div className="mt-auto">{n.repeat ? <RepeatRequestButton id={r.id} className="w-full" /> : <Button size="sm" variant={["evaluating", "receiving"].includes(tab) || (r.quotesCount > 0 && ["published", "closed"].includes(r.status)) ? "default" : "outline"} className="w-full" asChild><Link href={n.to!}>{n.label}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Link></Button>}</div>
         </li>; })}</ul>}
     </div>}
     <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={query.isFetching} />

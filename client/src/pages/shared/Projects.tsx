@@ -23,6 +23,8 @@ import { useMe } from "@/lib/me";
 import { GoodsReturnsPanel } from "./GoodsReturns";
 import { DocumentsCenter, TransactionTimeline, useHubDocuments } from "./TransactionHubViews";
 import { MobileCollapse, partyNames, RecentActivity, SmartButtons, TransactionFinance, TransactionHeader, TransactionNextAction, useHubExtras, useProjectPending, smartCards } from "./TransactionHub";
+import { BoardTabs, type BoardTab } from "@/components/app/ListBoard";
+import { PROJECT_TABS, type ProjectTab } from "@shared/dealGroups";
 import { ProjectOwnerControl, ProjectStageBar, ProjectsBoard, StageFlags, useStageLabels } from "./ProjectStage";
 import { AddToCalendar, ShareLink } from "@/components/app/CalendarShare";
 import type { CalEvent } from "@/lib/calendar";
@@ -70,8 +72,20 @@ export function ProjectsList({ scope }: { scope: Scope }) {
   const [, nav] = useLocation();
   const { page, pageSize, setPage } = usePageState();
   const [status, setStatus] = useState("");
+  const [tab, setTab] = useState<ProjectTab | "all">(() => { const v = new URLSearchParams(window.location.search).get("tab") ?? ""; return (PROJECT_TABS as readonly string[]).includes(v) ? (v as ProjectTab) : "all"; });
   const account = useAccountKey();
-  const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, side: scope, account }, { retry: 1, enabled: Boolean(account) });
+  const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, tab: tab === "all" ? undefined : tab, side: scope, account }, { retry: 1, enabled: Boolean(account), placeholderData: (prev) => prev });
+  const counts = q.data?.tabs;
+  const projectTabs: Array<BoardTab<ProjectTab | "all">> = [
+    { key: "sign", label: L("بانتظار التوقيع", "Awaiting signature"), count: counts?.sign, tone: "amber" },
+    { key: "start", label: L("بانتظار البدء أو الجدولة", "Awaiting start"), count: counts?.start },
+    { key: "progress", label: L("قيد التنفيذ", "In progress"), count: counts?.progress },
+    { key: "acceptance", label: L("بانتظار الاستلام والقبول", "Awaiting acceptance"), count: counts?.acceptance, tone: "amber" },
+    { key: "complete", label: L("مكتملة التنفيذ", "Work complete"), count: counts?.complete },
+    { key: "closed", label: L("مغلقة مالياً", "Financially closed"), count: counts?.closed },
+    { key: "held", label: L("موقوفة أو ملغاة", "On hold or cancelled"), count: counts?.held, hideWhenEmpty: true },
+    { key: "all", label: L("الكل", "All"), count: counts?.all },
+  ];
   const qError = q.data ? (q.error as Error | null) : null;
   const labels = useProjectLabels();
   const stageLabel = useStageLabels();
@@ -97,6 +111,7 @@ export function ProjectsList({ scope }: { scope: Scope }) {
       <Button size="sm" variant={showBoard ? "secondary" : "ghost"} aria-pressed={showBoard} onClick={() => setView("board")} data-testid="view-board">{L("لوحة المتابعة", "Follow-up board")}</Button>
     </div>}
     {showBoard ? <ProjectsBoard side={scope === "provider" ? "provider" : "buyer"} base={base} /> : <>
+    <BoardTabs tabs={projectTabs} value={tab} onChange={(k) => { setTab(k); setPage(1); }} label={L("تصنيف المشاريع", "Project groups")} testid="project" />
     <StatusFilter value={status} onChange={v => { setStatus(v); setPage(1); }} options={["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance", "completed", "cancelled", "disputed"].map(v => ({ value: v, label: labels.projectStatus(v) }))} />
     {q.isLoading ? <SkeletonRows rows={6} /> : q.error && !q.data ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <>
       {qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}
