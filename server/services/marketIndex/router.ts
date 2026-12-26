@@ -11,7 +11,7 @@ import * as s from "../../../drizzle/schema";
 import { router } from "../../_core/trpc";
 import { FLAGS } from "../../domain/constants";
 import { actorLabel, audit, badRequest, db, flagEnabled, rateLimit, staffProcedure } from "../core";
-import { runBuild } from "./build";
+import { runBuild, thresholdsFor } from "./build";
 import { consecutiveChange } from "./observe";
 import { APPROVED_FLOOR } from "./stats";
 import { BUILD_HOUR_UAE, BUILD_WINDOW_END_UAE, RETRY_MINUTES, getMarketSettings, saveMarketSettings, scheduleDecision, settingsInput, windowStart } from "./settings";
@@ -58,7 +58,7 @@ export const marketRouter = router({
     for (const r of rows(counts)) byDataset[String(r.dataset)][String(r.confidence) as "high"] = Number(r.c);
     return {
       settings, floor: APPROVED_FLOOR, buildHourUae: BUILD_HOUR_UAE, userFlag, demoDatabase: process.env.LABBIO_DEMO_DATABASE === "yes",
-      lastBuild: builds[0] ?? null, lastOk, byDataset, hiddenByDataset, schedule,
+      lastBuild: builds[0] ?? null, lastOk, byDataset, hiddenByDataset, schedule, listThresholds: thresholdsFor("list", settings.thresholds),
     };
   }),
 
