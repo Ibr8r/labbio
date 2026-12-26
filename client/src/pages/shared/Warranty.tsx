@@ -196,18 +196,19 @@ export function ExcludedProvidersSection({ orgId, canManage }: { orgId: string; 
   </Section>;
 }
 
-/** Buyer: every completed project with a warranty, active ones first. */
+/** Every completed project with a warranty, active ones first: the buyer's, or (U4) the ones a provider gives. */
 export function MyWarranties({ base }: { base: string }) {
   const { L, locale } = useI18n();
   const account = useAccountKey();
-  const q = trpc.warranty.mine.useQuery({ account });
+  const q = trpc.warranty.mine.useQuery({ account }, { enabled: Boolean(account) });
+  const provider = q.data?.side === "provider";
   return <div className="space-y-5">
-    <PageHeader title={L("ضماناتي", "My warranties")} subtitle={L("الأعمال المنجزة وضماناتها. أبلغ عن أي مشكلة قبل انتهاء الضمان.", "Completed work and its warranty. Report any problem before it ends.")} />
+    <PageHeader title={provider ? L("الضمانات", "Warranties") : L("ضماناتي", "My warranties")} subtitle={provider ? L("الأعمال التي أنجزتها وما زال ضمانها سارياً، وطلبات الضمان المفتوحة عليها. تُعالج الطلبات من صفحة المشروع.", "Work you completed that is still under warranty, and its open claims. Claims are handled on the project page.") : L("الأعمال المنجزة وضماناتها. أبلغ عن أي مشكلة قبل انتهاء الضمان.", "Completed work and its warranty. Report any problem before it ends.")} />
     {q.isLoading ? <SkeletonRows rows={4} /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} />
       : !q.data?.items.length ? <EmptyState title={L("لا توجد ضمانات بعد", "No warranties yet")} hint={L("يظهر هنا كل عمل مكتمل فيه ضمان.", "Completed work with a warranty shows here.")} />
         : <ul className="grid gap-3 md:grid-cols-2" data-testid="warranties">{q.data.items.map((w) => <li key={w.id}>
           <Link href={`${base}/projects/${w.id}?tab=warranty`} className="surface block p-4 transition hover:border-teal" data-testid="warranty-item">
-            <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="font-semibold">{w.title}</p><p className="text-xs text-muted-foreground"><span dir="ltr">{w.projectNo}</span>{w.providerName ? ` · ${w.providerName}` : ""}</p></div>
+            <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="font-semibold">{w.title}</p><p className="text-xs text-muted-foreground"><span dir="ltr">{w.projectNo}</span>{provider ? (w.clientName ? ` · ${L("العميل: ", "Client: ")}${w.clientName}` : "") : w.providerName ? ` · ${w.providerName}` : ""}</p></div>
               {w.active ? <Tag tone={(w.daysLeft ?? 0) <= 30 ? "gold" : "green"}>{L(`باقٍ ${w.daysLeft} يوماً`, `${w.daysLeft} days left`)}</Tag> : <Tag tone="neutral">{L("انتهى", "Ended")}</Tag>}</div>
             <p className="mt-2 text-sm text-muted-foreground">{L("ضمان ", "Warranty ")}{monthsLabel(w.months, L)}{L(" · ينتهي ", " · ends ")}{fmtDate(w.endsAt, locale)}</p>
             {w.openClaims > 0 && <p className="mt-1 text-xs font-medium text-teal">{L(`طلبات ضمان مفتوحة: ${w.openClaims}`, `Open claims: ${w.openClaims}`)}</p>}

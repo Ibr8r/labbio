@@ -131,20 +131,33 @@ export async function projectTimeline(a: Actor, projectId: string): Promise<{ ev
 
   if (req?.publishedAt) push({ id: `req-${req.id}`, at: req.publishedAt, kind: "request_published", actor: who(req.buyerUserId, "buyer"), ref: req.requestNo, href: `requests/${req.id}` });
   if (award) push({ id: `awd-${award.id}`, at: award.createdAt, kind: "award", actor: who(award.decidedByUserId, "buyer"), ref: award.awardNo });
-  if (contract) push({ id: `ctr-${contract.id}`, at: contract.issuedAt, kind: "contract_issued", status: contract.status, actor: { side: "system", name: null }, ref: contract.contractNo, href: `contracts/${contract.id}`, pdf: `/api/pdf/contract/${contract.id}`, amount: contract.total, currency: contract.currency });
+  if (contract) push({ id: `ctr-${contract.id}`, at: contract.issuedAt, kind: "contract_issued", actor: { side: "system", name: null }, ref: contract.contractNo, href: `contracts/${contract.id}`, pdf: `/api/pdf/contract/${contract.id}`, amount: contract.total, currency: contract.currency });
   for (const g of sigs) push({ id: `sig-${g.id}`, at: g.signedAt, kind: g.side === "buyer" ? "signed_buyer" : "signed_provider", actor: who(g.signerUserId, g.side as Side), ref: contract?.contractNo, href: contract ? `contracts/${contract.id}` : null });
+  // V8: each report, rejection and acceptance of a milestone or a delivery receipt is its own event, read from the
+  // audit log every decision writes (the date columns keep only the last one). Old records without audit rows keep
+  // the dates on the row. An event never shows the record's status of today.
+  const trail = ms.length || receipts.length ? await d.select({ id: s.auditLogs.id, action: s.auditLogs.action, entityId: s.auditLogs.entityId, at: s.auditLogs.createdAt, by: s.auditLogs.actorUserId }).from(s.auditLogs)
+    .where(and(inArray(s.auditLogs.entityType, ["milestone", "delivery_receipt"]), inArray(s.auditLogs.entityId, [...ms.map((m) => m.id), ...receipts.map((r) => r.id), "-"]),
+      inArray(s.auditLogs.action, ["milestone.complete", "milestone.accept", "milestone.reject", "delivery.accept", "delivery.reject", "delivery.accept_partial", "delivery.reject_partial"]))) : [];
+  const MS_KIND: Record<string, string> = { "milestone.complete": "milestone_completed", "milestone.accept": "milestone_accepted", "milestone.reject": "milestone_rejected" };
   for (const m of ms) {
-    push({ id: `msc-${m.id}`, at: m.completedAt, kind: "milestone_completed", status: m.status, actor: who(null, "provider"), detail: m.title });
-    push({ id: `msa-${m.id}`, at: m.acceptedAt, kind: "milestone_accepted", actor: who(null, "buyer"), detail: m.title });
+    const rows = trail.filter((t) => t.entityId === m.id);
+    if (rows.length) for (const t of rows) push({ id: `ms-${t.id}`, at: t.at, kind: MS_KIND[t.action], actor: who(t.by, t.action === "milestone.complete" ? "provider" : "buyer"), detail: m.title });
+    else {
+      push({ id: `msc-${m.id}`, at: m.completedAt, kind: "milestone_completed", actor: who(null, "provider"), detail: m.title });
+      push({ id: `msa-${m.id}`, at: m.acceptedAt, kind: "milestone_accepted", actor: who(null, "buyer"), detail: m.title });
+    }
   }
   for (const c of changes) {
-    push({ id: `cor-${c.id}`, at: c.createdAt, kind: "change_requested", status: c.status, actor: who(c.requestedByUserId), ref: `#${c.changeNo}`, amount: c.priceDelta, currency: contract?.currency ?? null });
+    push({ id: `cor-${c.id}`, at: c.createdAt, kind: "change_requested", actor: who(c.requestedByUserId), ref: `#${c.changeNo}`, amount: c.priceDelta, currency: contract?.currency ?? null });
     const done = [c.buyerApprovedAt, c.providerApprovedAt].filter((x): x is Date => Boolean(x)).sort((x, y) => y.getTime() - x.getTime())[0];
     if (c.status === "approved" && done) push({ id: `coa-${c.id}`, at: done, kind: "change_approved", actor: { side: "system", name: null }, ref: `#${c.changeNo}`, href: contract ? `contracts/${contract.id}` : null });
   }
   for (const r of receipts) {
-    push({ id: `rcs-${r.id}`, at: r.createdAt, kind: "delivery_submitted", status: r.status, actor: who(r.submittedByUserId, "provider"), ref: r.receiptNo, pdf: `/api/pdf/receipt/${r.id}` });
-    push({ id: `rca-${r.id}`, at: r.acceptedAt, kind: "delivery_accepted", actor: who(null, "buyer"), ref: r.receiptNo, pdf: `/api/pdf/receipt/${r.id}` });
+    push({ id: `rcs-${r.id}`, at: r.createdAt, kind: "delivery_submitted", actor: who(r.submittedByUserId, "provider"), ref: r.receiptNo, pdf: `/api/pdf/receipt/${r.id}` });
+    const rej = trail.filter((t) => t.entityId === r.id && t.action.startsWith("delivery.reject"));
+    for (const t of rej) push({ id: `rcr-${t.id}`, at: t.at, kind: "delivery_rejected", actor: who(t.by, "buyer"), ref: r.receiptNo, detail: r.rejectionReason ?? undefined });
+    push({ id: `rca-${r.id}`, at: r.acceptedAt, kind: "delivery_accepted", actor: who(r.acceptedByUserId ?? null, "buyer"), ref: r.receiptNo, pdf: `/api/pdf/receipt/${r.id}` });
   }
   if (acc.invoices) {
     const invs = await d.select().from(s.invoices).where(eq(s.invoices.projectId, p.id));
@@ -156,54 +169,55 @@ export async function projectTimeline(a: Actor, projectId: string): Promise<{ ev
     const invById = new Map(invs.map((i) => [i.id, i]));
     for (const i of invs) {
       if (i.status === "draft") continue;
-      push({ id: `inv-${i.id}`, at: i.issuedAt ?? i.createdAt, kind: i.type === "payment_claim" ? "claim_issued" : i.type === "credit_note" ? "credit_issued" : "invoice_issued", status: i.status, actor: who(null, "provider"), ref: i.invoiceNo, href: `invoices/${i.id}`, pdf: `/api/pdf/invoice/${i.id}`, amount: i.total, currency: i.currency });
+      push({ id: `inv-${i.id}`, at: i.issuedAt ?? i.createdAt, kind: i.type === "payment_claim" ? "claim_issued" : i.type === "credit_note" ? "credit_issued" : "invoice_issued", actor: who(null, "provider"), ref: i.invoiceNo, href: `invoices/${i.id}`, pdf: `/api/pdf/invoice/${i.id}`, amount: i.total, currency: i.currency });
     }
     for (const x of pays) {
       const inv = invById.get(x.invoiceId);
-      push({ id: `pay-${x.id}`, at: x.paidAt ?? x.createdAt, kind: "payment_reported", status: x.status, actor: who(x.reportedByUserId), ref: x.paymentNo, href: inv ? `invoices/${inv.id}` : null, amount: x.amount, currency: x.currency, detail: inv?.invoiceNo ?? null });
+      push({ id: `pay-${x.id}`, at: x.paidAt ?? x.createdAt, kind: "payment_reported", actor: who(x.reportedByUserId), ref: x.paymentNo, href: inv ? `invoices/${inv.id}` : null, amount: x.amount, currency: x.currency, detail: inv?.invoiceNo ?? null });
       const dc = decided.find((q) => (q.after as { paymentId?: string } | null)?.paymentId === x.id);
       if (dc) push({ id: `pyd-${x.id}`, at: dc.at, kind: dc.action === "payment.confirm" ? "payment_confirmed" : "payment_rejected", actor: who(dc.by ?? x.confirmedByUserId), ref: x.paymentNo, href: inv ? `invoices/${inv.id}` : null, amount: x.amount, currency: x.currency });
       else if (x.status === "confirmed" && x.confirmedByUserId) push({ id: `pyd-${x.id}`, at: x.paidAt ?? x.createdAt, kind: "payment_confirmed", actor: who(x.confirmedByUserId), ref: x.paymentNo, href: inv ? `invoices/${inv.id}` : null, amount: x.amount, currency: x.currency });
     }
     for (const r of refunds) {
       const pay = pays.find((x) => x.id === r.paymentId);
-      push({ id: `rfd-${r.id}`, at: r.createdAt, kind: "refund_requested", status: r.status, actor: who(null, "provider"), ref: pay?.paymentNo ?? null, href: pay ? `invoices/${pay.invoiceId}` : null, amount: r.amount, currency: pay?.currency ?? null });
+      push({ id: `rfd-${r.id}`, at: r.createdAt, kind: "refund_requested", actor: who(null, "provider"), ref: pay?.paymentNo ?? null, href: pay ? `invoices/${pay.invoiceId}` : null, amount: r.amount, currency: pay?.currency ?? null });
     }
   }
   for (const r of reviewRows) if (r.status === "published") push({ id: `rev-${r.id}`, at: r.createdAt, kind: "review", actor: who(r.authorUserId), detail: `${r.rating}/5` });
   for (const x of disputeRows) {
-    push({ id: `dsp-${x.id}`, at: x.createdAt, kind: "dispute_opened", status: x.status, actor: who(x.openedByUserId), ref: x.disputeNo, href: `disputes/${x.id}` });
+    push({ id: `dsp-${x.id}`, at: x.createdAt, kind: "dispute_opened", actor: who(x.openedByUserId), ref: x.disputeNo, href: `disputes/${x.id}` });
     push({ id: `dsr-${x.id}`, at: x.resolvedAt, kind: "dispute_resolved", status: x.status, actor: { side: "system", name: null }, ref: x.disputeNo, href: `disputes/${x.id}` });
   }
   for (const c of claims) {
-    push({ id: `wco-${c.id}`, at: c.createdAt, kind: "warranty_opened", status: c.status, actor: who(c.openedByUserId, "buyer"), ref: c.claimNo });
+    push({ id: `wco-${c.id}`, at: c.createdAt, kind: "warranty_opened", actor: who(c.openedByUserId, "buyer"), ref: c.claimNo });
     push({ id: `wcf-${c.id}`, at: c.fixedAt, kind: "warranty_fixed", actor: who(null, "provider"), ref: c.claimNo });
     push({ id: `wcc-${c.id}`, at: c.closedAt, kind: "warranty_closed", status: c.status, actor: { side: "system", name: null }, ref: c.claimNo });
   }
   if (plans.length) {
     const visits = await d.select().from(s.maintenanceVisits).where(inArray(s.maintenanceVisits.planId, plans.map((x) => x.id)));
     for (const m of plans) {
-      push({ id: `mpp-${m.id}`, at: m.createdAt, kind: "maintenance_proposed", status: m.status, actor: who(m.proposedByUserId) });
+      push({ id: `mpp-${m.id}`, at: m.createdAt, kind: "maintenance_proposed", actor: who(m.proposedByUserId) });
       push({ id: `mpa-${m.id}`, at: m.activatedAt, kind: "maintenance_active", actor: who(m.decidedByUserId, "buyer") });
     }
     for (const v of visits) {
-      push({ id: `mvd-${v.id}`, at: v.doneAt, kind: "visit_done", status: v.status, actor: who(null, "provider"), detail: `#${v.seq}` });
+      push({ id: `mvd-${v.id}`, at: v.doneAt, kind: "visit_done", actor: who(null, "provider"), detail: `#${v.seq}` });
       push({ id: `mvc-${v.id}`, at: v.confirmedAt, kind: "visit_confirmed", actor: who(null, "buyer"), detail: `#${v.seq}` });
     }
   }
   for (const r of returnsRows) {
-    push({ id: `rtq-${r.id}`, at: r.createdAt, kind: "return_requested", status: r.status, actor: who(r.requestedByUserId, "buyer"), ref: r.returnNo, amount: r.amount, currency: r.currency });
+    push({ id: `rtq-${r.id}`, at: r.createdAt, kind: "return_requested", actor: who(r.requestedByUserId, "buyer"), ref: r.returnNo, amount: r.amount, currency: r.currency });
     push({ id: `rtd-${r.id}`, at: r.decidedAt, kind: r.status === "rejected" ? "return_rejected" : "return_approved", actor: who(r.decidedByUserId, "provider"), ref: r.returnNo });
     push({ id: `rtr-${r.id}`, at: r.receivedAt, kind: "return_received", actor: who(null, "provider"), ref: r.returnNo });
   }
   if (acc.approvals && p.buyerOrgId) {
     const approvals = await internalApprovals(p, award?.quotationId ?? null, changes.map((c) => c.id));
     for (const x of approvals) {
-      push({ id: `apr-${x.id}`, at: x.createdAt, kind: "approval_requested", status: x.status, actor: who(x.requestedByUserId, "buyer"), detail: x.entityType, amount: x.amount, currency: contract?.currency ?? null });
+      push({ id: `apr-${x.id}`, at: x.createdAt, kind: "approval_requested", actor: who(x.requestedByUserId, "buyer"), detail: x.entityType, amount: x.amount, currency: contract?.currency ?? null });
       for (const dcs of x.decisions) push({ id: `apd-${dcs.id}`, at: dcs.decidedAt, kind: dcs.decision === "approved" ? "approval_approved" : "approval_rejected", actor: who(dcs.approverUserId, "buyer"), detail: x.entityType });
     }
   }
-  ev.sort((x, y) => y.at.getTime() - x.at.getTime() || x.id.localeCompare(y.id));
+  // newest first; events in the same second keep their real order (ids are time-ordered ULIDs)
+  ev.sort((x, y) => y.at.getTime() - x.at.getTime() || y.id.localeCompare(x.id));
   return { events: ev, restricted: { invoices: !acc.invoices } };
 }
 

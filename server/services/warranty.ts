@@ -9,7 +9,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, newId, notFound, notify, type DbOrTx } from "./core";
-import { accountInput, parseAccount, partyFilter } from "./accountScope";
+import { accountInput, accountSide, parseAccount, partyFilter } from "./accountScope";
 import { partyAccess } from "./deals";
 import { nextDocNo } from "../domain/docnum";
 import { WARRANTY_CLAIM_SM } from "../domain/statemachine";
@@ -96,21 +96,28 @@ export async function claimsOf(d: DbOrTx, projectId: string, files?: Map<string,
 }
 
 export const warrantyRouter = router({
-  /** The buyer's completed projects with a warranty (active first), for the account being used. */
+  /**
+   * Completed projects with a warranty (active first), for the account being used. U4: a provider account sees the
+   * warranties it gives (same visibility as its projects list), with the client named instead of the provider.
+   */
   mine: actorProcedure.input(z.object({ account: accountInput }).optional()).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     const scope = parseAccount(a, input?.account);
+    const side = scope ? accountSide(scope) : ("buyer" as const);
     const orgIds = a.memberships.map((m) => m.orgId);
     const buyerCond = scope
       ? partyFilter(a, scope, s.projects)
       : orgIds.length ? sql`(${s.projects.buyerUserId} = ${a.user.id} OR ${inArray(s.projects.buyerOrgId, orgIds)})` : eq(s.projects.buyerUserId, a.user.id);
     const rows = await d.select().from(s.projects).where(and(buyerCond, eq(s.projects.status, "completed"))).orderBy(desc(s.projects.endDate)).limit(300);
-    if (!rows.length) return { items: [] };
+    if (!rows.length) return { side, items: [] };
     const contracts = await d.select({ id: s.contracts.id, snapshot: s.contracts.snapshot }).from(s.contracts).where(inArray(s.contracts.id, rows.map((r) => r.contractId)));
     const claims = await d.select({ projectId: s.warrantyClaims.projectId, status: s.warrantyClaims.status }).from(s.warrantyClaims).where(inArray(s.warrantyClaims.projectId, rows.map((r) => r.id)));
     const provs = await d.select({ userId: s.providerProfiles.userId, orgId: s.providerProfiles.orgId, name: s.providerProfiles.displayName }).from(s.providerProfiles)
       .where(inArray(s.providerProfiles.userId, [...new Set(rows.map((r) => r.providerUserId))]));
+    const buyerOrgIds = side === "provider" ? [...new Set(rows.map((r) => r.buyerOrgId).filter(Boolean))] as string[] : [];
+    const buyerOrgs = buyerOrgIds.length ? await d.select({ id: s.organizations.id, name: s.organizations.name }).from(s.organizations).where(inArray(s.organizations.id, buyerOrgIds)) : [];
+    const buyerUsers = side === "provider" ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...new Set(rows.map((r) => r.buyerUserId))])) : [];
     const now = new Date();
     const items = rows.map((p) => {
       const w = warrantyOf(p, contracts.find((c) => c.id === p.contractId)?.snapshot, now);
@@ -118,12 +125,13 @@ export const warrantyRouter = router({
       const prov = provs.find((x) => (p.providerOrgId ? x.orgId === p.providerOrgId : x.userId === p.providerUserId && !x.orgId)) ?? provs.find((x) => x.userId === p.providerUserId);
       return {
         id: p.id, projectNo: p.projectNo, title: p.title, completedAt: p.endDate, providerName: prov?.name ?? null,
+        clientName: side === "provider" ? ((p.buyerOrgId ? buyerOrgs.find((o) => o.id === p.buyerOrgId)?.name : buyerUsers.find((u) => u.id === p.buyerUserId)?.name) ?? null) : null,
         months: w.months, endsAt: w.endsAt, active: w.active, daysLeft: w.daysLeft,
         openClaims: mine.filter((c) => ["open", "accepted", "fixed"].includes(c.status)).length, claims: mine.length,
       };
     }).filter((x) => x.months);
     items.sort((x, y) => Number(y.active) - Number(x.active) || (x.endsAt?.getTime() ?? 0) - (y.endsAt?.getTime() ?? 0));
-    return { items };
+    return { side, items };
   }),
 
   /** Buyer reports a defect while the warranty runs. */

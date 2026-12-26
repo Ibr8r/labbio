@@ -123,7 +123,7 @@ const InvoiceDetail = lazy(() => import("./pages/shared/DealsViews").then((m) =>
 const InvoicesList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.InvoicesList })));
 const MessagesView = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.MessagesView })));
 const ProjectDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectDetail })));
-const MyWarranties = lazy(() => import("./pages/shared/Warranty").then((m) => ({ default: () => <m.MyWarranties base={window.location.pathname.startsWith("/company") ? "/company" : "/app"} /> })));
+const MyWarranties = lazy(() => import("./pages/shared/Warranty").then((m) => ({ default: () => <m.MyWarranties base={window.location.pathname.startsWith("/company") ? "/company" : window.location.pathname.startsWith("/provider") ? "/provider" : window.location.pathname.startsWith("/supplier") ? "/supplier" : "/app"} /> })));
 const ProjectsList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.ProjectsList })));
 const SupportDetail = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportDetail })));
 const SupportList = lazy(() => import("./pages/shared/DealsViews").then((m) => ({ default: m.SupportList })));
@@ -309,6 +309,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/market" component={MarketAnalytics} />
       <Route path="/provider/market/:categoryId" component={MarketAnalytics} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
+      <Route path="/provider/warranties" component={MyWarranties} />
       <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
       <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />
       <Route path="/provider/contracts/:id" component={ContractDetailRoute} />
@@ -395,6 +396,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/invoices" component={() => <InvoicesList scope="provider" />} />
       <Route path="/supplier/invoices/:id" component={InvoiceDetailRoute} />
       <Route path="/supplier/returns" component={SupplierReturns} />
+      <Route path="/supplier/warranties" component={MyWarranties} />
       <Route path="/supplier/reports" component={SupplierReports} />
       <Route path="/supplier/staff" component={Members} />
       <Route path="/supplier/company" component={CompanySettings} />

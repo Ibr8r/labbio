@@ -809,6 +809,8 @@ const ROWS: Record<string, readonly [string, string]> = {
   "Payment recorded": ["ادائیگی درج ہوئی","भुगतान दर्ज हुआ"],
   "Payment receipt confirmed": ["ادائیگی کی وصولی کی تصدیق ہوئی","भुगतान प्राप्ति की पुष्टि हुई"],
   "Payment not confirmed": ["ادائیگی کی تصدیق نہیں ہوئی","भुगतान की पुष्टि नहीं हुई"],
+  "Milestone rejected and sent back": ["مرحلہ مسترد کر کے واپس بھیج دیا گیا","चरण अस्वीकार कर वापस भेजा गया"],
+  "Delivery receipt rejected": ["ڈیلیوری رسید مسترد کر دی گئی","डिलीवरी रसीद अस्वीकार की गई"],
   "Refund requested": ["واپسی طلب کی گئی","रिफ़ंड माँगा गया"],
   "Dispute resolved": ["تنازع حل ہوا","विवाद सुलझा"],
   "Warranty claim opened": ["وارنٹی کا مطالبہ کھولا گیا","वारंटी दावा खोला गया"],

@@ -120,6 +120,8 @@ function eventView(kind: EventKind, L: L): { icon: LucideIcon; text: string; ton
     signed_provider: { icon: PenLine, text: L("وقّع المزوّد العقد", "Provider signed the contract") },
     milestone_completed: { icon: Hammer, text: L("أبلغ المزوّد باكتمال مرحلة", "Provider reported a milestone complete") },
     milestone_accepted: { icon: CheckCircle2, text: L("قُبلت مرحلة", "Milestone accepted"), tone: "green" },
+    milestone_rejected: { icon: XCircle, text: L("رُفضت مرحلة وأُعيدت للعمل", "Milestone rejected and sent back"), tone: "red" },
+    delivery_rejected: { icon: XCircle, text: L("رُفض إيصال التسليم", "Delivery receipt rejected"), tone: "red" },
     change_requested: { icon: FileDiff, text: L("طُلب أمر تغيير", "Change order requested") },
     change_approved: { icon: CheckCircle2, text: L("اعتُمد أمر التغيير", "Change order approved"), tone: "green" },
     delivery_submitted: { icon: PackageCheck, text: L("قُدّم مستند تسليم", "Delivery document submitted") },
@@ -169,7 +171,7 @@ function statusWord(s: string, L: L) {
 
 const FILTERS = [
   { key: "", ar: "كل الأحداث", en: "All events" },
-  { key: "contract", ar: "العقد والتنفيذ", en: "Contract & work", kinds: ["award", "contract_issued", "signed_buyer", "signed_provider", "milestone_completed", "milestone_accepted", "change_requested", "change_approved", "delivery_submitted", "delivery_accepted", "request_published"] },
+  { key: "contract", ar: "العقد والتنفيذ", en: "Contract & work", kinds: ["award", "contract_issued", "signed_buyer", "signed_provider", "milestone_completed", "milestone_accepted", "milestone_rejected", "change_requested", "change_approved", "delivery_submitted", "delivery_rejected", "delivery_accepted", "request_published"] },
   { key: "money", ar: "الفواتير والدفعات", en: "Invoices & payments", kinds: ["invoice_issued", "claim_issued", "credit_issued", "payment_reported", "payment_confirmed", "payment_rejected", "refund_requested"] },
   { key: "after", ar: "الضمان والصيانة والمرتجعات", en: "Warranty, maintenance & returns", kinds: ["warranty_opened", "warranty_fixed", "warranty_closed", "maintenance_proposed", "maintenance_active", "visit_done", "visit_confirmed", "return_requested", "return_approved", "return_rejected", "return_received"] },
   { key: "approvals", ar: "الموافقات الداخلية", en: "Internal approvals", kinds: ["approval_requested", "approval_approved", "approval_rejected"] },

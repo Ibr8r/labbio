@@ -655,8 +655,19 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect((await pendingFor(orgOwner.id)).some((i) => i.key === `bm:${award!.projectId}`)).toBe(false);
     proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
     expect(proj.progress).toBe(50);
+    // V8: report → reject → report again → accept are four events on the timeline, none showing today's status
+    await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
+    await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: false, comment: "Two units still loose" });
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: true });
+    {
+      const tl = (await orgC.hub.timeline({ id: award!.projectId })) as { events: Array<{ kind: string; detail?: string | null; status?: string | null }> };
+      const second = proj.milestones[1] as unknown as { title?: string };
+      const msEv = tl.events.filter((e) => e.kind.startsWith("milestone_") && (!second.title || e.detail === second.title)).map((e) => e.kind).reverse();
+      expect(msEv).toEqual(["milestone_completed", "milestone_rejected", "milestone_completed", "milestone_accepted"]);
+      expect(tl.events.filter((e) => e.kind.startsWith("milestone_")).every((e) => e.status == null)).toBe(true);
+      expect(tl.events.find((e) => e.kind === "contract_issued")?.status ?? null).toBeNull();
+    }
     const rc = (await scaffold.c.project.submitDelivery({ projectId: award!.projectId, type: "service_receipt", notes: "All units installed" })) as { receiptId: string; receiptNo: string };
     receiptId = rc.receiptId;
     expect(await inTab("acceptance")).toBe(true);
@@ -866,6 +877,8 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     const invNo = (await db().select().from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0].invoiceNo;
     expect(JSON.stringify(appr)).not.toContain(invNo);
     // the provider sees the money of its own deal but never the client's internal approvals
+    // V8: the invoice is paid today, but its «issued» event does not say so
+    expect(own.events.filter((e) => e.kind === "invoice_issued" || e.kind === "claim_issued").every((e) => (e as { status?: string | null }).status == null)).toBe(true);
     const prov = (await scaffold.c.hub.timeline({ id: pid })) as TL;
     expect(prov.events.some((e) => e.kind === "payment_confirmed")).toBe(true);
     expect(prov.events.filter((e) => e.kind.startsWith("approval_"))).toHaveLength(0);
@@ -6002,6 +6015,15 @@ suite("scenario 61: proof photos on milestones, then the warranty: report, answe
     expect(Math.abs(p.warrantyEndsAt!.getTime() - expected.getTime())).toBeLessThan(3 * 86400_000);
     expect((await bc.warranty.mine()).items).toEqual([expect.objectContaining({ id: projectId, months: 6, active: true, openClaims: 0 })]);
     expect((await xc.warranty.mine()).items).toEqual([]);
+    // U4: the provider account lists the warranty it gives (with the client named); the buyer account of the
+    // provider person and an outsider's provider account do not
+    const given = await prov.c.warranty.mine({ account: "provider" });
+    expect(given.side).toBe("provider");
+    expect(given.items).toEqual([expect.objectContaining({ id: projectId, months: 6, active: true, providerName: expect.anything() })]);
+    expect(given.items[0].clientName).toBeTruthy();
+    expect((await prov.c.warranty.mine({ account: "buyer" })).items).toEqual([]);
+    expect((await xc.warranty.mine({ account: "provider" }).catch(() => ({ items: [] }))).items).toEqual([]);
+    expect((await bc.warranty.mine({ account: "buyer" })).side).toBe("buyer");
 
     // claim: buyer side only, with photos; the provider hears of it and sees it waiting
     await expect(prov.c.warranty.open({ projectId, description: "Provider cannot open a claim on own work." })).rejects.toBeTruthy();
