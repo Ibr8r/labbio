@@ -47,6 +47,8 @@ export const FLAGS = {
   aiAssistant: "ai.assistant",
   aiQuotationDraft: "ai.quotation_draft",
   aiPriceGuidance: "ai.price_guidance",
+  /** Market index shown to users (later phases). OFF: phase 1 builds the index for staff only and shows nothing to users. */
+  marketIndex: "market.index",
   /** «اسأل لبيبد»: the assistant in every dashboard. ON from migration 0049; it answers from the account's own data and the help answers, with no AI key. */
   askAssistant: "assistant.ask",
   billingProIndividual: "billing.pro_individual",
@@ -90,6 +92,7 @@ export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string
   "growth.gcc_expansion": { ar: "يتطلب مراجعة قوانين كل دولة", en: "Requires per-country legal review" },
   "growth.pwa": { ar: "معطل افتراضياً", en: "Disabled by default" },
   "ai.quotation_draft": { ar: "يتطلب نموذجاً لغوياً مهيأً", en: "Requires a configured language model" },
+  "market.index": { ar: "المرحلة الأولى داخلية لموظفي الإدارة فقط؛ لا يُعرض أي مؤشر للمستخدمين قبل موافقة المالك والمراجعة القانونية", en: "Phase 1 is internal (staff only); nothing is shown to users before the owner's approval and legal review" },
   "ai.price_guidance": { ar: "لا تتوفر بيانات كافية أو لا يوجد تفعيل", en: "Needs enough anonymized data and the flag" },
 };
 

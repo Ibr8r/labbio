@@ -8238,3 +8238,247 @@ suite("phase 4: eight company roles, isolation, reconciled money and live counte
     expect(Array.isArray(findings)).toBe(true);
   });
 });
+
+/* ========================================================================================== */
+suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isolation, P1, staff-only, audit, lock", () => {
+  // a category of its own, with no requests from the other scenarios (they leave thousands of awards in the AC category)
+  let miCat = "";
+  const cat = () => miCat;
+  let reqId = "", quoteId = "", contractId = "", projectId = "";
+  let mBuyer: User, mBuyerC: Caller, prov: { u: User; c: Caller; profileId: string; displayName: string };
+  const runBuild = async () => (await import("./services/marketIndex/build")).runBuild(db(), { trigger: "manual", userId: admin.id });
+  const lastDetail = async () => {
+    const b = (await db().select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.status, "ok")).orderBy(sql`${s.marketIndexBuilds.startedAt} DESC`).limit(1))[0];
+    return b.detail as { excluded: Record<string, number>; hidden: Record<string, number>; eligibleByDataset: Record<string, number> };
+  };
+  const allCell = async (dataset: "live" | "demo") => (await db().select().from(s.marketIndexCells).where(and(
+    eq(s.marketIndexCells.dataset, dataset), eq(s.marketIndexCells.series, "award"), eq(s.marketIndexCells.categoryId, cat()), eq(s.marketIndexCells.basis, "lump"),
+    sql`${s.marketIndexCells.emirateCode} IS NULL`, eq(s.marketIndexCells.buyerType, "all"), eq(s.marketIndexCells.periodKind, "year"))))[0];
+  let cloneSeq = 0;
+  /** A copy of the signed deal between another provider and buyer, at another price (test rows in the isolated DB). */
+  async function cloneDeal(providerUserId: number, buyerUserId: number, unitPrice: number) {
+    cloneSeq++;
+    const tag = `${Date.now().toString(36)}${cloneSeq}`.slice(-10);
+    const d = db();
+    const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, quoteId)))[0];
+    const aw = (await d.select().from(s.awards).where(eq(s.awards.quotationId, quoteId)))[0];
+    const items = await d.select().from(s.awardItems).where(eq(s.awardItems.awardId, aw.id));
+    const ctr = (await d.select().from(s.contracts).where(eq(s.contracts.id, contractId)))[0];
+    const rq = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    const rid = newId(), qid = newId(), aid = newId();
+    await d.insert(s.serviceRequests).values({ ...rq, id: rid, requestNo: `IT-MR-${tag}`, buyerUserId, buyerOrgId: null, clientRef: null, createdByUserId: buyerUserId });
+    await d.insert(s.quotations).values({ ...q, id: qid, quoteNo: `IT-MQ-${tag}`, requestId: rid, providerUserId, providerOrgId: null, currentVersionId: null });
+    await d.insert(s.awards).values({ ...aw, id: aid, awardNo: `IT-MA-${tag}`, requestId: rid, quotationId: qid, providerUserId, buyerUserId, buyerOrgId: null });
+    for (const it of items) await d.insert(s.awardItems).values({ ...it, id: newId(), awardId: aid, quotationId: qid, unitPrice: String(unitPrice) });
+    await d.insert(s.contracts).values({ ...ctr, id: newId(), contractNo: `IT-MC-${tag}`, requestId: rid, awardId: aid, providerUserId, providerOrgId: null, buyerUserId, buyerOrgId: null, status: "active" });
+    return aid;
+  }
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    const free = (await db().execute(sql`SELECT c.id FROM categories c WHERE c.level = 3 AND c.isActive = 1 AND c.isRegulated = 0
+      AND NOT EXISTS (SELECT 1 FROM service_requests r WHERE r.categoryId = c.id) ORDER BY c.slug LIMIT 1`)) as unknown as [Array<{ id: string }>];
+    miCat = free[0][0].id;
+    mBuyer = await mkUser("MI Buyer", "user", `mi-buyer-${Date.now()}@labbio.test`);
+    mBuyerC = caller(mBuyer);
+    prov = await newProvider("MIProv", cat(), ["AUH", "DXB"]);
+    reqId = (await publish(mBuyerC, reqInput(cat(), { emirateCode: "AUH", city: "Abu Dhabi", items: [{ description: "Split AC maintenance", quantity: "1", unit: "job", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] }))).id;
+    const items = await reqItems(reqId);
+    quoteId = await quoteFor(prov.c, reqId, [{ description: "Full split AC service", quantity: "1", unitPrice: "175", requestItemId: items[0].id }]);
+    const r = (await mBuyerC.award.accept({ quotationId: quoteId, confirm: true })) as unknown as { contractId: string; projectId: string };
+    contractId = r.contractId; projectId = r.projectId;
+  }, 120_000);
+
+  it("staff only: the four accounts, company roles and support are refused; supervisors read; only settings managers change", async () => {
+    const company = await mkUser("MI Company", "user", `mi-co-${Date.now()}@labbio.test`);
+    const coC = caller(company);
+    await coC.org.create({ ...biz("MI Co LLC"), name: "MI Co LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" });
+    const merchant = await mkUser("MI Merchant", "user", `mi-mer-${Date.now()}@labbio.test`);
+    for (const c of [mBuyerC, prov.c, coC, caller(merchant), orgC, approverC, financeC, caller(support)]) {
+      await expect(c.market.overview()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(c.market.cells({ dataset: "live", series: "award", periodKind: "year" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(c.market.rebuild()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(c.market.setExcluded({ refType: "award", ref: "x".repeat(10), excluded: true, reason: "not allowed" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(anon.market.overview()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const sup = await mkUser("MI Supervisor", "user", `mi-sup-${Date.now()}@labbio.test`);
+    await db().insert(s.userRoles).values({ id: newId(), userId: sup.id, role: "supervisor", status: "active" });
+    const supC = await freshCaller(sup);
+    expect((await supC.market.overview()).floor).toEqual({ minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 });
+    await expect(supC.market.rebuild()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(supC.market.saveSettings({ reason: "raise it", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 40, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await adminC.market.overview()).userFlag).toBe(false); // nothing shown to users
+  });
+
+  it("an award whose contract is not signed is left out; after both sign it enters the live dataset", async () => {
+    const b1 = await runBuild();
+    expect(b1.status).toBe("ok");
+    expect((await lastDetail()).excluded.not_signed).toBeGreaterThanOrEqual(1);
+    await mBuyerC.contract.sign({ id: contractId, confirmRead: true, typedName: "MI Buyer" });
+    await prov.c.contract.sign({ id: contractId, confirmRead: true, typedName: "MI Provider" });
+    await runBuild();
+    const c = await allCell("live");
+    expect(c.n).toBeGreaterThanOrEqual(1);
+    expect(c.confidence).toBe("hidden");
+    expect(c.suppressedReason).toBe("min_n");
+    expect(c.p50).toBeNull(); // no price below the thresholds
+  });
+
+  it("P1: price guidance shows nothing for three awards of one provider (it showed a range before)", async () => {
+    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    invalidateFlags();
+    try {
+      for (let i = 0; i < 3; i++) await cloneDeal(prov.u.id, (await mkUser(`MI b${i}`)).id, 170 + i);
+      const g = await mBuyerC.ai.priceGuidance({ categoryId: cat() });
+      expect(g.available).toBe(false);
+      expect(g.sampleSize).toBe(0);
+      expect(g).not.toHaveProperty("median");
+    } finally {
+      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      invalidateFlags();
+    }
+  });
+
+  it("30+ transactions from 10+ independent providers and buyers are shown; demo accounts go to the demo dataset only", async () => {
+    const providers = await Promise.all(Array.from({ length: 12 }, (_, i) => mkUser(`MI p${i}`)));
+    const buyers = await Promise.all(Array.from({ length: 15 }, (_, i) => mkUser(`MI bb${i}`)));
+    for (let i = 0; i < 36; i++) await cloneDeal(providers[i % 12].id, buyers[i % 15].id, 150 + (i % 9) * 5);
+    // seeded-demo accounts (loginMethod "demo"): their deals must never reach the live dataset
+    const demoBuyers: User[] = [];
+    for (let i = 0; i < 12; i++) {
+      const openId = `demo:mi-${Date.now()}-${i}@demo.labbio.test`;
+      await db().insert(s.users).values({ openId, name: `Demo ${i}`, email: openId.slice(5), loginMethod: "demo", role: "user", status: "active" });
+      demoBuyers.push((await db().select().from(s.users).where(eq(s.users.openId, openId)))[0]);
+    }
+    for (let i = 0; i < 36; i++) await cloneDeal(providers[i % 12].id, demoBuyers[i % 12].id, 900);
+    const r = await runBuild();
+    expect(r.status).toBe("ok");
+    const live = await allCell("live");
+    expect(live.confidence).not.toBe("hidden");
+    expect(live.n).toBeGreaterThanOrEqual(36);
+    expect(live.providers).toBeGreaterThanOrEqual(10);
+    expect(live.buyers).toBeGreaterThanOrEqual(10);
+    expect(Number(live.topShare)).toBeLessThanOrEqual(0.2);
+    expect(Number(live.p50)).toBeGreaterThanOrEqual(150);
+    expect(Number(live.p50)).toBeLessThanOrEqual(200); // the demo deals at 900 did not move it
+    expect(Number(live.p50) % 5).toBe(0); // rounded for display
+    const demo = await allCell("demo");
+    expect(demo.n).toBe(36);
+    expect((await lastDetail()).eligibleByDataset.demo).toBe(36);
+    // P1: the guidance now has enough independent data, and demo deals are not part of it
+    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    invalidateFlags();
+    try {
+      const g = await mBuyerC.ai.priceGuidance({ categoryId: cat() });
+      expect(g.available).toBe(true);
+      if (g.available) expect(Number(g.high)).toBeLessThan(900);
+    } finally {
+      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      invalidateFlags();
+    }
+  });
+
+  it("the cell list and detail read for staff; hidden cells carry their reason and no price", async () => {
+    const list = await adminC.market.cells({ dataset: "live", series: "award", periodKind: "year", categoryId: cat() });
+    expect(list.cells.length).toBeGreaterThan(0);
+    for (const c of list.cells) if (c.confidence === "hidden") { expect(c.p50).toBeNull(); expect(c.suppressedReason).toBeTruthy(); }
+    const head = list.cells.find((c) => c.emirateCode === null && c.buyerType === "all" && c.basis === "lump")!;
+    const det = await adminC.market.detail({ dataset: "live", series: "award", categoryId: cat(), kind: head.kind, basis: head.basis, unit: head.unit, buyerType: "all", periodKind: "year", period: head.period, emirateCode: null });
+    expect(det.cell?.n).toBe(head.n);
+    expect(det.emirates.map((e) => e.emirateCode)).toContain("AUH");
+  });
+
+  it("a documented manual exclusion is audited and applied at the next build; restoring it puts it back", async () => {
+    const aw = (await db().select().from(s.awards).where(eq(s.awards.quotationId, quoteId)))[0];
+    await expect(adminC.market.setExcluded({ refType: "award", ref: aw.awardNo, excluded: true, reason: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(adminC.market.setExcluded({ refType: "award", ref: "LAB-AWD-NOPE-0000", excluded: true, reason: "unreliable data" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await adminC.market.setExcluded({ refType: "award", ref: aw.awardNo, excluded: true, reason: "Unreliable: test transaction" });
+    const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "market.exclude"), eq(s.auditLogs.entityId, aw.id)));
+    expect(log[0]).toMatchObject({ actorUserId: admin.id, reason: "Unreliable: test transaction", entityType: "award" });
+    await runBuild();
+    expect((await lastDetail()).excluded.manual).toBe(1);
+    expect((await adminC.market.exclusions()).map((e) => e.refId)).toContain(aw.id);
+    await adminC.market.setExcluded({ refType: "award", ref: aw.id, excluded: false, reason: "Checked: reliable" });
+    await runBuild();
+    expect((await lastDetail()).excluded.manual ?? 0).toBe(0);
+  });
+
+  it("settings: raised thresholds apply and are audited; going below the approved floor is refused", async () => {
+    const base = { buildEnabled: true, lookbackMonths: 24, categories: "all" as const };
+    await expect(adminC.market.saveSettings({ reason: "lower it", settings: { ...base, thresholds: { minN: 5, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(adminC.market.saveSettings({ reason: "share", settings: { ...base, thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.3 } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(adminC.market.saveSettings({ reason: "", settings: { ...base, thresholds: { minN: 40, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const saved = await adminC.market.saveSettings({ reason: "Raise for a stricter test", settings: { ...base, thresholds: { minN: 500, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
+    expect(saved.thresholds.minN).toBe(500);
+    const log = (await db().select().from(s.auditLogs).where(eq(s.auditLogs.action, "market.settings")).orderBy(sql`${s.auditLogs.createdAt} DESC`).limit(1))[0];
+    expect(log.reason).toBe("Raise for a stricter test");
+    const after = (typeof log.after === "string" ? JSON.parse(log.after) : log.after) as { thresholds: { minN: number } };
+    expect(after.thresholds.minN).toBe(500);
+    await runBuild();
+    expect((await allCell("live")).confidence).toBe("hidden");
+    // a hand-edited row cannot lower the rule either
+    await db().execute(sql`UPDATE system_settings SET value = ${JSON.stringify({ ...base, thresholds: { minN: 1, minProviders: 1, minBuyers: 1, maxShare: 1 } })} WHERE \`key\` = 'market.settings'`);
+    expect((await adminC.market.overview()).settings.thresholds).toEqual({ minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 });
+    await adminC.market.saveSettings({ reason: "Back to the approved values", settings: { ...base, thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
+    await runBuild();
+    expect((await allCell("live")).confidence).not.toBe("hidden");
+  });
+
+  it("an offer on a request that is still open never enters the index; same-party deals are left out", async () => {
+    const open = (await publish(mBuyerC, reqInput(cat(), { emirateCode: "AUH", city: "Abu Dhabi" }))).id;
+    const its = await reqItems(open);
+    await quoteFor(prov.c, open, [{ description: "Open offer", quantity: "2", unitPrice: "1", requestItemId: its[0].id }, { description: "Pipe", quantity: "1", unitPrice: "1", requestItemId: its[1].id }]);
+    await cloneDeal(prov.u.id, prov.u.id, 160);
+    await runBuild();
+    const d = await lastDetail();
+    expect(d.excluded.request_open).toBeGreaterThanOrEqual(2);
+    expect(d.excluded.same_party).toBeGreaterThanOrEqual(1);
+  });
+
+  it("one build at a time; a stale lock is freed; a failed build keeps the last good cells", async () => {
+    const { runBuild: rb } = await import("./services/marketIndex/build");
+    const holder = newId();
+    await db().insert(s.marketIndexBuilds).values({ id: holder, lockSlot: "run", status: "running", trigger: "manual", startedAt: new Date() });
+    expect((await adminC.market.rebuild()).status).toBe("skipped");
+    await db().update(s.marketIndexBuilds).set({ startedAt: new Date(Date.now() - 3 * 3_600_000) }).where(eq(s.marketIndexBuilds.id, holder));
+    expect((await rb(db(), { trigger: "manual" })).status).toBe("ok");
+    expect((await db().select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.id, holder)))[0]).toMatchObject({ status: "failed", lockSlot: null });
+    const before = await db().select().from(s.marketIndexCells);
+    const broken = new Proxy(db(), { get: (t, k) => (k === "transaction" ? () => Promise.reject(new Error("simulated write failure")) : Reflect.get(t, k, t)) });
+    const r = await rb(broken as never, { trigger: "manual" });
+    expect(r.status).toBe("failed");
+    const after = await db().select().from(s.marketIndexCells);
+    expect(after.map((c) => c.id).sort()).toEqual(before.map((c) => c.id).sort());
+    expect((await db().select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.id, r.buildId!)))[0]).toMatchObject({ status: "failed", lockSlot: null, error: "simulated write failure" });
+    // and the next build works again
+    expect((await rb(db(), { trigger: "manual" })).status).toBe("ok");
+  });
+
+  it("two builds give the same cells; nothing else changes (savings, finance, supply-demand)", async () => {
+    const strip = (rows: Array<typeof s.marketIndexCells.$inferSelect>) => rows.map(({ id: _i, buildId: _b, builtAt: _t, ...rest }) => rest).sort((a, b) => (a.dataset + a.cellKey + a.periodKind + a.period).localeCompare(b.dataset + b.cellKey + b.periodKind + b.period));
+    const sav0 = await mBuyerC.favorites.savings({});
+    const fin0 = await mBuyerC.project.finance({ id: projectId });
+    const sd0 = await adminC.admin.supplyDemand({ days: 0 });
+    await runBuild();
+    const c1 = strip(await db().select().from(s.marketIndexCells));
+    await runBuild();
+    const c2 = strip(await db().select().from(s.marketIndexCells));
+    expect(c2).toEqual(c1);
+    expect(await mBuyerC.favorites.savings({})).toEqual(sav0);
+    expect(await mBuyerC.project.finance({ id: projectId })).toEqual(fin0);
+    expect(await adminC.admin.supplyDemand({ days: 0 })).toEqual(sd0);
+  });
+
+  it("the daily schedule: not before 03:00 UAE, once a day, and only when enabled", async () => {
+    const { maybeScheduledMarketBuild } = await import("./services/workers");
+    const day = new Date();
+    const uae = (h: number, m = 0) => { const x = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1, h - 4, m)); return x; };
+    expect(await maybeScheduledMarketBuild(uae(2, 30))).toBe("skipped");
+    expect(await maybeScheduledMarketBuild(uae(3, 5))).toBe("ran");
+    expect(await maybeScheduledMarketBuild(uae(9, 0))).toBe("skipped"); // already built today
+    await adminC.market.saveSettings({ reason: "Pause the daily build", settings: { buildEnabled: false, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
+    const next = new Date(uae(3, 5).getTime() + 86_400_000);
+    expect(await maybeScheduledMarketBuild(next)).toBe("skipped");
+    await adminC.market.saveSettings({ reason: "Resume the daily build", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
+  });
+});

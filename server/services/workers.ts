@@ -541,6 +541,7 @@ export function startWorkers() {
       await processOutbox(50);
       await sweepDeadlines();
       await assignRecordNumbers();
+      void maybeScheduledMarketBuild();
     } catch (e) {
       console.error("[worker] sweep failed", (e as Error).message);
     } finally {
@@ -552,6 +553,39 @@ export function startWorkers() {
   void assignRecordNumbers().then((n) => { if (n) console.log(`[worker] numbered ${n} records`); }).catch((e) => console.error("[worker] numbering failed", (e as Error).message));
   console.log("[worker] deadline sweeper + outbox dispatcher started (30s interval; single-instance)");
 }
+/**
+ * Market index: one internal build a day at 03:00 UAE time (or the first sweep after it), when enabled in the
+ * market settings. A build that failed today is retried at most twice; the last good build stays meanwhile.
+ * Runs in the background so the 30-second sweep is never held up.
+ */
+let marketBusy = false;
+export async function maybeScheduledMarketBuild(now = new Date()): Promise<"ran" | "skipped"> {
+  if (marketBusy) return "skipped";
+  marketBusy = true;
+  try {
+    const { uaeClock } = await import("./marketIndex/normalize");
+    const { BUILD_HOUR_UAE, getMarketSettings } = await import("./marketIndex/settings");
+    const { day, hour } = uaeClock(now);
+    if (hour < BUILD_HOUR_UAE) return "skipped";
+    const d = db();
+    if (!(await getMarketSettings(d)).buildEnabled) return "skipped";
+    // today's runs, counted from 03:00 UAE (23:00 UTC the day before)
+    const from = new Date(Date.parse(`${day}T00:00:00Z`) - 4 * 3_600_000 + BUILD_HOUR_UAE * 3_600_000);
+    const today = await d.select({ status: s.marketIndexBuilds.status }).from(s.marketIndexBuilds)
+      .where(and(eq(s.marketIndexBuilds.trigger, "schedule"), sql`${s.marketIndexBuilds.startedAt} >= ${from}`));
+    if (today.some((b) => b.status === "ok" || b.status === "running") || today.length >= 3) return "skipped";
+    const { runBuild } = await import("./marketIndex/build");
+    const r = await runBuild(d, { trigger: "schedule", now });
+    console.log(`[worker] market index build: ${r.status}${r.durationMs ? ` ${r.durationMs}ms` : ""}${r.reason ? ` (${r.reason})` : ""}`);
+    return r.status === "ok" || r.status === "failed" ? "ran" : "skipped";
+  } catch (e) {
+    console.error("[worker] market index schedule failed", (e as Error).message);
+    return "skipped";
+  } finally {
+    marketBusy = false;
+  }
+}
+
 export function stopWorkers() {
   if (timer) clearInterval(timer);
   timer = null;

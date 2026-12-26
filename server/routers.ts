@@ -16,6 +16,7 @@ import { awardRouter, contractRouter, projectRouter, billingRouter, reviewRouter
 import { hubRouter } from "./services/transactionHub";
 import { messagingRouter, notificationRouter } from "./services/messaging";
 import { adminRouter } from "./services/admin";
+import { marketRouter } from "./services/marketIndex/router";
 import { aiRouter } from "./services/ai";
 import { supplierRouter } from "./services/supplier";
 import { finalOfferRouter } from "./services/finalOffer";
@@ -97,6 +98,7 @@ export const appRouter = router({
   messaging: messagingRouter,
   notification: notificationRouter,
   admin: adminRouter,
+  market: marketRouter,
   adminTools: adminToolsRouter,
   favorites: favoritesRouter,
   ai: aiRouter,

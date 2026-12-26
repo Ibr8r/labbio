@@ -69,9 +69,26 @@ export const aiRouter = router({
   priceGuidance: actorProcedure.input(z.object({ categoryId: z.string().max(26) })).query(async ({ ctx, input }) => {
     await requireFlag(FLAGS.aiPriceGuidance);
     const d = db();
-    const rows = await d.execute(sql`SELECT a.amount amt, c.nameEn nameEn, c.nameAr nameAr FROM awards a JOIN service_requests r ON r.id = a.requestId JOIN categories c ON c.id = r.categoryId WHERE a.status='active' AND r.categoryId = ${input.categoryId} AND a.currency='AED'`);
-    const list = (rows as unknown as [Array<{ amt: string; nameEn: string; nameAr: string }>])[0];
-    if (list.length < 3) return { available: false as const, sampleSize: list.length, note: "Not enough awarded projects in this category yet (minimum 3). No estimate is shown to avoid fabricated numbers." };
+    // P1 (security, 26 Dec 2026): the same publication rule as the market index — at least 30 awards from 10
+    // independent providers and 10 independent buyers, no provider above 20%, accounts of one establishment or owner
+    // counted as one party, seeded demo accounts and self-dealing left out. Below that, no price is returned at all.
+    const { makePartyResolver } = await import("./marketIndex/build");
+    const { partyCounts, publishable } = await import("./marketIndex/stats");
+    const { getMarketSettings } = await import("./marketIndex/settings");
+    const rows = await d.execute(sql`SELECT a.amount amt, a.providerUserId pu, q.providerOrgId po, a.buyerUserId bu, a.buyerOrgId bo, c.nameEn nameEn, c.nameAr nameAr
+      FROM awards a JOIN service_requests r ON r.id = a.requestId JOIN categories c ON c.id = r.categoryId JOIN quotations q ON q.id = a.quotationId
+      WHERE a.status='active' AND r.categoryId = ${input.categoryId} AND a.currency='AED'
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (a.providerUserId, a.buyerUserId) AND (u.loginMethod = 'demo' OR u.openId LIKE 'demo:%'))`);
+    const raw = (rows as unknown as [Array<{ amt: string; pu: number | null; po: string | null; bu: number | null; bo: string | null; nameEn: string; nameAr: string }>])[0];
+    const [orgs, owners, settings] = await Promise.all([
+      d.execute(sql`SELECT id, sourceOrgId, createdByUserId FROM organizations`),
+      d.execute(sql`SELECT orgId, userId FROM organization_members WHERE orgRole = 'owner' AND status = 'active' AND userId IS NOT NULL ORDER BY createdAt`),
+      getMarketSettings(d),
+    ]);
+    const parties = makePartyResolver((orgs as unknown as [Array<{ id: string; sourceOrgId: string | null; createdByUserId: number | null }>])[0], (owners as unknown as [Array<{ orgId: string; userId: number }>])[0]);
+    const list = raw.map((r) => ({ ...r, providerParty: parties.provider(r.pu, r.po), buyerParty: parties.buyer(r.bu, r.bo) })).filter((r) => r.providerParty !== r.buyerParty);
+    const blocked = publishable(partyCounts(list), settings.thresholds);
+    if (blocked) return { available: false as const, sampleSize: 0, note: "Not enough independent awarded work in this category yet. No estimate is shown, to protect providers' prices and avoid fabricated numbers." };
     const sorted = list.map((r) => D(r.amt)).sort((a, b) => a.cmp(b));
     const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)))];
     const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : sorted[sorted.length / 2 - 1].plus(sorted[sorted.length / 2]).div(2);

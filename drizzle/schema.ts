@@ -2516,3 +2516,72 @@ export const hoodAnswers = mysqlTable(
   },
   (t) => ({ byQuestion: index("ha_question").on(t.questionId, t.status) }),
 );
+
+/* ------------------------------------------------------- market index (phase 1: internal, staff only) */
+/**
+ * Aggregated market-index cells built by server/services/marketIndex/build.ts. Derived data only: each build replaces
+ * the previous rows of the same dataset in one transaction, so a failed build leaves the last good one in place.
+ * `dataset` keeps demo transactions apart from real ones ("demo" is never published to users).
+ * Price columns are filled only for cells that pass the publication thresholds; hidden cells keep their reason.
+ */
+export const marketIndexCells = mysqlTable(
+  "market_index_cells",
+  {
+    id: id(),
+    buildId: varchar("buildId", { length: 26 }).notNull(),
+    dataset: mysqlEnum("dataset", ["live", "demo"]).notNull(),
+    cellKey: varchar("cellKey", { length: 191 }).notNull(),
+    series: mysqlEnum("series", ["offer", "award"]).notNull(),
+    categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    kind: mysqlEnum("kind", ["service", "supply", "rental", "maintenance"]).notNull(),
+    basis: mysqlEnum("basis", ["unit", "lump", "rental_period"]).notNull(),
+    unit: varchar("unit", { length: 24 }),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    buyerType: mysqlEnum("buyerType", ["all", "individual", "business"]).notNull(),
+    periodKind: mysqlEnum("periodKind", ["month", "quarter", "year"]).notNull(),
+    period: varchar("period", { length: 8 }).notNull(),
+    n: int("n").notNull(),
+    providers: int("providers").notNull(),
+    buyers: int("buyers").notNull(),
+    topShare: decimal("topShare", { precision: 5, scale: 4 }).notNull(),
+    p05: decimal("p05", { precision: 14, scale: 2 }),
+    p25: decimal("p25", { precision: 14, scale: 2 }),
+    p50: decimal("p50", { precision: 14, scale: 2 }),
+    p75: decimal("p75", { precision: 14, scale: 2 }),
+    p95: decimal("p95", { precision: 14, scale: 2 }),
+    trimmedMean: decimal("trimmedMean", { precision: 14, scale: 2 }),
+    cv: decimal("cv", { precision: 8, scale: 3 }),
+    confidence: mysqlEnum("confidence", ["high", "medium", "hidden"]).notNull(),
+    suppressedReason: varchar("suppressedReason", { length: 40 }),
+    builtAt: timestamp("builtAt").notNull(),
+  },
+  (t) => ({
+    uniq: uniqueIndex("mic_cell").on(t.dataset, t.cellKey, t.periodKind, t.period),
+    byCat: index("mic_cat").on(t.dataset, t.categoryId, t.series, t.periodKind, t.period),
+    byConf: index("mic_conf").on(t.dataset, t.confidence),
+  }),
+);
+
+/** One row per market-index build: when, how, how long, what it read and why lines were left out. */
+export const marketIndexBuilds = mysqlTable(
+  "market_index_builds",
+  {
+    id: id(),
+    /** "run" while a build is running, NULL afterwards: the unique index lets only one build run at a time. */
+    lockSlot: varchar("lockSlot", { length: 8 }),
+    status: mysqlEnum("status", ["running", "ok", "failed"]).notNull(),
+    trigger: mysqlEnum("trigger", ["schedule", "manual"]).notNull(),
+    triggeredByUserId: int("triggeredByUserId"),
+    startedAt: timestamp("startedAt").notNull(),
+    finishedAt: timestamp("finishedAt"),
+    durationMs: int("durationMs"),
+    linesRead: int("linesRead").default(0).notNull(),
+    linesEligible: int("linesEligible").default(0).notNull(),
+    cellsBuilt: int("cellsBuilt").default(0).notNull(),
+    cellsPublished: int("cellsPublished").default(0).notNull(),
+    /** counts per exclusion reason and per hidden-cell reason, and the thresholds used */
+    detail: json("detail"),
+    error: varchar("error", { length: 500 }),
+  },
+  (t) => ({ lock: uniqueIndex("mib_lock").on(t.lockSlot), byStart: index("mib_started").on(t.startedAt) }),
+);

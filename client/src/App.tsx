@@ -90,6 +90,7 @@ const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminRequests = lazy(() => import("./pages/admin/AdminRequests"));
 const AdminOrganizations = lazy(() => import("./pages/admin/AdminOrganizations"));
 const AdminOperations = lazy(() => import("./pages/admin/AdminOperations"));
+const MarketIndex = lazy(() => import("./pages/admin/MarketIndex"));
 const AdminBroadcast = lazy(() => import("./pages/admin/AdminBroadcast"));
 const AdminCampaigns = lazy(() => import("./pages/admin/AdminCampaigns"));
 const VerificationQueue = lazy(() => import("./pages/admin/VerificationQueue"));
@@ -413,6 +414,7 @@ const AdminArea = area(function AdminRoutes() {
       <Route path="/admin/requests" component={AdminRequests} />
       <Route path="/admin/organizations" component={AdminOrganizations} />
       <Route path="/admin/operations" component={AdminOperations} />
+      <Route path="/admin/market-index" component={MarketIndex} />
       <Route path="/admin/broadcast" component={AdminBroadcast} />
       <Route path="/admin/campaigns" component={AdminCampaigns} />
       <Route path="/admin/accounts" component={AccountsBoard} />

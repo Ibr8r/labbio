@@ -30,6 +30,8 @@ const w = (s: string) => WORD_AR[s] ?? s;
 
 /** Exact messages. */
 export const SERVER_ERRORS_AR: Record<string, string> = {
+  "No award with this id or number": "لا توجد ترسية بهذا المعرّف أو الرقم",
+  "No offer with this id or number": "لا يوجد عرض بهذا المعرّف أو الرقم",
   // my sites, urgent, group, site visits, subcontracting, packages
   "A visit can be cancelled up to two hours before it": "يمكن إلغاء الزيارة حتى ساعتين قبل موعدها",
   "An urgent request takes ordinary offers (no auction or sealed bids)": "الطلب العاجل يستقبل عروضاً عادية (بدون مزاد أو عروض مغلقة)",
