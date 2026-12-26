@@ -13,5 +13,10 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 - No secrets in files or chat. Integration keys that are missing stay missing (feature off), never invented or faked.
 - Independent hosting only: no Manus code or settings (S3 or local storage, email/phone code sign-in, `SESSION_SECRET`).
 
+## Fixes policy (owner decision, 26 Dec 2026, after phase 4)
+- Final fixes and non-security performance work wait until every requested feature is built. Do not start them, or phase 5, until the owner says so.
+- Fix right away only: security holes, and problems that block continuing development.
+- Every new bug or note goes into `docs/review/hub-final-review-ar.md` (with severity, cause, files, proposed fix), kept up to date.
+
 ## Saved for later
 - Ideas the owner asked to keep and run together later: `docs/backlog-ar.md`. Read it when the owner says to implement them.
