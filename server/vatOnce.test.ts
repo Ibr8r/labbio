@@ -45,12 +45,30 @@ describe("VAT once — offers (computeQuote)", () => {
     expect(q.grandTotal).toBe("145.00");
   });
 
-  // P17 (review file): with VAT-inclusive prices, a taxed transport/installation fee is added as entered (already
-  // gross) AND its tax is added again: 105 line + 105 fee, both inclusive, totals 215 instead of 210.
-  it.fails("P17 KNOWN DEFECT (expected to fail until fixed): an inclusive fee's tax is not counted twice", () => {
+  // P17 (fixed in R1): with VAT-inclusive prices, a taxed fee was added as entered (already gross) AND its tax again.
+  it("P17: an inclusive fee's tax is counted once (105 line + 105 fee, both inclusive at 5% = 210, VAT 10)", () => {
     const q = computeQuote({ items: [{ description: "a", quantity: "1", unitPrice: "105", taxRatePct: "5" }], transportFee: "105", transportTaxRatePct: "5", taxInclusive: true });
     expect(q.taxTotal).toBe("10.00");
     expect(q.grandTotal).toBe("210.00");
+    expect(q.transportFee).toBe("105.00"); // stored as entered, so the editor shows what the provider typed
+    expect(q.transportFeeNet).toBe("100.00");
+    expect(D(q.subtotal).plus(q.transportFeeNet).plus(q.installationFeeNet).plus(q.taxTotal).toFixed(2)).toBe(q.grandTotal);
+  });
+
+  it("exclusive fee: net as entered, its tax added once; the fee rates are returned to be kept on the offer (F8)", () => {
+    const q = computeQuote({ items: [{ description: "a", quantity: "1", unitPrice: "100", taxRatePct: "5" }], transportFee: "50", transportTaxRatePct: "5", installationFee: "20", installationTaxRatePct: "0" });
+    expect(q.taxTotal).toBe("7.50");
+    expect(q.grandTotal).toBe("177.50");
+    expect(q.feeRates).toEqual({ transport: "5.0000", installation: "0.0000" });
+  });
+
+  it("a 0% rate is a real zero rate, and mixed line rates are each applied once", () => {
+    const zero = computeQuote({ items: [{ description: "a", quantity: "2", unitPrice: "100", taxRatePct: "0" }] });
+    expect(zero.taxTotal).toBe("0.00");
+    expect(zero.grandTotal).toBe("200.00");
+    const mixed = computeQuote({ items: [{ description: "a", quantity: "1", unitPrice: "100", taxRatePct: "5" }, { description: "b", quantity: "1", unitPrice: "100", taxRatePct: "0" }] });
+    expect(mixed.taxTotal).toBe("5.00");
+    expect(mixed.grandTotal).toBe("205.00");
   });
 });
 

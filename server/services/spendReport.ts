@@ -12,8 +12,12 @@ import { actorProcedure, db, requireOrgCap } from "./core";
 import { allCategories } from "./catalog";
 import { computeSavings } from "./favorites";
 import { changePct, isMonthKey, monthOf, monthRange, monthsEnding } from "../../shared/spendMonth";
+import { round2 } from "../../shared/money";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+/** Money summed in whole fils (exact integers), never in fractional floats (F4). */
+const fils = (v: string | number | { toString(): string } | null | undefined) => Math.round(Number(round2(String(v ?? 0))) * 100);
+const aed = (f: number) => f / 100;
 const TREND_MONTHS = 12;
 const OPEN_INVOICE = ["issued", "pending", "partially_paid", "overdue"] as const;
 const BILLABLE = ["invoice", "payment_claim"] as const;
@@ -21,7 +25,7 @@ const BILLABLE = ["invoice", "payment_claim"] as const;
 type Bucket = { key: string; nameAr: string; nameEn: string; amount: number; count: number };
 function addTo(map: Map<string, Bucket>, key: string, nameAr: string, nameEn: string, amount: number) {
   const b = map.get(key) ?? { key, nameAr, nameEn, amount: 0, count: 0 };
-  b.amount += amount;
+  b.amount = (Math.round(b.amount * 100) + Math.round(amount * 100)) / 100;
   b.count += 1;
   map.set(key, b);
 }
@@ -52,16 +56,17 @@ export async function spendReport(orgId: string, month: string, now = new Date()
   // 12-month trend (AED)
   const trend = new Map(trendKeys.map((k) => [k, { month: k, awarded: 0, invoiced: 0, paid: 0 }]));
   let otherCurrency = 0;
-  for (const a of awardRows) { if (a.currency !== "AED") { if (monthOf(a.createdAt) === month) otherCurrency++; continue; } const t = trend.get(monthOf(a.createdAt)); if (t) t.awarded += Number(a.amount); }
-  for (const i of invoiceRows) { if (i.currency !== "AED" || !i.issuedAt) continue; const t = trend.get(monthOf(i.issuedAt)); if (t) t.invoiced += Number(i.total); }
-  for (const p of paymentRows) { if (p.currency !== "AED") continue; const t = trend.get(monthOf(p.paidAt ?? p.createdAt)); if (t) t.paid += Number(p.amount); }
-  const trendOut = [...trend.values()].map((t) => ({ month: t.month, awarded: r2(t.awarded), invoiced: r2(t.invoiced), paid: r2(t.paid) }));
-  const cur = trend.get(month)!;
+  for (const a of awardRows) { if (a.currency !== "AED") { if (monthOf(a.createdAt) === month) otherCurrency++; continue; } const t = trend.get(monthOf(a.createdAt)); if (t) t.awarded += fils(a.amount); }
+  for (const i of invoiceRows) { if (i.currency !== "AED" || !i.issuedAt) continue; const t = trend.get(monthOf(i.issuedAt)); if (t) t.invoiced += fils(i.total); }
+  for (const p of paymentRows) { if (p.currency !== "AED") continue; const t = trend.get(monthOf(p.paidAt ?? p.createdAt)); if (t) t.paid += fils(p.amount); }
+  const trendOut = [...trend.values()].map((t) => ({ month: t.month, awarded: aed(t.awarded), invoiced: aed(t.invoiced), paid: aed(t.paid) }));
+  const curF = trend.get(month)!;
+  const cur = { awarded: aed(curF.awarded), invoiced: aed(curF.invoiced), paid: aed(curF.paid) };
   const prev = trendOut[trendOut.length - 2];
 
   // this month's awards, broken down
   const monthAwards = awardRows.filter((a) => a.currency === "AED" && monthOf(a.createdAt) === month);
-  const total = monthAwards.reduce((n, a) => n + Number(a.amount), 0);
+  const total = aed(monthAwards.reduce((n, a) => n + fils(a.amount), 0));
   const ccIds = [...new Set(monthAwards.map((a) => a.costCenterId).filter((x): x is string => !!x))];
   const ccRows = ccIds.length ? await d.select({ id: s.costCenters.id, code: s.costCenters.code, name: s.costCenters.name, budgetAmount: s.costCenters.budgetAmount }).from(s.costCenters).where(and(inArray(s.costCenters.id, ccIds), eq(s.costCenters.orgId, orgId))) : [];
   const [cats, branchRows, provRows, userRows, savings] = await Promise.all([
@@ -75,7 +80,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
   const byCostCenter = new Map<string, Bucket>();
   const byCategory = new Map<string, Bucket>(), byBranch = new Map<string, Bucket>(), byProvider = new Map<string, Bucket>(), byRequester = new Map<string, Bucket>();
   const rows = monthAwards.map((a) => {
-    const amt = Number(a.amount);
+    const amt = aed(fils(a.amount));
     const cat = cats.find((c) => c.id === a.categoryId);
     addTo(byCategory, a.categoryId ?? "-", cat?.nameAr ?? "غير مصنّف", cat?.nameEn ?? "Uncategorised", amt);
     const br = branchRows.find((b) => b.id === a.branchId);
@@ -95,7 +100,7 @@ export async function spendReport(orgId: string, month: string, now = new Date()
 
   // credit notes (B8) reduce what is still owed on an invoice
   const openCredited = await creditedFor(d, openRows.map((i) => i.id));
-  const outstanding = openRows.filter((i) => i.currency === "AED").reduce((n, i) => n + Math.max(0, Number(i.total) - Number(i.paid) - Number(openCredited.get(i.id) ?? 0)), 0);
+  const outstanding = aed(openRows.filter((i) => i.currency === "AED").reduce((n, i) => n + Math.max(0, fils(i.total) - fils(i.paid) - fils(openCredited.get(i.id) ?? 0)), 0));
   return {
     month, currency: "AED", generatedAt: now,
     totals: {

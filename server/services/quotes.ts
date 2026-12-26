@@ -200,7 +200,7 @@ async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision
     transportFee: totals.transportFee, installationFee: totals.installationFee, taxTotal: totals.taxTotal, grandTotal: totals.grandTotal,
     timelineDays: input.timelineDays ?? null, warrantyMonths: input.warrantyMonths ?? null, validUntil: input.validUntil ?? null, paymentTerms: input.paymentTerms ?? null,
     inclusions: input.inclusions ?? null, exclusions: input.exclusions ?? null, alternatives: input.alternatives ?? null, notes: input.notes ?? null,
-    taxSnapshot: { ...tax, defaultRatePct: defRate, computedAt: new Date().toISOString(), policy: "per-line HALF_UP 2dp; tax = sum of rounded line taxes" } as object,
+    taxSnapshot: { ...tax, defaultRatePct: defRate, feeRates: totals.feeRates, computedAt: new Date().toISOString(), policy: "per-line HALF_UP 2dp; tax = sum of rounded line taxes" } as object,
     forRequestVersion: r.version,
   };
   if (!id) {

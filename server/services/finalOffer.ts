@@ -15,7 +15,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
-import { computeQuote, D, round2 } from "../domain/money";
+import { computeQuote, D, round2, storedFeeSplit } from "../domain/money";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderViewer, tenderHidesPrice } from "./tenderCore";
 import { assertBuyerAccess, ownsQuote } from "./quotes";
@@ -195,9 +195,9 @@ export const finalOfferRouter = router({
         try { computed = computeQuote({ items: lines, taxInclusive: q.taxInclusive }); } catch (e) { throw badRequest((e as Error).message); }
         // fees and their tax are fixed by the original offer
         const oldLineTax = items.reduce((acc, i) => acc.plus(i.taxAmount), D(0));
-        const feeTax = D(q.taxTotal).minus(oldLineTax);
-        const taxTotal = D(computed.taxTotal).plus(feeTax);
-        const grandTotal = D(computed.subtotal).plus(q.transportFee).plus(q.installationFee).plus(taxTotal);
+        const fees = storedFeeSplit(q, oldLineTax);
+        const taxTotal = D(computed.taxTotal).plus(fees.tax);
+        const grandTotal = D(computed.subtotal).plus(fees.net).plus(taxTotal);
         if (grandTotal.gt(D(q.grandTotal))) throw badRequest(`A final offer cannot be higher than your current offer (${round2(q.grandTotal)} ${q.currency})`);
         if (grandTotal.lte(0)) throw badRequest("Total must be greater than zero");
 

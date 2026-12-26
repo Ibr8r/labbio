@@ -43,7 +43,7 @@ import { CONTRACT_GROUPS, DEAL_PERIODS, INVOICE_GROUPS, groupCounts, type Contra
 import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
-import { D, round2, round4, computeQuote } from "../domain/money";
+import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
 import { assertTransition, PROJECT_SM, REQUEST_SM, TransitionError } from "../domain/statemachine";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
@@ -158,6 +158,14 @@ export const AWARD_INPUT = z.object({
  * When the buying company has an award policy for this amount, nothing is awarded yet: an approval is opened and
  * runs this again, as approved, once the last step agrees (see the registration at the end of this file).
  */
+/** One party's share of an award's net/VAT split (a group member's contract carries their own amount, same composition). */
+function partyMoney(m: ContractMoney, partyTotal: string): ContractMoney {
+  if (D(partyTotal).eq(D(m.total))) return m;
+  const ratio = D(m.total).gt(0) ? D(m.tax).div(m.total) : D(0);
+  const sp = splitByTaxShare(partyTotal, ratio);
+  return { net: round2(sp.net), tax: round2(sp.tax), total: round2(sp.total), taxBasis: m.taxBasis };
+}
+
 export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof AWARD_INPUT>, approved = false) {
   const q0 = must(await first(tx.select().from(s.quotations).where(eq(s.quotations.id, input.quotationId))), "Quotation");
   const r0 = await loadRequest(tx, q0.requestId);
@@ -196,24 +204,27 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   if (isPartial && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
   const chosen = new Set(input.itemIds ?? (rl.status === "partially_awarded" ? remainingReqItems.map((i) => i.id) : reqItems.map((i) => i.id)));
 
-  // amount calculation
+  // amount calculation — every line, fee and tax through shared/money (P3, P17, F2, F3)
   let amount = "0.00";
+  let money: ContractMoney = { net: "0.00", tax: "0.00", total: "0.00", taxBasis: "lines" };
   let lineItems: Array<{ requestItemId: string; quotationId: string; quantity: string; unitPrice: string; lineTotal: string }> = [];
   let itemsSnapshot: Array<{ requestItemId?: string | null; description: string; quantity: string; unit: string | null; unitPrice: string; taxRatePct: string; lineNet: string; taxAmount: string; lineTotal: string }> = [];
   if (r.competitionMode === "auction") {
     const bid = await first(tx.select().from(s.bids).where(and(eq(s.bids.quotationId, q.id), eq(s.bids.status, "active"))).orderBy(desc(s.bids.seq)));
     if (!bid) throw badRequest("This provider has no active bid");
+    // auction bids are announced before VAT, and the auction does not collect a tax rate: the award is the bid as a
+    // net amount, with VAT left undetermined (never assumed at the standard rate). See the decisions list (F2).
     amount = round2(bid.amount);
-    // every request item is covered by the single auction offer: mark the full quantities as awarded
-    for (const ri of reqItems) lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: ri.quantity, unitPrice: "0.00", lineTotal: "0.00" });
-    // build item snapshots from the quotation, scaled to the winning total (display only)
-    const ratio = D(bid.amount).div(D(q.grandTotal || 1));
-    let net = D(0), tax = D(0);
-    for (const it of qItems) {
-      const ln = D(it.lineNet).mul(ratio), tx2 = D(it.taxAmount).mul(ratio);
-      net = net.plus(ln); tax = tax.plus(tx2);
-      itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: round2(ln), taxAmount: round2(tx2), lineTotal: round2(ln.plus(tx2)) });
+    money = { net: amount, tax: "0.00", total: amount, taxBasis: "undetermined" };
+    // every request item is covered by the single auction offer: the whole lot at the winning bid, recorded once
+    const n = reqItems.length || 1;
+    let left = D(amount);
+    for (const [i, ri] of reqItems.entries()) {
+      const share = i === reqItems.length - 1 ? left : D(round2(D(amount).div(n)));
+      left = left.minus(share);
+      lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: ri.quantity, unitPrice: round2(D(ri.quantity).gt(0) ? share.div(ri.quantity) : share), lineTotal: round2(share) });
     }
+    for (const it of qItems) itemsSnapshot.push({ description: it.description, quantity: it.quantity, unit: it.unit, unitPrice: round2(bid.amount), taxRatePct: "0.0000", lineNet: amount, taxAmount: "0.00", lineTotal: amount });
   } else {
     let net = D(0), tax = D(0);
     for (const it of qItems) {
@@ -230,29 +241,26 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
       // a group request is priced per unit: the award takes everyone's units at this moment
       const qty = r.groupCode ? remaining : D(it.quantity).lt(remaining) ? D(it.quantity) : remaining;
       if (qty.lte(0)) continue;
-      const rate = D(it.taxRatePct).div(100);
-      const netLine = qty.mul(it.unitPrice).mul(D(1).minus(D(it.discountPct).div(100)));
-      const netR = D(round2(netLine));
-      const taxR = D(round2(netR.mul(rate)));
-      net = net.plus(netR); tax = tax.plus(taxR);
-      itemsSnapshot.push({ requestItemId: ri.id, description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: netR.toFixed(2), taxAmount: taxR.toFixed(2), lineTotal: netR.plus(taxR).toFixed(2) });
-      lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: netR.plus(taxR).toFixed(2) });
+      // the same line rule as the offer, in the offer's own price mode (with or without VAT): P3
+      const la = lineAmounts({ quantity: qty.toString(), unitPrice: it.unitPrice, discountPct: it.discountPct, taxRatePct: it.taxRatePct, inclusive: q.taxInclusive });
+      net = net.plus(la.net); tax = tax.plus(la.tax);
+      itemsSnapshot.push({ requestItemId: ri.id, description: it.description, quantity: round4(qty), unit: it.unit, unitPrice: it.unitPrice, taxRatePct: it.taxRatePct, lineNet: la.net.toFixed(2), taxAmount: la.tax.toFixed(2), lineTotal: la.total.toFixed(2) });
+      lineItems.push({ requestItemId: ri.id, quotationId: q.id, quantity: round4(qty), unitPrice: it.unitPrice, lineTotal: la.total.toFixed(2) });
     }
-    // the tax the offer charges on its transport and installation fees (quote tax total minus its line taxes)
-    const lineTaxQ = qItems.reduce((acc, x) => acc.plus(D(x.taxAmount)), D(0));
-    const feeTaxQ = D(q.taxTotal).minus(lineTaxQ).gt(0) ? D(q.taxTotal).minus(lineTaxQ) : D(0);
+    // the offer's transport and installation fees, net and tax apart (each counted once: P17)
+    const fees = storedFeeSplit(q, qItems.reduce((acc, x) => acc.plus(D(x.taxAmount)), D(0)));
     if (isPartial) {
       // partial award: fees and their tax are prorated by the share of the chosen items
       const base = qItems.reduce((acc, x) => acc.plus(D(x.lineNet)), D(0));
       const share = base.gt(0) ? net.div(base) : D(0);
-      net = net.plus(D(round2(D(q.transportFee).mul(share)))).plus(D(round2(D(q.installationFee).mul(share))));
-      tax = tax.plus(D(round2(feeTaxQ.mul(share))));
+      net = net.plus(D(round2(fees.net.mul(share))));
+      tax = tax.plus(D(round2(fees.tax.mul(share))));
     } else {
-      // full award: the whole offer, fees with their tax included (equals the offer's grand total)
-      net = net.plus(q.transportFee).plus(q.installationFee);
-      tax = tax.plus(feeTaxQ);
+      net = net.plus(fees.net);
+      tax = tax.plus(fees.tax);
     }
     amount = round2(net.plus(tax));
+    money = { net: round2(net), tax: round2(tax), total: amount, taxBasis: "lines" };
   }
   if (D(amount).lte(0)) throw badRequest("Award amount must be greater than zero");
 
@@ -311,6 +319,8 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
       items: party.items,
       provider: { displayName: provider.displayName, legalName: provider.legalName, licenseNo: provider.licenseNo, licenseAuthority: provider.licenseAuthority, businessType: provider.businessType },
       partial: isPartial,
+      // how this contract's value divides into net and VAT (claims and invoices split by it: F1)
+      money: partyMoney(money, party.amount),
       ...(group ? { group: { units: party.units, totalUnits: group.reduce((acc, x) => acc + (x.units ?? 0), 0), awardTotal: amount, members: group.length } } : {}),
       termsDraft: true,
     };
@@ -956,6 +966,29 @@ async function netPaid(tx: DbOrTx, invoiceId: string) {
   return v.lt(0) ? D(0) : v;
 }
 
+/**
+ * How much of a billed amount is VAT, from the contract itself (shared/money: contractTaxBasis):
+ * - contracts awarded after F1 carry snapshot.money; older ones use their awarded lines;
+ * - an auction contract (bid before VAT, no rate collected) is "undetermined": no VAT is assumed;
+ * - a legacy contract with no breakdown at all keeps the previous rule (offer rate, else the standard rate),
+ *   recorded as "assumed" on the invoice so it can be reviewed.
+ */
+export async function invoiceTaxSplit(tx: DbOrTx, c: { snapshot: unknown }, requestId: string, gross: ReturnType<typeof D>) {
+  let basis = contractTaxBasis(c.snapshot);
+  if (basis && basis.source === "items") {
+    const mode = (await first(tx.select({ m: s.serviceRequests.competitionMode }).from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId))))?.m;
+    if (mode === "auction") basis = { ratio: D(0), undetermined: true, source: "items" };
+  }
+  if (basis) {
+    const sp = splitByTaxShare(gross, basis.ratio);
+    return { net: sp.net, taxAmt: sp.tax, r: sp.effectiveRatePct, taxBasis: basis.undetermined ? "undetermined" : basis.source === "money" ? "contract" : "contract_lines" };
+  }
+  const snap = (c.snapshot as { quotation?: { taxSnapshot?: { rate?: string } } } | null)?.quotation?.taxSnapshot;
+  const r = D(snap?.rate ?? "0").gt(0) ? D(snap!.rate!) : D((await standardTaxRate(tx)).rate);
+  const net = r.gt(0) ? D(round2(gross.div(D(1).plus(r.div(100))))) : gross;
+  return { net, taxAmt: D(round2(gross.minus(net))), r, taxBasis: "assumed" };
+}
+
 export const billingRouter = router({
   /** Provider (or finance role of a provider org) issues an invoice/claim for a project. Tax comes from tax_rules (data). */
   createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional(), paymentStageId: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
@@ -1003,18 +1036,14 @@ export const billingRouter = router({
         gross = D(row.amount).lt(remaining) ? D(row.amount) : remaining;
         lineDesc = `Maintenance period ${row.period} (${row.from.toISOString().slice(0, 10)} – ${row.to.toISOString().slice(0, 10)}) for ${p.projectNo}`;
       }
-      // split gross into net + tax according to the contract's tax snapshot
-      const snap = (c.snapshot as { quotation?: { taxSnapshot?: { rate?: string } } } | null)?.quotation?.taxSnapshot;
-      const rate = D(snap?.rate ?? "0");
-      const tax = await standardTaxRate(tx);
-      const r = rate.gt(0) ? rate : D(tax.rate);
-      const net = r.gt(0) ? D(round2(gross.div(D(1).plus(r.div(100))))) : gross;
-      const taxAmt = D(round2(gross.minus(net)));
+      // split gross into net + VAT by the contract's own composition (its lines' rates, 0% included): F1.
+      // A contract priced before VAT with no known rate (auction) bills no VAT; nothing assumes the standard rate.
+      const { net, taxAmt, r, taxBasis } = await invoiceTaxSplit(tx, c, p.requestId, gross);
       const id = newId();
       const invoiceNo = await nextDocNo(tx, input.type === "payment_claim" ? "LAB-PAY" : "LAB-INV");
       const now = new Date();
       const due = new Date(now.getTime() + input.dueInDays * 86400_000);
-      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, paymentStageId: stageRef?.id ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { ...tax, rate: r.toFixed(2) } as object });
+      await tx.insert(s.invoices).values({ id, invoiceNo, type: input.type, maintenancePeriod: input.maintenancePeriod ?? null, paymentStageId: stageRef?.id ?? null, projectId: p.id, contractId: c.id, requestId: p.requestId, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId ?? null, status: "issued", currency: c.currency, subtotal: round2(net), taxTotal: round2(taxAmt), total: round2(gross), amountPaid: "0", dueDate: due, issuedAt: now, notes: input.notes ?? null, taxInvoiceBy: "provider", taxRuleSnapshot: { rate: r.toFixed(2), basis: taxBasis } as object });
       await tx.insert(s.invoiceItems).values({ id: newId(), invoiceId: id, description: lineDesc.slice(0, 1000), quantity: "1", unitPrice: round2(net), taxRatePct: r.toFixed(2), lineTotal: round2(gross) });
       await notify(tx, withOwner(p, "buyer"), { type: "invoice.issued", titleEn: input.type === "payment_claim" ? "New payment claim" : "New invoice", titleAr: input.type === "payment_claim" ? "مطالبة دفع جديدة" : "فاتورة جديدة", bodyEn: `${invoiceNo} (${c.currency} ${round2(gross)}) for ${p.projectNo}. LabiBid does not process or hold funds; pay the provider directly.`, bodyAr: `${invoiceNo} لـ ${p.projectNo}. لبيبد لا تحتفظ بالأموال؛ ادفع للمزود مباشرة.`, link: `/app/invoices/${id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "invoice.create", entityType: "invoice", entityId: id, after: { total: round2(gross), tax: round2(taxAmt), projectId: p.id, paymentStage: stageRef?.seq ?? null } });

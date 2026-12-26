@@ -9135,7 +9135,7 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
 
   // P3 (review file, high, blocks launch): the award reads the line price as net even when the offer was entered
   // VAT-inclusive, so VAT is added a second time (105 inclusive becomes 110.25). Expected to FAIL until fixed.
-  it.fails("P3 KNOWN DEFECT (expected to fail until fixed): a VAT-inclusive offer is awarded at its own total", async () => {
+  it("P3 (fixed in R1): a VAT-inclusive offer is awarded at its own total, and the contract keeps its net/VAT split", async () => {
     if (!ISOLATED) throw new Error("needs the isolated database");
     const reqId = (await publish(vbc, reqInput(cat(), { items: [twoItems[0]] }))).id;
     const it1 = await reqItems(reqId);
@@ -9146,5 +9146,43 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     expect(money(q.grandTotal)).toBe("210.00");
     expect(money(aws[0].amount)).toBe("210.00");
     expect(money(ctrs[0].total)).toBe("210.00");
+    expect((ctrs[0].snapshot as { money?: unknown }).money).toEqual({ net: "200.00", tax: "10.00", total: "210.00", taxBasis: "lines" });
+    const line = (ctrs[0].snapshot as { items: Array<{ lineNet: string; taxAmount: string; lineTotal: string }> }).items[0];
+    expect([line.lineNet, line.taxAmount, line.lineTotal]).toEqual(["200.00", "10.00", "210.00"]);
+  });
+
+  it("F1 (fixed in R1): a 0% offer is invoiced with no VAT (no fallback to the platform's 5%)", async () => {
+    if (!ISOLATED) throw new Error("needs the isolated database");
+    const reqId = (await publish(vbc, reqInput(cat(), { items: [twoItems[0]] }))).id;
+    const it1 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [{ description: "Zero-rated service", quantity: "2", unitPrice: "250", requestItemId: it1[0].id }], { defaultTaxRatePct: "0" } as never);
+    const award = (await vbc.award.accept({ quotationId: (await rowsOf(reqId)).q.id, confirm: true })) as unknown as { contractId: string; projectId: string };
+    const { q, ctrs } = await rowsOf(reqId);
+    expect(money(q.taxTotal)).toBe("0.00");
+    expect(money(ctrs[0].total)).toBe("500.00");
+    await vbc.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Buyer" });
+    await pv.c.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Provider" });
+    await pv.c.project.start({ id: award.projectId });
+    const inv = (await pv.c.billing.createInvoice({ projectId: award.projectId, type: "invoice", dueInDays: 14 })) as { id: string };
+    const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(money(row.total)).toBe("500.00");
+    expect(money(row.taxTotal)).toBe("0.00");
+    expect(money(row.subtotal)).toBe("500.00");
+    expect((row.taxRuleSnapshot as { rate?: string; basis?: string }).basis).toBe("contract");
+    expect((row.taxRuleSnapshot as { rate?: string }).rate).toBe("0.00");
+  });
+
+  it("P17 at award (fixed in R1): an inclusive offer with an inclusive taxed fee is awarded once, fee VAT not added twice", async () => {
+    if (!ISOLATED) throw new Error("needs the isolated database");
+    const reqId = (await publish(vbc, reqInput(cat(), { items: [twoItems[0]] }))).id;
+    const it1 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [{ description: "Service two units", quantity: "2", unitPrice: "52.5", requestItemId: it1[0].id }], { taxInclusive: true, transportFee: "105", transportTaxRatePct: "5" });
+    await vbc.award.accept({ quotationId: (await rowsOf(reqId)).q.id, confirm: true });
+    const { q, aws, ctrs } = await rowsOf(reqId);
+    expect(money(q.grandTotal)).toBe("210.00");
+    expect(money(q.taxTotal)).toBe("10.00");
+    expect(money(aws[0].amount)).toBe("210.00");
+    expect((ctrs[0].snapshot as { money?: unknown }).money).toEqual({ net: "200.00", tax: "10.00", total: "210.00", taxBasis: "lines" });
+    expect((q.taxSnapshot as { feeRates?: unknown }).feeRates).toEqual({ transport: "5.0000", installation: "0.0000" });
   });
 });

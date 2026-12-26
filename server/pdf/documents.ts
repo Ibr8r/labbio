@@ -1,5 +1,6 @@
 import { createDoc, docFooters, docHeader, finishDoc, type DocLocale } from "./doc";
 import { drawKeyValue, drawParagraph, drawTable, hr } from "./textLayout";
+import { round2, sumMoney } from "../../shared/money";
 
 /** Bilingual labels (only what documents need; the UI has its own dictionary). */
 const L = {
@@ -185,7 +186,8 @@ export async function buildContractPdf(input: ContractDocInput, brand = "LabiBid
     y = drawTable(doc, left, y, width, [{ key: "c", label: "#", width: 0.08 }, { key: "d", label: t.description, width: 0.64 }, { key: "p", label: t.grand, width: 0.28, align: "end" as const }], input.changeOrders.map((c) => [String(c.changeNo), c.description, Number(c.priceDelta).toFixed(2)]), { font, rtl, size: 8.5 });
   }
   y += 10;
-  const total = input.changeOrders?.length ? (input.items.reduce((a, i) => a + Number(i.lineTotal), 0) + input.changeOrders.reduce((a, c) => a + Number(c.priceDelta), 0)).toFixed(2) : input.contract.total;
+  // the signed contract value plus approved changes, in decimals (F5): never re-added from rounded lines in floats
+  const total = input.changeOrders?.length ? sumMoney([input.contract.total, ...input.changeOrders.map((c) => c.priceDelta)]) : round2(input.contract.total);
   y = drawKeyValue(doc, rtl ? left : left + width / 2, y, width / 2, [{ label: t.grand, value: money(input.contract.currency, total) }], { font, rtl, cols: 1, size: 11 });
   if (input.paymentStages?.length) {
     y += 10;

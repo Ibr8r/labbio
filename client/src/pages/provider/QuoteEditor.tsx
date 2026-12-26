@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { computeQuote, storedFeeSplit, sumMoney } from "@shared/money";
 import { PaymentPlanEditor, PaymentPlanView } from "@/components/app/PaymentPlan";
 import { samePlan, type PaymentPlan } from "@shared/paymentPlan";
 import { useActingProvider } from "@/components/app/HeaderMenus";
@@ -28,15 +29,30 @@ const blankForm = (): FormState => ({ pricingModel: "fixed", taxInclusive: false
 const decimalInput = (value: string) => value.replace(/[٠-٩]/g, (n) => String("٠١٢٣٤٥٦٧٨٩".indexOf(n))).replace(/[۰-۹]/g, (n) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(n))).replace(/[٫،]/g, ".").replace(/[,\s]/g, "");
 const isDecimal = (value: string, max = 24) => value.length > 0 && value.length <= max && /^\d+(\.\d+)?$/.test(value) && Number.isFinite(Number(value));
 const optionalInt = (value: string, max: number) => value === "" ? { valid: true, value: undefined } : { valid: /^\d+$/.test(value) && Number(value) <= max, value: Number(value) };
-const roundedEstimate = (n: number) => Math.floor(n * 100 + 0.5) / 100;
-function estimateEntered(form: FormState): number | null {
-  if (!isDecimal(form.transportFee || "0") || !isDecimal(form.installationFee || "0")) return null;
-  let sum = Number(form.transportFee || 0) + Number(form.installationFee || 0);
+/** The editor's estimate uses the same money rules as the server (shared/money: decimals, per-line rates, inclusive or not): F6. */
+function estimateEntered(form: FormState): { net: string; tax: string; total: string } | null {
+  const fields = [form.transportFee || "0", form.installationFee || "0"];
+  if (fields.some((f) => !isDecimal(f)) || !isDecimal(form.transportTaxRatePct || "0", 10) || !isDecimal(form.installationTaxRatePct || "0", 10)) return null;
   for (const line of form.lines) {
-    if (!isDecimal(line.unitPrice) || !isDecimal(line.quantity) || Number(line.quantity) <= 0 || !isDecimal(line.discountPct || "0", 10) || Number(line.discountPct || 0) > 100) return null;
-    sum += roundedEstimate(Number(line.quantity) * Number(line.unitPrice) * (1 - Number(line.discountPct || 0) / 100));
+    if (!isDecimal(line.unitPrice) || !isDecimal(line.quantity) || Number(line.quantity) <= 0 || !isDecimal(line.discountPct || "0", 10) || Number(line.discountPct || 0) > 100 || !isDecimal(line.taxRatePct || "0", 10)) return null;
   }
-  return Number.isFinite(sum) ? roundedEstimate(sum) : null;
+  if (!form.lines.length) return null;
+  try {
+    const q = computeQuote({ items: form.lines.map((l) => ({ description: l.description || "-", quantity: l.quantity, unitPrice: l.unitPrice, discountPct: l.discountPct || "0", taxRatePct: l.taxRatePct || "0" })), transportFee: form.transportFee || "0", installationFee: form.installationFee || "0", transportTaxRatePct: form.transportTaxRatePct || "0", installationTaxRatePct: form.installationTaxRatePct || "0", taxInclusive: form.taxInclusive });
+    return { net: sumMoney([q.subtotal, q.transportFeeNet, q.installationFeeNet]), tax: q.taxTotal, total: q.grandTotal };
+  } catch { return null; }
+}
+
+/** A saved offer's fee rates: kept since F8; an older offer's single fee rate is read back from its fee tax. */
+function savedFeeRates(saved: { transportFee?: string | null; installationFee?: string | null; taxTotal?: string | null; taxInclusive?: boolean | null; taxSnapshot?: unknown; items?: Array<{ taxAmount?: string | null }> } | null | undefined) {
+  if (!saved) return { transport: "0", installation: "0" };
+  const kept = (saved.taxSnapshot as { feeRates?: { transport?: string; installation?: string } } | null)?.feeRates;
+  const trim = (v: string) => String(Number(v));
+  if (kept) return { transport: trim(kept.transport ?? "0"), installation: trim(kept.installation ?? "0") };
+  const split = storedFeeSplit({ transportFee: saved.transportFee ?? "0", installationFee: saved.installationFee ?? "0", taxTotal: saved.taxTotal ?? "0", taxInclusive: saved.taxInclusive }, sumMoney((saved.items ?? []).map((i) => i.taxAmount ?? "0")));
+  if (split.tax.lte(0) || split.net.lte(0)) return { transport: "0", installation: "0" };
+  const rate = split.tax.div(split.net).times(100).toDecimalPlaces(2).toString();
+  return { transport: Number(saved.transportFee ?? 0) > 0 ? rate : "0", installation: Number(saved.installationFee ?? 0) > 0 ? rate : "0" };
 }
 
 export default function QuoteEditor() {
@@ -122,7 +138,7 @@ export default function QuoteEditor() {
       ...blankForm(), pricingModel: saved?.pricingModel ?? (request.requestType === "rental" ? "unit_rental" : request.requestType === "supply" ? "unit_price" : "fixed"),
       taxInclusive: (saved as { taxInclusive?: boolean } | null | undefined)?.taxInclusive ?? false, defaultTaxRatePct: tax,
       transportFee: saved?.transportFee ?? "0", installationFee: saved?.installationFee ?? "0",
-      transportTaxRatePct: "0", installationTaxRatePct: "0",
+      transportTaxRatePct: savedFeeRates(saved as never).transport, installationTaxRatePct: savedFeeRates(saved as never).installation,
       timelineDays: saved?.timelineDays == null ? "" : String(saved.timelineDays), warrantyMonths: saved?.warrantyMonths == null ? "" : String(saved.warrantyMonths),
       validUntil: toLocalInput(saved?.validUntil), paymentTerms: saved?.paymentTerms ?? request.paymentTerms ?? "", paymentPlan: saved ? ((saved as { paymentPlan?: PaymentPlan | null }).paymentPlan ?? null) : ((request.paymentPlan as PaymentPlan | null) ?? null), inclusions: saved?.inclusions ?? "", exclusions: saved?.exclusions ?? "", alternatives: saved?.alternatives ?? "", notes: saved?.notes ?? "",
       lines: request.items.map((item, index) => {
@@ -330,7 +346,7 @@ export default function QuoteEditor() {
         <Section title={L("المبالغ المحسوبة", "Calculated totals")} description={L("تظهر المبالغ الرسمية بعد الحفظ، وليست حساباً في المتصفح.", "Official amounts appear after saving; they are not calculated by the browser.")}>
           <div className="rounded-xl border border-dashed border-border bg-muted/30 p-4">
             <p className="text-sm font-semibold">{L("تقدير أولي — تعيد المنصة الحساب", "Estimate — the platform recomputes")}</p><p className="mt-1 text-xs text-muted-foreground">{L("مجموع الأسعار والرسوم كما أُدخلت، بعد خصومات البنود وقبل تطبيق معاملة الضريبة. التقريب والضريبة النهائية تحددهما المنصة لكل بند.", "The entered prices and fees after line discounts, before tax treatment. Final rounding and tax are determined per line by the platform.")}</p>
-            {estimate == null ? <p className="mt-4 text-sm text-muted-foreground">{L("أكمل أسعار البنود والرسوم بأرقام صحيحة لعرض التقدير.", "Complete item prices and fees with valid numbers to see the estimate.")}</p> : <div className="mt-4 flex items-center justify-between gap-4"><span className="font-medium">{L("تقدير الأسعار والرسوم", "Estimated prices and fees")}</span><Money value={estimate.toFixed(2)} currency={request.currency} className="text-lg font-semibold" /></div>}
+            {estimate == null ? <p className="mt-4 text-sm text-muted-foreground">{L("أكمل أسعار البنود والرسوم بأرقام صحيحة لعرض التقدير.", "Complete item prices and fees with valid numbers to see the estimate.")}</p> : <div className="mt-4 flex items-center justify-between gap-4"><span className="font-medium">{L("تقدير العرض", "Offer estimate")}</span><span className="flex flex-col items-end gap-0.5 text-sm"><span className="text-muted-foreground">{L("قبل الضريبة", "Before VAT")} <Money value={estimate.net} currency={request.currency} /></span><span className="text-muted-foreground">{L("الضريبة", "VAT")} <Money value={estimate.tax} currency={request.currency} /></span><span className="font-semibold">{L("الإجمالي", "Total")} <Money value={estimate.total} currency={request.currency} className="text-lg" /></span></span></div>}
           </div>
           {(savedTotals || detail?.status === "draft") && <div className="mt-4 space-y-2 rounded-xl border border-teal/30 bg-teal/5 p-4">
             <p className="text-sm font-semibold">{L("آخر مبالغ محسوبة", "Latest calculated amounts")}</p>
