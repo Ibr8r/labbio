@@ -17,7 +17,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import type { DbOrTx } from "./core";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance } from "./credits";
-import { D, round2 } from "../domain/money";
+import { D, offerBreakdown, round2 } from "../domain/money";
 
 type Dec = ReturnType<typeof D>;
 
@@ -96,8 +96,17 @@ export async function projectFinance(d: DbOrTx, p: Pick<typeof s.projects.$infer
   });
   // the accepted offer's own breakdown (discount, transport, installation), as the provider wrote it; shown only when
   // this contract carries the whole offer (a partial award or a neighbours' group splits the offer between contracts)
-  const snap = (contract.snapshot ?? {}) as { partial?: boolean; group?: unknown };
-  const offer = snap.partial || snap.group ? null : (await d.select({ quoteNo: s.quotations.quoteNo, subtotal: s.quotations.subtotal, discountTotal: s.quotations.discountTotal, transportFee: s.quotations.transportFee, installationFee: s.quotations.installationFee, taxTotal: s.quotations.taxTotal, grandTotal: s.quotations.grandTotal })
+  const snap = (contract.snapshot ?? {}) as { partial?: boolean; group?: unknown; money?: { net: string; tax: string; total: string; taxBasis: string } };
+  const offerRow = snap.partial || snap.group ? null : (await d.select({ id: s.quotations.id, quoteNo: s.quotations.quoteNo, subtotal: s.quotations.subtotal, discountTotal: s.quotations.discountTotal, transportFee: s.quotations.transportFee, installationFee: s.quotations.installationFee, taxTotal: s.quotations.taxTotal, grandTotal: s.quotations.grandTotal, taxInclusive: s.quotations.taxInclusive, taxSnapshot: s.quotations.taxSnapshot })
       .from(s.awards).innerJoin(s.quotations, eq(s.quotations.id, s.awards.quotationId)).where(eq(s.awards.id, p.awardId)).limit(1))[0] ?? null;
-  return { ...summary, currency: contract.currency, offer, invoiceCount: invs.length };
+  // V9: rows that add up (items after discount + fees before VAT + VAT = total), from shared/money
+  let offer = null as null | ({ quoteNo: string; subtotal: string; discountTotal: string; transportFee: string; installationFee: string; taxTotal: string; grandTotal: string } & { breakdown: ReturnType<typeof offerBreakdown> });
+  if (offerRow) {
+    const lineTax = (await d.select({ t: sql<string>`COALESCE(SUM(${s.quotationItems.taxAmount}), 0)` }).from(s.quotationItems).where(eq(s.quotationItems.quotationId, offerRow.id)))[0]?.t ?? "0";
+    const { id: _id, taxInclusive: _ti, taxSnapshot: _ts, ...rest } = offerRow;
+    offer = { ...rest, breakdown: offerBreakdown(offerRow, lineTax) };
+  }
+  // the contract's own net/VAT split (contracts awarded since R1); an auction's VAT is "undetermined" (F2)
+  const money = snap.money ? { net: snap.money.net, tax: snap.money.tax, total: snap.money.total, taxBasis: snap.money.taxBasis } : null;
+  return { ...summary, currency: contract.currency, offer, contractMoney: money, invoiceCount: invs.length };
 }

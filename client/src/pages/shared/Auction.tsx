@@ -41,6 +41,8 @@ export function AuctionRoom({ requestId }: { requestId: string }) {
   const historyLabel = (status: string) => ({ active: L("سارية","Active"), invalid: L("لم تعد سارية / استُبدلت","Invalid / superseded"), withdrawn: L("مسحوبة بموافقة المنصة","Withdrawn with platform approval") }[status] ?? L("حالة غير معروفة","Unknown status"));
   const rules = <Section title={L("قواعد المزايدة","Auction rules")} description={L("القواعد المعلنة والمحفوظة. لا تُعدّل هذه الصفحة شروط المزاد.","Rules announced and stored on the platform. This page does not change auction terms.")}><KV items={[
     { k: L("قيمة التخفيض المطلوب","Required decrement"), v: s.decrementType === "amount" ? <Money value={s.decrementValue} currency={s.currency} /> : <Num>{s.decrementValue}%</Num> },
+    // F2: bids are announced before VAT; the auction sets no VAT rate and none is assumed at award
+    { k: L("أساس الأسعار","Price basis"), v: L("قبل ضريبة القيمة المضافة. لا يحدد المزاد نسبة ضريبة ولا تُضاف تلقائياً عند الترسية؛ تُطبّق إن انطبقت على المزوّد وفق أهليته.","Before VAT. The auction sets no VAT rate and none is added automatically at award; it applies only if it applies to the provider.") },
     { k: L("الحد الأدنى للمزايدة","Minimum bid"), v: s.minBid != null ? <Money value={s.minBid} currency={s.currency} /> : L("لا يوجد حد أدنى","No minimum set") },
     { k: L("الحد الأعلى للمزايدة","Maximum bid"), v: s.maxBid != null ? <Money value={s.maxBid} currency={s.currency} /> : L("لا يوجد حد أعلى","No maximum set") },
     { k: L("قاعدة منع القنص","Anti-sniping"), v: s.antiSnipe ? L("نافذة ","Window: ") : L("غير مفعّلة في قواعد المزاد","Not enabled in the auction rules") },
@@ -65,7 +67,7 @@ function BuyerBids({ s, locale, historyLabel }: { s: BuyerState; locale: "ar" | 
   const columns: Column<BidRow>[] = [
     { key: "rank", header: L("الترتيب","Rank"), cell: r => <Num>{r.rank}</Num>, sortValue: r => r.rank },
     { key: "provider", header: L("مقدم الخدمة","Provider"), cell: r => L(`مقدم خدمة ${r.alias}`, `Provider ${r.alias}`), searchValue: r => L(`مقدم خدمة ${r.alias}`, `Provider ${r.alias}`) },
-    { key: "amount", header: L("المبلغ","Amount"), cell: r => <Money value={r.amount} currency={s.currency} />, sortValue: r => Number(r.amount), csv: r => `${s.currency} ${r.amount}` },
+    { key: "amount", header: L("المبلغ (قبل الضريبة)","Amount (before VAT)"), cell: r => <Money value={r.amount} currency={s.currency} />, sortValue: r => Number(r.amount), csv: r => `${s.currency} ${r.amount}` },
     { key: "time", header: L("وقت المزايدة","Bid time"), cell: r => fmtDateTime(r.at, locale), sortValue: r => r.at.getTime() },
   ];
   return <Section title={L("العروض السارية المرتّبة","Ranked active offers")} description={L("ترتيب المنصة للأقل سعر. لا يمكن ترسية العروض من هذه الشاشة.","Platform ranking by lowest price. Offers cannot be awarded from this screen.")}><DataTable data={s.bids} columns={columns} rowKey={r => `${r.alias}-${r.rank}`} exportName="labibid-auction-ranked-offers" empty={L("لم تُسجل مزايدات سارية بعد.","No active bids recorded yet.")} pageSizeOptions={[25]} initialPageSize={25} />{s.withdrawn.length > 0 && <Note tone="info" className="mt-3" data-testid="buyer-withdrawn">{L("خارج الترتيب بعد سحب معتمد من المنصة: ","Out of the ranking after a withdrawal approved by the platform: ")}{s.withdrawn.map(w => L(`مقدم خدمة ${w.alias}`, `Provider ${w.alias}`)).join("، ")}</Note>}<p className="mt-3 text-xs text-muted-foreground">{L("المعاينة محدودة بالعروض السارية التي تعيدها المنصة. لا تُعرض المزايدات المستبدلة في هذا الملخص.","This summary contains only active offers returned by the platform; superseded bids are not shown.")}</p></Section>;
@@ -99,7 +101,7 @@ function ProviderBids({ requestId, s, historyLabel }: { requestId: string; s: Pr
   }
   const fieldError = amount ? validate(amount) : null;
   const historyColumns: Column<History>[] = [
-    { key: "amount", header: L("المبلغ","Amount"), cell: r => <Money value={r.amount} currency={s.currency} />, sortValue: r => Number(r.amount), csv: r => `${s.currency} ${r.amount}` },
+    { key: "amount", header: L("المبلغ (قبل الضريبة)","Amount (before VAT)"), cell: r => <Money value={r.amount} currency={s.currency} />, sortValue: r => Number(r.amount), csv: r => `${s.currency} ${r.amount}` },
     { key: "status", header: t("a.status"), cell: r => <Tag tone={r.status === "active" ? "green" : r.status === "withdrawn" ? "red" : "neutral"}>{historyLabel(r.status)}</Tag>, searchValue: r => historyLabel(r.status) },
     { key: "seq", header: L("التسلسل","Sequence"), cell: r => <Num>{r.seq}</Num>, sortValue: r => r.seq },
     { key: "time", header: L("الوقت","Time"), cell: r => fmtDateTime(r.at, locale), sortValue: r => r.at.getTime() },

@@ -202,3 +202,30 @@ export function formatMoney(value: string | number, currency: string, locale = "
     return `${D(value).toFixed(2)} ${currency}`;
   }
 }
+
+/**
+ * An offer's breakdown whose rows add up (V9): items after their discounts, fees before VAT, VAT, total.
+ * The discount is information (already inside the items), never subtracted a second time.
+ * `matchesStored` is false only for offers saved before the P17 fix (inclusive fee VAT counted twice).
+ */
+export function offerBreakdown(q: { subtotal: string; discountTotal: string; transportFee: string; installationFee: string; taxTotal: string; grandTotal: string; taxInclusive?: boolean | null; taxSnapshot?: unknown }, lineTaxSum: Decimal.Value) {
+  const inclusive = Boolean(q.taxInclusive);
+  const rates = (q.taxSnapshot as { feeRates?: { transport?: string; installation?: string } } | null | undefined)?.feeRates;
+  const fees = storedFeeSplit(q, lineTaxSum);
+  // each fee before VAT when its rate is known; otherwise one combined fees row
+  const t = rates ? feeAmounts(q.transportFee, rates.transport, inclusive).net : null;
+  const i = rates ? feeAmounts(q.installationFee, rates.installation, inclusive).net : null;
+  const itemsNet = num(q.subtotal);
+  const tax = itemsNet.plus(fees.net).plus(num(q.taxTotal)).minus(itemsNet).minus(fees.net); // = taxTotal
+  const total = itemsNet.plus(fees.net).plus(tax);
+  return {
+    itemsNet: itemsNet.toFixed(2),
+    discount: num(q.discountTotal).toFixed(2),
+    transportNet: t ? t.toFixed(2) : null,
+    installationNet: i ? i.toFixed(2) : null,
+    feesNet: fees.net.toFixed(2),
+    tax: tax.toFixed(2),
+    total: total.toFixed(2),
+    matchesStored: total.toFixed(2) === num(q.grandTotal).toFixed(2),
+  };
+}

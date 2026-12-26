@@ -1135,6 +1135,14 @@ suite("scenario 3: reverse auction — decrement, idempotency, concurrency, anti
     expect(r.requestStatus).toBe("awarded");
     const best = (await d.select().from(s.bids).where(sql`${s.bids.requestId} = ${reqId} AND ${s.bids.status} = 'active'`)).map((b) => Number(b.amount));
     expect(Number(r.amount)).toBe(Math.min(...best));
+    // R1 F2/F3: the award is the bid before VAT, VAT left undetermined (never assumed); award lines carry the bid, not zeros
+    const awRow = (await d.select().from(s.awards).where(eq(s.awards.requestId, reqId)))[0];
+    const ctrRow = (await d.select().from(s.contracts).where(eq(s.contracts.awardId, awRow.id)))[0];
+    expect((ctrRow.snapshot as { money?: unknown }).money).toEqual({ net: money(r.amount), tax: "0.00", total: money(r.amount), taxBasis: "undetermined" });
+    const aItems = await d.select().from(s.awardItems).where(eq(s.awardItems.awardId, awRow.id));
+    expect(aItems.length).toBeGreaterThan(0);
+    expect(money(aItems.reduce((acc, x) => acc + Number(x.lineTotal), 0))).toBe(money(r.amount));
+    expect(aItems.every((x) => Number(x.unitPrice) > 0)).toBe(true);
     await expect(buyerC.award.accept({ quotationId: qs.find((q) => q.providerUserId === auctionP[0].u.id)!.id, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(auctionP[0].c.auction.bid({ requestId: reqId, amount: "890", idempotencyKey: "key-after-award", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
@@ -9149,6 +9157,22 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     expect((ctrs[0].snapshot as { money?: unknown }).money).toEqual({ net: "200.00", tax: "10.00", total: "210.00", taxBasis: "lines" });
     const line = (ctrs[0].snapshot as { items: Array<{ lineNet: string; taxAmount: string; lineTotal: string }> }).items[0];
     expect([line.lineNet, line.taxAmount, line.lineTotal]).toEqual(["200.00", "10.00", "210.00"]);
+  });
+
+  it("V9 (fixed in R1): the hub's offer breakdown adds up — items after discount + fees before VAT + VAT = offer total", async () => {
+    if (!ISOLATED) throw new Error("needs the isolated database");
+    const reqId = (await publish(vbc, reqInput(cat(), { items: [twoItems[0]] }))).id;
+    const it1 = await reqItems(reqId);
+    await quoteFor(pv.c, reqId, [{ description: "Service two units", quantity: "2", unitPrice: "2100", requestItemId: it1[0].id, discountPct: "10" } as never], { taxInclusive: true, transportFee: "105", transportTaxRatePct: "5" });
+    const award = (await vbc.award.accept({ quotationId: (await rowsOf(reqId)).q.id, confirm: true })) as unknown as { projectId: string };
+    const { q } = await rowsOf(reqId);
+    const fin = (await vbc.project.finance({ id: award.projectId })) as { offer: { breakdown: { itemsNet: string; discount: string; transportNet: string | null; feesNet: string; tax: string; total: string; matchesStored: boolean } } };
+    const b = fin.offer.breakdown;
+    expect(b.matchesStored).toBe(true);
+    expect(b.total).toBe(money(q.grandTotal));
+    expect(money(Number(b.itemsNet) + Number(b.feesNet) + Number(b.tax))).toBe(b.total);
+    expect([b.itemsNet, b.transportNet, b.tax, b.total]).toEqual(["3600.00", "100.00", "185.00", "3885.00"]);
+    expect(b.discount).toBe("420.00"); // information only: already inside the items
   });
 
   it("F1 (fixed in R1): a 0% offer is invoiced with no VAT (no fallback to the platform's 5%)", async () => {

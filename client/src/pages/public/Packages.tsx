@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { lineAmounts } from "@shared/money";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
 import { CalendarDays, Check, Clock, LogIn, MapPin, Package, Search, ShieldCheck, Star } from "lucide-react";
@@ -80,9 +81,9 @@ export function PackageOrderPage() {
   });
   const totals = useMemo(() => {
     if (!p) return null;
-    const net = Number(p.price) * units;
-    const vat = Math.round(net * Number(p.vatRatePct ?? 0)) / 100;
-    return { net, vat, total: net + vat };
+    // the same line rule as the order on the server (shared/money): F6
+    const a = lineAmounts({ quantity: String(units), unitPrice: p.price, taxRatePct: p.vatRatePct ?? "0" });
+    return { net: a.net.toFixed(2), vat: a.tax.toFixed(2), total: a.total.toFixed(2) };
   }, [p, units]);
   if (q.isLoading) return <div className="container max-w-3xl py-8"><PageSkeleton /></div>;
   if (q.error) return <div className="container max-w-3xl py-8"><ErrorState error={q.error} onRetry={() => void q.refetch()} /></div>;

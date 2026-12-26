@@ -345,13 +345,15 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
     [L("المبلغ المتبقي", "Remaining"), m(f.remaining), L("قيمة العقد الحالية ناقص الإشعارات الدائنة والمدفوع المؤكد.", "Current value less credit notes and confirmed payments.")],
     ...(Number(f.creditOwed) > 0 ? [[L("رصيد مدفوع زيادة للعميل", "Overpaid credit owed to the client"), m(f.creditOwed)] as [string, ReactNode]] : []),
   ];
-  const offer = f.offer && [
-    [L("قبل الخصم والرسوم", "Items subtotal"), f.offer.subtotal],
-    [L("الخصم", "Discount"), f.offer.discountTotal],
-    [L("رسوم النقل", "Transport fee"), f.offer.transportFee],
-    [L("رسوم التركيب", "Installation fee"), f.offer.installationFee],
-    [L("الضريبة", "Tax"), f.offer.taxTotal],
-  ].filter(([, v]) => v != null && Number(v) !== 0) as Array<[string, string]>;
+  // V9: rows that add up — items after their discounts + fees before VAT + VAT = offer total (shared/money offerBreakdown)
+  const ob = f.offer?.breakdown;
+  const offer = ob && ([
+    [L("البنود بعد الخصم (قبل الضريبة)", "Items after discount (before VAT)"), ob.itemsNet],
+    ...(ob.transportNet != null || ob.installationNet != null
+      ? [[L("رسوم النقل (قبل الضريبة)", "Transport fee (before VAT)"), ob.transportNet], [L("رسوم التركيب (قبل الضريبة)", "Installation fee (before VAT)"), ob.installationNet]]
+      : [[L("رسوم النقل والتركيب (قبل الضريبة)", "Transport and installation (before VAT)"), ob.feesNet]]),
+    [L("الضريبة", "VAT"), ob.tax],
+  ] as Array<[string, string | null]>).filter(([, v]) => v != null && Number(v) !== 0) as Array<[string, string]>;
   return <section className="surface p-3 sm:p-4" data-testid="hub-finance">
     <div className="flex items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 text-base font-bold"><Wallet className="size-5 text-primary" aria-hidden />{L("الملخص المالي", "Financial summary")}</h2>
@@ -378,11 +380,14 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
       <dl className="divide-y divide-border rounded-lg border border-border text-sm">
         {rows.map(([k, v, hint]) => <div key={k} className="flex items-start justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}{hint && <span className="block text-xs">{hint}</span>}</dt><dd className="shrink-0 font-medium">{v}</dd></div>)}
       </dl>
+      {f.contractMoney?.taxBasis === "undetermined" && <p className="text-xs text-muted-foreground" data-testid="hub-finance-vat-undetermined">{L("قيمة هذا العقد هي العطاء الفائز قبل ضريبة القيمة المضافة. لم يحدد المزاد نسبة ضريبة، ولا تُضاف تلقائياً.", "This contract's value is the winning bid before VAT. The auction set no VAT rate, and none is added automatically.")}</p>}
       {offer && offer.length > 0 && <div className="space-y-2">
         <p className="text-xs text-muted-foreground">{L("تفصيل العرض المعتمد كما كتبه المزوّد", "The accepted offer's breakdown, as the provider wrote it")} · <Num>{f.offer!.quoteNo}</Num></p>
         <dl className="divide-y divide-border rounded-lg border border-border text-sm">
-          {offer.map(([k, v]) => <div key={k} className="flex justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="font-medium">{k === L("الخصم", "Discount") ? "−" : ""}{m(v)}</dd></div>)}
-          <div className="flex justify-between gap-3 px-3 py-2 font-semibold"><dt>{L("إجمالي العرض", "Offer total")}</dt><dd>{m(f.offer!.grandTotal)}</dd></div>
+          {offer.map(([k, v]) => <div key={k} className="flex justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="font-medium">{m(v)}</dd></div>)}
+          <div className="flex justify-between gap-3 px-3 py-2 font-semibold"><dt>{L("إجمالي العرض", "Offer total")}</dt><dd>{m(ob!.total)}</dd></div>
+          {Number(ob!.discount) > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{L("يشمل خصم البنود", "Includes item discounts of")} {m(ob!.discount)}</p>}
+          {!ob!.matchesStored && <p className="px-3 py-2 text-xs text-muted-foreground">{L("حُفظ هذا العرض قبل تصحيح احتساب ضريبة الرسوم؛ قيمة العقد الموقعة لا تتغير.", "This offer was saved before the fee VAT correction; the signed contract value does not change.")}</p>}
         </dl>
       </div>}
     </div>}
