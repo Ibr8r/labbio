@@ -26,7 +26,7 @@ import { normalizeUnit } from "../../../shared/units";
 import type { DbOrTx } from "../core";
 import { projectFinance } from "../projectFinance";
 import { normalizeLine, periodKeys, type Basis, type Kind } from "./normalize";
-import { cellStats, confidence, partyCounts, publishable, roundDisplay, type HiddenReason, type Thresholds } from "./stats";
+import { cellStats, confidence, partyCounts, publishable, type HiddenReason, type Thresholds } from "./stats";
 import { getMarketSettings, type MarketSettings } from "./settings";
 import { demoInventorySelect, demoUserCondition } from "./demoMarker";
 import { collapse, consecutiveChange, flagOutliers, groupKey, suppressAll, type BuyerType, type Dataset, type EligibleLine, type Observation, type Series } from "./observe";
@@ -466,7 +466,9 @@ export function aggregate(obs: Observation[], ctx: Pick<BuildContext, "settings"
   for (const c of cells) {
     if (c.hidden) { c.confidence = "hidden"; continue; }
     const st = cellStats(c._obs.map((o) => o.value));
-    c.stats = { p05: roundDisplay(st.p05), p25: roundDisplay(st.p25), p50: roundDisplay(st.p50), p75: roundDisplay(st.p75), p95: roundDisplay(st.p95), trimmedMean: roundDisplay(st.trimmedMean), cv: Math.round(st.cv * 1000) / 1000 };
+    // P21 (phase 3): stored as calculated (to the fils); display rounding happens only when a value is shown
+    const fils = (v: number) => Math.round(v * 100) / 100;
+    c.stats = { p05: fils(st.p05), p25: fils(st.p25), p50: fils(st.p50), p75: fils(st.p75), p95: fils(st.p95), trimmedMean: fils(st.trimmedMean), cv: Math.round(st.cv * 1000) / 1000 };
     c.confidence = confidence({ ...c, cv: st.cv }, thresholdsFor(c.series, ctx.settings.thresholds));
   }
   return { cells: cells.map(({ _obs, ...c }) => c) };

@@ -12,8 +12,9 @@ import { router } from "../../_core/trpc";
 import { FLAGS } from "../../domain/constants";
 import { actorLabel, audit, badRequest, db, flagEnabled, rateLimit, staffProcedure } from "../core";
 import { runBuild, thresholdsFor } from "./build";
+import { datasetForUsers, loadRelease, partsOn, publishRelease } from "./userView";
 import { consecutiveChange } from "./observe";
-import { APPROVED_FLOOR } from "./stats";
+import { APPROVED_FLOOR, roundDisplay } from "./stats";
 import { BUILD_HOUR_UAE, BUILD_WINDOW_END_UAE, RETRY_MINUTES, getMarketSettings, saveMarketSettings, scheduleDecision, settingsInput, windowStart } from "./settings";
 
 const dataset = z.enum(["live", "demo"]);
@@ -27,12 +28,13 @@ type MonitorData = {
 };
 const rows = (r: unknown) => (r as [Array<Record<string, unknown>>])[0];
 
+/** P21: cells keep the calculated values; staff see them rounded with the same display rule as users. */
+const shown = (v: string | null) => (v === null ? null : roundDisplay(Number(v)));
 const cellView = (c: typeof s.marketIndexCells.$inferSelect) => ({
   id: c.id, dataset: c.dataset, series: c.series, categoryId: c.categoryId, kind: c.kind, basis: c.basis, unit: c.unit,
   emirateCode: c.emirateCode, buyerType: c.buyerType, periodKind: c.periodKind, period: c.period,
   n: c.n, providers: c.providers, buyers: c.buyers, topShare: Number(c.topShare),
-  p05: c.p05 === null ? null : Number(c.p05), p25: c.p25 === null ? null : Number(c.p25), p50: c.p50 === null ? null : Number(c.p50),
-  p75: c.p75 === null ? null : Number(c.p75), p95: c.p95 === null ? null : Number(c.p95), trimmedMean: c.trimmedMean === null ? null : Number(c.trimmedMean),
+  p05: shown(c.p05), p25: shown(c.p25), p50: shown(c.p50), p75: shown(c.p75), p95: shown(c.p95), trimmedMean: shown(c.trimmedMean),
   cv: c.cv === null ? null : Number(c.cv), confidence: c.confidence, suppressedReason: c.suppressedReason, builtAt: c.builtAt,
 });
 
@@ -59,6 +61,8 @@ export const marketRouter = router({
     return {
       settings, floor: APPROVED_FLOOR, buildHourUae: BUILD_HOUR_UAE, userFlag, demoDatabase: process.env.LABBIO_DEMO_DATABASE === "yes",
       lastBuild: builds[0] ?? null, lastOk, byDataset, hiddenByDataset, schedule, listThresholds: thresholdsFor("list", settings.thresholds),
+      // phase 3: the fixed release users would read (if a flag were on), and which parts are on
+      release: await releaseInfo(), usersDataset: datasetForUsers(), parts: { buyer: await partsOn("buyer"), supply: await partsOn("supply") },
     };
   }),
 
@@ -96,9 +100,11 @@ export const marketRouter = router({
       d.select().from(s.marketIndexCells).where(and(...base, emirate, eq(s.marketIndexCells.periodKind, "month"))).orderBy(desc(s.marketIndexCells.period)).limit(6),
       d.select().from(s.marketIndexCells).where(and(...base, sql`${s.marketIndexCells.emirateCode} IS NOT NULL`, eq(s.marketIndexCells.periodKind, input.periodKind), eq(s.marketIndexCells.period, input.period))),
     ]);
-    const points = trend.reverse().map(cellView);
-    // P8-b: the change only between two consecutive published months, computed here (never across a gap or a hidden month)
-    const change = consecutiveChange(points.map((c) => ({ period: c.period, p50: c.p50, hidden: c.confidence === "hidden" })));
+    const raw = trend.reverse();
+    const points = raw.map(cellView);
+    // P8-b: the change only between two consecutive published months, computed here (never across a gap or a hidden month);
+    // P21: from the calculated medians, not the rounded ones
+    const change = consecutiveChange(raw.map((c) => ({ period: c.period, p50: c.p50 === null ? null : Number(c.p50), hidden: c.confidence === "hidden" })));
     return { cell: head[0] ? cellView(head[0]) : null, trend: points, change, emirates: emirates.map(cellView).sort((a, b) => b.n - a.n) };
   }),
 
@@ -162,6 +168,19 @@ export const marketRouter = router({
     return { id: found.id };
   }),
 
+  /**
+   * Phase 3: freeze the last good build of the users' dataset as a new fixed release (owner decision: users never see
+   * the internal daily build). Publishing a release shows nothing to anyone while the flags are off.
+   */
+  publishRelease: staffProcedure("settings.manage").input(z.object({ reason: z.string().trim().min(5).max(500) })).mutation(async ({ ctx, input }) => {
+    rateLimit(`market-release:${ctx.actor.user.id}`, 10, 3_600_000);
+    const d = db();
+    const before = await releaseInfo();
+    const r = await publishRelease(d, datasetForUsers(), ctx.actor.user.id);
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "market.release", entityType: "system_settings", entityId: `market.release.${datasetForUsers()}`, reason: input.reason, before, after: r });
+    return r;
+  }),
+
   rebuild: staffProcedure("settings.manage").mutation(async ({ ctx }) => {
     rateLimit(`market-rebuild:${ctx.actor.user.id}`, 6, 3_600_000);
     const r = await runBuild(db(), { trigger: "manual", userId: ctx.actor.user.id });
@@ -169,3 +188,8 @@ export const marketRouter = router({
     return r;
   }),
 });
+
+async function releaseInfo() {
+  const rel = await loadRelease(db(), datasetForUsers());
+  return rel ? { version: rel.version, dataset: rel.dataset, buildId: rel.buildId, builtAt: rel.builtAt, publishedAt: rel.publishedAt, cells: rel.cells.length } : null;
+}

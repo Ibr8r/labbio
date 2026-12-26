@@ -75,11 +75,8 @@ export function confidence(c: { n: number; providers: number; buyers: number; to
   return c.n >= 2 * t.minN && c.providers >= 2 * t.minProviders && c.buyers >= 2 * t.minBuyers && c.cv <= 0.5 ? "high" : "medium";
 }
 
-/** Rounds a published value so it never reads as one party's exact price: 0.1 under 10, 1 under 100, 5 under 1000, else 10. */
-export function roundDisplay(v: number): number {
-  const step = v < 10 ? 0.1 : v < 100 ? 1 : v < 1000 ? 5 : 10;
-  return Math.round(Math.round(v / step) * step * 100) / 100;
-}
+/** P21: display rounding lives in shared/marketIndex.ts (screens and server use one rule); it is applied when a value is shown, never inside the calculation. */
+export { roundDisplay } from "../../../shared/marketIndex";
 
 export type CellStats = { p05: number; p25: number; p50: number; p75: number; p95: number; trimmedMean: number; cv: number };
 export function cellStats(values: number[]): CellStats {

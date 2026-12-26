@@ -28,6 +28,27 @@ describe("Ask LabiBid: understanding a question", () => {
   });
 });
 
+describe("Ask LabiBid: market prices (phase 3)", () => {
+  it("routes general price questions to the market read layer, for every account", () => {
+    for (const side of ["buyer", "provider"] as const) {
+      expect(detectIntent("كم سعر صبغ شقة غرفتين؟", side)).toBe("market_price");
+      expect(detectIntent("ما سعر السوق لتركيب مكيف", side)).toBe("market_price");
+      expect(detectIntent("how much is AC cleaning?", side)).toBe("market_price");
+    }
+  });
+  it("recognises pricing advice and competitors' prices (always declined, no numbers)", () => {
+    for (const side of ["buyer", "provider"] as const) {
+      expect(detectIntent("كم أسعر عرضي حتى أفوز؟", side)).toBe("pricing_advice");
+      expect(detectIntent("ما سعر المنافس؟", side)).toBe("pricing_advice");
+      expect(detectIntent("what price should I quote to win?", side)).toBe("pricing_advice");
+    }
+  });
+  it("leaves questions about the person's own records alone", () => {
+    expect(detectIntent("كم سعر عرضي؟", "provider")).toBe("my_quotes");
+    expect(detectIntent("كم سعر عرضي؟", "buyer")).toBe("offers");
+  });
+});
+
 describe("Ask LabiBid: help answers", () => {
   const e = (id: string, qa: string, aa: string) => ({ id, questionAr: qa, questionEn: id, answerAr: aa, answerEn: aa });
   const entries = [e("verify", "كيف أوثق حسابي؟", "ارفع الرخصة التجارية من صفحة التوثيق"), e("cancel", "كيف ألغي طلباً؟", "افتح الطلب واضغط إلغاء")];

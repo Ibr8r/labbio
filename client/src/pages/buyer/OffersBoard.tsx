@@ -13,6 +13,8 @@ import { ResponseSpeed, responseText } from "@/components/app/ResponseSpeed";
 import { TrackRecord, trackText } from "@/components/app/TrackRecord";
 import { PaymentPlanView } from "@/components/app/PaymentPlan";
 import { TRIGGER_LABEL, type PaymentPlan } from "@shared/paymentPlan";
+import { trpc } from "@/lib/trpc";
+import { DemoBadge, NotEnoughData, PriceRangeBar, SourceLine, bandText, basisText, kindText, useMarketStatus } from "@/components/market/MarketUi";
 import { aliasText, evaluationLabel, pricingLabel, type Compare, type RequestFull } from "./_shared";
 
 type Data = Extract<Compare, { sealed: false }>;
@@ -406,6 +408,7 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
 
   return <div className="min-w-0 max-w-full space-y-5" data-testid="offers-board">
     <OffersSummary data={data} request={request} />
+    <MarketContext request={request} />
     {!request.buyerOrgId && <BestFit data={data} a={actions} />}
     <Section className="!p-3 sm:!p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -444,6 +447,49 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
     </div>}
     <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
   </div>;
+}
+
+/**
+ * «سياق السوق» (reference image 2): the published market range for this request's category with the buyer's OWN offers on
+ * it. Side information only: the offer cards, order and actions stay as they are. The server returns it only to the
+ * request's owner in the account in use, never during a live auction or while prices are sealed; hidden when the part is off.
+ */
+function MarketContext({ request }: { request: RequestFull }) {
+  const { L, locale: lang } = useI18n();
+  const account = request.buyerOrgId ? `company:${request.buyerOrgId}` : "buyer";
+  const status = useMarketStatus(account);
+  const q = trpc.marketView.offerContext.useQuery({ account, requestId: request.id }, { enabled: !!status.data?.offer_context, retry: false, staleTime: 120_000 });
+  if (!status.data?.offer_context || !q.data) return null;
+  const c = q.data;
+  if (c.state === "live_auction" || c.state === "sealed" || c.state === "no_offers") return null;
+  return (
+    <Section title={<span className="flex flex-wrap items-center gap-2">{L("سياق السوق", "Market context")}<DemoBadge show={"demo" in c ? c.demo : false} /></span>}
+      description={L("موقع عروضك من الأسعار المنشورة لهذا التصنيف. معلومة إضافية فقط؛ لا تغيّر ترتيب العروض ولا تلزمك باختيار الأرخص.", "Where your offers sit against the published prices for this category. Extra information only; it does not reorder offers or oblige you to choose the cheapest.")}>
+      <div data-testid="market-context">
+        {c.state === "no_comparable" ? <NotEnoughData hint={L("هذا الطلب لا يُقارن بسعر السوق (طلب جماعي أو باقة أو طلب معلومات، أو بنود بأسس تسعير مختلفة).", "This request is not compared with market prices (group, package or information request, or lines on different pricing bases).")} />
+          : c.state === "not_enough" ? <NotEnoughData />
+          : (
+            <>
+              <PriceRangeBar low={c.cell.typicalLow} median={c.cell.median} high={c.cell.typicalHigh}
+                markers={c.offers.filter((o) => o.value !== null).map((o) => ({ key: o.id, label: aliasText(o.alias, L).replace(/^.*?(\S+)$/, "$1"), value: o.value! }))} testId="market-context-range" />
+              <ul className="mt-3 grid gap-1 text-xs sm:grid-cols-2" data-testid="market-context-offers">
+                {c.offers.map((o) => (
+                  <li key={o.id} className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1">
+                    <span>{aliasText(o.alias, L)}</span>
+                    {o.value === null ? <span className="text-muted-foreground">{L("غير قابل للمقارنة", "Not comparable")}</span>
+                      : <span><Num>{fmtNum(o.value)}</Num> · {o.value < c.cell.typicalLow ? L("أقل من النطاق المعتاد", "Below the typical range") : o.value > c.cell.typicalHigh ? L("أعلى من النطاق المعتاد", "Above the typical range") : L("ضمن النطاق المعتاد", "Within the typical range")}</span>}
+                  </li>
+                ))}
+              </ul>
+              {c.fellBack && <p className="mt-2 text-[11px] text-muted-foreground">{L("لا تكفي بيانات إمارة الطلب، فهذا نطاق جميع الإمارات.", "Not enough data for the request's emirate, so this is the all-emirates range.")}</p>}
+              <p className="mt-2 text-[11px] text-muted-foreground">{L("قيم عروضك هنا لكل وحدة، صافية من الضريبة وبعد الخصم ودون النقل والتركيب، لتُقارن بالأساس نفسه. السعر الأقل من النطاق ليس بالضرورة أفضل: راجع النطاق والضمان والمدة.", "Your offers here are per unit, net of VAT, after discount and without transport and installation, to compare on the same basis. A price below the range is not necessarily better: check scope, warranty and timeline.")}</p>
+              <SourceLine className="mt-2" series="award" period={c.cell.period} basis={c.cell.basis as "unit" | "lump"} unit={c.cell.unit} builtAt={c.release?.builtAt} version={c.release?.version} />
+              <p className="mt-1 text-[11px] text-muted-foreground">{L(`${bandText(c.cell.transactions, "award", L)} · ${kindText(c.cell.kind, L)} · ${basisText(c.cell.basis as "unit" | "lump", c.cell.unit, L, lang)}`, `${bandText(c.cell.transactions, "award", L)} · ${kindText(c.cell.kind, L)} · ${basisText(c.cell.basis as "unit" | "lump", c.cell.unit, L, lang)}`)}</p>
+            </>
+          )}
+      </div>
+    </Section>
+  );
 }
 
 /** Stated working days and hours, and a day off running now (from the provider's «ساعات العمل والإجازات»). */

@@ -4,10 +4,14 @@ import { normalizeSearch } from "./search";
 export type AskIntent =
   | "greeting" | "thanks" | "pending" | "requests" | "offers" | "projects" | "contracts" | "invoices" | "warranty"
   | "opportunities" | "my_quotes" | "human" | "new_request" | "time"
-  | "about" | "notifications" | "auctions" | "visits" | "maintenance" | "verification" | "fees" | "help";
+  | "about" | "notifications" | "auctions" | "visits" | "maintenance" | "verification" | "fees" | "help"
+  /** phase 3: a market price question (answered only from the market index), or a request for pricing advice / competitors' prices (always declined) */
+  | "market_price" | "pricing_advice";
 
 /** Keywords per intent, written as normalizeSearch leaves them (no hamza forms, ة → ه, ى → ي). Gulf and Levantine wording included. */
 const WORDS: Array<[AskIntent, string[]]> = [
+  ["pricing_advice", ["كم اسعر", "بكم اسعر", "كيف اسعر", "كيف احدد سعري", "سعر المنافس", "اسعار المنافس", "عروض المنافس", "عرض المنافس", "سعر منافس", "اسعار منافس", "how should i price", "what price should i quote", "price should i quote", "price to win", "what should i bid", "how much should i bid", "what should i charge", "how much should i charge", "competitor price", "competitors price", "competitor's price", "competitor offer", "competitors offers", "competitor bids"]],
+  ["market_price", ["كم سعر", "كم اسعار", "كم يكلف", "كم تكلف", "كم تكلفه", "قديش سعر", "وش سعر", "ايش سعر", "شو سعر", "سعر السوق", "اسعار السوق", "الاسعار المعتاده", "السعر المعتاد", "متوسط سعر", "متوسط اسعار", "how much does", "how much is", "how much for", "how much do", "market price", "usual price", "typical price", "average price", "going rate"]],
   ["about", ["من انت", "مين انت", "ماذا تستطيع", "ماذا تفعل", "شو بتعرف", "شو بتقدر", "شو تقدر", "وش تقدر", "ايش تقدر", "بماذا تساعد", "كيف تساعدني", "who are you", "what can you do", "how can you help"]],
   ["time", ["كم الساعه", "الساعه كم", "قديش الساعه", "الوقت الان", "كم الوقت", "الوقت كم", "تاريخ اليوم", "اليوم كم", "اي يوم", "اي تاريخ", "ما اليوم", "شو اليوم", "وش اليوم", "التاريخ اليوم", "what time", "the time", "today's date", "todays date", "what date", "what day"]],
   ["human", ["موظف", "خدمه العملاء", "كلم احد", "اكلم", "انسان", "شكوي", "تذكره دعم", "agent", "human", "support ticket", "complaint", "talk to someone"]],
@@ -42,6 +46,8 @@ export function detectIntent(question: string, side: "buyer" | "provider"): AskI
     if ((intent === "greeting" || intent === "thanks") && t.split(" ").length > 4) continue;
     // «when is my offer due / what date is the deadline» is about the account, not the clock
     if (intent === "time" && /(طلب|عرض|عقد|فاتور|مشروع|موعد|مزاد|مناقص|اغلاق|ينتهي|يغلق|request|offer|quote|contract|invoice|project|deadline|auction|tender|close|end)/.test(t)) continue;
+    // «how much is my invoice / my offer» is about the account's own records, not the market
+    if (intent === "market_price" && /(عرضي|طلبي|فاتورتي|عقدي|دفعتي|مشروعي|my |invoice|فاتوره)/.test(t)) continue;
     // a provider asking about «offers» means their own offers; a buyer about «opportunities» has none
     if (intent === "offers" && side === "provider") return "my_quotes";
     if ((intent === "opportunities" || intent === "my_quotes") && side === "buyer") return intent === "my_quotes" ? "offers" : "help";

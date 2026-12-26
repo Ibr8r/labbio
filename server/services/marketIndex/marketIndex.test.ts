@@ -194,12 +194,16 @@ describe("market index — aggregation", () => {
   const find = (cells: ReturnType<typeof aggregate>["cells"], emirate: string | null, periodKind = "month", buyerType = "all") =>
     cells.find((c) => c.emirateCode === emirate && c.periodKind === periodKind && c.buyerType === buyerType)!;
 
-  it("40 lines from 12 providers and 15 buyers: the all-emirates cell is shown with rounded stats", () => {
+  it("40 lines from 12 providers and 15 buyers: the all-emirates cell is shown, stats stored unrounded (P21)", () => {
     const { cells } = aggregate(Array.from({ length: 40 }, (_, i) => row(i)), ctx());
     const all = find(cells, null);
     expect(all).toMatchObject({ n: 40, providers: 12, buyers: 15, hidden: null });
     expect(all.stats?.p50).toBeGreaterThan(0);
-    expect(all.stats!.p50 % 5).toBe(0);
+    // P21: kept to the fils; rounding is for display only (roundDisplay at the read layer)
+    const p50 = all.stats!.p50;
+    expect(Math.round(p50 * 100) / 100).toBe(p50);
+    const vals = Array.from({ length: 40 }, (_, i) => row(i)).map((r) => r.value).sort((a, b) => a - b);
+    expect(p50).toBeCloseTo(quantile(vals, 0.5), 2);
     expect(find(cells, "AUH").hidden).toBe("min_n"); // 20 lines per emirate: below 30
   });
   it("one provider for every line: hidden for lack of providers, no price", () => {

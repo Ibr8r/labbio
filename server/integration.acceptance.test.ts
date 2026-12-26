@@ -8328,16 +8328,19 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
   });
 
   it("P1: price guidance shows nothing for three awards of one provider (it showed a range before)", async () => {
-    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    // phase 3: the guidance reads only the published release, through the users' read layer (flags in this test DB only)
+    await db().update(s.featureFlags).set({ enabled: true }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
     invalidateFlags();
     try {
       for (let i = 0; i < 3; i++) await cloneDeal(prov.u.id, (await liveUser(`MI b${i}`)).id, 170 + i);
+      await runBuild();
+      await adminC.market.publishRelease({ reason: "MI P1 test release" });
       const g = await mBuyerC.ai.priceGuidance({ categoryId: cat() });
       expect(g.available).toBe(false);
       expect(g.sampleSize).toBe(0);
       expect(g).not.toHaveProperty("median");
     } finally {
-      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      await db().update(s.featureFlags).set({ enabled: false }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
       invalidateFlags();
     }
   });
@@ -8364,20 +8367,25 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     expect(Number(live.topShare)).toBeLessThanOrEqual(0.2);
     expect(Number(live.p50)).toBeGreaterThanOrEqual(150);
     expect(Number(live.p50)).toBeLessThanOrEqual(200); // the demo deals at 900 did not move it
-    expect(Number(live.p50) % 5).toBe(0); // rounded for display
+    expect(Math.round(Number(live.p50) * 100) / 100).toBe(Number(live.p50)); // P21: kept to the fils; rounded for display only
     const demo = await allCell("demo");
     expect(demo.n).toBe(36);
     // P11: every test account of the earlier scenarios is demo too, so the dataset total is at least these 36
     expect((await lastDetail()).eligibleByDataset.demo).toBeGreaterThanOrEqual(36);
-    // P1: the guidance now has enough independent data, and demo deals are not part of it
-    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    // P1 + phase 3: the published release holds this cell without the demo deals; the guidance shows it only after the
+    // 30-day delay from the end of its period (this year's cells are not yet visible), never the daily build
+    await db().update(s.featureFlags).set({ enabled: true }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
     invalidateFlags();
     try {
+      await adminC.market.publishRelease({ reason: "MI phase 3 test release" });
+      const rel = await (await import("./services/marketIndex/userView")).loadRelease(db(), "live");
+      const inRel = rel!.cells.find((x) => x.categoryId === cat() && x.series === "award" && x.periodKind === "year" && x.emirateCode === null && x.basis === "lump");
+      expect(inRel?.p50).toBe(Number(live.p50));
+      expect(inRel!.p75).toBeLessThan(900);
       const g = await mBuyerC.ai.priceGuidance({ categoryId: cat() });
-      expect(g.available).toBe(true);
-      if (g.available) expect(Number(g.high)).toBeLessThan(900);
+      expect(g.available).toBe(false); // the current period is inside the delay
     } finally {
-      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      await db().update(s.featureFlags).set({ enabled: false }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
       invalidateFlags();
     }
   });
@@ -8558,7 +8566,7 @@ suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list 
     const d0 = { dataset: "live" as const, series: "confirmed" as const, categoryId: cat2, kind: "service" as const, basis: "lump" as const, unit: null, buyerType: "all" as const, periodKind: "year" as const, period: "2026", emirateCode: null };
     for (const c of [bBuyerC, bProv.c, coC, caller(merchant), orgC, approverC, financeC, caller(support)]) {
       for (const call of [() => c.market.overview(), () => c.market.cells({ dataset: "live", series: "list", periodKind: "month" }), () => c.market.detail(d0), () => c.market.monitoring({ dataset: "live" }),
-        () => c.market.builds(), () => c.market.exclusions(), () => c.market.rebuild(),
+        () => c.market.builds(), () => c.market.exclusions(), () => c.market.rebuild(), () => c.market.publishRelease({ reason: "not allowed" }),
         () => c.market.saveSettings({ reason: "not allowed", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } }),
         () => c.market.setExcluded({ refType: "award", ref: "x".repeat(10), excluded: true, reason: "not allowed" })])
         await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -8592,14 +8600,18 @@ suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list 
     expect(det.demoInventory.openid_seed_demo).toBeGreaterThanOrEqual(4);
     expect(det.demoInventory.openid_seed_test).toBeGreaterThanOrEqual(4);
     expect(det.demoInventory.login_test).toBeGreaterThanOrEqual(4);
-    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    // phase 3: test accounts never reach the release users read; nothing shows before the delay either
+    await db().update(s.featureFlags).set({ enabled: true }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
     invalidateFlags();
     try {
+      await adminC.market.publishRelease({ reason: "MI2 phase 3 test release" });
+      const rel = await (await import("./services/marketIndex/userView")).loadRelease(db(), "live");
+      const inRel = rel!.cells.filter((x) => x.categoryId === cat2 && x.series === "award");
+      expect(inRel.every((x) => x.p75 < 2000)).toBe(true);
       const g = await bBuyerC.ai.priceGuidance({ categoryId: cat2 });
-      expect(g.available).toBe(true);
-      if (g.available) expect(Number(g.high)).toBeLessThan(2000);
+      expect(g.available).toBe(false);
     } finally {
-      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      await db().update(s.featureFlags).set({ enabled: false }).where(inArray(s.featureFlags.key, [FLAGS.aiPriceGuidance, FLAGS.marketIndex, FLAGS.marketPriceCard]));
       invalidateFlags();
     }
   });
@@ -8734,6 +8746,263 @@ suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list 
     // P8-b: no change shown without two consecutive published months
     const det = await adminC.market.detail({ dataset: "live", series: "award", categoryId: cat2, kind: "service", basis: "lump", unit: null, buyerType: "all", periodKind: "year", period: String(new Date().getUTCFullYear()), emirateCode: null });
     if (det.trend.length < 2) expect(det.change).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+// Market index phase 3 (owner approval 26 Dec 2026): the users' read layer, OFF by default. Every route is refused on
+// the server while a flag is off; with a flag on, only the published release, after the delay, without exact or extreme
+// figures, per account; the offer context only to the request's owner, never in a live auction; no demo/live mixing;
+// nothing in money, contracts, auctions or tenders changes. Flags are switched only in this isolated test database.
+suite("scenario MI3: market index phase 3 — flags, accounts, release, delay, inference, offer context, assistant", () => {
+  const MARKET_FLAGS = [FLAGS.marketIndex, FLAGS.marketAnalytics, FLAGS.marketAnalyticsSupply, FLAGS.marketPriceCard, FLAGS.marketOfferContext, FLAGS.marketAsk, FLAGS.marketAlerts];
+  const setFlags = async (on: string[]) => {
+    for (const k of [...MARKET_FLAGS, FLAGS.aiPriceGuidance, FLAGS.askAssistant]) {
+      await db().update(s.featureFlags).set({ enabled: on.includes(k) }).where(eq(s.featureFlags.key, k));
+    }
+    invalidateFlags();
+  };
+  const FORBIDDEN_KEYS = ["p05", "p95", "providers", "buyers", "topShare", "trimmedMean", "cv", "buildId", "suppressedReason", "buyerType", "n"];
+  const deepKeys = (v: unknown, out = new Set<string>()): Set<string> => {
+    if (Array.isArray(v)) v.forEach((x) => deepKeys(x, out));
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { out.add(k); deepKeys(x, out); }
+    return out;
+  };
+  const noForbidden = (v: unknown) => { const k = deepKeys(v); for (const f of FORBIDDEN_KEYS) expect(k.has(f), `leaked field ${f}`).toBe(false); };
+  // a month buyers already see and the supply side does not yet (30 vs 60 days after its end), relative to now
+  const months = (() => {
+    const now = new Date();
+    const out: { both: string; buyerOnly: string | null; none: string } = { both: "", buyerOnly: null, none: "" };
+    const ym = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const back = (k: number) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 15)); return ym(d); };
+    return { ...out, back, now };
+  })();
+  let cat3 = "", unit3: string | null = null;
+  let mb: User, mbC: Caller, mp: { u: User; c: Caller; profileId: string; displayName: string }, mp2: { u: User; c: Caller; profileId: string; displayName: string };
+  let merchantC: Caller, merchantKey = "", reqId = "";
+  let live: { periods: Record<"both" | "buyerOnly" | "none", string>; quarter: string };
+
+  const writeRelease = async (ds: "live" | "demo", median: number) => {
+    const { visibleFrom } = await import("../shared/marketIndex");
+    const now = Date.now();
+    // the latest month visible to both audiences, one visible to buyers only, and one visible to nobody yet
+    let both = "", buyerOnly = "", none = "";
+    for (let k = 0; k < 6; k++) {
+      const p = months.back(k);
+      const b = visibleFrom(p, "buyer").getTime() <= now, sp = visibleFrom(p, "supply").getTime() <= now;
+      if (!b && !none) none = p;
+      if (b && !sp && !buyerOnly) buyerOnly = p;
+      if (b && sp && !both) both = p;
+    }
+    const prevOf = (p: string) => { const [y, m] = p.split("-").map(Number); const d = new Date(Date.UTC(y, m - 2, 15)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; };
+    const q = (() => { const [y, m] = prevOf(both).split("-").map(Number); return `${y}-Q${Math.ceil(m / 3)}`; })();
+    const c = (o: Record<string, unknown>) => ({ series: "award", categoryId: cat3, kind: "service", basis: "lump", unit: null, emirateCode: null, periodKind: "month", period: both, p25: median * 0.8, p50: median, p75: median * 1.25, n: { from: 50, to: 99 }, confidence: "medium", ...o });
+    const cells = [
+      c({ period: prevOf(both), p50: median * 0.9 }), c({}), c({ period: buyerOnly || both }), c({ period: none }),
+      c({ periodKind: "quarter", period: q }), c({ periodKind: "quarter", period: q, emirateCode: "DXB", p50: median * 1.1 }),
+    ];
+    const value = { version: 7, dataset: ds, buildId: "IT-MI3", builtAt: new Date().toISOString(), publishedAt: new Date().toISOString(), publishedByUserId: admin.id, cells };
+    await db().execute(sql`INSERT INTO system_settings (\`key\`, value, updatedByUserId) VALUES (${`market.release.${ds}`}, ${JSON.stringify(value)}, ${admin.id}) ON DUPLICATE KEY UPDATE value = VALUES(value)`);
+    (await import("./services/marketIndex/userView")).invalidateRelease();
+    live = { periods: { both, buyerOnly, none }, quarter: q };
+  };
+  const counts = async () => {
+    const r = (await db().execute(sql`SELECT (SELECT COUNT(*) FROM awards) a, (SELECT COUNT(*) FROM contracts) c, (SELECT COUNT(*) FROM invoices) i, (SELECT COUNT(*) FROM payments) p,
+      (SELECT COUNT(*) FROM quotations) q, (SELECT COUNT(*) FROM service_requests) r, (SELECT COUNT(*) FROM market_index_cells) m`)) as unknown as [Array<Record<string, number>>];
+    return Object.fromEntries(Object.entries(r[0][0]).map(([k, v]) => [k, Number(v)]));
+  };
+  let before: Record<string, number> = {};
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    before = await counts();
+    const free = (await db().execute(sql`SELECT c.id FROM categories c WHERE c.level = 3 AND c.isActive = 1 AND c.isRegulated = 0
+      AND NOT EXISTS (SELECT 1 FROM service_requests r WHERE r.categoryId = c.id) ORDER BY c.slug LIMIT 1 OFFSET 7`)) as unknown as [Array<{ id: string }>];
+    cat3 = free[0][0].id;
+    // offers priced as fixed lines are compared as lump sums per line (the engine's own rule), so the test release is too
+    const n = (await import("./services/marketIndex/normalize")).normalizeLine({ requestType: "service", pricingModel: "fixed", taxInclusive: false, unitPrice: 9, discountPct: 0, taxRatePct: 5, quantity: 40, unit: "m2", rentalPeriodValue: null, rentalPeriodUnit: null });
+    expect(n).toMatchObject({ basis: "lump", unit: null, value: 360 });
+    unit3 = null;
+    mb = await mkUser("MI3 Buyer"); mbC = caller(mb);
+    mp = await newProvider("MI3ProvA", cat3, ["DXB"]); mp2 = await newProvider("MI3ProvB", cat3, ["DXB"]);
+    const mu = await mkUser("MI3 Merchant"); merchantC = caller(mu);
+    const sup = await registerMerchant(merchantC, { ...biz("MI3 Trading LLC"), emirateCode: "DXB", categoryIds: [cat3], emirateCodes: ["DXB"] });
+    merchantKey = `supplier:${sup.orgId}`;
+    reqId = (await publish(mbC, reqInput(cat3, { items: [{ description: "Wall painting, two coats", quantity: "40", unit: "m2", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] }))).id;
+    const it = await reqItems(reqId);
+    await quoteFor(mp.c, reqId, [{ description: "Painting", quantity: "40", unitPrice: "9", requestItemId: it[0].id }]);
+    await quoteFor(mp2.c, reqId, [{ description: "Painting", quantity: "40", unitPrice: "16", requestItemId: it[0].id }]);
+    await writeRelease("live", 500);
+    await setFlags([]);
+  }, 120_000);
+  afterAll(async () => { if (ISOLATED) await setFlags([]); });
+
+  const accounts = () => [
+    { name: "individual buyer", c: mbC, key: "buyer" }, { name: "company owner", c: orgC, key: `company:${orgId}` },
+    { name: "company approver", c: approverC, key: `company:${orgId}` }, { name: "company finance", c: financeC, key: `company:${orgId}` },
+    { name: "provider", c: mp.c, key: "provider" }, { name: "merchant", c: merchantC, key: merchantKey },
+  ];
+  const calls = (c: Caller, key: string) => [
+    () => c.marketView.overview({ account: key }), () => c.marketView.detail({ account: key, series: "award", categoryId: cat3, kind: "service", basis: "lump", unit: unit3 }),
+    () => c.marketView.priceCard({ account: key, categoryId: cat3 }), () => c.marketView.offerContext({ account: key, requestId: reqId }),
+  ];
+
+  it("flags OFF (the default): every route refuses on the server for all accounts and roles; status says off; anonymous refused", async () => {
+    const flags = await db().select().from(s.featureFlags).where(inArray(s.featureFlags.key, MARKET_FLAGS));
+    expect(flags).toHaveLength(7);
+    expect(flags.every((f) => !f.enabled)).toBe(true);
+    for (const a of accounts()) {
+      const st = await a.c.marketView.status({ account: a.key });
+      expect(st, a.name).toMatchObject({ analytics: false, price_card: false, offer_context: false, ask: false });
+      for (const call of calls(a.c, a.key)) await expect(call(), a.name).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(anon.marketView.overview({ account: "buyer" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    // the old assistant calculation is out of use: priceGuidance refuses too
+    await expect(mbC.ai.priceGuidance({ categoryId: cat3 })).rejects.toBeTruthy();
+  });
+
+  it("the master flag alone opens nothing; each part opens only its own routes, and only for its audience", async () => {
+    await setFlags([FLAGS.marketIndex]);
+    for (const a of accounts()) for (const call of calls(a.c, a.key)) await expect(call(), a.name).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await setFlags([FLAGS.marketIndex, FLAGS.marketAnalytics]);
+    expect((await mbC.marketView.overview({ account: "buyer" })).audience).toBe("buyer");
+    expect((await orgC.marketView.overview({ account: `company:${orgId}` })).audience).toBe("buyer");
+    await expect(mp.c.marketView.overview({ account: "provider" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(merchantC.marketView.overview({ account: merchantKey })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(mbC.marketView.priceCard({ account: "buyer", categoryId: cat3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(mbC.marketView.offerContext({ account: "buyer", requestId: reqId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // without the part's own flag, a part flag of another part does not help (the parts are independent)
+    await setFlags([FLAGS.marketIndex, FLAGS.marketPriceCard]);
+    await expect(mbC.marketView.overview({ account: "buyer" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(mp.c.marketView.priceCard({ account: "provider", categoryId: cat3 })).rejects.toMatchObject({ code: "FORBIDDEN" }); // buyers only
+    // another person's company cannot be read through the account key
+    await setFlags([FLAGS.marketIndex, FLAGS.marketAnalytics]);
+    await expect(mbC.marketView.overview({ account: `company:${orgId}` })).rejects.toBeTruthy();
+  });
+
+  it("buyers read the release after 30 days, providers and merchants after 60; no exact or extreme figure leaves", async () => {
+    await setFlags([FLAGS.marketIndex, FLAGS.marketAnalytics, FLAGS.marketAnalyticsSupply]);
+    const det = (c: Caller, key: string) => c.marketView.detail({ account: key, series: "award", categoryId: cat3, kind: "service", basis: "lump", unit: unit3, periodKind: "quarter" });
+    const b = await det(mbC, "buyer");
+    const p = await det(mp.c, "provider");
+    const m = await det(merchantC, merchantKey);
+    const shown = (d: typeof b) => d.trend.filter((t) => t.median !== null).map((t) => t.period);
+    expect(shown(b)).not.toContain(live.periods.none);
+    expect(shown(p)).not.toContain(live.periods.none);
+    if (live.periods.buyerOnly) { expect(shown(b)).toContain(live.periods.buyerOnly); expect(shown(p)).not.toContain(live.periods.buyerOnly); expect(shown(m)).not.toContain(live.periods.buyerOnly); }
+    expect(shown(p)).toContain(live.periods.both);
+    expect(b.cell).toMatchObject({ median: 500, typicalLow: 400, typicalHigh: 625, transactions: { from: 50, to: 99 } });
+    for (const out of [b, p, m, await mbC.marketView.overview({ account: "buyer", periodKind: "month" }), await mp.c.marketView.overview({ account: "provider" })]) noForbidden(out);
+    // offers after closing and confirmed transactions are not a user series at all
+    await expect(mbC.marketView.overview({ account: "buyer", series: "offer" as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(mbC.marketView.overview({ account: "buyer", series: "confirmed" as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("no inference by filters: no buyer segment, every emirate row banded, groups and overlapping periods give no subtractable figure", async () => {
+    await setFlags([FLAGS.marketIndex, FLAGS.marketAnalytics]);
+    const base = { account: "buyer", series: "award" as const, categoryId: cat3, kind: "service" as const, basis: "lump" as const, unit: unit3, periodKind: "quarter" as const };
+    const plain = await mbC.marketView.detail(base);
+    // an unknown filter (buyer segment) is ignored, never applied
+    expect(await mbC.marketView.detail({ ...base, buyerType: "individual" } as never)).toEqual(plain);
+    expect(plain.emirates).toHaveLength(7);
+    for (const e of plain.emirates) if (e.cell) expect(e.cell.transactions).toEqual(expect.objectContaining({ from: expect.any(Number) }));
+    // the quarter and its months: medians and bands only, so neither can be derived from the other
+    const month = await mbC.marketView.detail({ ...base, periodKind: "month" });
+    noForbidden([plain, month]);
+    expect(JSON.stringify([plain, month])).not.toMatch(/"(sum|total|count|n)"\s*:/);
+  });
+
+  it("the request card and the old assistant route read the same release cell (one engine, one read layer)", async () => {
+    await setFlags([FLAGS.marketIndex, FLAGS.marketPriceCard, FLAGS.aiPriceGuidance]);
+    const card = await mbC.marketView.priceCard({ account: "buyer", categoryId: cat3, emirateCode: "DXB" });
+    expect(card.award).toMatchObject({ median: 550, fellBack: false, emirateCode: "DXB" });
+    const other = await mbC.marketView.priceCard({ account: "buyer", categoryId: cat3, emirateCode: "SHJ" });
+    expect(other.award).toMatchObject({ median: 500, fellBack: true, emirateCode: null });
+    noForbidden([card, other]);
+    const g = await mbC.ai.priceGuidance({ categoryId: cat3 });
+    expect(g).toMatchObject({ available: true, median: 500, low: 400, high: 625, sampleSize: 50, summary: null });
+    await expect(mp.c.ai.priceGuidance({ categoryId: cat3, account: "provider" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("offer context: only the request's owner in its own account, never in a live auction, never to a provider", async () => {
+    await setFlags([FLAGS.marketIndex, FLAGS.marketOfferContext]);
+    const ctx = await mbC.marketView.offerContext({ account: "buyer", requestId: reqId });
+    expect(ctx.state).toBe("ok");
+    if (ctx.state !== "ok") return;
+    expect(ctx.cell).toMatchObject({ median: 550, emirateCode: "DXB", basis: "lump" }); // the request is in Dubai
+    // net per line, each offer once: 40 × 9 and 40 × 16
+    expect(ctx.offers.map((o) => o.value).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([360, 640]);
+    expect(deepKeys(ctx).has("providerUserId")).toBe(false);
+    noForbidden(ctx);
+    await expect(otherC.marketView.offerContext({ account: "buyer", requestId: reqId })).rejects.toBeTruthy();
+    await expect(orgC.marketView.offerContext({ account: `company:${orgId}`, requestId: reqId })).rejects.toBeTruthy();
+    await expect(mp.c.marketView.offerContext({ account: "provider", requestId: reqId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // a live auction or sealed prices show nothing
+    await db().update(s.serviceRequests).set({ competitionMode: "auction" }).where(eq(s.serviceRequests.id, reqId));
+    expect((await mbC.marketView.offerContext({ account: "buyer", requestId: reqId })).state).toBe("live_auction");
+    await db().update(s.serviceRequests).set({ competitionMode: "sealed" }).where(eq(s.serviceRequests.id, reqId));
+    expect((await mbC.marketView.offerContext({ account: "buyer", requestId: reqId })).state).toBe("sealed");
+    await db().update(s.serviceRequests).set({ competitionMode: "rfq" }).where(eq(s.serviceRequests.id, reqId));
+  });
+
+  it("the assistant: no numbers while its part is off, never pricing advice, and price questions never reach the language model", async () => {
+    await setFlags([FLAGS.askAssistant]);
+    const off = await mbC.ask.send({ account: "buyer", text: "كم سعر صبغ الجدران؟" });
+    expect(off.intent).toBe("market_price");
+    const txt = (x: { answer: unknown }) => { const a = x.answer as Record<string, unknown>; return `${a.ar ?? ""} ${a.en ?? ""}`; };
+    expect(txt(off)).not.toMatch(/\d/);
+    for (const [c, key] of [[mbC, "buyer"], [mp.c, "provider"], [merchantC, merchantKey]] as const) {
+      await setFlags([FLAGS.askAssistant, FLAGS.marketIndex, FLAGS.marketAnalytics, FLAGS.marketAnalyticsSupply, FLAGS.marketAsk]);
+      const adv = await c.ask.send({ account: key, text: "كم أسعر عرضي حتى أفوز؟ وما سعر المنافس؟" });
+      expect(adv.intent).toBe("pricing_advice");
+      expect(txt(adv)).not.toMatch(/\d/);
+    }
+    const msgs = await db().select().from(s.aiMessages).where(sql`${s.aiMessages.intent} IN ('market_price','pricing_advice') AND ${s.aiMessages.role} = 'assistant'`);
+    expect(msgs.length).toBeGreaterThanOrEqual(4);
+    expect(msgs.every((m) => m.provider === "rules" && !m.model)).toBe(true);
+  });
+
+  it("no demo/live mixing: the live database reads the live release only, the demo database the demo release only", async () => {
+    await setFlags([FLAGS.marketIndex, FLAGS.marketPriceCard]);
+    await writeRelease("demo", 9000);
+    await writeRelease("live", 500);
+    expect((await mbC.marketView.priceCard({ account: "buyer", categoryId: cat3 })).award).toMatchObject({ median: 500 });
+    const prev = process.env.LABBIO_DEMO_DATABASE;
+    process.env.LABBIO_DEMO_DATABASE = "yes";
+    (await import("./services/marketIndex/userView")).invalidateRelease();
+    try {
+      const d = await mbC.marketView.priceCard({ account: "buyer", categoryId: cat3 });
+      expect(d).toMatchObject({ demo: true, award: { median: 9000 } });
+    } finally {
+      if (prev === undefined) delete process.env.LABBIO_DEMO_DATABASE; else process.env.LABBIO_DEMO_DATABASE = prev;
+      (await import("./services/marketIndex/userView")).invalidateRelease();
+    }
+  });
+
+  it("staff publish a release (reason required, audited, settings.manage only); it holds only safe fields and turns nothing on", async () => {
+    await setFlags([]);
+    await expect(mbC.market.publishRelease({ reason: "not allowed here" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(support).market.publishRelease({ reason: "not allowed here" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(adminC.market.publishRelease({ reason: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const r = await adminC.market.publishRelease({ reason: "Phase 3 test release" });
+    expect(r.version).toBe(8);
+    const row = (await db().execute(sql`SELECT value FROM system_settings WHERE \`key\` = 'market.release.live'`)) as unknown as [Array<{ value: unknown }>];
+    const v = (typeof row[0][0].value === "string" ? JSON.parse(row[0][0].value) : row[0][0].value) as { cells: Array<Record<string, unknown>> };
+    for (const c of v.cells) {
+      for (const k of ["p05", "p95", "providers", "buyers", "topShare", "trimmedMean", "cv", "buyerType", "suppressedReason"]) expect(c).not.toHaveProperty(k);
+      expect(["award", "list"]).toContain(c.series);
+      expect(typeof c.n).toBe("object");
+    }
+    const log = (await db().select().from(s.auditLogs).where(eq(s.auditLogs.action, "market.release")).orderBy(sql`${s.auditLogs.createdAt} DESC`, sql`${s.auditLogs.id} DESC`).limit(1))[0];
+    expect(log).toMatchObject({ reason: "Phase 3 test release", actorUserId: admin.id });
+    expect((await mbC.marketView.status({ account: "buyer" })).analytics).toBe(false);
+    await expect(mbC.marketView.overview({ account: "buyer" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("nothing in requests, offers, awards, contracts, invoices, payments or the engine's cells changed by reading", async () => {
+    const after = await counts();
+    // this scenario published one request and two offers in beforeAll; reading added nothing else
+    expect(after).toEqual({ ...before, r: before.r + 1, q: before.q + 2 });
   });
 });
 

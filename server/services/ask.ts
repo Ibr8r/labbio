@@ -17,6 +17,9 @@ import { orgCan } from "../domain/permissions";
 import { understand } from "./intake";
 import { scrubPii } from "../domain/privacy";
 import { ASK_CLAUDE_PROMPT_VERSION, askClaude } from "./askClaude";
+import { audienceOf, partsOn } from "./marketIndex/userView";
+import { priceCardFor } from "./marketIndex/userRouter";
+import { periodName, unitLabel } from "../../shared/marketIndex";
 import { detectIntent, findReference, isCancel, isSkip, requestNeed, type AskChip, type AskDraft, type AskDraftQuestion, isHowQuestion, isWhereQuestion, rankHelp, sameQuestion, vatAmount, type AskAction, type AskAnswer, type AskIntent, type AskItem, type HelpEntry } from "../../shared/ask";
 
 export const ASK_PROMPT_VERSION = "ask.rules.v1";
@@ -463,7 +466,7 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
   const vat = vatAmount(question);
   if (vat != null) return { intent: "help", answered: true, answer: vatAnswer(vat) };
   if (isWhereQuestion(question)) { const w = whereAnswer(question, scope); if (w) return { intent: "help", answered: true, answer: w }; }
-  if (help.length && isHowQuestion(question) && intent !== "human") return { intent: "help", answered: true, answer: helpAnswer() };
+  if (help.length && isHowQuestion(question) && intent !== "human" && intent !== "pricing_advice" && intent !== "market_price") return { intent: "help", answered: true, answer: helpAnswer() };
   switch (intent) {
     case "greeting": return { intent, answered: true, answer: answer("أهلاً بك! أنا «اسأل لبيبد». اسألني عن طلباتك أو عروضك أو عقودك أو ما ينتظرك، أو عن طريقة استخدام المنصة.", "Hello! I am «Ask LabiBid». Ask me about your requests, offers, contracts or what is waiting for you, or how to use the platform.") };
     case "time": return { intent, answered: true, answer: timeAnswer() };
@@ -490,6 +493,8 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
     case "warranty": return { intent, answered: true, answer: await warrantyAnswer(a, scope) };
     case "my_quotes": return { intent, answered: true, answer: await myQuotesAnswer(a, scope) };
     case "opportunities": return { intent, answered: true, answer: await opportunitiesAnswer(scope) };
+    case "market_price": return { intent, answered: true, answer: await marketPriceAnswer(scope, question) };
+    case "pricing_advice": return { intent, answered: true, answer: await pricingAdviceAnswer(scope) };
     default: break;
   }
   intent = "help";
@@ -502,6 +507,55 @@ export async function answerQuestion(a: Actor, key: string, scope: AccountScope,
     intent, answered: false,
     answer: answer("لم أجد جواباً لهذا السؤال بعد. سجّلته ليضيف فريقنا الجواب، ويمكنك إرساله للدعم الآن.", "I do not have an answer to this yet. I saved it so our team adds one, and you can send it to support now.", [], [{ kind: "support" }, link("مركز المساعدة", "Help center", "/help")]),
   };
+}
+
+/* ------------------------------------------------------------------ market prices (phase 3) */
+
+const SERIES_AR: Record<string, [string, string]> = { award: ["ترسيات بعد توقيع العقد", "awards after the contract was signed"], list: ["أسعار القوائم المعلنة", "published list prices"] };
+const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * «كم سعر …؟»: numbers come ONLY from the market index's published release through the one read layer (the same as the
+ * pages). With the part off or not enough data, the answer has no number at all, and the question never goes to Claude.
+ */
+async function marketPriceAnswer(scope: AccountScope, question: string): Promise<AskAnswer> {
+  const { root, q } = bases(scope);
+  const audience = audienceOf(scope);
+  const on = await partsOn(audience);
+  const ask = audience === "buyer" ? [link("طلب جديد", "New request", `/request${q}`)] : [];
+  if (!on.ask) return answer("مؤشرات أسعار السوق غير متاحة في لبيبد حالياً، ولا أقدّم أسعاراً تقديرية من خارجها. أدق طريقة لمعرفة السعر أن تطلب عروضاً من المزودين وتقارن بينها.", "Market price indicators are not available on LabiBid yet, and I do not give estimates from elsewhere. The most accurate way to learn the price is to request offers and compare them.", [], ask);
+  const page = link("تحليلات السوق", "Market analytics", `${root}/market${q}`);
+  const u = await understand({ text: question.trim().slice(0, 500), locale: "ar" });
+  const cat = u.candidates.find((c) => c.id === u.categoryId) ?? null;
+  if (!cat) return answer("اذكر الخدمة أو المنتج الذي تسأل عن سعره (مثل: تنظيف المكيفات في دبي)، أو تصفّح المؤشرات في صفحة «تحليلات السوق».", "Name the service or product you are asking about (for example: AC cleaning in Dubai), or browse the indicators on the market analytics page.", [], [page]);
+  const card = await priceCardFor(audience, { categoryId: cat.id, emirateCode: u.facts.emirateCode ?? null, kind: null });
+  const place = (em: string | null) => { const e = UAE_EMIRATES.find((x) => x.code === em); return e ? [e.ar, e.en] : ["جميع الإمارات", "all emirates"]; };
+  const lines: Array<[string, string]> = [];
+  for (const c of [card.award, card.list]) {
+    if (!c) continue;
+    const [pa, pe] = place(c.emirateCode);
+    const unitAr = c.basis === "lump" ? "مبلغاً مقطوعاً للبند" : `لكل ${unitLabel(c.unit, "ar")}`;
+    const unitEn = c.basis === "lump" ? "as a lump sum per line" : `per ${unitLabel(c.unit, "en")}`;
+    const band = c.transactions.to ? `${c.transactions.from}–${c.transactions.to}` : `${c.transactions.from}+`;
+    lines.push([
+      `${SERIES_AR[c.series][0]} (${pa}، ${periodName(c.period, "ar")}): السعر الوسيط نحو ${fmt(c.median)} درهم ${unitAr}، والنطاق المعتاد بين ${fmt(c.typicalLow)} و${fmt(c.typicalHigh)} درهم، من ${band} ${c.series === "list" ? "صنفاً" : "معاملة"}.${c.fellBack ? " لا تكفي بيانات الإمارة وحدها، فهذه أرقام جميع الإمارات." : ""}`,
+      `${SERIES_AR[c.series][1]} (${pe}, ${periodName(c.period, "en")}): median about AED ${fmt(c.median)} ${unitEn}, typical range AED ${fmt(c.typicalLow)}–${fmt(c.typicalHigh)}, from ${band} ${c.series === "list" ? "items" : "transactions"}.${c.fellBack ? " The emirate alone does not have enough data, so these are all-emirates figures." : ""}`,
+    ]);
+  }
+  if (!lines.length) return answer(`لا تتوفر بيانات كافية لعرض سعر موثوق لـ«${cat.nameAr}» بعد، فلا أعرض رقماً. اطلب عروضاً وقارن بينها.`, `There is not enough data yet to show a reliable price for «${cat.nameEn}», so I show no number. Request offers and compare them.`, [], [page, ...ask]);
+  const tailAr = " الأرقام قبل الضريبة، وبعد الخصم، ودون النقل والتركيب. هي استرشادية وليست عرضاً ملزماً، ولست ملزماً باختيار الأرخص.";
+  const tailEn = " Figures are before VAT, after discounts, without transport and installation. They are indicative, not a binding offer, and you need not choose the cheapest.";
+  return answer(`«${cat.nameAr}»:\n${lines.map((l) => `• ${l[0]}`).join("\n")}\n${tailAr}`, `«${cat.nameEn}»:\n${lines.map((l) => `• ${l[1]}`).join("\n")}\n${tailEn}`, [], [page, ...ask]);
+}
+
+/** «كم أسعّر؟ / ما أسعار منافسيّ؟»: always declined, with or without the market index (owner decision; Federal Decree-Law 36 of 2023 on competition). */
+async function pricingAdviceAnswer(scope: AccountScope): Promise<AskAnswer> {
+  const { root, q } = bases(scope);
+  const audience = audienceOf(scope);
+  const on = await partsOn(audience);
+  const actions = on.analytics ? [link("تحليلات السوق", "Market analytics", `${root}/market${q}`)] : [];
+  if (audience === "supply") return answer("لا أقدّم توصيات تسعير، ولا أي معلومة عن عروض المنافسين أو أسعارهم الحالية: هذه معلومات سرية، وتبادلها قد يخالف قواعد المنافسة. سعرك قرارك، بحسب تكلفتك وجودة عملك.", "I do not give pricing advice or any information about competitors' offers or current prices: that is confidential, and sharing it can breach competition rules. Your price is your decision, based on your costs and the quality of your work.", [], actions);
+  return answer("عروض المزودين الآخرين وأسعارهم سرية، ولا أكشفها. يمكنك مقارنة العروض التي وصلتك أنت في صفحة الطلب.", "Other providers' offers and prices are confidential, and I do not reveal them. You can compare the offers you received on the request page.", [], actions);
 }
 
 async function conversationFor(userId: number, key: string, create: boolean) {

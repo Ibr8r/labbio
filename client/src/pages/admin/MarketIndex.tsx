@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, ClipboardCheck, Database, Eye, Info, MapPin, RefreshCw, Tag as TagIcon, TrendingUp } from "lucide-react";
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { ArrowRight, BarChart3, ClipboardCheck, Database, Eye, Info, MapPin, RefreshCw, Tag as TagIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -8,10 +7,11 @@ import { errMsg, fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { ErrorState, Note, Num, PageHeader, PageSkeleton, Section, SimpleSelect, StatCard, Tag } from "@/components/app/ui";
 import { useProviderCatalog } from "../provider/_shared";
 import { CapGate, compactTime, useCan } from "./_shared";
+import { periodName } from "@shared/marketIndex";
+import { MedianExplain, PriceRangeBar, SourceLine, TrendChart } from "@/components/market/MarketUi";
 
 type Dataset = "live" | "demo";
 type Series = "offer" | "award" | "confirmed" | "list";
@@ -37,15 +37,7 @@ function uaeTime(v: string | Date | null | undefined, lang: string) {
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
   return lang === "ar" ? `${date}، ${time} (توقيت الإمارات)` : `${date}, ${time} (UAE time)`;
 }
-const QUARTER_AR = ["الأول", "الثاني", "الثالث", "الرابع"];
-/** Named periods (P9): «ديسمبر 2026», «الربع الرابع 2026», «2026». */
-export function periodName(p: string, lang: string) {
-  const m = /^(\d{4})-(\d{2})$/.exec(p);
-  if (m) return new Intl.DateTimeFormat(lang === "ar" ? "ar-AE-u-nu-latn" : "en-GB", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 15)));
-  const q = /^(\d{4})-Q([1-4])$/.exec(p);
-  if (q) return lang === "ar" ? `الربع ${QUARTER_AR[Number(q[2]) - 1]} ${q[1]}` : `Q${q[2]} ${q[1]}`;
-  return p;
-}
+export { periodName };
 const SERIES: Record<Series, { label: [string, string]; explain: [string, string] }> = {
   award: { label: ["ترسيات بعد توقيع العقد", "Awards after signing"], explain: ["أسعار الترسية بعد توقيع العقد من الطرفين، لكل معاملة مرة واحدة.", "Award prices once both parties signed the contract, once per transaction."] },
   offer: { label: ["عروض بعد إغلاق الطلب", "Offers after closing"], explain: ["أسعار العروض المقدّمة على طلبات أُغلقت أمام العروض (لا مزادات ولا مناقصات ولا باقات بسعر ثابت).", "Offer prices on requests closed for offers (no auctions, tenders or fixed-price packages)."] },
@@ -185,6 +177,8 @@ function MarketIndexPage() {
         </Section>
       </div>
 
+      <ReleasePanel canManage={canManage} />
+      <Methodology />
       <MonitoringPanel dataset={ds} />
       {detail?.demoInventory && <DemoInventory inv={detail.demoInventory} />}
       <Exclusions canManage={canManage} />
@@ -334,7 +328,6 @@ function ReasonList({ data, labels, testId }: { data: Record<string, number>; la
 
 /* ---------------------------------------------------------------- one cell (reference design: «تفاصيل المؤشر») */
 
-const chartConfig = { p50: { label: "Median", color: "var(--color-teal, #0f766e)" } } satisfies ChartConfig;
 
 function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
   const { L, locale: lang } = useI18n();
@@ -342,13 +335,8 @@ function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
   const q = trpc.market.detail.useQuery({ dataset: cell.dataset, series: cell.series, categoryId: cell.categoryId, kind: cell.kind, basis: cell.basis, unit: cell.unit, buyerType: cell.buyerType, periodKind: cell.periodKind, period: cell.period, emirateCode: cell.emirateCode });
   const c = (q.data?.cell ?? cell) as Cell;
   const trend = (q.data?.trend ?? []) as Cell[];
-  const shown = trend.filter((t) => t.p50 !== null);
-  // P8: only the server's change between two consecutive published months; never computed here across a gap
-  const change = q.data?.change ? q.data.change.pct / 100 : null;
   const unit = c.basis === "lump" ? "" : ` / ${unitLabel(c.unit, lang)}`;
   const place = c.emirateCode ? catalog.regionName(c.emirateCode) : L("جميع الإمارات", "All emirates");
-  const span = c.p05 !== null && c.p95 !== null && c.p95 > c.p05 ? c.p95 - c.p05 : null;
-  const pos = (v: number | null) => (span && v !== null ? `${Math.min(100, Math.max(0, ((v - c.p05!) / span) * 100))}%` : "50%");
 
   return (
     <section className="space-y-4" data-testid="mi-detail">
@@ -375,7 +363,7 @@ function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
               {c.p50 === null ? <p className="mt-2 text-sm text-muted-foreground" data-testid="mi-no-value">{L("لا تتوفر بيانات كافية؛ لا تُعرض أي قيمة سعرية.", "Not enough data; no price is shown.")}</p> : (
                 <>
                   <p className="num mt-1 text-3xl font-bold" dir="ltr">{fmtNum(c.p50)} AED<span className="text-base font-medium text-muted-foreground">{unit}</span></p>
-                  <p className="mt-1 text-xs text-muted-foreground">{L("السعر الذي تقع عنده 50% من المعاملات دونه و50% فوقه.", "Half of the transactions are below this price and half above it.")}</p>
+                  <MedianExplain />
                   <p className="mt-2 text-xs text-muted-foreground">{L("المتوسط (بعد استبعاد 10% من كل طرف):", "Mean (10% trimmed at each end):")} <Num>{fmtNum(c.trimmedMean ?? 0)} AED</Num> — {L("ليس هو الوسيط.", "not the median.")}</p>
                 </>
               )}
@@ -385,17 +373,9 @@ function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
         <div className="surface p-5">
           <p className="text-sm font-semibold">{L("النطاق السعري", "Price range")}</p>
           {c.p25 === null ? <p className="mt-6 text-sm text-muted-foreground">{L("لا تُعرض قيمة.", "No value shown.")}</p> : (
-            <div className="mt-8 px-2" data-testid="mi-range">
-              <div className="relative h-2 rounded-full bg-muted">
-                <div className="absolute inset-y-0 rounded-full bg-teal/15" style={{ insetInlineStart: "0%", insetInlineEnd: "0%" }} />
-                <div className="absolute inset-y-0 rounded-full bg-teal/50" style={{ insetInlineStart: pos(c.p25), insetInlineEnd: `calc(100% - ${pos(c.p75)})` }} />
-                <div className="absolute -top-1.5 size-5 -translate-x-1/2 rounded-full border-4 border-teal bg-background rtl:translate-x-1/2" style={{ insetInlineStart: pos(c.p50) }} />
-              </div>
-              <div className="mt-3 flex justify-between text-xs"><Num>{fmtNum(c.p25)} AED</Num><Num className="font-semibold text-teal-600">{fmtNum(c.p50!)}</Num><Num>{fmtNum(c.p75!)} AED</Num></div>
-              <ul className="mt-3 space-y-1 text-xs text-muted-foreground" data-testid="mi-range-legend">
-                <li className="flex items-center gap-2"><span className="inline-block h-2 w-5 rounded-full bg-teal/50" />{L("النطاق المعتاد (المئين 25–75): نصف المعاملات", "Typical range (25th–75th percentile): half of the transactions")} <Num>{fmtNum(c.p25)} – {fmtNum(c.p75!)} AED</Num></li>
-                <li className="flex items-center gap-2"><span className="inline-block h-2 w-5 rounded-full bg-teal/15" />{L("النطاق الممتد (المئين 5–95): 90% من المعاملات، لا أقل ولا أعلى قيمة حرفية", "Extended range (5th–95th percentile): 90% of the transactions, not the literal lowest or highest")} <Num>{fmtNum(c.p05 ?? 0)} – {fmtNum(c.p95 ?? 0)} AED</Num></li>
-              </ul>
+            <div className="mt-4">
+              {/* P19: each value under its own position; the extended range only here, for staff */}
+              <PriceRangeBar low={c.p25} median={c.p50!} high={c.p75!} ends={c.p05 !== null && c.p95 !== null && c.p95 > c.p05 ? { from: c.p05, to: c.p95 } : undefined} />
             </div>
           )}
         </div>
@@ -403,21 +383,8 @@ function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="surface p-5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="flex items-center gap-2 text-sm font-semibold"><TrendingUp className="size-4 text-teal-600" />{L("اتجاه الأسعار (آخر 6 أشهر)", "Price trend (last 6 months)")}</p>
-            {change === null ? <span className="text-xs text-muted-foreground" data-testid="mi-no-change">{L("لا يتوفر اتجاه بعد", "No trend yet")}</span> : <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground" data-testid="mi-change">{change >= 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}<Num>{change >= 0 ? "+" : ""}{(change * 100).toFixed(1)}%</Num></span>}
-          </div>
-          {shown.length === 0 ? <p className="mt-6 text-sm text-muted-foreground">{L("لا توجد أشهر تحقق حدود النشر؛ الأشهر الناقصة تظهر فراغاً ولا تُقدَّر.", "No month meets the thresholds; missing months stay empty and are never estimated.")}</p> : (
-            <ChartContainer config={chartConfig} className="mt-3 aspect-auto h-56 w-full" data-testid="mi-trend">
-              <LineChart data={trend.map((t) => ({ period: periodName(t.period, lang), p50: t.p50 }))} margin={{ left: 8, right: 8, top: 8 }}>
-                <CartesianGrid vertical={false} />
-                <XAxis dataKey="period" tickLine={false} axisLine={false} reversed={lang === "ar"} />
-                <YAxis tickLine={false} axisLine={false} width={48} orientation={lang === "ar" ? "right" : "left"} domain={["auto", "auto"]} />
-                <ChartTooltip content={<ChartTooltipContent />} />
-                <Line dataKey="p50" type="monotone" stroke="var(--color-p50)" strokeWidth={2} dot connectNulls={false} />
-              </LineChart>
-            </ChartContainer>
-          )}
+          {/* P20: no chart under two published months; a sensible axis margin */}
+          <TrendChart points={trend.map((t) => ({ period: t.period, median: t.p50 }))} change={q.data?.change ?? null} unitSuffix={unit} />
         </div>
         <div className="surface p-5">
           <p className="flex items-center gap-2 text-sm font-semibold"><MapPin className="size-4 text-teal-600" />{L("مقارنة حسب الإمارة", "By emirate")}</p>
@@ -451,10 +418,71 @@ function CellDetail({ cell, onClose }: { cell: Cell; onClose: () => void }) {
           <div>
             <p className="font-semibold">{L("مصدر البيانات", "Data source")}</p>
             <p className="text-xs text-muted-foreground">{L(SERIES[c.series].explain[0], SERIES[c.series].explain[1])} {L("آخر بناء:", "Last build:")} {uaeTime(c.builtAt, lang)}</p>
+            {(c.series === "award" || c.series === "list") && c.p50 !== null && <SourceLine className="mt-2" series={c.series} period={c.period} basis={c.basis === "rental_period" ? "unit" : c.basis} unit={c.unit} builtAt={String(c.builtAt)} />}
           </div>
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Phase 3: the fixed release users read (never the daily build), and which parts are on. Publishing freezes the last
+ * good build; it shows nothing to anyone while the flags stay off.
+ */
+function ReleasePanel({ canManage }: { canManage: boolean }) {
+  const { L, locale: lang } = useI18n();
+  const ov = trpc.market.overview.useQuery();
+  const utils = trpc.useUtils();
+  const [reason, setReason] = useState("");
+  const pub = trpc.market.publishRelease.useMutation({
+    onSuccess: (r) => { toast.success(L(`نُشر الإصدار ${r.version} وسُجّل في سجل التدقيق`, `Release ${r.version} published and written to the audit log`)); setReason(""); void utils.market.invalidate(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const o = ov.data;
+  if (!o) return null;
+  const rel = o.release;
+  const PART: Record<string, [string, string]> = { analytics: ["صفحة تحليلات السوق", "Market analytics page"], price_card: ["الأسعار المعتادة عند إنشاء الطلب", "Usual prices when creating a request"], offer_context: ["سياق السوق في مقارنة العروض", "Market context in the offer comparison"], ask: ["إجابات «اسأل لبيبد» عن الأسعار", "Ask LabiBid price answers"] };
+  return (
+    <Section title={L("إصدار النشر للمستخدمين", "Release for users")} description={L(`يقرأ المستخدمون إصداراً ثابتاً من بيانات «${o.usersDataset === "demo" ? "تجريبية" : "حقيقية"}» لا يتغير يومياً، وفيه الوسيط والنطاق المعتاد ونطاق العدد فقط (لا المئين 5 و95 ولا العدد الدقيق ولا فئات المشترين ولا الباقات). كل جزء معطّل حتى موافقة المالك النهائية بعد المراجعة القانونية والأمنية.`, `Users read a fixed release of the «${o.usersDataset}» data that does not change daily, holding only the median, the typical range and a count range (no 5th/95th percentile, exact count, buyer segments or packages). Every part stays off until the owner's final approval after the legal and security review.`)}>
+      <div className="grid gap-4 lg:grid-cols-2" data-testid="mi-release">
+        <div className="space-y-2 text-sm">
+          {rel ? <p>{L(`الإصدار الحالي: ${rel.version} — ${rel.cells} مجموعة منشورة — من بناء ${uaeTime(rel.builtAt, lang)} — نُشر ${uaeTime(rel.publishedAt, lang)}`, `Current release: ${rel.version} — ${rel.cells} published groups — from the build of ${uaeTime(rel.builtAt, lang)} — published ${uaeTime(rel.publishedAt, lang)}`)}</p>
+            : <p className="text-muted-foreground" data-testid="mi-no-release">{L("لم يُنشر أي إصدار بعد؛ لا يرى المستخدمون أي رقم حتى لو فُعّل جزء.", "No release yet; users see no figure even if a part were on.")}</p>}
+          <ul className="space-y-1" data-testid="mi-parts">
+            {(["buyer", "supply"] as const).map((aud) => Object.entries(o.parts[aud]).map(([k, on]) => (
+              <li key={`${aud}-${k}`} className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1 text-xs">
+                <span>{aud === "buyer" ? L("المشترون", "Buyers") : L("المزودون والتجار", "Providers and merchants")} · {PART[k] ? L(PART[k][0], PART[k][1]) : k}</span>
+                {on ? <Tag tone="amber">{L("مفعّل", "On")}</Tag> : <Tag tone="neutral">{L("معطّل", "Off")}</Tag>}
+              </li>
+            )))}
+          </ul>
+        </div>
+        {canManage && (
+          <div className="space-y-2">
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder={L("سبب النشر (إلزامي، 5 أحرف على الأقل)", "Reason (required, at least 5 characters)")} aria-label={L("سبب النشر", "Reason")} data-testid="mi-release-reason" />
+            <Button onClick={() => pub.mutate({ reason })} disabled={pub.isPending || reason.trim().length < 5 || !o.lastOk} data-testid="mi-release-publish">{L("نشر إصدار من آخر بناء سليم", "Publish a release from the last good build")}</Button>
+            <p className="text-[11px] text-muted-foreground">{L("النشر لا يفعّل أي جزء. التأخير يُطبَّق عند القراءة: 30 يوماً للمشترين و60 للمزودين والتجار من نهاية الفترة.", "Publishing turns nothing on. The delay applies on reading: 30 days for buyers and 60 for providers and merchants from the end of the period.")}</p>
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+/** P21: how the figures are calculated, stated once and exactly. */
+function Methodology() {
+  const { L } = useI18n();
+  return (
+    <Section title={L("طريقة الحساب", "How the figures are calculated")}>
+      <ul className="list-disc space-y-1.5 ps-5 text-sm text-muted-foreground" data-testid="mi-methodology">
+        <li>{L("كل معاملة مؤهلة ومتجانسة تُحسب مرة واحدة بوزن متساوٍ داخل مجموعة المؤشر، مهما كانت قيمتها أو كميتها.", "Each eligible, comparable transaction counts once with equal weight in its index group, whatever its value or quantity.")}</li>
+        <li>{L("البنود المتعددة في المعاملة نفسها وضمن المجموعة نفسها تُدمج في قيمة واحدة: سعر الوحدة الصافي المرجّح بالكمية؛ والمبالغ المقطوعة تُجمع.", "Several lines of one transaction in the same group become one value: the quantity-weighted net unit price; lump sums are added up.")}</li>
+        <li>{L("السعر الصافي = قبل الضريبة وبعد خصم البند، ودون رسوم النقل والتركيب.", "Net price = before VAT, after the line discount, without transport and installation fees.")}</li>
+        <li>{L("الوسيط والمئينات بالاستيفاء الخطي بين القيم المرتبة (الطريقة 7 المعيارية)، والمتوسط بعد استبعاد 10% من كل طرف.", "Median and percentiles by linear interpolation between ordered values (standard type 7); the mean trims 10% at each end.")}</li>
+        <li>{L("القيم تُحفظ بدقة الفلس، والتقريب للعرض فقط وليس أثناء الحساب.", "Values are kept to the fils; rounding happens for display only, never during the calculation.")}</li>
+      </ul>
+    </Section>
   );
 }
 

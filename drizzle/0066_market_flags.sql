@@ -1,0 +1,9 @@
+INSERT IGNORE INTO `feature_flags` (`key`, `enabled`, `descriptionAr`, `descriptionEn`) VALUES
+('market.index', false, 'المرحلة الأولى داخلية لموظفي الإدارة فقط؛ لا يُعرض أي مؤشر للمستخدمين قبل موافقة المالك والمراجعة القانونية', 'Phase 1 is internal (staff only); nothing is shown to users before the owner''s approval and legal review'),
+('market.analytics', false, 'صفحة «تحليلات السوق» وتفاصيل المؤشر للمشترين (الأفراد والشركات). تحتاج market.index أيضاً، ولا تُفعَّل قبل المراجعة القانونية والأمنية', 'Market analytics and index detail for buyers (individuals and companies). Needs market.index too; not before the legal and security review'),
+('market.analytics_supply', false, 'الصفحة نفسها للمزوّدين والتجار: تاريخية ومجمّعة بتأخير 60 يوماً، بلا توصيات تسعير. معطلة حتى المراجعة القانونية والأمنية', 'The same page for providers and merchants: historical, aggregated, 60-day delay, no pricing advice. Off until the legal and security review'),
+('market.price_card', false, 'بطاقة «الأسعار المعتادة» عند إنشاء الطلب، من الإصدار المنشور للمؤشر فقط', '«Usual prices» card when creating a request, from the published index release only'),
+('market.offer_context', false, 'بطاقة «سياق السوق» في مقارنة العروض للمشتري صاحب الطلب فقط، ولا تظهر في المزاد الجاري', '«Market context» card in the offer comparison, for the buyer who owns the request only; never during a live auction'),
+('market.ask', false, 'إجابات «اسأل لبيبد» عن أسعار السوق من الإصدار المنشور للمؤشر فقط', '«Ask LabiBid» market price answers, from the published index release only'),
+('market.alerts', false, 'محجوز: المتابعة والتنبيهات في مرحلة الدراسة، ولا شيء يقرأ هذا المفتاح بعد', 'Reserved: following and alerts are a study only; nothing reads this flag yet');
+-- Phase 3 (owner approval, 27 Dec 2026): the market index feature flags, data only (no table change). All OFF.

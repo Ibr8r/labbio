@@ -49,6 +49,14 @@ export const FLAGS = {
   aiPriceGuidance: "ai.price_guidance",
   /** Market index shown to users (later phases). OFF: phase 1 builds the index for staff only and shows nothing to users. */
   marketIndex: "market.index",
+  /** Phase 3 parts, each OFF by default and each needing market.index too (owner decision: nothing reaches users before the final, legal and security review). */
+  marketAnalytics: "market.analytics",
+  marketAnalyticsSupply: "market.analytics_supply",
+  marketPriceCard: "market.price_card",
+  marketOfferContext: "market.offer_context",
+  marketAsk: "market.ask",
+  /** Reserved: following and alerts are a study only in phase 3; nothing reads this flag yet. */
+  marketAlerts: "market.alerts",
   /** «اسأل لبيبد»: the assistant in every dashboard. ON from migration 0049; it answers from the account's own data and the help answers, with no AI key. */
   askAssistant: "assistant.ask",
   billingProIndividual: "billing.pro_individual",
@@ -93,6 +101,12 @@ export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string
   "growth.pwa": { ar: "معطل افتراضياً", en: "Disabled by default" },
   "ai.quotation_draft": { ar: "يتطلب نموذجاً لغوياً مهيأً", en: "Requires a configured language model" },
   "market.index": { ar: "المرحلة الأولى داخلية لموظفي الإدارة فقط؛ لا يُعرض أي مؤشر للمستخدمين قبل موافقة المالك والمراجعة القانونية", en: "Phase 1 is internal (staff only); nothing is shown to users before the owner's approval and legal review" },
+  "market.analytics": { ar: "صفحة «تحليلات السوق» وتفاصيل المؤشر للمشترين (الأفراد والشركات). تحتاج market.index أيضاً، ولا تُفعَّل قبل المراجعة القانونية والأمنية", en: "Market analytics and index detail for buyers (individuals and companies). Needs market.index too; not before the legal and security review" },
+  "market.analytics_supply": { ar: "الصفحة نفسها للمزوّدين والتجار: تاريخية ومجمّعة بتأخير 60 يوماً، بلا توصيات تسعير. معطلة حتى المراجعة القانونية والأمنية", en: "The same page for providers and merchants: historical, aggregated, 60-day delay, no pricing advice. Off until the legal and security review" },
+  "market.price_card": { ar: "بطاقة «الأسعار المعتادة» عند إنشاء الطلب، من الإصدار المنشور للمؤشر فقط", en: "«Usual prices» card when creating a request, from the published index release only" },
+  "market.offer_context": { ar: "بطاقة «سياق السوق» في مقارنة العروض للمشتري صاحب الطلب فقط، ولا تظهر في المزاد الجاري", en: "«Market context» card in the offer comparison, for the buyer who owns the request only; never during a live auction" },
+  "market.ask": { ar: "إجابات «اسأل لبيبد» عن أسعار السوق من الإصدار المنشور للمؤشر فقط", en: "«Ask LabiBid» market price answers, from the published index release only" },
+  "market.alerts": { ar: "محجوز: المتابعة والتنبيهات في مرحلة الدراسة، ولا شيء يقرأ هذا المفتاح بعد", en: "Reserved: following and alerts are a study only; nothing reads this flag yet" },
   "ai.price_guidance": { ar: "لا تتوفر بيانات كافية أو لا يوجد تفعيل", en: "Needs enough anonymized data and the flag" },
 };
 

@@ -68,7 +68,7 @@ import { TOURS } from "@/lib/tours";
 
 /** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
 type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup };
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup; /** shown only when the server says the part is on for the account in use (the server still refuses every call) */ gate?: "market" };
 const GROUP_LABEL: Record<NavGroup, [string, string]> = {
   work: ["العمل", "Work"], store: ["المتجر", "Store"], team: ["الفريق", "Team"],
   deals: ["المال والتواصل", "Money & messages"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
@@ -82,6 +82,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
     { to: "/app/sites", labelKey: "nav.sites", icon: Home, group: "work" },
     { to: "/app/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "work" },
+    { to: "/app/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
     { to: "/app/contracts", labelKey: "nav.moneyHub", icon: ScrollText, group: "deals" },
     { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],
@@ -94,6 +95,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
     { to: "/provider/packages", labelKey: "nav.packages", icon: Tags, group: "work" },
     { to: "/provider/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "work" },
+    { to: "/provider/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
     { to: "/provider/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
     { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],
@@ -105,6 +107,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
     { to: "/company/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
     { to: "/company/approvals", labelKey: "nav.teamHub", icon: Users, shortKey: "nav.approvals", mobile: 4, group: "work" },
+    { to: "/company/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
     { to: "/company/contracts", labelKey: "nav.money", icon: CreditCard, group: "deals" },
     { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],
@@ -115,6 +118,7 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/supplier/quotes", labelKey: "nav.quotesHub", icon: PenLine, group: "work" },
     { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", mobile: 4, group: "store" },
     { to: "/supplier/orders", labelKey: "nav.ordersHub", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "store" },
+    { to: "/supplier/market", labelKey: "nav.market", icon: BarChart3, group: "store", gate: "market" },
     { to: "/supplier/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
     { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
   ],
@@ -205,7 +209,15 @@ function usePendingCount(ws: Workspace, signedIn = true) {
 
 /** Nav items of a workspace. */
 function useNavItems(ws: Workspace): NavItem[] {
-  return NAV[ws];
+  return useGatedNav(NAV[ws]);
+}
+/** Drops the items whose part is off for the account in use: «تحليلات السوق» stays hidden until it is enabled. */
+function useGatedNav(items: NavItem[]): NavItem[] {
+  const account = useAccountKey();
+  const gated = items.some((i) => i.gate);
+  const market = trpc.marketView.status.useQuery({ account: account ?? "buyer" }, { enabled: gated && Boolean(account), staleTime: 60_000, retry: false });
+  const on = Boolean(market.data?.analytics);
+  return useMemo(() => items.filter((i) => !i.gate || on), [items, on]);
 }
 
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
@@ -399,12 +411,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const curAccount = useCurrentAccount(ws);
   useClaimInvite(Boolean(me.data));
   // the pages quick search offers: the menu, settings and help of the account in use
+  const navOfWs = useGatedNav(NAV[ws]);
   const searchPages = useMemo<SearchPage[]>(() => {
     if (ws === "admin") return [];
-    const nav = [...NAV[ws], ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
+    const nav = [...navOfWs, ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
     const settings = [...SETTINGS[ws], ...MY_SETTINGS].map((s) => ({ to: s.to.startsWith("/account") ? accountHref(s.to, ws) : s.to, label: `${L("الإعدادات", "Settings")} · ${L(s.ar, s.en)}`, icon: s.icon ?? Settings }));
     return [...nav, ...settings];
-  }, [ws, t, L]);
+  }, [ws, t, L, navOfWs]);
   // provider and merchant pages act as their own account's competition profile (sent with every call)
   const accountKey = useAccountKey();
   syncRequestAccount(ws === "provider" ? "provider" : ws === "supplier" ? accountKey : undefined, useQueryClient());
@@ -446,8 +459,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   // each account's own main tabs; an account without marks (admin) keeps its first four
-  const marked = NAV[ws].filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
-  const bottom = marked.length ? marked : NAV[ws].slice(0, 4);
+  const marked = navOfWs.filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
+  const bottom = marked.length ? marked : navOfWs.slice(0, 4);
   const moreActive = !bottom.some((item) => isActive(path, item));
 
   return (

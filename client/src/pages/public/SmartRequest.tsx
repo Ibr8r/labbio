@@ -15,6 +15,7 @@ import { Siren, ArrowLeft, ArrowRight, Building2, User, Star, Users, CalendarDay
 import { useI18n } from "@/i18n";
 import { findPlace } from "@shared/places";
 import { trpc } from "@/lib/trpc";
+import { DemoBadge, IndicativeNote, NotEnoughData, SERIES_TEXT, SourceLine, bandText, basisText, money, type SeriesKey } from "@/components/market/MarketUi";
 import { cn } from "@/lib/utils";
 import { errMsg } from "@/lib/format";
 import { uploadFiles } from "@/lib/upload";
@@ -628,7 +629,7 @@ export default function SmartRequest() {
               </Fact>
               {d.budget && <Fact icon={Wallet} label={L("الميزانية التي ذكرتها", "Budget you mentioned")}><span className="text-sm font-medium text-foreground" dir="ltr">AED {Number(d.budget).toLocaleString()}</span></Fact>}
             </dl>
-            {me.data && d.categoryId && <PriceHint categoryId={d.categoryId} />}
+            {me.data && d.categoryId && <PriceHint d={d} update={update} />}
             {companyFlow && d.companyType === "items" && (
               <div className="rounded-xl border border-dashed border-teal/50 bg-teal/5 p-3 sm:p-4" data-testid="boq-box">
                 <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground"><FileSpreadsheet className="size-4 text-teal" aria-hidden />{L("جدول الكميات", "Bill of quantities")}</p>
@@ -948,17 +949,45 @@ export default function SmartRequest() {
 }
 
 /** What this service usually cost on the platform: shown only with at least three awarded projects (never estimated). */
-function PriceHint({ categoryId }: { categoryId: string }) {
-  const { L } = useI18n();
-  const status = trpc.ai.status.useQuery(undefined, { retry: false, staleTime: 300_000 });
-  const q = trpc.ai.priceGuidance.useQuery({ categoryId }, { enabled: !!status.data?.priceGuidance, retry: false, staleTime: 300_000 });
-  if (!q.data?.available) return null;
-  const n = (x: string | number) => Number(x).toLocaleString("en-US");
+/**
+ * «الأسعار المعتادة» (reference image 3): the market's published prices for this category, from the same read layer as
+ * the analytics page. Award and list prices apart, never mixed. Never fills the budget by itself: «استخدم الوسيط» is
+ * the person's own choice. Hidden unless the part is on for the account in use (the server refuses otherwise).
+ */
+function PriceHint({ d, update }: { d: SmartDraft; update: (p: Partial<SmartDraft>) => void }) {
+  const { L, locale: lang } = useI18n();
+  const account = d.buyerOrgId ? `company:${d.buyerOrgId}` : "buyer";
+  const status = trpc.marketView.status.useQuery({ account }, { retry: false, staleTime: 300_000 });
+  const kind = d.requestType === "supply" ? "supply" : d.requestType === "rental" ? "rental" : d.requestType === "recurring" ? "maintenance" : d.requestType === "service" ? "service" : null;
+  const q = trpc.marketView.priceCard.useQuery({ account, categoryId: d.categoryId!, emirateCode: d.emirateCode || null, kind }, { enabled: !!status.data?.price_card, retry: false, staleTime: 300_000 });
+  if (!status.data?.price_card || !q.data) return null;
+  const { award, list } = q.data;
+  const qty = Number(d.quantity);
+  const unit = (d.unit || "pcs").toLowerCase();
+  const card = (series: SeriesKey, c: NonNullable<typeof award>) => {
+    // a total only for a unit price in the same unit as the request: never across units or for lump sums
+    const sameUnit = c.basis === "unit" && (c.unit ?? "").split("|")[0].toLowerCase() === unit && qty > 0;
+    const total = sameUnit ? Math.round(c.median * qty) : null;
+    return (
+      <div key={series} className="rounded-lg border border-border bg-card p-3" data-testid={`price-hint-${series}`}>
+        <p className="text-xs font-semibold text-muted-foreground">{L(...SERIES_TEXT[series].label)}</p>
+        <p className="mt-1 text-foreground">{L("الوسيط", "Median")} <span dir="ltr" className="font-semibold tabular-nums">AED {money(c.median)}</span> <span className="text-xs text-muted-foreground">{basisText(c.basis as "unit" | "lump", c.unit, L, lang)}</span></p>
+        <p className="text-xs text-muted-foreground">{L("النطاق المعتاد", "Typical range")} <span dir="ltr" className="tabular-nums">AED {money(c.typicalLow)} – {money(c.typicalHigh)}</span> · {bandText(c.transactions, series, L)}</p>
+        {total !== null && <p className="mt-1 text-xs text-foreground" data-testid="price-hint-total">{L(`لكميتك (${qty}): نحو`, `For your quantity (${qty}): about`)} <span dir="ltr" className="tabular-nums">AED {money(total)}</span> {L("حسب الوسيط", "at the median")}</p>}
+        {c.fellBack && d.emirateCode && <p className="mt-1 text-[11px] text-muted-foreground">{L("لا تكفي بيانات إمارتك، فهذا سعر جميع الإمارات.", "Not enough data for your emirate, so this is the all-emirates price.")}</p>}
+        <SourceLine className="mt-2" series={series} period={c.period} basis={c.basis as "unit" | "lump"} unit={c.unit} builtAt={q.data.release?.builtAt} />
+        {series === "award" && total !== null && (
+          <button type="button" className="mt-2 text-xs font-medium text-teal-700 hover:underline dark:text-teal-300" onClick={() => update({ budget: String(total) })} data-testid="price-hint-use">{L("استخدم الوسيط كميزانية تقديرية", "Use the median as the estimated budget")}</button>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="rounded-xl border border-teal/30 bg-teal/5 p-3 text-sm" data-testid="price-hint">
-      <p className="flex items-center gap-1.5 font-semibold text-foreground"><Wallet className="size-4 text-teal" aria-hidden />{L("الأسعار المعتادة لهذه الخدمة", "Usual prices for this service")}</p>
-      <p className="mt-1 text-foreground">{L("بين", "Between")} <span dir="ltr" className="font-medium tabular-nums">AED {n(q.data.low)}</span> {L("و", "and")} <span dir="ltr" className="font-medium tabular-nums">AED {n(q.data.high)}</span> · {L("الوسيط", "median")} <span dir="ltr" className="tabular-nums">AED {n(q.data.median)}</span></p>
-      <p className="mt-1 text-[11px] text-muted-foreground">{L(`محسوبة من ${q.data.sampleSize} مشاريع مُرسّاة على المنصة. للاسترشاد فقط، ولست ملزماً باختيار الأرخص.`, `From ${q.data.sampleSize} awarded projects on the platform. A guide only; you are not obliged to choose the cheapest.`)}</p>
+      <p className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground"><Wallet className="size-4 text-teal" aria-hidden />{L("الأسعار المعتادة لهذه الخدمة", "Usual prices for this service")}<DemoBadge show={q.data.demo} /></p>
+      {!award && !list ? <NotEnoughData /> : <div className="mt-2 grid gap-2 sm:grid-cols-2">{award && card("award", award)}{list && card("list", list)}</div>}
+      <p className="mt-2 text-[11px] text-muted-foreground">{L("للاسترشاد فقط، ولست ملزماً باختيار الأرخص. الميزانية لا تُعبّأ تلقائياً.", "A guide only; you are not obliged to choose the cheapest. The budget is never filled in for you.")}</p>
+      <IndicativeNote />
     </div>
   );
 }

@@ -26,6 +26,7 @@ const PackageOrder = lazy(() => import("./pages/public/Packages").then((m) => ({
 const GroupJoin = lazy(() => import("./pages/buyer/GroupRequest"));
 const ProviderPackages = lazy(() => import("./pages/provider/Packages"));
 const ProviderNeighbourhood = lazy(() => import("./pages/provider/Neighbourhood"));
+const MarketAnalytics = lazy(() => import("./pages/shared/MarketAnalytics"));
 const HowItWorks = lazy(() => import("./pages/public/HowItWorks"));
 const Business = lazy(() => import("./pages/public/Business"));
 const ProviderJoin = lazy(() => import("./pages/public/ProviderJoin"));
@@ -262,6 +263,8 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app/pending" component={Pending} />
       <Route path="/app/notifications" component={Notifications} />
       <Route path="/app/neighbourhood" component={Neighbourhood} />
+      <Route path="/app/market" component={MarketAnalytics} />
+      <Route path="/app/market/:categoryId" component={MarketAnalytics} />
       <Route path="/app/requests" component={RequestsList} />
       {/* one way to create a request: the smart request (the full form edits a saved request) */}
       <Route path="/app/requests/new">{() => <Redirect to={fromLegacyNewRequest(window.location.search)} replace />}</Route>
@@ -303,6 +306,8 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/sourcing" component={Sourcing} />
       <Route path="/provider/packages" component={ProviderPackages} />
       <Route path="/provider/neighbourhood" component={ProviderNeighbourhood} />
+      <Route path="/provider/market" component={MarketAnalytics} />
+      <Route path="/provider/market/:categoryId" component={MarketAnalytics} />
       <Route path="/provider/projects" component={() => <ProjectsList scope="provider" />} />
       <Route path="/provider/projects/:id" component={ProjectDetailRoute} />
       <Route path="/provider/contracts" component={() => <ContractsList scope="provider" />} />
@@ -342,6 +347,8 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/requests/:id" component={RequestDetail} />
       <Route path="/company/projects" component={() => <ProjectsList scope="buyer" />} />
       <Route path="/company/warranties" component={MyWarranties} />
+      <Route path="/company/market" component={MarketAnalytics} />
+      <Route path="/company/market/:categoryId" component={MarketAnalytics} />
       <Route path="/company/projects/:id" component={ProjectDetailRoute} />
       <Route path="/company/contracts" component={CompanyContracts} />
       <Route path="/company/contracts/:id" component={ContractDetailRoute} />
@@ -377,6 +384,8 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/notifications" component={Notifications} />
       <Route path="/supplier/quotes" component={Quotes} />
       <Route path="/supplier/catalog" component={SupplierCatalog} />
+      <Route path="/supplier/market" component={MarketAnalytics} />
+      <Route path="/supplier/market/:categoryId" component={MarketAnalytics} />
       <Route path="/supplier/inventory" component={SupplierInventory} />
       <Route path="/supplier/orders" component={SupplierOrders} />
       <Route path="/supplier/projects" component={() => <ProjectsList scope="provider" />} />

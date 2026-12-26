@@ -463,6 +463,13 @@
       "when": 1798314655870,
       "tag": "0065_market_index_series",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "5",
+      "when": 1798317582362,
+      "tag": "0066_market_flags",
+      "breakpoints": true
     }
   ]
 }
