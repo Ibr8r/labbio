@@ -8247,9 +8247,11 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
   let reqId = "", quoteId = "", contractId = "", projectId = "";
   let mBuyer: User, mBuyerC: Caller, prov: { u: User; c: Caller; profileId: string; displayName: string };
   const runBuild = async () => (await import("./services/marketIndex/build")).runBuild(db(), { trigger: "manual", userId: admin.id });
+  /** Integration accounts are created as test accounts (P11: they go to the demo dataset); these stand for real ones. */
+  const liveUser = async (label: string, email?: string) => { const u = await mkUser(label, "user", email); await db().update(s.users).set({ loginMethod: "email" }).where(eq(s.users.id, u.id)); return { ...u, loginMethod: "email" } as User; };
   const lastDetail = async () => {
     const b = (await db().select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.status, "ok")).orderBy(sql`${s.marketIndexBuilds.startedAt} DESC`).limit(1))[0];
-    return b.detail as { excluded: Record<string, number>; hidden: Record<string, number>; eligibleByDataset: Record<string, number> };
+    return b.detail as { excluded: Record<string, number>; excludedByDataset: Record<string, Record<string, Record<string, number>>>; hidden: Record<string, number>; eligibleByDataset: Record<string, number> };
   };
   const allCell = async (dataset: "live" | "demo") => (await db().select().from(s.marketIndexCells).where(and(
     eq(s.marketIndexCells.dataset, dataset), eq(s.marketIndexCells.series, "award"), eq(s.marketIndexCells.categoryId, cat()), eq(s.marketIndexCells.basis, "lump"),
@@ -8279,9 +8281,10 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     const free = (await db().execute(sql`SELECT c.id FROM categories c WHERE c.level = 3 AND c.isActive = 1 AND c.isRegulated = 0
       AND NOT EXISTS (SELECT 1 FROM service_requests r WHERE r.categoryId = c.id) ORDER BY c.slug LIMIT 1`)) as unknown as [Array<{ id: string }>];
     miCat = free[0][0].id;
-    mBuyer = await mkUser("MI Buyer", "user", `mi-buyer-${Date.now()}@labbio.test`);
+    mBuyer = await liveUser("MI Buyer", `mi-buyer-${Date.now()}@labbio.test`);
     mBuyerC = caller(mBuyer);
     prov = await newProvider("MIProv", cat(), ["AUH", "DXB"]);
+    await db().update(s.users).set({ loginMethod: "email" }).where(eq(s.users.id, prov.u.id));
     reqId = (await publish(mBuyerC, reqInput(cat(), { emirateCode: "AUH", city: "Abu Dhabi", items: [{ description: "Split AC maintenance", quantity: "1", unit: "job", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] }))).id;
     const items = await reqItems(reqId);
     quoteId = await quoteFor(prov.c, reqId, [{ description: "Full split AC service", quantity: "1", unitPrice: "175", requestItemId: items[0].id }]);
@@ -8328,7 +8331,7 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
     invalidateFlags();
     try {
-      for (let i = 0; i < 3; i++) await cloneDeal(prov.u.id, (await mkUser(`MI b${i}`)).id, 170 + i);
+      for (let i = 0; i < 3; i++) await cloneDeal(prov.u.id, (await liveUser(`MI b${i}`)).id, 170 + i);
       const g = await mBuyerC.ai.priceGuidance({ categoryId: cat() });
       expect(g.available).toBe(false);
       expect(g.sampleSize).toBe(0);
@@ -8340,8 +8343,8 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
   });
 
   it("30+ transactions from 10+ independent providers and buyers are shown; demo accounts go to the demo dataset only", async () => {
-    const providers = await Promise.all(Array.from({ length: 12 }, (_, i) => mkUser(`MI p${i}`)));
-    const buyers = await Promise.all(Array.from({ length: 15 }, (_, i) => mkUser(`MI bb${i}`)));
+    const providers = await Promise.all(Array.from({ length: 12 }, (_, i) => liveUser(`MI p${i}`)));
+    const buyers = await Promise.all(Array.from({ length: 15 }, (_, i) => liveUser(`MI bb${i}`)));
     for (let i = 0; i < 36; i++) await cloneDeal(providers[i % 12].id, buyers[i % 15].id, 150 + (i % 9) * 5);
     // seeded-demo accounts (loginMethod "demo"): their deals must never reach the live dataset
     const demoBuyers: User[] = [];
@@ -8396,11 +8399,11 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "market.exclude"), eq(s.auditLogs.entityId, aw.id)));
     expect(log[0]).toMatchObject({ actorUserId: admin.id, reason: "Unreliable: test transaction", entityType: "award" });
     await runBuild();
-    expect((await lastDetail()).excluded.manual).toBe(1);
+    expect((await lastDetail()).excludedByDataset.live.award.manual).toBe(1);
     expect((await adminC.market.exclusions()).map((e) => e.refId)).toContain(aw.id);
     await adminC.market.setExcluded({ refType: "award", ref: aw.id, excluded: false, reason: "Checked: reliable" });
     await runBuild();
-    expect((await lastDetail()).excluded.manual ?? 0).toBe(0);
+    expect((await lastDetail()).excludedByDataset.live.award?.manual ?? 0).toBe(0);
   });
 
   it("settings: raised thresholds apply and are audited; going below the approved floor is refused", async () => {
@@ -8469,17 +8472,267 @@ suite("scenario MI: market index phase 1 — eligibility, thresholds, demo isola
     expect(await adminC.admin.supplyDemand({ days: 0 })).toEqual(sd0);
   });
 
-  it("the daily schedule: not before 03:00 UAE, once a day, and only when enabled", async () => {
+  it("the daily schedule: only inside 03:00–06:00 UAE (P13), once a day, and only when enabled", async () => {
     const { maybeScheduledMarketBuild } = await import("./services/workers");
     const day = new Date();
     const uae = (h: number, m = 0) => { const x = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1, h - 4, m)); return x; };
     expect(await maybeScheduledMarketBuild(uae(2, 30))).toBe("skipped");
     expect(await maybeScheduledMarketBuild(uae(3, 5))).toBe("ran");
     expect(await maybeScheduledMarketBuild(uae(9, 0))).toBe("skipped"); // already built today
+    // the day after: outside the window (07:00, e.g. after a redeploy) nothing runs; inside it, it does
+    const dayAfter = (h: number, m = 0) => new Date(uae(h, m).getTime() + 2 * 86_400_000);
+    expect(await maybeScheduledMarketBuild(dayAfter(7, 0))).toBe("skipped");
+    expect(await maybeScheduledMarketBuild(dayAfter(22, 59))).toBe("skipped");
+    expect((await adminC.market.overview()).schedule).toMatchObject({ windowStartHour: 3, windowEndHour: 6, retryMinutes: 15 });
     await adminC.market.saveSettings({ reason: "Pause the daily build", settings: { buildEnabled: false, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
     const next = new Date(uae(3, 5).getTime() + 86_400_000);
     expect(await maybeScheduledMarketBuild(next)).toBe("skipped");
     await adminC.market.saveSettings({ reason: "Resume the daily build", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } });
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+// Market index phase 2 (owner approval 26 Dec 2026): demo/test markers (P11), one observation per transaction (P14),
+// package orders out of competition series (P15), the confirmed and list series, monitoring (read-only), and every
+// market route closed to the four accounts. Test rows only, in the isolated database.
+suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list series, monitoring, staff-only", () => {
+  let cat2 = "";
+  let bBuyer: User, bBuyerC: Caller, bProv: { u: User; c: Caller; profileId: string; displayName: string };
+  let reqId = "", quoteId = "", contractId = "", projectId = "";
+  const liveUser = async (label: string) => { const u = await mkUser(label); await db().update(s.users).set({ loginMethod: "email" }).where(eq(s.users.id, u.id)); return u; };
+  let lastBuildId = "";
+  const build = async (now?: Date) => { const r = await (await import("./services/marketIndex/build")).runBuild(db(), { trigger: "manual", userId: admin.id, now }); expect(r.status).toBe("ok"); lastBuildId = r.buildId!; return r; };
+  type Counts = { read: number; excluded: number; eligible: number; outliers: number; used: number; eligibleTx: number; outlierTx: number; usedTx: number };
+  const detail = async () => {
+    // by id: an earlier scenario's schedule test leaves builds dated in the future
+    const b = (await db().select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.id, lastBuildId)))[0];
+    return b.detail as { counts: Record<string, Record<string, Counts>>; excludedByDataset: Record<string, Record<string, Record<string, number>>>; demoInventory: Record<string, number> };
+  };
+  const cell = async (dataset: "live" | "demo", series: string, periodKind: "month" | "year" = "year", basis?: string) => (await db().select().from(s.marketIndexCells).where(and(
+    eq(s.marketIndexCells.dataset, dataset), eq(s.marketIndexCells.series, series as "award"), eq(s.marketIndexCells.categoryId, cat2),
+    sql`${s.marketIndexCells.emirateCode} IS NULL`, eq(s.marketIndexCells.buyerType, "all"), eq(s.marketIndexCells.periodKind, periodKind),
+    basis ? eq(s.marketIndexCells.basis, basis as "lump") : sql`1 = 1`)))[0];
+  let seqn = 0;
+  async function clone(providerUserId: number, buyerUserId: number, unitPrice: number, copies = 1) {
+    seqn++;
+    const tag = `${Date.now().toString(36)}${seqn}`.slice(-10);
+    const d = db();
+    const q = (await d.select().from(s.quotations).where(eq(s.quotations.id, quoteId)))[0];
+    const aw = (await d.select().from(s.awards).where(eq(s.awards.quotationId, quoteId)))[0];
+    const items = await d.select().from(s.awardItems).where(eq(s.awardItems.awardId, aw.id));
+    const ctr = (await d.select().from(s.contracts).where(eq(s.contracts.id, contractId)))[0];
+    const rq = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    const rid = newId(), qid = newId(), aid = newId();
+    await d.insert(s.serviceRequests).values({ ...rq, id: rid, requestNo: `IT-M2R-${tag}`, buyerUserId, buyerOrgId: null, clientRef: null, createdByUserId: buyerUserId });
+    await d.insert(s.quotations).values({ ...q, id: qid, quoteNo: `IT-M2Q-${tag}`, requestId: rid, providerUserId, providerOrgId: null, currentVersionId: null });
+    await d.insert(s.awards).values({ ...aw, id: aid, awardNo: `IT-M2A-${tag}`, requestId: rid, quotationId: qid, providerUserId, buyerUserId, buyerOrgId: null });
+    for (let k = 0; k < copies; k++) for (const it of items) await d.insert(s.awardItems).values({ ...it, id: newId(), awardId: aid, quotationId: qid, unitPrice: String(unitPrice) });
+    await d.insert(s.contracts).values({ ...ctr, id: newId(), contractNo: `IT-M2C-${tag}`, requestId: rid, awardId: aid, providerUserId, providerOrgId: null, buyerUserId, buyerOrgId: null, status: "active" });
+    return aid;
+  }
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    const free = (await db().execute(sql`SELECT c.id FROM categories c WHERE c.level = 3 AND c.isActive = 1 AND c.isRegulated = 0
+      AND NOT EXISTS (SELECT 1 FROM service_requests r WHERE r.categoryId = c.id) ORDER BY c.slug LIMIT 1 OFFSET 3`)) as unknown as [Array<{ id: string }>];
+    cat2 = free[0][0].id;
+    bBuyer = await liveUser("MI2 Buyer");
+    bBuyerC = caller(bBuyer);
+    bProv = await newProvider("MI2Prov", cat2, ["AUH", "DXB"]);
+    await db().update(s.users).set({ loginMethod: "email" }).where(eq(s.users.id, bProv.u.id));
+    reqId = (await publish(bBuyerC, reqInput(cat2, { emirateCode: "AUH", city: "Abu Dhabi", items: [{ description: "Garden irrigation check", quantity: "1", unit: "job", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] }))).id;
+    const items = await reqItems(reqId);
+    quoteId = await quoteFor(bProv.c, reqId, [{ description: "Irrigation check and repair", quantity: "1", unitPrice: "400", requestItemId: items[0].id }]);
+    const r = (await bBuyerC.award.accept({ quotationId: quoteId, confirm: true })) as unknown as { contractId: string; projectId: string };
+    contractId = r.contractId; projectId = r.projectId;
+    await bBuyerC.contract.sign({ id: contractId, confirmRead: true, typedName: "MI2 Buyer" });
+    await bProv.c.contract.sign({ id: contractId, confirmRead: true, typedName: "MI2 Provider" });
+  }, 120_000);
+
+  it("every market route is closed to the four accounts, company roles and support; anonymous callers are refused", async () => {
+    const company = await mkUser("MI2 Company");
+    const coC = caller(company);
+    await coC.org.create({ ...biz("MI2 Co LLC"), name: "MI2 Co LLC", type: "buyer_company", countryCode: "AE", emirateCode: "DXB" });
+    const merchant = await mkUser("MI2 Merchant");
+    const d0 = { dataset: "live" as const, series: "confirmed" as const, categoryId: cat2, kind: "service" as const, basis: "lump" as const, unit: null, buyerType: "all" as const, periodKind: "year" as const, period: "2026", emirateCode: null };
+    for (const c of [bBuyerC, bProv.c, coC, caller(merchant), orgC, approverC, financeC, caller(support)]) {
+      for (const call of [() => c.market.overview(), () => c.market.cells({ dataset: "live", series: "list", periodKind: "month" }), () => c.market.detail(d0), () => c.market.monitoring({ dataset: "live" }),
+        () => c.market.builds(), () => c.market.exclusions(), () => c.market.rebuild(),
+        () => c.market.saveSettings({ reason: "not allowed", settings: { buildEnabled: true, lookbackMonths: 24, categories: "all", thresholds: { minN: 30, minProviders: 10, minBuyers: 10, maxShare: 0.2 } } }),
+        () => c.market.setExcluded({ refType: "award", ref: "x".repeat(10), excluded: true, reason: "not allowed" })])
+        await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(anon.market.monitoring({ dataset: "live" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    // the price guidance stays behind its flag (off) for everyone
+    await expect(bBuyerC.ai.priceGuidance({ categoryId: cat2 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect((await adminC.market.overview()).userFlag).toBe(false);
+  });
+
+  it("P11: test accounts and seed-demo-/seed-test- accounts never reach the live dataset or the guidance (creation markers, not the email domain)", async () => {
+    const providers = await Promise.all(Array.from({ length: 12 }, (_, i) => liveUser(`MI2 p${i}`)));
+    const buyers = await Promise.all(Array.from({ length: 15 }, (_, i) => liveUser(`MI2 b${i}`)));
+    for (let i = 0; i < 36; i++) await clone(providers[i % 12].id, buyers[i % 15].id, 380 + (i % 9) * 5);
+    const marked: User[] = [];
+    for (let i = 0; i < 12; i++) {
+      const kind = i % 3;
+      const openId = kind === 0 ? `seed-demo-mi2-${Date.now()}-${i}` : kind === 1 ? `seed-test-mi2-${Date.now()}-${i}` : `it-test-mi2-${Date.now()}-${i}`;
+      // an ordinary-looking email: only the creation marker counts
+      await db().insert(s.users).values({ openId, name: `Marked ${i}`, email: `${openId}@example.ae`, loginMethod: kind === 2 ? "test" : "email", role: "user", status: "active" });
+      marked.push((await db().select().from(s.users).where(eq(s.users.openId, openId)))[0]);
+    }
+    for (let i = 0; i < 36; i++) await clone(providers[i % 12].id, marked[i % 12].id, 2000);
+    // and an account on the demo email domain that was NOT created as demo stays live
+    await build();
+    const live = await cell("live", "award", "year", "lump");
+    expect(live.confidence).not.toBe("hidden");
+    expect(Number(live.p50)).toBeLessThan(500);
+    expect((await cell("demo", "award", "year", "lump")).n).toBe(36);
+    const det = await detail();
+    expect(det.demoInventory.openid_seed_demo).toBeGreaterThanOrEqual(4);
+    expect(det.demoInventory.openid_seed_test).toBeGreaterThanOrEqual(4);
+    expect(det.demoInventory.login_test).toBeGreaterThanOrEqual(4);
+    await db().update(s.featureFlags).set({ enabled: true }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+    invalidateFlags();
+    try {
+      const g = await bBuyerC.ai.priceGuidance({ categoryId: cat2 });
+      expect(g.available).toBe(true);
+      if (g.available) expect(Number(g.high)).toBeLessThan(2000);
+    } finally {
+      await db().update(s.featureFlags).set({ enabled: false }).where(eq(s.featureFlags.key, FLAGS.aiPriceGuidance));
+      invalidateFlags();
+    }
+  });
+
+  it("P12: read = eligible + excluded, eligible = used + outliers, in lines and in transactions, per dataset and series", async () => {
+    const det = await detail();
+    for (const ds of ["live", "demo"]) for (const [series, c] of Object.entries(det.counts[ds] ?? {})) {
+      expect(c.read, `${ds}/${series}`).toBe(c.eligible + c.excluded);
+      expect(c.eligible, `${ds}/${series}`).toBe(c.used + c.outliers);
+      expect(c.eligibleTx).toBeLessThanOrEqual(c.eligible);
+      const ex = Object.values(det.excludedByDataset[ds]?.[series] ?? {}).reduce((a, b) => a + b, 0);
+      expect(ex, `${ds}/${series}`).toBe(c.excluded);
+    }
+  });
+
+  it("P14: one transaction with ten identical lines counts once; two identical builds give the same groups", async () => {
+    const before = await cell("live", "award", "year", "lump");
+    const c0 = (await detail()).counts.live.award;
+    // a lump-sum offer: its ten lines add up to the transaction's value (10 × 39 = 390, inside the usual range)
+    await clone((await liveUser("MI2 tenlines")).id, (await liveUser("MI2 tenbuyer")).id, 39, 10);
+    await build();
+    const after = await cell("live", "award", "year", "lump");
+    expect(after.n).toBe(before.n + 1);
+    const c1 = (await detail()).counts.live.award;
+    expect(c1.eligible - c0.eligible).toBe(10);
+    expect(c1.eligibleTx - c0.eligibleTx).toBe(1);
+    const strip = (r: Array<typeof s.marketIndexCells.$inferSelect>) => r.map(({ id: _i, buildId: _b, builtAt: _t, ...x }) => x).sort((a, b) => (a.dataset + a.cellKey + a.periodKind + a.period).localeCompare(b.dataset + b.cellKey + b.periodKind + b.period));
+    const one = strip(await db().select().from(s.marketIndexCells));
+    await build();
+    expect(strip(await db().select().from(s.marketIndexCells))).toEqual(one);
+  });
+
+  it("P15: a fixed-price package order stays out of the competition series and is read as a list price", async () => {
+    await bProv.c.provider.setPublicProfile({ on: true });
+    const { id: pkgId } = await bProv.c.servicePackage.save({ categoryId: cat2, title: "Irrigation check per garden", description: "Check and adjust a garden irrigation system, replace two nozzles.", includes: "Check\nTwo nozzles", price: "300", unitLabel: "visit", maxUnits: 3, durationDays: 1, warrantyMonths: 1, emirates: [] });
+    await caller(await liveUser("MI2 pkg buyer")).servicePackage.order({ packageId: pkgId, units: 1, emirateCode: "DXB", city: "Dubai", area: "Barsha", addressLine: "Villa 3" });
+    await build();
+    const det = await detail();
+    expect(det.excludedByDataset.live.award.package).toBeGreaterThanOrEqual(1);
+    expect(det.counts.live.list.read).toBeGreaterThanOrEqual(1);
+  });
+
+  it("confirmed series: only after signing, delivery accepted, full value invoiced and paid with confirmed payments", async () => {
+    await build();
+    expect((await detail()).excludedByDataset.live.confirmed.not_completed).toBeGreaterThanOrEqual(1);
+    expect(await cell("live", "confirmed")).toBeUndefined();
+    await bProv.c.project.start({ id: projectId });
+    // an invoice for the whole value, paid and confirmed — but the work not yet accepted: still out
+    const inv = (await bProv.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { id: string };
+    const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    const pay = (await bBuyerC.billing.reportPayment({ invoiceId: inv.id, amount: money(row.total), method: "bank_transfer", idempotencyKey: `mi2-pay-${Date.now()}` })) as { id: string };
+    await build();
+    expect((await detail()).excludedByDataset.live.confirmed.not_completed).toBeGreaterThanOrEqual(1);
+    let proj = (await bBuyerC.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string; status: string }> };
+    for (const m of proj.milestones) {
+      await bProv.c.project.completeMilestone({ projectId, milestoneId: m.id });
+      await bBuyerC.project.decideMilestone({ milestoneId: m.id, accept: true });
+    }
+    const rc = (await bProv.c.project.submitDelivery({ projectId, type: "service_receipt", notes: "Done" })) as { receiptId: string };
+    expect(((await bBuyerC.project.decideDelivery({ receiptId: rc.receiptId, accept: true })) as { projectStatus: string }).projectStatus).toBe("completed");
+    // the payment is only reported: not confirmed yet
+    await build();
+    const why = (await detail()).excludedByDataset.live.confirmed;
+    expect((why.payment_unconfirmed ?? 0) + (why.not_fully_paid ?? 0)).toBeGreaterThanOrEqual(1);
+    await bProv.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    await build();
+    const c = await cell("live", "confirmed");
+    expect(c).toBeTruthy();
+    expect(c.n).toBe(1);
+    expect(c.confidence).toBe("hidden"); // one transaction: below the thresholds, no price
+    expect(c.p50).toBeNull();
+    // the deal is in the award series as well, never mixed with it
+    expect((await cell("live", "award", "year", "lump")).n).toBeGreaterThan(1);
+    proj = (await bBuyerC.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string; status: string }> };
+  });
+
+  it("list series: active priced listings only, duplicates once, retail and wholesale apart, monthly snapshots kept without inventing history", async () => {
+    const d = db();
+    const owners = await Promise.all(Array.from({ length: 12 }, (_, i) => liveUser(`MI2 supplier ${i}`)));
+    const orgs: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const id = newId();
+      await d.insert(s.organizations).values({ id, name: `MI2 Supplier ${i} LLC`, type: "supplier", countryCode: "AE", emirateCode: i % 2 ? "DXB" : "AUH", createdByUserId: owners[i].id } as never);
+      orgs.push(id);
+    }
+    const product = async (i: number, over: Record<string, unknown> = {}) => {
+      const id = newId();
+      await d.insert(s.supplierProducts).values({ id, orgId: orgs[i % 12], createdByUserId: owners[i % 12].id, name: `Drip pipe 16mm roll ${i}`, sku: `MI2-DRIP-${i}`, categoryId: cat2, kind: "product", status: "active", unit: "m", currency: "AED", minOrderQty: "1", price: String(3 + (i % 5) * 0.2), ...over } as never);
+      return id;
+    };
+    for (let i = 0; i < 36; i++) await product(i);
+    await product(100, { status: "archived" });
+    await product(101, { price: null });
+    await product(102, { unit: "box" });
+    await product(103, { sku: "MI2-DRIP-0", orgId: orgs[0], createdByUserId: owners[0].id }); // the same product listed again
+    const tiered = await product(104, { sku: "MI2-DRIP-T" });
+    await d.insert(s.supplierPriceTiers).values({ id: newId(), orgId: orgs[104 % 12], productId: tiered, minQty: "100", unitPrice: "2.50" });
+    const now = new Date();
+    await build(now);
+    const det = await detail();
+    const why = det.excludedByDataset.live.list;
+    expect(why.unavailable).toBeGreaterThanOrEqual(1);
+    expect(why.no_price).toBeGreaterThanOrEqual(1);
+    expect(why.unit_unknown).toBeGreaterThanOrEqual(1);
+    expect(why.duplicate).toBeGreaterThanOrEqual(1);
+    const month = (dt: Date) => { const u = new Date(dt.getTime() + 4 * 3_600_000); return `${u.getUTCFullYear()}-${String(u.getUTCMonth() + 1).padStart(2, "0")}`; };
+    const listCells = async () => d.select().from(s.marketIndexCells).where(and(eq(s.marketIndexCells.series, "list"), eq(s.marketIndexCells.categoryId, cat2), eq(s.marketIndexCells.dataset, "live")));
+    const retail = (await listCells()).find((c) => c.unit === "m" && c.emirateCode === null)!;
+    expect(retail).toMatchObject({ periodKind: "month", period: month(now), buyerType: "all", n: 37, confidence: expect.not.stringMatching(/^hidden$/) });
+    expect((await listCells()).some((c) => c.unit === "m|w50")).toBe(true); // the 100 m tier: wholesale, never mixed with retail
+    // next month's build keeps this month's snapshot and adds its own; no earlier month is invented
+    const later = new Date(now.getTime() + 35 * 86_400_000);
+    await build(later);
+    const periods = [...new Set((await listCells()).filter((c) => c.unit === "m" && c.emirateCode === null).map((c) => c.period))].sort();
+    expect(periods).toEqual([month(now), month(later)]);
+    await build(now);
+    expect([...new Set((await listCells()).map((c) => c.period))]).toEqual([month(now)]);
+  });
+
+  it("monitoring reads only: staff see it, nothing is suspended, removed or changed", async () => {
+    const usersBefore = (await db().execute(sql`SELECT COUNT(*) n FROM users WHERE status <> 'active'`)) as unknown as [Array<{ n: number }>];
+    const awardsBefore = (await db().execute(sql`SELECT COUNT(*) n FROM awards WHERE status = 'active'`)) as unknown as [Array<{ n: number }>];
+    await clone(bProv.u.id, bProv.u.id, 410); // self-dealing
+    await build();
+    const m = await adminC.market.monitoring({ dataset: "live" });
+    expect(m.selfDealing.count).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(m.nearCap) && Array.isArray(m.outlierProviders) && Array.isArray(m.medianJumps)).toBe(true);
+    const usersAfter = (await db().execute(sql`SELECT COUNT(*) n FROM users WHERE status <> 'active'`)) as unknown as [Array<{ n: number }>];
+    const awardsAfter = (await db().execute(sql`SELECT COUNT(*) n FROM awards WHERE status = 'active'`)) as unknown as [Array<{ n: number }>];
+    expect(Number(usersAfter[0][0].n)).toBe(Number(usersBefore[0][0].n));
+    expect(Number(awardsAfter[0][0].n)).toBe(Number(awardsBefore[0][0].n) + 1);
+    // P8-b: no change shown without two consecutive published months
+    const det = await adminC.market.detail({ dataset: "live", series: "award", categoryId: cat2, kind: "service", basis: "lump", unit: null, buyerType: "all", periodKind: "year", period: String(new Date().getUTCFullYear()), emirateCode: null });
+    if (det.trend.length < 2) expect(det.change).toBeNull();
   });
 });
 

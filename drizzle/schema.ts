@@ -2531,7 +2531,7 @@ export const marketIndexCells = mysqlTable(
     buildId: varchar("buildId", { length: 26 }).notNull(),
     dataset: mysqlEnum("dataset", ["live", "demo"]).notNull(),
     cellKey: varchar("cellKey", { length: 191 }).notNull(),
-    series: mysqlEnum("series", ["offer", "award"]).notNull(),
+    series: mysqlEnum("series", ["offer", "award", "confirmed", "list"]).notNull(),
     categoryId: varchar("categoryId", { length: 26 }).notNull(),
     kind: mysqlEnum("kind", ["service", "supply", "rental", "maintenance"]).notNull(),
     basis: mysqlEnum("basis", ["unit", "lump", "rental_period"]).notNull(),

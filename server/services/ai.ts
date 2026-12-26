@@ -71,14 +71,15 @@ export const aiRouter = router({
     const d = db();
     // P1 (security, 26 Dec 2026): the same publication rule as the market index — at least 30 awards from 10
     // independent providers and 10 independent buyers, no provider above 20%, accounts of one establishment or owner
-    // counted as one party, seeded demo accounts and self-dealing left out. Below that, no price is returned at all.
+    // counted as one party, demo and test accounts (P11: the shared creation markers, demoMarker.ts) and self-dealing left out. Below that, no price is returned at all.
     const { makePartyResolver } = await import("./marketIndex/build");
     const { partyCounts, publishable } = await import("./marketIndex/stats");
     const { getMarketSettings } = await import("./marketIndex/settings");
+    const { demoUserCondition } = await import("./marketIndex/demoMarker");
     const rows = await d.execute(sql`SELECT a.amount amt, a.providerUserId pu, q.providerOrgId po, a.buyerUserId bu, a.buyerOrgId bo, c.nameEn nameEn, c.nameAr nameAr
       FROM awards a JOIN service_requests r ON r.id = a.requestId JOIN categories c ON c.id = r.categoryId JOIN quotations q ON q.id = a.quotationId
       WHERE a.status='active' AND r.categoryId = ${input.categoryId} AND a.currency='AED'
-        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (a.providerUserId, a.buyerUserId) AND (u.loginMethod = 'demo' OR u.openId LIKE 'demo:%'))`);
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (a.providerUserId, a.buyerUserId) AND ${demoUserCondition("u")})`);
     const raw = (rows as unknown as [Array<{ amt: string; pu: number | null; po: string | null; bu: number | null; bo: string | null; nameEn: string; nameAr: string }>])[0];
     const [orgs, owners, settings] = await Promise.all([
       d.execute(sql`SELECT id, sourceOrgId, createdByUserId FROM organizations`),

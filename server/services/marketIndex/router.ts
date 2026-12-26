@@ -1,8 +1,9 @@
 /**
- * Market index — staff-only API (phase 1). Nothing here is reachable by buyers, companies, providers or merchants:
+ * Market index — staff-only API (phases 1 and 2). Nothing here is reachable by buyers, companies, providers or merchants:
  * every procedure is a staffProcedure. Reading needs "reports.view"; changing settings, excluding a transaction and
  * starting a build need "settings.manage". Settings changes and exclusions are written to the audit log with a reason.
- * The user-facing flag (market.index) stays OFF: phase 1 has no user screen.
+ * The user-facing flag (market.index) stays OFF: there is no user screen. The monitoring panel only reads; it never
+ * suspends an account, removes a transaction or changes a price.
  */
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -11,12 +12,19 @@ import { router } from "../../_core/trpc";
 import { FLAGS } from "../../domain/constants";
 import { actorLabel, audit, badRequest, db, flagEnabled, rateLimit, staffProcedure } from "../core";
 import { runBuild } from "./build";
+import { consecutiveChange } from "./observe";
 import { APPROVED_FLOOR } from "./stats";
-import { BUILD_HOUR_UAE, getMarketSettings, saveMarketSettings, settingsInput } from "./settings";
+import { BUILD_HOUR_UAE, BUILD_WINDOW_END_UAE, RETRY_MINUTES, getMarketSettings, saveMarketSettings, scheduleDecision, settingsInput, windowStart } from "./settings";
 
 const dataset = z.enum(["live", "demo"]);
-const series = z.enum(["offer", "award"]);
+const series = z.enum(["offer", "award", "confirmed", "list"]);
 const periodKind = z.enum(["month", "quarter", "year"]);
+type MonitorData = {
+  nearCap: Array<{ series: string; categoryId: string; kind: string; basis: string; unit: string | null; period: string; n: number; topShare: number; party: string; overCap: boolean }>;
+  selfDealing: { count: number; refs: Array<{ series: string; refType: string; refId: string }> };
+  outlierProviders: Array<{ party: string; count: number; series: Record<string, number> }>;
+  medianJumps: Array<{ series: string; categoryId: string; kind: string; basis: string; unit: string | null; from: string; to: string; pct: number }>;
+};
 const rows = (r: unknown) => (r as [Array<Record<string, unknown>>])[0];
 
 const cellView = (c: typeof s.marketIndexCells.$inferSelect) => ({
@@ -42,12 +50,15 @@ export const marketRouter = router({
     // why cells are hidden, per dataset (the build's own detail mixes real and demo)
     const hiddenByDataset: Record<string, Record<string, number>> = { live: {}, demo: {} };
     for (const r of rows(reasons)) hiddenByDataset[String(r.dataset)][String(r.r)] = Number(r.c);
-    const lastOk = (await d.select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.status, "ok")).orderBy(desc(s.marketIndexBuilds.startedAt)).limit(1))[0] ?? null;
+    const lastOk = (await d.select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.status, "ok")).orderBy(desc(s.marketIndexBuilds.finishedAt)).limit(1))[0] ?? null;
+    const todayRuns = await d.select({ status: s.marketIndexBuilds.status, startedAt: s.marketIndexBuilds.startedAt }).from(s.marketIndexBuilds)
+      .where(and(eq(s.marketIndexBuilds.trigger, "schedule"), sql`${s.marketIndexBuilds.startedAt} >= ${windowStart(new Date())}`));
+    const schedule = { ...scheduleDecision(new Date(), todayRuns, settings.buildEnabled), windowStartHour: BUILD_HOUR_UAE, windowEndHour: BUILD_WINDOW_END_UAE, retryMinutes: RETRY_MINUTES, triesToday: todayRuns.length };
     const byDataset: Record<string, { high: number; medium: number; hidden: number }> = { live: { high: 0, medium: 0, hidden: 0 }, demo: { high: 0, medium: 0, hidden: 0 } };
     for (const r of rows(counts)) byDataset[String(r.dataset)][String(r.confidence) as "high"] = Number(r.c);
     return {
       settings, floor: APPROVED_FLOOR, buildHourUae: BUILD_HOUR_UAE, userFlag, demoDatabase: process.env.LABBIO_DEMO_DATABASE === "yes",
-      lastBuild: builds[0] ?? null, lastOk, byDataset, hiddenByDataset,
+      lastBuild: builds[0] ?? null, lastOk, byDataset, hiddenByDataset, schedule,
     };
   }),
 
@@ -85,7 +96,36 @@ export const marketRouter = router({
       d.select().from(s.marketIndexCells).where(and(...base, emirate, eq(s.marketIndexCells.periodKind, "month"))).orderBy(desc(s.marketIndexCells.period)).limit(6),
       d.select().from(s.marketIndexCells).where(and(...base, sql`${s.marketIndexCells.emirateCode} IS NOT NULL`, eq(s.marketIndexCells.periodKind, input.periodKind), eq(s.marketIndexCells.period, input.period))),
     ]);
-    return { cell: head[0] ? cellView(head[0]) : null, trend: trend.reverse().map(cellView), emirates: emirates.map(cellView).sort((a, b) => b.n - a.n) };
+    const points = trend.reverse().map(cellView);
+    // P8-b: the change only between two consecutive published months, computed here (never across a gap or a hidden month)
+    const change = consecutiveChange(points.map((c) => ({ period: c.period, p50: c.p50, hidden: c.confidence === "hidden" })));
+    return { cell: head[0] ? cellView(head[0]) : null, trend: points, change, emirates: emirates.map(cellView).sort((a, b) => b.n - a.n) };
+  }),
+
+  /**
+   * Read-only monitoring from the last good build: providers near the share cap, refused self-dealing, providers whose
+   * prices are repeatedly outliers, sharp median jumps between consecutive months. No automatic action of any kind.
+   */
+  monitoring: staffProcedure("reports.view").input(z.object({ dataset })).query(async ({ input }) => {
+    const d = db();
+    const lastOk = (await d.select().from(s.marketIndexBuilds).where(eq(s.marketIndexBuilds.status, "ok")).orderBy(desc(s.marketIndexBuilds.finishedAt)).limit(1))[0];
+    const detail = (typeof lastOk?.detail === "string" ? JSON.parse(lastOk.detail) : lastOk?.detail) as { monitor?: Record<string, MonitorData> } | undefined;
+    const m: MonitorData = detail?.monitor?.[input.dataset] ?? { nearCap: [], selfDealing: { count: 0, refs: [] }, outlierProviders: [], medianJumps: [] };
+    // names for the parties (staff see every account in the admin panel already)
+    const parties = [...new Set([...m.nearCap.map((x) => x.party), ...m.outlierProviders.map((x) => x.party)])];
+    const userIds = parties.filter((p) => p.startsWith("u:")).map((p) => Number(p.slice(2))).filter((n) => n > 0);
+    const orgIds = parties.filter((p) => p.startsWith("o:")).map((p) => p.slice(2));
+    const names = new Map<string, string>();
+    if (userIds.length) for (const u of rows(await d.execute(sql`SELECT id, name FROM users WHERE id IN (${sql.join(userIds.map((x) => sql`${x}`), sql`, `)})`))) names.set(`u:${u.id}`, String(u.name ?? `#${u.id}`));
+    if (orgIds.length) for (const o of rows(await d.execute(sql`SELECT id, name FROM organizations WHERE id IN (${sql.join(orgIds.map((x) => sql`${x}`), sql`, `)})`))) names.set(`o:${o.id}`, String(o.name));
+    const nameOf = (p: string) => names.get(p) ?? p;
+    return {
+      builtAt: lastOk?.finishedAt ?? null,
+      nearCap: m.nearCap.map((x) => ({ ...x, partyName: nameOf(x.party) })),
+      selfDealing: m.selfDealing,
+      outlierProviders: m.outlierProviders.map((x) => ({ ...x, partyName: nameOf(x.party) })),
+      medianJumps: m.medianJumps,
+    };
   }),
 
   builds: staffProcedure("reports.view").query(async () => (await db().select().from(s.marketIndexBuilds).orderBy(desc(s.marketIndexBuilds.startedAt)).limit(30))),

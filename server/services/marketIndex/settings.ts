@@ -9,8 +9,37 @@ import type { DbOrTx } from "../core";
 import { APPROVED_FLOOR, type Thresholds } from "./stats";
 
 export const MARKET_SETTINGS_KEY = "market.settings";
-/** Internal build: every day at 03:00 UAE time (owner decision). */
+/** Internal build: every day at 03:00 UAE time (owner decision), only inside 03:00–06:00 (P13). */
 export const BUILD_HOUR_UAE = 3;
+export const BUILD_WINDOW_END_UAE = 6;
+/** After a failed scheduled build, wait this long before the next try (P13), at most MAX_SCHEDULED_TRIES a day. */
+export const RETRY_MINUTES = 15;
+export const MAX_SCHEDULED_TRIES = 3;
+
+const H = 3_600_000;
+/** 03:00 UAE (UTC+4, no daylight saving) of the UAE day that contains `at`, as a UTC moment. */
+export function windowStart(at: Date): Date {
+  const uaeDay = new Date(at.getTime() + 4 * H).toISOString().slice(0, 10);
+  return new Date(Date.parse(`${uaeDay}T00:00:00Z`) - 4 * H + BUILD_HOUR_UAE * H);
+}
+
+/**
+ * P13: whether the scheduled build should run now, and when the next scheduled run is due. `todayRuns` are the
+ * scheduled builds started since today's 03:00 UAE. Pure, so the window and the retry rule are tested on their own.
+ */
+export function scheduleDecision(now: Date, todayRuns: Array<{ status: string; startedAt: Date }>, enabled: boolean): { run: boolean; next: Date | null } {
+  if (!enabled) return { run: false, next: null };
+  const start = windowStart(now);
+  const end = new Date(start.getTime() + (BUILD_WINDOW_END_UAE - BUILD_HOUR_UAE) * H);
+  const tomorrow = new Date(start.getTime() + 24 * H);
+  if (now < start) return { run: false, next: start };
+  if (todayRuns.some((r) => r.status === "ok" || r.status === "running") || todayRuns.length >= MAX_SCHEDULED_TRIES) return { run: false, next: tomorrow };
+  const last = [...todayRuns].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
+  const retryAt = last ? new Date(last.startedAt.getTime() + RETRY_MINUTES * 60_000) : start;
+  if (now >= end) return { run: false, next: tomorrow };
+  if (now < retryAt) return { run: false, next: retryAt < end ? retryAt : tomorrow };
+  return { run: true, next: now };
+}
 
 export type MarketSettings = {
   /** internal daily build on/off (staff only; nothing is shown to users in phase 1) */

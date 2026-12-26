@@ -554,8 +554,8 @@ export function startWorkers() {
   console.log("[worker] deadline sweeper + outbox dispatcher started (30s interval; single-instance)");
 }
 /**
- * Market index: one internal build a day at 03:00 UAE time (or the first sweep after it), when enabled in the
- * market settings. A build that failed today is retried at most twice; the last good build stays meanwhile.
+ * Market index: one internal build a day, inside 03:00–06:00 UAE time (P13), when enabled in the market settings.
+ * A failed build is retried after 15 minutes, at most three tries a day; the last good build stays meanwhile.
  * Runs in the background so the 30-second sweep is never held up.
  */
 let marketBusy = false;
@@ -563,17 +563,11 @@ export async function maybeScheduledMarketBuild(now = new Date()): Promise<"ran"
   if (marketBusy) return "skipped";
   marketBusy = true;
   try {
-    const { uaeClock } = await import("./marketIndex/normalize");
-    const { BUILD_HOUR_UAE, getMarketSettings } = await import("./marketIndex/settings");
-    const { day, hour } = uaeClock(now);
-    if (hour < BUILD_HOUR_UAE) return "skipped";
+    const { getMarketSettings, scheduleDecision, windowStart } = await import("./marketIndex/settings");
     const d = db();
-    if (!(await getMarketSettings(d)).buildEnabled) return "skipped";
-    // today's runs, counted from 03:00 UAE (23:00 UTC the day before)
-    const from = new Date(Date.parse(`${day}T00:00:00Z`) - 4 * 3_600_000 + BUILD_HOUR_UAE * 3_600_000);
-    const today = await d.select({ status: s.marketIndexBuilds.status }).from(s.marketIndexBuilds)
-      .where(and(eq(s.marketIndexBuilds.trigger, "schedule"), sql`${s.marketIndexBuilds.startedAt} >= ${from}`));
-    if (today.some((b) => b.status === "ok" || b.status === "running") || today.length >= 3) return "skipped";
+    const today = await d.select({ status: s.marketIndexBuilds.status, startedAt: s.marketIndexBuilds.startedAt }).from(s.marketIndexBuilds)
+      .where(and(eq(s.marketIndexBuilds.trigger, "schedule"), sql`${s.marketIndexBuilds.startedAt} >= ${windowStart(now)}`));
+    if (!scheduleDecision(now, today, (await getMarketSettings(d)).buildEnabled).run) return "skipped";
     const { runBuild } = await import("./marketIndex/build");
     const r = await runBuild(d, { trigger: "schedule", now });
     console.log(`[worker] market index build: ${r.status}${r.durationMs ? ` ${r.durationMs}ms` : ""}${r.reason ? ` (${r.reason})` : ""}`);

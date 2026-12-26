@@ -47,13 +47,17 @@ export function splitOutliers<T extends { value: number }>(rows: T[], k = 3): { 
 
 export type HiddenReason = "min_n" | "min_providers" | "min_buyers" | "dominance" | "complementary";
 
-/** Party counts of a sample: distinct providers and buyers, and the largest provider's share of the lines. */
+/**
+ * Party counts of a sample (each row is one observation = one transaction, P14): distinct providers and buyers, the
+ * largest provider's share of the transactions and who it is (for the staff-only monitoring panel).
+ */
 export function partyCounts(rows: Array<{ providerParty: string; buyerParty: string }>) {
   const byProv = new Map<string, number>();
   const buyers = new Set<string>();
   for (const r of rows) { byProv.set(r.providerParty, (byProv.get(r.providerParty) ?? 0) + 1); buyers.add(r.buyerParty); }
-  const top = Math.max(0, ...byProv.values());
-  return { n: rows.length, providers: byProv.size, buyers: buyers.size, topShare: rows.length ? top / rows.length : 0 };
+  let top = 0, topParty: string | null = null;
+  for (const [p, c] of byProv) if (c > top || (c === top && topParty !== null && p < topParty)) { top = c; topParty = p; }
+  return { n: rows.length, providers: byProv.size, buyers: buyers.size, topShare: rows.length ? top / rows.length : 0, topParty };
 }
 
 /** The publication rule. Returns null when the cell may be shown, or the first reason it may not. */
