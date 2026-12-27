@@ -226,10 +226,11 @@ export function detailOf(rel: Release | null, audience: MarketAudience, now: Dat
   const periods = [...new Set(mine.filter((c) => c.periodKind === kind && c.emirateCode === input.emirateCode).map((c) => c.period))].sort().reverse();
   const period = input.period && periods.includes(input.period) ? input.period : periods[0] ?? null;
   const head = period ? mine.find((c) => c.periodKind === kind && c.period === period && c.emirateCode === input.emirateCode) ?? null : null;
-  // trend: 6 calendar months ending with the selected period (M-MI1: the chart follows the chosen quarter, year or
-  // month, never later than the latest visible month); a month without a published cell stays empty (null)
+  // trend: 6 calendar months ending with the latest visible month; when the user picks a period, they end with that
+  // period instead (M-MI1: the chart follows the chosen quarter, year or month, never later than the latest visible
+  // month). The chart's title names its months either way. A month without a published cell stays empty (null).
   const lastMonth = latestPeriod(mine.filter((c) => c.emirateCode === input.emirateCode), "month");
-  const selEnd = period ? lastMonthOf(period) : null;
+  const selEnd = input.period && period === input.period ? lastMonthOf(period) : null;
   const trendEnd = lastMonth && selEnd && selEnd < lastMonth ? selEnd : lastMonth;
   const trend: Array<{ period: string; median: number | null }> = [];
   if (trendEnd) {

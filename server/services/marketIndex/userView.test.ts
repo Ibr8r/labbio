@@ -138,8 +138,8 @@ describe("MI3 — trend and the all-categories index", () => {
     const q = { series: "award" as const, categoryId: "CAT", kind: "service", basis: "unit" as const, unit: "m2", periodKind: "quarter" as const, emirateCode: null };
     expect(detailOf(r, "buyer", now, { ...q, period: "2026-Q2" }).trend.map((t) => t.period)).toEqual(["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]);
     expect(detailOf(r, "buyer", now, { ...q, period: "2026-Q3" }).trend.at(-1)?.period).toBe("2026-09");
-    // the latest quarter by default; a period beyond the latest month is clamped to it
-    expect(detailOf(r, "buyer", now, q).trend.at(-1)?.period).toBe("2026-09");
+    // with no period chosen the trend keeps the latest visible month (October, after the last complete quarter)
+    expect(detailOf(r, "buyer", now, q).trend.at(-1)?.period).toBe("2026-10");
   });
   it("needs 3 groups in two consecutive months; chains equal-weight median ratios", () => {
     const g = (period: string, f: number) => ["A", "B", "C"].map((categoryId) => cell({ period, categoryId, p50: 10 * f }));
