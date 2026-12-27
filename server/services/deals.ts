@@ -44,8 +44,8 @@ import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
-import { assertTransition, CHANGE_ORDER_SM, CONTRACT_SM, DISPUTE_SM, INVOICE_SM, PAYMENT_SM, PROJECT_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus } from "../domain/statemachine";
-import { moveStatus } from "./transitions";
+import { assertTransition, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
+import { moveAll, moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
@@ -425,7 +425,7 @@ export const awardRouter = router({
       await tx.update(s.awards).set({ status: "cancelled", reason: input.reason }).where(eq(s.awards.id, x.id));
       if (c) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.reason });
       if (c) await cancelStages(tx, c.id);
-      if (p) await tx.update(s.projects).set({ status: "cancelled" }).where(eq(s.projects.id, p.id));
+      if (p) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: p.requestId });
       // restore items
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
@@ -549,7 +549,9 @@ export const contractRouter = router({
       } else throw badRequest("You already signed this contract");
       const updated = await loadContract(tx, c.id);
       if (updated.status === "active") {
-        await tx.update(s.projects).set({ status: "scheduled" }).where(eq(s.projects.contractId, c.id));
+        const p0 = await first(tx.select().from(s.projects).where(eq(s.projects.contractId, c.id)));
+        // the second signature schedules the project (a move that follows the contract: system)
+        if (p0 && p0.status === "awaiting_confirmation") await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p0.id, from: p0.status, to: "scheduled", by: "system", actorUserId: a.user.id, requestId: p0.requestId });
         const p = await first(tx.select().from(s.projects).where(eq(s.projects.contractId, c.id)));
         await notifySides(tx, { buyers: [c.buyerUserId], providers: [c.providerUserId] }, { type: "contract.active", titleEn: "Contract is active", titleAr: "العقد نشط الآن", bodyEn: `Both parties signed ${c.contractNo}. Work can start.`, bodyAr: `وقّع الطرفان العقد ${c.contractNo}. يمكن البدء بالعمل.` }, { buyer: `/app/contracts/${c.id}`, provider: `/provider/contracts/${c.id}` });
         if (p) await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "project.scheduled", entityType: "project", entityId: p.id });
@@ -571,13 +573,8 @@ async function projectParties(p: typeof s.projects.$inferSelect): Promise<DealPa
   return { buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId };
 }
 async function setProjectStatus(tx: DbOrTx, p: typeof s.projects.$inferSelect, to: typeof s.projects.$inferSelect["status"], by: "buyer" | "provider" | "system") {
-  try {
-    assertTransition(PROJECT_SM, p.status as never, to as never, by);
-  } catch (e) {
-    if (e instanceof TransitionError) throw badRequest(e.message);
-    throw e;
-  }
-  await tx.update(s.projects).set({ status: to }).where(eq(s.projects.id, p.id));
+  // R5: through the state machine, only from the state it was read in, and logged (services/transitions.ts)
+  await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to, by, requestId: p.requestId });
 }
 async function refreshProgress(tx: DbOrTx, projectId: string) {
   const ms = await tx.select().from(s.milestones).where(eq(s.milestones.projectId, projectId));
@@ -780,7 +777,7 @@ export const projectRouter = router({
       if (c.status !== "active") throw badRequest("Both parties must sign the contract before work starts");
       await setProjectStatus(tx, p, "in_progress", "provider");
       await tx.update(s.projects).set({ startDate: p.startDate ?? new Date() }).where(eq(s.projects.id, p.id));
-      await tx.update(s.milestones).set({ status: "in_progress" }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "pending")));
+      await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "pending", to: "in_progress", by: "system" });
       const req = await loadRequest(tx, p.requestId);
       if (req.status === "awarded" || req.status === "partially_awarded") await tx.update(s.serviceRequests).set({ status: "in_progress" }).where(eq(s.serviceRequests.id, req.id));
       await notify(tx, withOwner(p, "buyer"), { type: "project.started", titleEn: "Work has started", titleAr: "بدأ العمل", bodyEn: `The provider started work on ${p.projectNo}.`, bodyAr: `بدأ مزود الخدمة العمل على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
@@ -799,7 +796,7 @@ export const projectRouter = router({
       if (!["in_progress", "scheduled"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
       const m = must(await first(tx.select().from(s.milestones).where(and(eq(s.milestones.id, input.milestoneId), eq(s.milestones.projectId, p.id)))), "Milestone");
       if (!["pending", "in_progress"].includes(m.status)) throw badRequest(`Milestone is ${m.status}`);
-      await tx.update(s.milestones).set({ status: "completed", completedAt: new Date(), notes: input.notes ?? m.notes }).where(eq(s.milestones.id, m.id));
+      await moveStatus(tx, { sm: MILESTONE_SM, table: s.milestones, entityType: "milestone", id: m.id, from: m.status as MilestoneStatus, to: "completed", by: "provider", actorUserId: a.user.id, requestId: p.requestId, set: { completedAt: new Date(), notes: input.notes ?? m.notes } });
       // photos or files that show the work (taken before the buyer decides)
       const files = await linkProofFiles(tx, a.user.id, p.id, input.attachmentIds, { milestoneId: m.id });
       await notify(tx, withOwner(p, "buyer"), { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
@@ -817,10 +814,10 @@ export const projectRouter = router({
       const p = await loadProject(tx, m.projectId);
       partyAccess(a, await projectParties(p), "buyer", PROJECT_SIDE_CAP.accept);
       if (m.status !== "completed") throw badRequest("Only completed milestones can be decided");
-      if (input.accept) await tx.update(s.milestones).set({ status: "accepted", acceptedAt: new Date() }).where(eq(s.milestones.id, m.id));
+      if (input.accept) await moveStatus(tx, { sm: MILESTONE_SM, table: s.milestones, entityType: "milestone", id: m.id, from: "completed", to: "accepted", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, set: { acceptedAt: new Date() } });
       else {
         if (!input.comment || input.comment.length < 3) throw badRequest("A comment is required when rejecting a milestone");
-        await tx.update(s.milestones).set({ status: "in_progress", notes: input.comment }).where(eq(s.milestones.id, m.id));
+        await moveStatus(tx, { sm: MILESTONE_SM, table: s.milestones, entityType: "milestone", id: m.id, from: "completed", to: "in_progress", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, reason: input.comment, set: { notes: input.comment } });
       }
       await refreshProgress(tx, p.id);
       if (input.accept) await syncStages(tx, p.id); // a payment stage tied to this item's work
@@ -861,7 +858,7 @@ export const projectRouter = router({
       if (p.status === "scheduled") await setProjectStatus(tx, p, "in_progress", "provider");
       const p2 = await loadProject(tx, p.id);
       await setProjectStatus(tx, p2, "awaiting_acceptance", "provider");
-      await tx.update(s.milestones).set({ status: "completed", completedAt: new Date() }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "in_progress")));
+      await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "in_progress", to: "completed", by: "system", set: { completedAt: new Date() } });
       await notify(tx, withOwner(p, "buyer"), { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit", entityType: "project", entityId: p.id });
       await syncStages(tx, p.id); // a payment stage due on the final delivery
@@ -881,7 +878,7 @@ export const projectRouter = router({
       // B7: confirming or refusing a partial delivery never closes the order
       if (rc.type === "partial_delivery") {
         if (!input.accept && (!input.reason || input.reason.length < 3)) throw badRequest("A reason is required");
-        await tx.update(s.deliveryReceipts).set(input.accept ? { status: "accepted", acceptedByUserId: a.user.id, acceptedAt: new Date() } : { status: "rejected", rejectionReason: input.reason!, acceptedByUserId: a.user.id }).where(eq(s.deliveryReceipts.id, rc.id));
+        await moveStatus(tx, { sm: DELIVERY_RECEIPT_SM, table: s.deliveryReceipts, entityType: "delivery_receipt", id: rc.id, from: "submitted", to: input.accept ? "accepted" : "rejected", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, reason: input.reason ?? null, set: input.accept ? { acceptedByUserId: a.user.id, acceptedAt: new Date() } : { rejectionReason: input.reason!, acceptedByUserId: a.user.id } });
         await notify(tx, withOwner(p, "provider"), input.accept
           ? { type: "delivery.partial_accepted", titleEn: "Partial delivery confirmed", titleAr: "تأكد التسليم الجزئي", bodyEn: `The client confirmed ${rc.receiptNo} on ${p.projectNo}.`, bodyAr: `أكد العميل ${rc.receiptNo} على ${p.projectNo}.`, link: `/provider/projects/${p.id}` }
           : { type: "delivery.rejected", titleEn: "Partial delivery not confirmed", titleAr: "لم يُؤكَّد التسليم الجزئي", bodyEn: input.reason!.slice(0, 160), bodyAr: input.reason!.slice(0, 160), link: `/provider/projects/${p.id}` });
@@ -890,14 +887,14 @@ export const projectRouter = router({
       }
       if (!input.accept) {
         if (!input.reason || input.reason.length < 3) throw badRequest("A reason is required");
-        await tx.update(s.deliveryReceipts).set({ status: "rejected", rejectionReason: input.reason, acceptedByUserId: a.user.id }).where(eq(s.deliveryReceipts.id, rc.id));
+        await moveStatus(tx, { sm: DELIVERY_RECEIPT_SM, table: s.deliveryReceipts, entityType: "delivery_receipt", id: rc.id, from: "submitted", to: "rejected", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, reason: input.reason, set: { rejectionReason: input.reason, acceptedByUserId: a.user.id } });
         await setProjectStatus(tx, p, "in_progress", "buyer");
         await notify(tx, withOwner(p, "provider"), { type: "delivery.rejected", titleEn: "Delivery receipt rejected", titleAr: "رُفض إيصال التسليم", bodyEn: input.reason.slice(0, 160), bodyAr: input.reason.slice(0, 160), link: `/provider/projects/${p.id}` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.reject", entityType: "delivery_receipt", entityId: rc.id, reason: input.reason });
         return { ok: true, projectStatus: "in_progress" as const };
       }
-      await tx.update(s.deliveryReceipts).set({ status: "accepted", acceptedByUserId: a.user.id, acceptedAt: new Date() }).where(eq(s.deliveryReceipts.id, rc.id));
-      await tx.update(s.milestones).set({ status: "accepted", acceptedAt: new Date() }).where(and(eq(s.milestones.projectId, p.id), eq(s.milestones.status, "completed")));
+      await moveStatus(tx, { sm: DELIVERY_RECEIPT_SM, table: s.deliveryReceipts, entityType: "delivery_receipt", id: rc.id, from: "submitted", to: "accepted", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, set: { acceptedByUserId: a.user.id, acceptedAt: new Date() } });
+      await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "completed", to: "accepted", by: "system", set: { acceptedAt: new Date() } });
       await setProjectStatus(tx, p, "completed", "buyer");
       const c = await loadContract(tx, p.contractId);
       // the agreed warranty starts on the accepted handover
@@ -1244,9 +1241,9 @@ export const billingRouter = router({
       if (rf.status !== "pending") throw badRequest(`Refund is ${rf.status}`);
       if (pay.status !== "confirmed") throw badRequest(`Payment is ${pay.status}`);
       if (!input.accept) {
-        await tx.update(s.refunds).set({ status: "rejected", approvedByUserId: a.user.id }).where(eq(s.refunds.id, rf.id));
+        await moveStatus(tx, { sm: REFUND_SM, table: s.refunds, entityType: "refund", id: rf.id, from: "pending", to: "rejected", by: "buyer", actorUserId: a.user.id, requestId: inv.requestId, set: { approvedByUserId: a.user.id } });
       } else {
-        await tx.update(s.refunds).set({ status: "processed", approvedByUserId: a.user.id }).where(eq(s.refunds.id, rf.id));
+        await moveStatus(tx, { sm: REFUND_SM, table: s.refunds, entityType: "refund", id: rf.id, from: "pending", to: "processed", by: "buyer", actorUserId: a.user.id, requestId: inv.requestId, set: { approvedByUserId: a.user.id } });
         // a payment counts as refunded only once its refunds cover all of it; a partial refund leaves it confirmed
         const back = (await tx.select({ a: s.refunds.amount }).from(s.refunds).where(and(eq(s.refunds.paymentId, pay.id), eq(s.refunds.status, "processed")))).reduce((acc, x) => acc.plus(x.a), D(0));
         if (back.gte(pay.amount)) await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "refunded", by: "buyer", actorUserId: a.user.id, requestId: inv.requestId, set: { note: input.note ?? pay.note } });
@@ -1361,7 +1358,7 @@ export const disputeRouter = router({
       const disputeNo = await nextDocNo(tx, "LAB-DSP");
       await tx.insert(s.disputes).values({ id, disputeNo, requestId, projectId: project?.id ?? null, contractId, openedByUserId: a.user.id, againstUserId: against, reason: input.reason, description: input.description, status: "open", dueAt: new Date(Date.now() + 7 * 86400_000) });
       if (project) {
-        await tx.update(s.projects).set({ status: "disputed" }).where(eq(s.projects.id, project.id));
+        await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: project.id, from: project.status, to: "disputed", by: "system", actorUserId: a.user.id, requestId: project.requestId });
         const dc = await loadContract(tx, project.contractId);
         if (dc.status !== "disputed") await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: dc.id, from: dc.status, to: "disputed", by: openerSide, actorUserId: a.user.id, requestId: project.requestId, reason: input.reason });
         if (["in_progress", "completed", "awarded", "partially_awarded"].includes((await loadRequest(tx, project.requestId)).status)) await tx.update(s.serviceRequests).set({ status: "disputed" }).where(eq(s.serviceRequests.id, project.requestId));
@@ -1441,7 +1438,7 @@ export const disputeRouter = router({
       if (x.projectId) {
         const p = await loadProject(tx, x.projectId);
         const projectStatus = input.outcome === "cancelled" ? "cancelled" : input.outcome === "resolved_buyer" ? "completed" : "in_progress";
-        await tx.update(s.projects).set({ status: projectStatus }).where(eq(s.projects.id, p.id));
+        if (p.status !== projectStatus) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: projectStatus, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
         const c = await loadContract(tx, p.contractId);
         const cTo = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active";
         if (c.status !== cTo) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: cTo, by: "admin", actorUserId: a.user.id, requestId: p.requestId });

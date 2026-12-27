@@ -7,7 +7,7 @@
  * Callers lock the row (SELECT … FOR UPDATE) when the decision depends on other rows too.
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, type SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 import { assertTransition, TransitionError, type Actor, type SM } from "../domain/statemachine";
 import { audit, type DbOrTx } from "./core";
@@ -45,4 +45,20 @@ export async function moveStatus<S extends string>(tx: DbOrTx, o: {
   if (o.from !== o.to) {
     await audit(tx, { actorUserId: o.actorUserId ?? null, actorRole: o.auditRole ?? o.by, action: `${o.entityType}.status`, entityType: o.entityType, entityId: o.id, requestId: o.requestId ?? null, reason: o.reason ?? null, before: { status: o.from }, after: { status: o.to } });
   }
+}
+
+/**
+ * R5: the same rule for a move that follows another document's change and touches every row of a kind at once
+ * (e.g. all completed milestones of a project become accepted with its delivery). The move must be allowed by the
+ * machine; only rows still in `from` change, so a repeat changes nothing. The audit entry is the parent's.
+ */
+export async function moveAll<S extends string>(tx: DbOrTx, o: { sm: SM<S>; table: StatusTable; where: SQL | undefined; from: S; to: S; by: Actor; set?: Record<string, unknown> }) {
+  try { assertTransition(o.sm, o.from, o.to, o.by); } catch (e) {
+    if (e instanceof TransitionError) throw new TRPCError({ code: "BAD_REQUEST", message: e.message });
+    throw e;
+  }
+  const res = await (tx as unknown as { update: (t: unknown) => { set: (v: unknown) => { where: (w: unknown) => Promise<unknown> } } })
+    .update(o.table).set({ ...(o.set ?? {}), status: o.to }).where(and(o.where, eq(o.table.status, o.from)));
+  const header = (Array.isArray(res) ? res[0] : res) as { affectedRows?: number } | undefined;
+  return header?.affectedRows ?? 0;
 }

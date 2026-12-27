@@ -675,6 +675,15 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(acc.projectStatus).toBe("completed");
     expect(acc.requestCompleted).toBe(true);
     expect((await orgC.request.get({ id: reqId }))!.status).toBe("completed");
+    // R5: the project and the receipt moved through their state machines, each move written to the audit log
+    const moves = await db().select({ action: s.auditLogs.action, before: s.auditLogs.before, after: s.auditLogs.after }).from(s.auditLogs)
+      .where(inArray(s.auditLogs.entityId, [award!.projectId, receiptId]));
+    const js = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as { status: string };
+    const st = (a: string) => moves.filter((m) => m.action === a).map((m) => `${js(m.before).status}>${js(m.after).status}`);
+    expect(st("project.status")).toEqual(expect.arrayContaining(["awaiting_confirmation>scheduled", "scheduled>in_progress", "in_progress>awaiting_acceptance", "awaiting_acceptance>completed"]));
+    expect(st("delivery_receipt.status")).toEqual(["submitted>accepted"]);
+    // a second decision on the same receipt is refused (it is no longer «submitted»)
+    await expect(orgC.project.decideDelivery({ receiptId, accept: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     // completed but not invoiced or paid yet: «مكتملة التنفيذ», not «مغلقة مالياً»
     expect(await inTab("complete")).toBe(true);
     expect(await inTab("closed")).toBe(false);

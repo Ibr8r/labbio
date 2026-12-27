@@ -36,7 +36,8 @@ export const QUOTE_SM: SM<QuoteStatus> = {
 };
 
 export const PROJECT_SM: SM<ProjectStatus> = {
-  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer"] },
+  // staff can cancel an award before work starts (award.cancel); "scheduled" follows the second signature (system)
+  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer", "admin"] },
   scheduled: { to: ["in_progress", "cancelled"], by: ["provider", "buyer"] },
   in_progress: { to: ["awaiting_acceptance", "disputed", "cancelled"], by: ["provider", "buyer"] },
   awaiting_acceptance: { to: ["completed", "in_progress", "disputed"], by: ["buyer"] },
@@ -118,6 +119,75 @@ export const WARRANTY_CLAIM_SM: SM<WarrantyClaimStatus> = {
   fixed: { to: ["closed", "accepted"], by: ["buyer"] },
   declined: { to: [], by: [] },
   closed: { to: [], by: [] },
+};
+
+/*
+ * R5: the remaining documents of the transaction cycle. As in R2 the lists describe what the services already do;
+ * moves caused by another document (a delivery accepted, a contract cancelled, a dispute opened) go as "system".
+ */
+export type MilestoneStatus = "pending" | "in_progress" | "completed" | "accepted" | "rejected";
+export const MILESTONE_SM: SM<MilestoneStatus> = {
+  // work starts on the project (system), or the provider marks a milestone done straight away
+  pending: { to: ["in_progress", "completed"], by: ["provider"] },
+  in_progress: { to: ["completed"], by: ["provider"] },
+  // the buyer accepts it, or sends it back with a comment
+  completed: { to: ["accepted", "in_progress"], by: ["buyer"] },
+  accepted: { to: [], by: [] },
+  rejected: { to: [], by: [] },
+};
+
+export type DeliveryReceiptStatus = "draft" | "submitted" | "accepted" | "rejected";
+export const DELIVERY_RECEIPT_SM: SM<DeliveryReceiptStatus> = {
+  draft: { to: ["submitted"], by: ["provider"] },
+  submitted: { to: ["accepted", "rejected"], by: ["buyer"] },
+  accepted: { to: [], by: [] },
+  rejected: { to: [], by: [] },
+};
+
+export type RefundStatus = "pending" | "processed" | "rejected";
+export const REFUND_SM: SM<RefundStatus> = {
+  // the provider asks for it; the buyer confirms the money came back, or says it did not
+  pending: { to: ["processed", "rejected"], by: ["buyer"] },
+  processed: { to: [], by: [] },
+  rejected: { to: [], by: [] },
+};
+
+export type SupplierReturnStatus = "requested" | "approved" | "rejected" | "received" | "closed";
+export const SUPPLIER_RETURN_SM: SM<SupplierReturnStatus> = {
+  // the merchant (provider side) decides, receives the goods and closes the return
+  requested: { to: ["approved", "rejected"], by: ["provider"] },
+  approved: { to: ["received"], by: ["provider"] },
+  received: { to: ["closed"], by: ["provider"] },
+  rejected: { to: [], by: [] },
+  closed: { to: [], by: [] },
+};
+
+export type MaintenancePlanStatus = "proposed" | "active" | "declined" | "ended" | "cancelled";
+export const MAINTENANCE_PLAN_SM: SM<MaintenancePlanStatus> = {
+  proposed: { to: ["active", "declined"], by: ["buyer"] },
+  // the worker ends a plan at its end date
+  active: { to: ["ended", "cancelled"], by: ["system"] },
+  declined: { to: [], by: [] },
+  ended: { to: [], by: [] },
+  cancelled: { to: [], by: [] },
+};
+
+export type MaintenanceVisitStatus = "scheduled" | "done" | "confirmed" | "missed" | "cancelled";
+export const MAINTENANCE_VISIT_SM: SM<MaintenanceVisitStatus> = {
+  // the provider reports a visit (also a missed one); the worker marks overdue visits missed and cancels them at plan end
+  scheduled: { to: ["done", "missed", "cancelled"], by: ["provider"] },
+  missed: { to: ["done"], by: ["provider"] },
+  // the buyer confirms it, or sends it back (scheduled again)
+  done: { to: ["confirmed", "scheduled"], by: ["buyer"] },
+  confirmed: { to: [], by: [] },
+  cancelled: { to: [], by: [] },
+};
+
+export type PaymentStageStatus = "active" | "cancelled";
+export const PAYMENT_STAGE_SM: SM<PaymentStageStatus> = {
+  // stages end with their contract (award cancelled)
+  active: { to: ["cancelled"], by: ["system"] },
+  cancelled: { to: [], by: [] },
 };
 
 export class TransitionError extends Error {

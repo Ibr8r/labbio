@@ -19,6 +19,8 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, merchantSlot, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
+import { SUPPLIER_RETURN_SM, type SupplierReturnStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 import { assertMayOwn, businessFrom } from "./accountLimits";
 import { syncDerivedVerification } from "./verification";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
@@ -684,7 +686,7 @@ export const supplierRouter = router({
       if (amount.lt(0)) throw badRequest("Amount cannot be negative");
       if (amount.gt(total)) throw badRequest("The refund amount cannot exceed the order total");
       if (amount.gt(left)) throw badRequest(`The refund amount cannot exceed what is left of the order after earlier returns (${round2(left)})`);
-      await tx.update(s.supplierReturns).set({ status: input.approve ? "approved" : "rejected", amount: round2(amount), decisionNote: input.note ?? null, decidedByUserId: ctx.actor.user.id, decidedAt: new Date() }).where(eq(s.supplierReturns.id, r.id));
+      await moveStatus(tx, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: r.status as SupplierReturnStatus, to: input.approve ? "approved" : "rejected", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier", reason: input.note ?? null, set: { amount: round2(amount), decisionNote: input.note ?? null, decidedByUserId: ctx.actor.user.id, decidedAt: new Date() } });
       await notify(tx, [r.buyerUserId], { type: input.approve ? "return.approved" : "return.rejected", titleAr: input.approve ? "تمت الموافقة على الإرجاع" : "رُفض طلب الإرجاع", titleEn: input.approve ? "Return approved" : "Return rejected", bodyAr: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, bodyEn: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, link: `/app/projects/${r.projectId}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: input.approve ? "return.approve" : "return.reject", entityType: "supplier_return", entityId: r.id, after: { amount: round2(amount) }, reason: input.note ?? null });
       // B8: an approved return is credited against the order's invoice (or against the invoice once it is issued)
@@ -708,7 +710,7 @@ export const supplierRouter = router({
           await applyStock(tx, { orgId, productId: it.productId, warehouseId: input.restockWarehouseId, type: "return", quantityDelta: round4(it.quantity), reason: `Return ${r.returnNo}`, refType: "return", refId: r.id, userId: ctx.actor.user.id });
         }
       }
-      await tx.update(s.supplierReturns).set({ status: "received", receivedAt: new Date(), restockWarehouseId: input.restockWarehouseId ?? null }).where(eq(s.supplierReturns.id, r.id));
+      await moveStatus(tx, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: "approved", to: "received", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier", set: { receivedAt: new Date(), restockWarehouseId: input.restockWarehouseId ?? null } });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "return.receive", entityType: "supplier_return", entityId: r.id, after: { restocked: Boolean(input.restockWarehouseId) } });
       return { ok: true };
     });
@@ -720,7 +722,7 @@ export const supplierRouter = router({
     const r = (await d.select().from(s.supplierReturns).where(and(eq(s.supplierReturns.id, input.id), eq(s.supplierReturns.orgId, orgId))).limit(1))[0];
     if (!r) throw notFound("Return");
     if (r.status !== "received") throw badRequest(`The return is ${r.status}`);
-    await d.update(s.supplierReturns).set({ status: "closed" }).where(eq(s.supplierReturns.id, r.id));
+    await moveStatus(d, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: "received", to: "closed", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier" });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "return.close", entityType: "supplier_return", entityId: r.id });
     return { ok: true };
   }),

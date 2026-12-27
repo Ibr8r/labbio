@@ -3,6 +3,8 @@ import * as s from "../../drizzle/schema";
 import { filsToStr, stageAmounts, toFils, type PaymentPlan, type PaymentTrigger } from "../../shared/paymentPlan";
 import { dayToStored, uaeDay } from "../../shared/dateOnly";
 import { audit, newId, notify, type DbOrTx } from "./core";
+import { PAYMENT_STAGE_SM } from "../domain/statemachine";
+import { moveAll } from "./transitions";
 import { withOwner } from "./projectOwner";
 
 /**
@@ -130,5 +132,5 @@ export async function sweepPaymentStages(d: DbOrTx, now = new Date()) {
 
 /** A cancelled contract cancels its stages (kept on record). */
 export async function cancelStages(tx: DbOrTx, contractId: string) {
-  await tx.update(s.paymentStages).set({ status: "cancelled" }).where(and(eq(s.paymentStages.contractId, contractId), eq(s.paymentStages.status, "active")));
+  await moveAll(tx, { sm: PAYMENT_STAGE_SM, table: s.paymentStages, where: eq(s.paymentStages.contractId, contractId), from: "active", to: "cancelled", by: "system" });
 }
