@@ -55,3 +55,8 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
   - a successful isolated restore (`verified.json`);
   - `demo-db-ops.mjs drop=` with `LABBIO_DEMO_DROP_CONFIRM`.
 - Never delete operational tables, user data or other backups. No paid Railway upgrade.
+- D1 is not closed:
+  - the database disk is at 81% (warning);
+  - a third in-database backup with its restore check would cross 90%, so the gate refuses the next deploy;
+  - the old hourly write-probe monitor still runs in the live 039a5ec.
+- Approved direction, documented and not applied: backups as gzip SQL files outside the MySQL disk, restore check on a separate MySQL server, no `railway_bak_*` copies. See `docs/ops/demo-backup-redesign-ar.md`. Apply only with the owner's approval.
