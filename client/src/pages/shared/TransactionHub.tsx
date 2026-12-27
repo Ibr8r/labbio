@@ -53,7 +53,7 @@ export function TransactionHeader({ back, title, badge, refs, parties, dates, ac
     <div className="flex items-start gap-3">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="line-clamp-2 text-xl font-bold leading-snug sm:line-clamp-none sm:text-2xl">{title}</h1>
+          <h1 className="line-clamp-2 text-xl font-bold leading-snug sm:line-clamp-none sm:text-2xl"><span dir="auto">{title}</span></h1>
           {badge}
         </div>
         <p className="mt-1.5 hidden flex-wrap items-center gap-y-1 text-sm text-muted-foreground sm:flex [&>span+span]:ms-3 [&>span+span]:border-s [&>span+span]:border-border [&>span+span]:ps-3" data-testid="hub-numbers">{items}</p>

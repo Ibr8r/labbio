@@ -5,6 +5,18 @@ import { Num, Tag } from "@/components/app/ui";
 import type { Outputs } from "./common";
 import { stageText, type L } from "./txLabels";
 
+/** On a phone a row of steps or records scrolls sideways: bring the current one into view (callback ref, no page scroll). */
+export function keepCurrentInView(el: HTMLElement | null) {
+  if (!el) return;
+  requestAnimationFrame(() => {
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    const cur = el.querySelector<HTMLElement>('[aria-current="page"], [aria-current="step"]');
+    if (!cur) return;
+    const box = el.getBoundingClientRect(), c = cur.getBoundingClientRect();
+    el.scrollLeft += c.left + c.width / 2 - (box.left + box.width / 2);
+  });
+}
+
 type View = Outputs["transaction"]["state"];
 type Part = View["parts"][number];
 type Tri = "yes" | "no" | "unknown";
@@ -47,7 +59,7 @@ export function ClosingLevels({ part }: { part: Pick<Part, "closing" | "reasons"
 
 function Steps({ steps, on, done, count, labels }: { steps: string[]; on: Set<string>; done: Set<string>; count?: Partial<Record<string, number>>; labels?: Partial<Record<string, string>> }) {
   const { L } = useI18n();
-  return <ol className="flex w-max items-center gap-1" data-testid="tx-stage-steps">
+  return <ol className="flex w-max items-center gap-1 sm:w-auto sm:flex-wrap sm:gap-y-1.5" data-testid="tx-stage-steps">
     {steps.map((st, i) => {
       const isOn = on.has(st), isDone = done.has(st);
       return <li key={st} className="flex items-center gap-1" aria-current={isOn ? "step" : undefined} data-stage={st} data-state={isOn ? "current" : isDone ? "done" : "todo"}>
@@ -74,7 +86,7 @@ export function TransactionStageBar({ v, focus, onProject }: { v: View; focus: P
     const at = steps.indexOf(focus.stage);
     return <div className="space-y-1.5" data-testid="tx-stage-bar" data-mode="part">
       {SIDE.includes(focus.stage) ? <Tag tone={focus.stage === "held" ? "red" : "neutral"}>{stageText(L, focus.stage)}</Tag>
-        : <div className="scroll-x -mx-1 px-1"><Steps steps={steps} on={new Set([focus.stage])} done={new Set(at > 0 ? steps.slice(0, at) : [])} labels={focus.labels} /></div>}
+        : <div className="scroll-x no-scrollbar fade-x -mx-1 px-1 sm:overflow-visible" ref={keepCurrentInView}><Steps steps={steps} on={new Set([focus.stage])} done={new Set(at > 0 ? steps.slice(0, at) : [])} labels={focus.labels} /></div>}
       <ClosingLevels part={focus} />
     </div>;
   }
@@ -91,7 +103,7 @@ export function TransactionStageBar({ v, focus, onProject }: { v: View; focus: P
   const phase = v.stage === "competition" || v.stage === "evaluation" ? v.competition.phase : null;
   return <div className="space-y-1" data-testid="tx-stage-bar" data-mode="transaction">
     {SIDE.includes(v.stage) ? <Tag tone={v.stage === "held" ? "red" : "neutral"}>{stageText(L, v.stage)}</Tag>
-      : <div className="scroll-x -mx-1 px-1"><Steps steps={steps} on={on} done={done} count={count} labels={labels} /></div>}
+      : <div className="scroll-x no-scrollbar fade-x -mx-1 px-1 sm:overflow-visible" ref={keepCurrentInView}><Steps steps={steps} on={on} done={done} count={count} labels={labels} /></div>}
     {phase && <p className="text-xs text-muted-foreground">{competitionText(L, v.competition.steps, phase)}</p>}
     {v.stage === "multi" && <p className="text-xs text-muted-foreground">{L("أجزاء هذه المعاملة في مراحل مختلفة؛ لكل جزء مساره في صفحته.", "This transaction's parts stand at different stages; each part has its own path on its page.")}</p>}
   </div>;

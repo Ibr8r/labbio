@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAccountKey } from "@/components/app/HeaderMenus";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Outputs } from "./common";
-import { TransactionStageBar } from "./TransactionStageBar";
+import { keepCurrentInView, TransactionStageBar } from "./TransactionStageBar";
 
 type View = Outputs["transaction"]["state"];
 type Part = View["parts"][number];
@@ -64,8 +64,8 @@ export function RelatedRecords({ requestId, projectId, current, currentId }: {
   // the part this page shows (a project, its contract or one of its invoices), for the stage bar of its type
   const focus = v.parts.find((p) => p.projectId === projectId || p.projectId === currentId || p.contractId === currentId) ?? null;
   return (<div className="space-y-2">
-    <nav aria-label={L("سجلات هذه المعاملة", "Records of this transaction")} className="scroll-x -mx-1 px-1" data-testid="related-records">
-      <ol className="flex w-max items-center gap-1">
+    <nav aria-label={L("سجلات هذه المعاملة", "Records of this transaction")} className="scroll-x no-scrollbar fade-x -mx-1 px-1 sm:overflow-visible" data-testid="related-records" ref={keepCurrentInView}>
+      <ol className="flex w-max items-center gap-1 sm:w-auto sm:flex-wrap sm:gap-y-1.5">
         {steps.map((s, i) => {
           const I = s.icon;
           const sep = i > 0 ? <span aria-hidden className="text-muted-foreground/50">›</span> : null;
