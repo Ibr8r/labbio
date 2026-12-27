@@ -307,9 +307,10 @@ export const groupRequestRouter = router({
       const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).for("update"))[0];
       if (!r) throw notFound("Request");
       if (r.buyerUserId === a.user.id) throw forbidden("The organizer stops the group instead");
-      if (!groupJoinable(r)) throw badRequest("Offers have closed: you are part of this group until award");
+      // S2: membership first, so a non-member learns nothing about the group's state
       const mine = (await tx.select().from(s.requestGroupMembers).where(and(eq(s.requestGroupMembers.requestId, r.id), eq(s.requestGroupMembers.userId, a.user.id), eq(s.requestGroupMembers.status, "joined"))).limit(1))[0];
       if (!mine) throw notFound("Group");
+      if (!groupJoinable(r)) throw badRequest("Offers have closed: you are part of this group until award");
       await tx.update(s.requestGroupMembers).set({ status: "left", leftAt: new Date() }).where(eq(s.requestGroupMembers.id, mine.id));
       await syncPublishedUnits(tx, r);
       await notify(tx, [r.buyerUserId], { type: "group.left", titleAr: "غادر جار طلبك الجماعي", titleEn: "A neighbour left your group request", bodyAr: r.title.slice(0, 120), bodyEn: r.title.slice(0, 120), link: `/app/requests/${r.id}` });

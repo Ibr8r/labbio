@@ -122,7 +122,7 @@ export async function openConversation(tx: DbOrTx, actor: Actor, t: ConvTarget):
   if (!meta.memberIds.some((m) => m.userId === actor.user.id)) throw forbidden("You are not a participant in this conversation");
   const id = newId();
   const subject = t.disputeId ? `dispute:${t.disputeId}` : t.ticketId ? `ticket:${t.ticketId}` : (meta.subject ?? t.subject ?? null);
-  await tx.insert(s.conversations).values({ id, hoodListingId: t.hoodListingId ?? null, requestId: meta.requestId, projectId: meta.projectId, quotationId: t.quotationId ?? null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
+  await tx.insert(s.conversations).values({ id, hoodListingId: t.hoodListingId ?? null, requestId: meta.requestId, projectId: meta.projectId, quotationId: meta.type === "request" && meta.requestId ? (t.quotationId ?? null) : null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
   const seen = new Set<number>();
   for (const m of meta.memberIds) {
     if (seen.has(m.userId)) continue;

@@ -16,7 +16,7 @@ const WORD_AR: Record<string, string> = {
   dispatched: "مُرسَل للتسليم", delivered: "تم التسليم", returned: "مُرجَع", unverified: "غير موثّق", verified: "موثّق",
   renewal_due: "بحاجة إلى تجديد", lapsed: "منتهي", revoked: "ملغى", not_started: "لم يبدأ", on_hold: "معلّق", paused: "متوقف",
   // record names used in "<X> not found"
-  Suggestion: "الاقتراح", Listing: "الإعلان", Answer: "الرد", Note: "الملاحظة", Group: "المجموعة", Campaign: "الحملة", "Neighbourhood offer": "عرض الحارة", Building: "البناية", "API key": "مفتاح الربط", Webhook: "عنوان الإشعار", Resident: "الساكن", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
+  Suggestion: "الاقتراح", Listing: "الإعلان", Answer: "الرد", Note: "الملاحظة", Group: "المجموعة", Approval: "طلب الموافقة", Campaign: "الحملة", "Neighbourhood offer": "عرض الحارة", Building: "البناية", "API key": "مفتاح الربط", Webhook: "عنوان الإشعار", Resident: "الساكن", Package: "الباقة", "Visit time": "موعد الزيارة", Site: "الموقع",
   Addendum: "الملحق", "Withdrawal request": "طلب السحب", Template: "القالب", "Warranty claim": "طلب الضمان", "Excluded provider": "المزوّد المستبعد", fixed: "تمت معالجته", Application: "طلب التأهيل", "Approval policy": "سياسة الموافقة", Auction: "المزاد", Bid: "المزايدة",
   "Bid bond": "ضمان العطاء", Branch: "الفرع", Category: "التصنيف", Contract: "العقد", Conversation: "المحادثة", Dispute: "النزاع",
   "Deletion request": "طلب الحذف", "Cost center": "مركز التكلفة", Device: "الجهاز", Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", "Stand-in": "التفويض", Alert: "التنبيه", Message: "الرسالة", Order: "الطلبية",
@@ -719,6 +719,8 @@ type Pattern = readonly [RegExp, (m: RegExpExecArray) => string | null];
 
 /** Messages with values filled in. Each pattern must match the whole message. */
 export const SERVER_ERROR_PATTERNS_AR: readonly Pattern[] = [
+  // U5: input validation, one sentence naming the field (server/_core/errorShape)
+  [/^Check the field "(.+)": (.+)$/, (m) => `راجع الحقل «${m[1]}»: ${serverErrorAr(m[2]) ?? "القيمة غير صالحة"}`],
   [/^A company can have up to (\d+) active keys$/, (m) => `يمكن للشركة امتلاك ${m[1]} مفاتيح فعّالة كحد أقصى`],
   [/^A company can have up to (\d+) webhooks$/, (m) => `يمكن للشركة امتلاك ${m[1]} عناوين إشعار كحد أقصى`],
   [/^"(.+)" is too long$/, (m) => `«${m[1]}» طويل جداً`],

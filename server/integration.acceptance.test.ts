@@ -10890,3 +10890,70 @@ suite("E2E-M1: the server bills only what the contract has earned; disputes and 
     await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+suite("E2E-S1/S2: a record links only what its author may see, and who-may-act is checked before any state is told", () => {
+  it("a support ticket names only a request its author is a party to", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const owner = await mkUser("S1 owner");
+    const outsider = await mkUser("S1 outsider");
+    const oc = caller(owner);
+    const r = await publish(oc, reqInput(cat));
+    const { c: pc } = await newProvider("S1", cat);
+    const items = await reqItems(r.id);
+    await quoteFor(pc, r.id, [{ description: "Work", quantity: String(items[0]?.quantity ?? "1"), unitPrice: "500", requestItemId: items[0]?.id }]);
+    const body = { subject: "About this request", category: "technical", message: "I need help with the request named in this ticket." };
+    // a stranger cannot attach another account's request to a ticket, nor learn whether it exists
+    await expect(caller(outsider).support.create({ ...body, requestId: r.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(outsider).support.create({ ...body, requestId: "01NOSUCHREQUEST00000000000" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await db().select().from(s.supportTickets).where(and(eq(s.supportTickets.userId, outsider.id), eq(s.supportTickets.requestId, r.id)))).toHaveLength(0);
+    // the buyer and a provider that quoted on it may
+    const mine = (await oc.support.create({ ...body, requestId: r.id })) as { id: string };
+    const prov = (await pc.support.create({ ...body, requestId: r.id })) as { id: string };
+    const rows = await db().select().from(s.supportTickets).where(inArray(s.supportTickets.id, [mine.id, prov.id]));
+    expect(rows.map((x) => x.requestId)).toEqual([r.id, r.id]);
+    // a ticket without a request still works
+    expect(((await caller(outsider).support.create(body)) as { id: string }).id).toBeTruthy();
+  });
+
+  it("a conversation keeps an offer id only when it was checked against its request", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const other = await mkUser("S1 other buyer");
+    const r = await publish(caller(other), reqInput(cat));
+    const { c: pc } = await newProvider("S1b", cat);
+    const items = await reqItems(r.id);
+    const q = await quoteFor(pc, r.id, [{ description: "Work", quantity: String(items[0]?.quantity ?? "1"), unitPrice: "400", requestItemId: items[0]?.id }]);
+    const u = await mkUser("S1 ticket owner");
+    const uc = caller(u);
+    const t = (await uc.support.create({ subject: "Help", category: "technical", message: "A question about my account settings page." })) as { id: string };
+    const conv = (await uc.messaging.open({ ticketId: t.id, quotationId: (q as { id: string }).id })) as { id: string };
+    const row = (await db().select().from(s.conversations).where(eq(s.conversations.id, conv.id)))[0];
+    expect(row.quotationId).toBeNull();
+  });
+
+  it("an approval answers a non-member with the same refusal whatever its state (S2)", async () => {
+    const owner = await mkUser("S2 owner", "user", `s2-o-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const approver = await mkUser("S2 approver", "user", `s2-a-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: approver.id, orgRole: "approver", status: "active" });
+    await oc.org.saveApprovalPolicy({ orgId, name: "All purchases", entityType: "service_request", steps: [{ step: 1, orgRole: "approver" }], preventSelfApproval: true, isActive: true });
+    const r = await publish(oc, reqInput(catIds["air-conditioning-installation"], { buyerOrgId: orgId }));
+    const ar = (await caller(approver).org.myApprovals({ orgId })).find((x) => x.entityId === r.id)!;
+    const outsider = caller(await mkUser("S2 outsider"));
+    const pendingErr = await outsider.request.decideApproval({ approvalRequestId: ar.id, decision: "approved" }).catch((e: { code: string }) => e.code);
+    await caller(approver).request.decideApproval({ approvalRequestId: ar.id, decision: "approved" });
+    const decidedErr = await outsider.request.decideApproval({ approvalRequestId: ar.id, decision: "rejected" }).catch((e: { code: string }) => e.code);
+    // before: a stranger was told "Approval is not pending" once it was decided
+    expect(pendingErr).toBe("FORBIDDEN");
+    expect(decidedErr).toBe("FORBIDDEN");
+    await expect(outsider.request.decideApproval({ approvalRequestId: "01NOSUCHAPPROVAL0000000000", decision: "approved" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the member still gets the state message
+    await expect(caller(approver).request.decideApproval({ approvalRequestId: ar.id, decision: "approved" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Approval is not pending" });
+  });
+
+  it("leaving a group tells a non-member nothing about the group's state (S2)", async () => {
+    const r = await publish(caller(await mkUser("S2 group owner")), reqInput(catIds["air-conditioning-installation"]));
+    await expect(caller(await mkUser("S2 stranger")).groupRequest.leave({ requestId: r.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});

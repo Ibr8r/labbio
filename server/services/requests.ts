@@ -1173,8 +1173,10 @@ export const requestRouter = router({
     const d = db();
     return d.transaction(async (tx) => {
       const ar = (await tx.select().from(s.approvalRequests).where(eq(s.approvalRequests.id, input.approvalRequestId)))[0];
-      if (!ar || ar.status !== "pending") throw badRequest("Approval is not pending");
+      // S2: who may decide is checked before anything about the approval's state is said
+      if (!ar) throw notFound("Approval");
       const mem = requireOrgCap(a, ar.orgId, "request.approve");
+      if (ar.status !== "pending") throw badRequest("Approval is not pending");
       const policy = ar.policyId ? (await tx.select().from(s.approvalPolicies).where(eq(s.approvalPolicies.id, ar.policyId)))[0] : null;
       if (policy?.preventSelfApproval && ar.requestedByUserId === a.user.id) throw forbidden("You cannot approve your own request");
       const steps = (policy?.steps as Array<{ step: number; orgRole: string; userId?: number; slaHours?: number }> | undefined)?.sort((x, y) => x.step - y.step) ?? [];

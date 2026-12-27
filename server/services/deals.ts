@@ -977,6 +977,15 @@ export const supportRouter = router({
     rateLimit(`support:${a.user.id}`, 20, 60_000);
     const d = db();
     return d.transaction(async (tx) => {
+      // S1: a ticket may name only a request its author may see (its buyer side, or a provider it reaches)
+      if (input.requestId) {
+        const r = await first(tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)));
+        if (!r) throw notFound("Request");
+        let mayLink = false;
+        try { assertBuyerAccess(a, r, "quote.view"); mayLink = true; } catch { /* not the buyer side */ }
+        if (!mayLink) mayLink = (await (await import("./requests")).providerRequestAccess(tx, a, r)).canSee;
+        if (!mayLink) throw notFound("Request");
+      }
       const id = newId();
       const ticketNo = await nextDocNo(tx, "LAB-TKT");
       const sla = input.priority === "urgent" ? 2 : input.priority === "high" ? 8 : 24;
