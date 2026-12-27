@@ -363,7 +363,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     canInvoice && !d.paymentStages?.length ? <Button key="inv" size="sm" onClick={() => setInvoiceForm(true)}><Plus className="size-4" />{L("إصدار فاتورة", "Create invoice")}</Button> : null,
   ].filter(Boolean);
   return <div className="space-y-4 pb-16 lg:pb-14 lg:pe-10">
-    <TransactionHeader back={<div className="space-y-2"><BackLink href={`${base}/projects`} label={t("nav.projects")} /><RelatedRecords projectId={d.id} current="project" currentId={d.id} /></div>} title={d.request.title} badge={<StatusBadge kind="project" status={d.status} />}
+    <TransactionHeader back={<div className="space-y-2"><BackLink href={`${base}/projects`} label={t("nav.projects")} /><RelatedRecords projectId={d.id} current="project" currentId={d.id} /></div>} title={d.request.title} badge={<span className="inline-flex flex-wrap items-center gap-1.5"><StatusBadge kind="project" status={d.status} />{d.progressSplit.deliveryState === "rejected" && <Tag tone="urgent" data-testid="delivery-rejected">{L("التسليم مرفوض — بانتظار التصحيح", "Delivery rejected — awaiting correction")}</Tag>}</span>}
       refs={[{ label: L("المشروع", "Project"), value: d.projectNo }, { label: d.contract.type === "purchase_order" || d.contract.type === "lpo" ? L("أمر الشراء", "PO") : L("العقد", "Contract"), value: d.contract.contractNo }]}
       parties={[{ label: L("العميل", "Client"), value: names.client ?? L("العميل المعتمد للطلب", "Client on the awarded request"), icon: d.buyerOrg ? Building2 : UserRound }, { label: L("المزوّد", "Provider"), value: d.provider?.displayName ?? "—", icon: Building2 }]}
       dates={[{ label: L("الطلب", "Request"), value: d.request.requestNo }, ...(d.startDate ? [{ label: L("البدء", "Start"), value: fmtDate(d.startDate, locale) }] : []), ...(d.endDate ? [{ label: L("الانتهاء", "End"), value: fmtDate(d.endDate, locale) }] : [])]} />
@@ -395,7 +395,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     </Tabs></div>
       </div>
       <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-3">
-        <div className="order-2 min-w-0 lg:order-none"><TransactionFinance projectId={d.id} progress={d.progress} /></div>
+        <div className="order-2 min-w-0 lg:order-none"><TransactionFinance projectId={d.id} progress={d.progressSplit} /></div>
         <div className="order-5 min-w-0 lg:order-none"><RecentActivity d={d} onTimeline={() => openTab("timeline")} /></div>
       </div>
     </div>

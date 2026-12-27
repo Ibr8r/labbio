@@ -14,6 +14,7 @@ import { Money, Num, Tag, type StatusKind } from "@/components/app/ui";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { PENDING_KIND } from "./Pending";
 import type { Outputs, ProjectData } from "./common";
+import type { ProjectProgress } from "@shared/projectProgress";
 
 type PendingItem = Outputs["pending"]["list"]["items"][number];
 
@@ -220,7 +221,7 @@ export function smartCards({ d, base, items, can, L, statusText, extras, show, h
     // tax invoices (LAB-INV) and payment claims (LAB-PAY) are counted apart; a company role without invoice.view sees none
     { key: "invoices", icon: Receipt, label: L("الفواتير والمطالبات", "Invoices & claims"), value: d.invoicesRestricted ? dash : <Num>{billingDocs.length}</Num>, sub: d.invoicesRestricted ? L("غير متاحة لدورك", "Not for your role") : billingSub, tab: "billing", attention: !d.invoicesRestricted && waits("pay_invoice", "confirm_payment") },
     { key: "stages", icon: CalendarClock, label: L("خطة الدفعات", "Payment plan"), value: can.paymentsTab && stages.length ? <Num>{stages.filter((x) => x.state === "paid").length}/{stages.length}</Num> : dash, tab: can.paymentsTab && stages.length ? "payments" : "billing", attention: can.paymentsTab && (waits("claim_stage") || stages.some((x) => x.state === "due")) },
-    { key: "deliveries", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: <Num>{d.deliveryReceipts.length}</Num>, tab: "delivery", attention: waits("accept_delivery") },
+    { key: "deliveries", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: <Num>{d.deliveryReceipts.length}</Num>, sub: d.progressSplit?.deliveryState === "rejected" ? <span className="text-destructive">{L("مرفوض — بانتظار التصحيح", "Rejected — awaiting correction")}</span> : undefined, tab: "delivery", attention: waits("accept_delivery") || d.progressSplit?.deliveryState === "rejected" },
     { key: "changes", icon: FileDiff, label: L("أوامر التغيير", "Change orders"), value: <Num>{d.changeOrders.length}</Num>, sub: openChanges > 0 ? <>{L("مفتوح", "open")} <Num>{openChanges}</Num></> : undefined, tab: "delivery", attention: waits("approve_change") },
     { key: "documents", icon: FolderOpen, label: L("المستندات", "Documents"), value: hub ? <Num>{hub.documents}</Num> : dash, tab: "documents" },
     { key: "timeline", icon: History, label: L("الخط الزمني", "Timeline"), value: L("السجل الكامل", "Full record"), text: true, tab: "timeline" },
@@ -311,7 +312,32 @@ export function RecentActivity({ d, onTimeline }: { d: ProjectData; onTimeline?:
 }
 
 /** Short summary first (value, paid, owed now, left, the two progress bars); the full figures open below it. */
-export function TransactionFinance({ projectId, progress }: { projectId: string; progress: number }) {
+/** E2E-M2: the delivery state in words; a rejected delivery says it waits for the provider's correction. */
+export function deliveryStateText(L: (ar: string, en: string) => string, p: ProjectProgress) {
+  return p.deliveryState === "rejected" ? L("مرفوض — بانتظار التصحيح", "Rejected — awaiting correction")
+    : p.deliveryState === "submitted" ? L("سُلِّم — بانتظار قبول العميل", "Handed over — awaiting the client's acceptance")
+    : p.deliveryState === "accepted" ? L("مقبول", "Accepted")
+    : p.deliveryState === "partial" ? L("تسليم جزئي", "Partial delivery")
+    : L("لم يُسلَّم بعد", "Not handed over yet");
+}
+
+/** E2E-M2: execution, delivery, acceptance and settlement as four bars, never one mixed number. */
+function ProgressBars({ progress, settlement }: { progress: ProjectProgress; settlement?: number | null }) {
+  const { L } = useI18n();
+  const Row = ({ label, value, tone, note, warn, testId }: { label: string; value: number; tone: string; note?: string; warn?: boolean; testId: string }) => <div data-testid={testId}>
+    <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{label}{note && <span className={`ms-1 ${warn ? "font-semibold text-destructive" : ""}`}>· {note}</span>}</span><Num>{value}%</Num></div>
+    <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}><div className={`h-full rounded-full ${tone}`} style={{ width: `${value}%` }} /></div>
+  </div>;
+  const rejected = progress.deliveryState === "rejected";
+  return <div className="space-y-2" data-testid="hub-progress">
+    <Row testId="progress-execution" label={L("التنفيذ", "Execution")} value={progress.execution} tone="bg-sky-500" />
+    <Row testId="progress-delivery" label={L("التسليم", "Delivery")} value={progress.delivery} tone={rejected ? "bg-destructive" : "bg-indigo-500"} note={deliveryStateText(L, progress)} warn={rejected} />
+    <Row testId="progress-acceptance" label={L("الاستلام والقبول", "Receipt and acceptance")} value={progress.acceptance} tone="bg-teal-600" />
+    {settlement != null && <Row testId="progress-settlement" label={L("التسوية المالية", "Financial settlement")} value={settlement} tone="bg-emerald-500" />}
+  </div>;
+}
+
+export function TransactionFinance({ projectId, progress }: { projectId: string; progress: ProjectProgress }) {
   const { L } = useI18n();
   const [open, setOpen] = useState(false);
   const q = trpc.project.finance.useQuery({ id: projectId });
@@ -320,17 +346,13 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
   if (!f) return null;
   const cur = f.currency;
   const m = (v: string) => <Money value={v} currency={cur} />;
-  const Bar = ({ label, value, tone }: { label: string; value: number; tone: string }) => <div>
-    <div className="flex justify-between text-xs text-muted-foreground"><span>{label}</span><Num>{value}%</Num></div>
-    <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}><div className={`h-full rounded-full ${tone}`} style={{ width: `${value}%` }} /></div>
-  </div>;
   const valueParts = <p className="mt-0.5 text-xs text-muted-foreground">{L("الأصلية", "Original")} {m(f.original)}{Number(f.approvedChanges) !== 0 && <> · {L("التغييرات المعتمدة", "Approved changes")} {Number(f.approvedChanges) > 0 ? "+" : ""}{m(f.approvedChanges)}</>}</p>;
   if (f.restricted) return <section className="surface p-3 sm:p-4" data-testid="hub-finance">
     <h2 className="flex items-center gap-2 text-base font-bold"><Wallet className="size-5 text-primary" aria-hidden />{L("الملخص المالي", "Financial summary")}</h2>
     <p className="mt-2 text-xs text-muted-foreground">{L("قيمة العقد الحالية", "Current contract value")}</p>
     <p className="text-xl font-bold">{m(f.current)}</p>{valueParts}
     <p className="mt-3 text-xs text-muted-foreground" data-testid="hub-finance-restricted">{L("تفاصيل المطالبات والمدفوعات غير متاحة لدورك في الشركة.", "Claims and payments are not available for your role in the company.")}</p>
-    <div className="mt-3"><Bar label={L("تقدّم التنفيذ", "Work progress")} value={progress} tone="bg-sky-500" /></div>
+    <div className="mt-3"><ProgressBars progress={progress} /></div>
   </section>;
   const late = Number(f.overdue) > 0;
   const rows: Array<[string, ReactNode, string?]> = [
@@ -375,10 +397,7 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
           <div className="p-2"><p className="text-[11px] text-muted-foreground">{L("مستحق الآن", "Owed now")}</p><p className={`text-sm font-semibold ${late ? "text-destructive" : ""}`}>{m(f.owed)}</p>{late && <p className="text-[11px] text-destructive">{L("منها متأخر", "of which overdue")} {m(f.overdue)}</p>}</div>
           <div className="p-2"><p className="text-[11px] text-muted-foreground">{L("المتبقي", "Remaining")}</p><p className="text-sm font-semibold">{m(f.remaining)}</p></div>
         </div>
-        <div className="mt-3 space-y-2">
-          <Bar label={L("نسبة التحصيل", "Collected")} value={f.collectionPct} tone="bg-emerald-500" />
-          <Bar label={L("تقدّم التنفيذ", "Work progress")} value={progress} tone="bg-sky-500" />
-        </div>
+        <div className="mt-3"><ProgressBars progress={progress} settlement={f.collectionPct} /></div>
         <button type="button" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="hub-finance-toggle">
           {open ? L("إخفاء التفاصيل المالية", "Hide financial details") : L("التفاصيل المالية", "Financial details")}<ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
         </button>

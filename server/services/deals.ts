@@ -53,6 +53,7 @@ import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
 import { counterpartiesFor } from "./partyNames";
 import { earnedFor, projectFinance, splitDisputed } from "./projectFinance";
+import { projectProgress } from "../../shared/projectProgress";
 import { financialClosingFor } from "./projectClosing";
 import { heavyReadGuard } from "./heavyReads";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
@@ -694,6 +695,8 @@ export const projectRouter = router({
     const warranty = warrantyOf(p, contract.snapshot);
     return {
       ...p, side, milestones: ms.map((m) => ({ ...m, files: proof.byMilestone.get(m.id) ?? [] })),
+      // E2E-M2: execution, delivery and acceptance apart (settlement comes from project.finance)
+      progressSplit: projectProgress({ status: p.status, milestones: ms, receipts }),
       warranty: { months: warranty.months, endsAt: warranty.endsAt, active: warranty.active, daysLeft: warranty.daysLeft },
       warrantyClaims: await claimsOf(d, p.id, proof.byClaim), contract: { id: contract.id, contractNo: contract.contractNo, type: contract.type, status: contract.status, buyerSignedAt: contract.buyerSignedAt, providerSignedAt: contract.providerSignedAt, total: contract.total, currency: contract.currency, snapshot: contract.snapshot },
       request: { id: req.id, requestNo: req.requestNo, title: req.title, emirateCode: req.emirateCode, city: req.city, privateAddress: side === "provider" || side === "buyer" ? req.privateAddress : null },

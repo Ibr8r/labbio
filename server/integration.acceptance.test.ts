@@ -10859,6 +10859,12 @@ suite("E2E-M1: the server bills only what the contract has earned; disputes and 
     expect([after.status, after.total, after.amountPaid, after.subtotal, after.taxTotal]).toEqual([before.status, before.total, before.amountPaid, before.subtotal, before.taxTotal]);
     expect((await fin()).billableNow).toBe("0.00");
     await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // E2E-M2: four figures apart; the rejected delivery is named and the project is not received
+    type Pg = { progressSplit: { execution: number; delivery: number; deliveryState: string; acceptance: number; received: boolean } };
+    for (const c of [bc, pv.c]) {
+      const pg = ((await c.project.get({ id: aw.projectId })) as unknown as Pg).progressSplit;
+      expect(pg).toMatchObject({ execution: 100, delivery: 0, deliveryState: "rejected", acceptance: 75, received: false });
+    }
   });
 
   it("two invoices for the rest at the same moment: one is issued, the other refused; nothing is billed twice", async () => {
