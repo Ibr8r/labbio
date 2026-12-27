@@ -154,19 +154,16 @@ function eventView(kind: EventKind, L: L): { icon: LucideIcon; text: string; ton
   return m[kind] ?? { icon: Clock, text: kind };
 }
 
-/** Status words beside an event (the record's state now), from the enums the records already use. */
-function statusWord(s: string, L: L) {
-  const m: Record<string, string> = {
-    pending: L("قيد الانتظار", "Pending"), approved: L("معتمد", "Approved"), rejected: L("مرفوض", "Rejected"), cancelled: L("ملغى", "Cancelled"),
-    reported: L("بانتظار التأكيد", "Awaiting confirmation"), pending_confirmation: L("بانتظار التأكيد", "Awaiting confirmation"), confirmed: L("مؤكدة", "Confirmed"), failed: L("لم تُؤكَّد", "Not confirmed"), refunded: L("مستردة", "Refunded"),
-    issued: L("صادرة", "Issued"), sent: L("مرسلة", "Sent"), overdue: L("متأخرة", "Overdue"), paid: L("مدفوعة", "Paid"), partially_paid: L("مدفوعة جزئياً", "Partly paid"), void: L("ملغاة", "Void"),
-    submitted: L("مقدَّم", "Submitted"), accepted: L("مقبول", "Accepted"), completed: L("مكتمل", "Completed"), in_progress: L("قيد التنفيذ", "In progress"),
-    open: L("مفتوح", "Open"), under_review: L("قيد المراجعة", "Under review"), awaiting_response: L("بانتظار الرد", "Awaiting response"), escalated: L("مصعّد", "Escalated"), resolved_buyer: L("حُسم للعميل", "Resolved for client"), resolved_provider: L("حُسم للمزوّد", "Resolved for provider"), resolved_split: L("حُسم بالتقاسم", "Resolved split"),
-    fixed: L("أُصلح", "Fixed"), closed: L("مغلق", "Closed"), declined: L("مرفوض", "Declined"), requested: L("مطلوب", "Requested"), received: L("مستلَم", "Received"),
-    proposed: L("مقترح", "Proposed"), active: L("ساري", "Active"), ended: L("منتهٍ", "Ended"), processed: L("نُفّذ", "Processed"), done: L("منفذة", "Done"), scheduled: L("مجدولة", "Scheduled"), missed: L("فائتة", "Missed"),
-    signed_buyer: L("وقّعه العميل", "Signed by client"), signed_provider: L("وقّعه المزوّد", "Signed by provider"), draft: L("مسودة", "Draft"), disputed: L("عليه نزاع", "Disputed"),
-  };
-  return m[s] ?? s;
+/**
+ * Status beside an event, from the one status dictionary (W9): the timeline shows a status only on the events that
+ * close a record (a resolved dispute, a closed warranty claim), and the record's kind comes from the event's name.
+ */
+const EVENT_STATUS_KIND: Array<[string, string]> = [["dispute_", "dispute"], ["warranty_", "claim"], ["contract_", "contract"], ["invoice_", "invoice"], ["payment_", "payment"], ["refund_", "refund"], ["milestone_", "milestone"], ["change_", "change"], ["return_", "return"], ["maintenance_", "plan"], ["visit_", "visit"], ["delivery_", "receipt"], ["approval_", "approval"]];
+function statusWord(kind: string, status: string, t: (k: string) => string) {
+  const k = EVENT_STATUS_KIND.find(([p]) => kind.startsWith(p))?.[1];
+  const key = k ? `st.${k}.${status}` : null;
+  const v = key ? t(key) : status;
+  return v === key ? status : v;
 }
 
 const FILTERS = [
@@ -180,7 +177,7 @@ const FILTERS = [
 
 /** The full timeline (loaded only when its section is opened): date and time, action, status, actor and document. */
 export function TransactionTimeline({ projectId, base, only }: { projectId: string; base: string; only?: "approvals" }) {
-  const { L, locale } = useI18n();
+  const { L, locale, t } = useI18n();
   const q = trpc.hub.timeline.useQuery({ id: projectId }, { staleTime: 30_000, retry: false });
   const [filter, setFilter] = useState<string>(only ?? "");
   const all = q.data?.events ?? [];
@@ -213,7 +210,7 @@ export function TransactionTimeline({ projectId, base, only }: { projectId: stri
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {e.amount != null && Number(e.amount) !== 0 && <Money value={e.amount} currency={e.currency ?? "AED"} />}
-                {e.status && <Tag tone="neutral">{statusWord(e.status, L)}</Tag>}
+                {e.status && <Tag tone="neutral">{statusWord(e.kind, e.status, t)}</Tag>}
                 {e.href && <Link href={`${base}/${e.href}`} className="text-xs font-medium text-primary hover:underline">{L("عرض", "View")}</Link>}
                 {e.pdf && <a href={e.pdf} target="_blank" rel="noopener" className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"><Download className="size-3.5" aria-hidden />PDF</a>}
               </div>

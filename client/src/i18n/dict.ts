@@ -43,6 +43,10 @@ const R: Row[] = [
   ["st.change.pending", "بانتظار الطرف الآخر"], ["st.change.buyer_approved", "وافق العميل"], ["st.change.provider_approved", "وافق المزود"], ["st.change.approved", "معتمد"], ["st.change.rejected", "مرفوض"], ["st.change.cancelled", "ملغى"],
   ["st.return.requested", "بانتظار القرار"], ["st.return.approved", "موافق عليه"], ["st.return.rejected", "مرفوض"], ["st.return.received", "تم الاستلام"], ["st.return.closed", "مغلق"],
   ["st.claim.open", "مفتوح"], ["st.claim.accepted", "مقبول"], ["st.claim.declined", "مرفوض"], ["st.claim.fixed", "أُصلح"], ["st.claim.closed", "مغلق"],
+  // R5: delivery receipts, maintenance visits and internal approvals (were words in single screens)
+  ["st.receipt.draft", "مسودة"], ["st.receipt.submitted", "بانتظار تأكيد العميل"], ["st.receipt.accepted", "مقبول"], ["st.receipt.rejected", "مرفوض"],
+  ["st.visit.scheduled", "مجدولة"], ["st.visit.done", "منفذة، بانتظار التأكيد"], ["st.visit.confirmed", "مؤكدة"], ["st.visit.missed", "فائتة"], ["st.visit.cancelled", "ملغاة"],
+  ["st.approval.pending", "بانتظار الموافقة"], ["st.approval.approved", "معتمد"], ["st.approval.rejected", "مرفوض"], ["st.approval.cancelled", "ملغى"],
   // enums
   ["type.service", "خدمة"], ["type.recurring", "خدمة دورية"], ["type.supply", "توريد"], ["type.rental", "إيجار"], ["type.multiphase", "متعدد المراحل"], ["type.tender", "منافسة"], ["type.rfi", "طلب معلومات"], ["type.rfq", "طلب عرض سعر"], ["type.rfp", "طلب عرض فني/مالي"],
   ["mode.rfq", "عروض أسعار"], ["mode.auction", "مزاد عكسي"], ["mode.sealed", "مزايدة مغلقة"],
@@ -85,6 +89,9 @@ const EN_ROWS: Record<string, string> = {
   "st.change.pending": "Awaiting the other party", "st.change.buyer_approved": "Client approved", "st.change.provider_approved": "Provider approved", "st.change.approved": "Approved", "st.change.rejected": "Rejected", "st.change.cancelled": "Cancelled",
   "st.return.requested": "Requested", "st.return.approved": "Approved", "st.return.rejected": "Rejected", "st.return.received": "Received", "st.return.closed": "Closed",
   "st.claim.open": "Open", "st.claim.accepted": "Accepted", "st.claim.declined": "Declined", "st.claim.fixed": "Fixed", "st.claim.closed": "Closed",
+  "st.receipt.draft": "Draft", "st.receipt.submitted": "Awaiting client confirmation", "st.receipt.accepted": "Accepted", "st.receipt.rejected": "Rejected",
+  "st.visit.scheduled": "Scheduled", "st.visit.done": "Done, awaiting confirmation", "st.visit.confirmed": "Confirmed", "st.visit.missed": "Missed", "st.visit.cancelled": "Cancelled",
+  "st.approval.pending": "Awaiting approval", "st.approval.approved": "Approved", "st.approval.rejected": "Rejected", "st.approval.cancelled": "Cancelled",
   "app.tagline": "Tell us what you need. Let professionals compete for your business.",
   "app.taglineEn": "Tell us what you need. Let professionals compete for your business.",
   "app.name": "LabiBid",

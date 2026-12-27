@@ -25,4 +25,12 @@ describe("status dictionary (W9)", () => {
     expect(projects).not.toMatch(/milestone: \(status: string\) => \(\{/);
     expect(projects).not.toMatch(/change: \(status: string\) => \(\{/);
   });
+  it("R5: the hub timeline and merchant returns read the dictionary too; receipts, visits and approvals are in it", () => {
+    const views = readFileSync(new URL("../pages/shared/TransactionHubViews.tsx", import.meta.url), "utf8");
+    const supplier = readFileSync(new URL("../pages/supplier/_shared.tsx", import.meta.url), "utf8");
+    expect(views).not.toMatch(/pending: L\("قيد الانتظار"/);
+    expect(supplier).not.toMatch(/requested: L\("بانتظار القرار"/);
+    for (const k of ["st.receipt.submitted", "st.visit.missed", "st.approval.pending"]) expect(dict.ar.get(k), k).toBeTruthy();
+    expect(dict.ar.get("st.return.requested")).toBe("بانتظار القرار"); // the merchant screens keep their words
+  });
 });
