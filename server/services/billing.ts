@@ -50,7 +50,7 @@ import { followRequest, moveAll, moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
-import { projectFinance } from "./projectFinance";
+import { earnedFor, projectFinance } from "./projectFinance";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
@@ -87,6 +87,17 @@ export const billingRouter = router({
       // an agreed payment schedule: one due stage per invoice, for that stage's amount (the last one takes what is left)
       let stageRef: { id: string; seq: number; label: string } | null = null;
       if (!plan && stages.length && !input.paymentStageId) throw badRequest("This contract has an agreed payment schedule: claim one due payment stage at a time");
+      // E2E-M1: with no agreed schedule, an invoice follows accepted work only (accepted milestones, or the accepted
+      // delivery for the whole value); a rejected delivery or work not yet accepted earns nothing new to bill
+      if (!plan && !stages.length) {
+        const { earned } = await earnedFor(tx, p, c);
+        const billable = D(earned).minus(invoiced);
+        if (billable.lte(0)) throw badRequest("Nothing is billable yet: without an agreed payment schedule an invoice follows accepted work (an accepted milestone or the accepted delivery)");
+        if (billable.lt(gross)) {
+          gross = billable;
+          lineDesc = `${input.type === "payment_claim" ? "Payment claim" : "Invoice"} for accepted work on ${p.projectNo}`;
+        }
+      }
       if (input.paymentStageId) {
         if (plan || !stages.length) throw badRequest("This project has no agreed payment schedule");
         const cl = await claimFor(tx, p, input.paymentStageId, round2(remaining));

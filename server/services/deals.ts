@@ -52,7 +52,7 @@ import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
 import { counterpartiesFor } from "./partyNames";
-import { projectFinance } from "./projectFinance";
+import { earnedFor, projectFinance, splitDisputed } from "./projectFinance";
 import { financialClosingFor } from "./projectClosing";
 import { heavyReadGuard } from "./heavyReads";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
@@ -708,6 +708,8 @@ export const projectRouter = router({
       canStart: side === "provider" && contract.status === "active",
       // R2 (A3/V13): what this person may do now, from the procedures' own checks (side, company capability, state)
       actions: await (await import("./availableActions")).projectActions(d, a, p),
+      // E2E-M1: why "issue invoice" is closed — nothing earned yet (null for whoever cannot see invoices)
+      billableNow: invoicesRestricted ? null : (await (await import("./projectFinance")).billableNow(d, p, contract)).billable,
       stage: (await stagesFor(d, [p], new Set(side === "provider" ? [p.id] : []))).get(p.id)!,
       paymentStages: restrictStages(await stageView(d, p, round2(D(contract.total).plus(changeTotal))), invoicesRestricted),
       invoicesRestricted,
@@ -734,7 +736,15 @@ export const projectRouter = router({
     try { partyAccess(a, parties, "either", "invoice.view"); } catch (e) { if (e instanceof TRPCError && e.code === "FORBIDDEN") restricted = true; else throw e; }
     const contract = await loadContract(d, p.contractId);
     const f = await projectFinance(d, p, contract);
-    if (!restricted) return { restricted: false as const, ...f };
+    if (!restricted) {
+      // E2E-M1: what the contract lets the provider bill now, and, during a dispute, the owed amount split into the
+      // part that covers earned value (undisputed) and the part held as disputed
+      const { earned, basis } = await earnedFor(d, p, contract);
+      const disputeOpen = (await d.select({ id: s.disputes.id }).from(s.disputes).where(and(eq(s.disputes.projectId, p.id), inArray(s.disputes.status, ["open", "under_review", "awaiting_response", "escalated"]))).limit(1)).length > 0;
+      const billable = D(earned).minus(f.claimed);
+      const split = splitDisputed({ owed: f.owed, paid: f.paid, credited: f.credited, earned, disputeOpen });
+      return { restricted: false as const, ...f, earned, earnedBasis: basis, billableNow: round2(billable.lt(0) ? D(0) : billable), billedAhead: round2(billable.lt(0) ? billable.neg() : D(0)), disputeOpen, undisputedOwed: split.undisputed, disputedOwed: split.disputed };
+    }
     return { restricted: true as const, currency: f.currency, original: f.original, approvedChanges: f.approvedChanges, current: f.current };
   }),
 

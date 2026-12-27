@@ -12,6 +12,7 @@ import type { OrgCapability } from "../domain/permissions";
 import type { Actor, DbOrTx } from "./core";
 import { DISPUTABLE_PROJECT, first, partyAccess, type DealParties } from "./deals";
 import { MAX_OPEN_CLAIMS, warrantyOf } from "./warranty";
+import { billableNow } from "./projectFinance";
 
 /** Claims that still count against the per-project limit (warranty.open). */
 const LIVE_CLAIMS = ["open", "accepted", "fixed"];
@@ -79,8 +80,9 @@ export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$
   if (buyerAccept && waitingReceipt) out.push({ key: "delivery.accept", targetId: waitingReceipt.id });
 
   // invoicing: the contract is signed and the work has started (agreed stages may fall due earlier: the stage card offers those)
+  // E2E-M1: and only while something is billable (accepted work, a due stage or a started period), as the server enforces
   if (sideWith(a, parties, "provider", "invoice.create") && ["active", "signed_buyer", "signed_provider", "completed", "disputed"].includes(c.status) && ["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) {
-    out.push({ key: "invoice.create", targetId: p.id });
+    if (Number((await billableNow(d, p, c)).billable) > 0) out.push({ key: "invoice.create", targetId: p.id });
   }
 
   const updater = sideWith(a, parties, "either", "project.update");

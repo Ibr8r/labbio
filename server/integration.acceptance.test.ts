@@ -165,6 +165,14 @@ async function quoteFor(c: Caller, requestId: string, lines: Array<{ description
   return (d as { id: string }).id;
 }
 
+/** E2E-M1: invoices follow accepted work — the provider reports each milestone done and the buyer accepts it. */
+async function acceptAllWork(prov: Caller, buyer: Caller, projectId: string, max = Infinity) {
+  for (const m of (await db().select().from(s.milestones).where(eq(s.milestones.projectId, projectId)).orderBy(s.milestones.sortOrder)).slice(0, max)) {
+    if (m.status === "pending" || m.status === "in_progress") await prov.project.completeMilestone({ projectId, milestoneId: m.id });
+    if (m.status !== "accepted") await buyer.project.decideMilestone({ milestoneId: m.id, accept: true });
+  }
+}
+
 async function reqItems(requestId: string) {
   return db().select().from(s.requestItems).where(eq(s.requestItems.requestId, requestId)).orderBy(s.requestItems.sortOrder);
 }
@@ -6344,6 +6352,7 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     expect(money(fin.current)).toBe((Math.round(Number(fin.original) * 100 + 65000) / 100).toFixed(2));
 
     // 6) invoice due dates: a reminder 3 days before, overdue once passed (both sides hear once), later reminders, part payment
+    await acceptAllWork(prov.c, oc, proj.id); // E2E-M1: invoices follow accepted work
     const inv = (await prov.c.billing.createInvoice({ projectId: proj.id, type: "invoice", dueInDays: 10 })) as { id: string };
     const due = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].dueDate!;
     const dayMs = 86_400_000;
@@ -6397,6 +6406,7 @@ suite("scenario 66: QA batch 1 — award equals the offer (fees and their tax), 
     await buyerX.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B4 Buyer" });
     expect((await ac[0].c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "B4 Provider" })).status).toBe("active");
     await ac[0].c.project.start({ id: aw.projectId });
+    await acceptAllWork(ac[0].c, buyerX, aw.projectId); // E2E-M1: invoices follow accepted work
     const inv = (await ac[0].c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { total: string };
     expect(Number(inv.total).toFixed(2)).toBe("6352.50");
   });
@@ -8789,6 +8799,7 @@ suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list 
     expect(await cell("live", "confirmed")).toBeUndefined();
     await bProv.c.project.start({ id: projectId });
     // an invoice for the whole value, paid and confirmed — but the work not yet accepted: still out
+    await acceptAllWork(bProv.c, bBuyerC, projectId); // E2E-M1: the milestones accepted, the delivery not yet
     const inv = (await bProv.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { id: string };
     const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
     const pay = (await bBuyerC.billing.reportPayment({ invoiceId: inv.id, amount: money(row.total), method: "bank_transfer", idempotencyKey: `mi2-pay-${Date.now()}` })) as { id: string };
@@ -8796,6 +8807,7 @@ suite("scenario MI2: market index phase 2 — P11, P14, P15, confirmed and list 
     expect((await detail()).excludedByDataset.live.confirmed.not_completed).toBeGreaterThanOrEqual(1);
     let proj = (await bBuyerC.project.get({ id: projectId })) as unknown as { milestones: Array<{ id: string; status: string }> };
     for (const m of proj.milestones) {
+      if (m.status === "accepted") continue; // E2E-M1: accepted before the invoice above
       await bProv.c.project.completeMilestone({ projectId, milestoneId: m.id });
       await bBuyerC.project.decideMilestone({ milestoneId: m.id, accept: true });
     }
@@ -9182,6 +9194,7 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     await vbc.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Buyer" });
     await pv.c.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Provider" });
     await pv.c.project.start({ id: award.projectId });
+    await acceptAllWork(pv.c, vbc, award.projectId); // E2E-M1: invoices follow accepted work
     const inv = (await pv.c.billing.createInvoice({ projectId: award.projectId, type: "invoice", dueInDays: 14 })) as { id: string };
     const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
     expect(money(row.total)).toBe(money(ctrs[0].total));
@@ -9203,6 +9216,9 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     const fin = (await vbc.project.finance({ id: projectId })) as { current: string; approvedChanges: string };
     expect(money(fin.approvedChanges)).toBe("105.00");
     expect(money(fin.current)).toBe(money(Number(contractTotal) + 105));
+    // E2E-M1: an approved increase is billed once the delivery is accepted
+    const dr = (await pv.c.project.submitDelivery({ projectId, type: "service_receipt", notes: "All work done, drain line included" })) as { receiptId: string };
+    await vbc.project.decideDelivery({ receiptId: dr.receiptId, accept: true });
     const inv = (await pv.c.billing.createInvoice({ projectId, type: "invoice", dueInDays: 14 })) as { id: string };
     const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
     expect(money(row.total)).toBe("105.00");
@@ -9285,6 +9301,7 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     await vbc.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Buyer" });
     await pv.c.contract.sign({ id: award.contractId, confirmRead: true, typedName: "VAT Provider" });
     await pv.c.project.start({ id: award.projectId });
+    await acceptAllWork(pv.c, vbc, award.projectId); // E2E-M1: invoices follow accepted work
     const inv = (await pv.c.billing.createInvoice({ projectId: award.projectId, type: "invoice", dueInDays: 14 })) as { id: string };
     const row = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
     expect(money(row.total)).toBe("500.00");
@@ -9352,6 +9369,7 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     await expect(bc.project.decideChange({ changeOrderId: co.id, approve: coRow.status !== "approved" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     // payment: the provider confirms the same report twice at once; it counts once
+    await acceptAllWork(prov.c, bc, aw.projectId); // E2E-M1: invoices follow accepted work
     const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
     const pay = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: "100.00", method: "bank_transfer", idempotencyKey: `r2-pay-${Date.now()}` })) as { id: string };
     const pay2 = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: "100.00", method: "bank_transfer", idempotencyKey: `r2-pay2-${Date.now()}` })) as { id: string };
@@ -9405,10 +9423,18 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     expect(await keys(prov.c)).toEqual(expect.arrayContaining(["project.start", "delivery.submit"]));
     expect(await keys(prov.c)).not.toContain("invoice.create"); // not before the work starts
     await prov.c.project.start({ id: aw.projectId });
-    expect(await keys(prov.c)).toEqual(expect.arrayContaining(["invoice.create", "milestone.complete", "change.propose", "dispute.open"]));
+    expect(await keys(prov.c)).toEqual(expect.arrayContaining(["milestone.complete", "change.propose", "dispute.open"]));
+    expect(await keys(prov.c)).not.toContain("invoice.create"); // E2E-M1: nothing billable until work is accepted
     expect(await keys(rc)).toEqual(["dispute.open"]); // M3 is a pending decision: today any member may open one
 
     // payments: the finance colleague reports, the owner (same company) cannot confirm, the provider can
+    // E2E-M1: invoices follow accepted work — the work is reported and accepted first (the owner is offered the decision)
+    for (const m of await db().select().from(s.milestones).where(eq(s.milestones.projectId, aw.projectId))) {
+      await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id });
+      expect(await keys(oc)).toContain("milestone.accept");
+      await oc.project.decideMilestone({ milestoneId: m.id, accept: true });
+    }
+    expect(await keys(prov.c)).toContain("invoice.create");
     const inv = (await prov.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 7 })) as { id: string; total: string };
     const pendingPay = async (u: User) => (await pendingFor(u.id)).some((i) => i.key === `bi:${inv.id}`);
     expect(await pendingPay(owner)).toBe(true);
@@ -9437,12 +9463,7 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     await fc.billing.confirmRefund({ refundId: rf.id, accept: false, note: "Not received yet" });
     expect((await acts(fc)).some((x) => x.key === "refund.confirm")).toBe(false);
 
-    // finish the work, then one review per side whoever writes it
-    for (const m of await db().select().from(s.milestones).where(eq(s.milestones.projectId, aw.projectId))) {
-      await prov.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id });
-      expect(await keys(oc)).toContain("milestone.accept");
-      await oc.project.decideMilestone({ milestoneId: m.id, accept: true });
-    }
+    // finish the work (milestones accepted above, before the invoice), then one review per side whoever writes it
     const rcpt = (await prov.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt" } as never)) as { receiptId: string };
     expect(await keys(oc)).toContain("delivery.accept");
     await oc.project.decideDelivery({ receiptId: rcpt.receiptId, accept: true });
@@ -9750,6 +9771,7 @@ suite("WF-1: transaction stage engine — read only, every account, partial and 
     await caller(n1).contract.sign({ id: pOf(n1.id).contractId, confirmRead: true, typedName: "WF N1" });
     await pa.c.contract.sign({ id: pOf(n1.id).contractId, confirmRead: true, typedName: "WF A" });
     await pa.c.project.start({ id: pOf(n1.id).id });
+    await acceptAllWork(pa.c, caller(n1), pOf(n1.id).id); // E2E-M1: invoices follow accepted work
     const inv = (await pa.c.billing.createInvoice({ projectId: pOf(n1.id).id, type: "invoice", dueInDays: 14 })) as { id: string };
 
     const so = await st(oc, draft.id);
@@ -10554,6 +10576,7 @@ suite("WF-N1: «مغلقة مالياً» follows the engine's financial closing
   it("paid in full, then a change approved and the work completed: not closed until the change is invoiced, paid and confirmed", async () => {
     if (!ISOLATED) return;
     // 1) the original value invoiced and paid in full while the work runs
+    await acceptAllWork(pv.c, bc, aw.projectId); // E2E-M1: invoices follow accepted work (the project stays in progress)
     const inv1 = (await pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
     await pv.c.billing.confirmPayment({ paymentId: (await pay(inv1.id, inv1.total)).id, accept: true });
     // 2) a change order adds to the value, approved by both
@@ -10561,7 +10584,7 @@ suite("WF-N1: «مغلقة مالياً» follows the engine's financial closing
     await bc.project.decideChange({ changeOrderId: co.id, approve: true });
     // 3) the work completed and accepted
     const ms = ((await pv.c.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> }).milestones;
-    for (const m of ms) { await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    for (const m of ms as Array<{ id: string; status?: string }>) { if (m.status === "accepted") continue; await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
     await pv.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" } as never);
     const rc = (await db().select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, aw.projectId)))[0];
     await bc.project.decideDelivery({ receiptId: rc.id, accept: true });
@@ -10773,5 +10796,91 @@ suite("E2E-F1: after an award is cancelled before signing, the buyer decides", (
     const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { awardId: string; contractId: string };
     await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "F1 Buyer" });
     await expect(bc.award.cancel({ id: aw.awardId, reason: "Changed my mind after signing" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/dispute/) });
+  });
+});
+
+/* ------------------------------------------------------------------------------------------ */
+suite("E2E-M1: the server bills only what the contract has earned; disputes and rejections never rewrite issued invoices", () => {
+  let bc: Caller; let pv: Awaited<ReturnType<typeof newProvider>>;
+  let aw: { projectId: string; contractId: string };
+  const cat = () => catIds["air-conditioning-installation"];
+  type Fin = { current: string; claimed: string; owed: string; earned: string; billableNow: string; disputeOpen: boolean; undisputedOwed: string; disputedOwed: string };
+  type Act = { key: string };
+  const fin = async () => (await bc.project.finance({ id: aw.projectId })) as unknown as Fin;
+  const actions = async () => ((await pv.c.project.get({ id: aw.projectId })) as unknown as { actions: Act[]; billableNow: string | null });
+  const invRows = async () => db().select().from(s.invoices).where(eq(s.invoices.projectId, aw.projectId));
+  const ms = async () => db().select().from(s.milestones).where(eq(s.milestones.projectId, aw.projectId)).orderBy(s.milestones.sortOrder);
+
+  it("an awarded, signed and started project bills nothing before any work is accepted", async () => {
+    bc = caller(await mkUser("M1 Buyer", "user", `m1-buyer-${Date.now()}@labbio.test`));
+    pv = await newProvider("M1", cat());
+    const r = await publish(bc, reqInput(cat(), { title: "M1 billing follows accepted work" }));
+    const items = await reqItems(r.id);
+    const q = await quoteFor(pv.c, r.id, [
+      { description: "Split AC unit supply and install", quantity: "2", unitPrice: "1500", requestItemId: items[0].id },
+      { description: "Copper piping run", quantity: "1", unitPrice: "1000", requestItemId: items[1].id },
+    ]);
+    aw = (await bc.award.accept({ quotationId: q, confirm: true })) as unknown as typeof aw;
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "M1 Buyer" });
+    await pv.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "M1 Provider" });
+    await pv.c.project.start({ id: aw.projectId });
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Nothing is billable yet") });
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "payment_claim", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const g = await actions();
+    expect(g.actions.map((x) => x.key)).not.toContain("invoice.create");
+    expect(g.billableNow).toBe("0.00");
+    expect((await fin()).billableNow).toBe("0.00");
+    expect(await invRows()).toHaveLength(0);
+  }, 180_000);
+
+  it("an accepted milestone earns its share only; a second invoice for the same work is refused", async () => {
+    const [m1] = await ms();
+    await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m1.id });
+    // completed but not yet accepted: still nothing
+    expect((await fin()).billableNow).toBe("0.00");
+    await bc.project.decideMilestone({ milestoneId: m1.id, accept: true });
+    const f = await fin();
+    // 3000 of 4000 of net work is accepted: 75% of the contract (VAT included)
+    expect(money(f.earned)).toBe(money(Number(f.current) * 0.75));
+    expect((await actions()).actions.map((x) => x.key)).toContain("invoice.create");
+    const inv = (await pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
+    expect(money(inv.total)).toBe(money(f.earned));
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "payment_claim", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await invRows()).toHaveLength(1);
+  });
+
+  it("a rejected delivery earns nothing new and leaves the issued invoice exactly as it was", async () => {
+    const before = (await invRows())[0];
+    await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: (await ms())[1].id });
+    const rc = (await pv.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "All units installed" })) as { receiptId: string };
+    await bc.project.decideDelivery({ receiptId: rc.receiptId, accept: false, reason: "The second unit is not fixed to the wall" });
+    const after = (await invRows())[0];
+    expect([after.status, after.total, after.amountPaid, after.subtotal, after.taxTotal]).toEqual([before.status, before.total, before.amountPaid, before.subtotal, before.taxTotal]);
+    expect((await fin()).billableNow).toBe("0.00");
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("two invoices for the rest at the same moment: one is issued, the other refused; nothing is billed twice", async () => {
+    const m2 = (await ms())[1];
+    if (m2.status !== "completed") await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m2.id });
+    await bc.project.decideMilestone({ milestoneId: m2.id, accept: true });
+    const both = await Promise.allSettled([0, 1].map(() => pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })));
+    expect(both.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const f = await fin();
+    expect(money(f.claimed)).toBe(money(f.current));
+    expect(f.billableNow).toBe("0.00");
+  });
+
+  it("an open dispute splits what is owed into undisputed and disputed parts; issued invoices stay as issued", async () => {
+    const before = await invRows();
+    await bc.dispute.open({ projectId: aw.projectId, reason: "quality", description: "The second unit still leaks after the second visit" } as never);
+    const f = await fin();
+    expect(f.disputeOpen).toBe(true);
+    expect(money(Number(f.undisputedOwed) + Number(f.disputedOwed))).toBe(money(f.owed));
+    const after = await invRows();
+    expect(after.map((x) => [x.id, x.status, x.total])).toEqual(before.map((x) => [x.id, x.status, x.total]));
+    // the dispute does not open new billing either
+    await expect(pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

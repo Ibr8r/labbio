@@ -438,6 +438,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Auctions keep their own timing: edit the auction instead": "للمزاد مواعيده الخاصة: عدّل المزاد نفسه",
   "Tenders keep their own timing: use an addendum instead": "للمناقصة مواعيدها الخاصة: أصدر ملحقاً لتعديلها",
   "Only an open request, one that closed with no offer, or one whose award was cancelled can be extended": "يُمدّد فقط طلب مفتوح، أو طلب أُغلق دون أي عرض، أو طلب أُلغيت ترسيته",
+  "Nothing is billable yet: without an agreed payment schedule an invoice follows accepted work (an accepted milestone or the accepted delivery)": "لا يوجد مبلغ قابل للفوترة بعد: دون خطة دفعات متفق عليها تصدر الفاتورة مقابل الأعمال المقبولة فقط (مرحلة مقبولة أو تسليم مقبول)",
   "Offers can come back only after an award on this request was cancelled": "لا تعود العروض إلا بعد إلغاء ترسية على هذا الطلب",
   "Only offers that lost to the cancelled award can come back; withdrawn, excluded or otherwise declined offers cannot": "تعود فقط العروض التي خسرت بسبب الترسية الملغاة؛ لا تعود العروض المسحوبة أو المستبعدة أو المرفوضة لسبب آخر",
   "Other parts of this request are awarded: end the open items without award instead of cancelling the request": "أجزاء أخرى من هذا الطلب مُرسّاة: أنهِ البنود المفتوحة دون ترسية بدل إلغاء الطلب",

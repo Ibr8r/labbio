@@ -152,3 +152,94 @@ export async function financeForProjects(d: DbOrTx, parts: Array<{ id: string; c
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ what can be billed (E2E-M1) */
+
+/**
+ * E2E-M1: the value a provider has earned the right to bill, from the contract's own terms. One rule for the invoice
+ * service (which refuses anything above it) and the summary (which shows it):
+ * - an agreed payment schedule: the stages whose moment has come (signing advance, accepted milestone, delivery,
+ *   acceptance, date), as agreed;
+ * - a maintenance plan: the billing periods that have started;
+ * - no schedule: the accepted work only, i.e. the accepted milestones' share of the contract, or the whole current
+ *   value (approved change orders included) once the delivery is accepted. A rejected delivery earns nothing new.
+ * Approved change orders join the value at acceptance, or with the last stage of a schedule. Credit notes and refunds
+ * do not free value for a new invoice: they reduce what was claimed and paid, not the contract.
+ * LabiBid only records these figures; it holds no money and does not move payments between the parties.
+ */
+export type EarnedInput = {
+  contractTotal: string;
+  approvedChanges: string;
+  /** the approved reductions only (sum of negative change orders, zero or less): they lower what can be billed at once */
+  approvedReductions?: string;
+  projectStatus: string;
+  milestones: Array<{ amount: string | null; status: string }>;
+  /** stages of an agreed schedule: amount and whether its moment came */
+  stages: Array<{ amount: string; due: boolean }>;
+  /** the amounts of started maintenance periods, when a plan bills the contract */
+  maintenancePeriods?: string[] | null;
+};
+
+export function earnedValue(x: EarnedInput): { earned: string; basis: "schedule" | "maintenance" | "accepted_work" | "acceptance" } {
+  const current = D(x.contractTotal).plus(x.approvedChanges);
+  if (x.maintenancePeriods) return { earned: round2(x.maintenancePeriods.reduce((a, v) => a.plus(v), D(0))), basis: "maintenance" };
+  if (x.stages.length) {
+    const allDue = x.stages.every((st) => st.due);
+    // the last stage takes what is left of the current value (change orders included), as in claimFor
+    const earned = allDue ? current : x.stages.filter((st) => st.due).reduce((a, st) => a.plus(st.amount), D(0));
+    return { earned: round2(earned.gt(current) ? current : earned), basis: "schedule" };
+  }
+  if (x.projectStatus === "completed") return { earned: round2(current), basis: "acceptance" };
+  // milestones without an amount (older contracts) count equally
+  const priced = x.milestones.every((m) => m.amount != null && D(m.amount).gt(0));
+  const w = (m: { amount: string | null }) => (priced ? D(m.amount!) : D(1));
+  const all = x.milestones.reduce((a, m) => a.plus(w(m)), D(0));
+  const accepted = x.milestones.filter((m) => m.status === "accepted").reduce((a, m) => a.plus(w(m)), D(0));
+  // an approved increase is billed once the delivery is accepted; an approved reduction lowers the base at once
+  const base = D(x.contractTotal).plus(x.approvedReductions ?? "0");
+  const share = all.gt(0) ? base.times(accepted).div(all) : D(0);
+  return { earned: round2(share), basis: "accepted_work" };
+}
+
+/**
+ * During an open dispute the amount still owed is split: what covers value already earned under the contract is
+ * undisputed; the rest is held as disputed. Issued invoices are never changed or cancelled by a dispute or a
+ * rejected delivery; only how their open balance is presented.
+ */
+export function splitDisputed(x: { owed: string; paid: string; credited: string; earned: string; disputeOpen: boolean }) {
+  const owed = D(x.owed);
+  if (!x.disputeOpen) return { undisputed: round2(owed), disputed: "0.00" };
+  const cover = D(x.earned).minus(x.paid).minus(x.credited);
+  const undisputed = cover.lte(0) ? D(0) : cover.gt(owed) ? owed : cover;
+  return { undisputed: round2(undisputed), disputed: round2(owed.minus(undisputed)) };
+}
+
+/** Load the facts earnedValue needs for one project (stages through the schedule's own "due" rule). */
+export async function earnedFor(d: DbOrTx, p: typeof s.projects.$inferSelect, contract: Pick<typeof s.contracts.$inferSelect, "total">, now = new Date()) {
+  const { stageView } = await import("./paymentStages");
+  const { activePlan, billingSchedule, periodStarted } = await import("./maintenance");
+  const [changes, ms, plan, ended] = await Promise.all([
+    d.select({ delta: s.changeOrders.priceDelta }).from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), eq(s.changeOrders.status, "approved"))),
+    d.select({ amount: s.milestones.amount, status: s.milestones.status }).from(s.milestones).where(eq(s.milestones.projectId, p.id)),
+    activePlan(d, p.id),
+    d.select({ id: s.maintenancePlans.id }).from(s.maintenancePlans).where(and(eq(s.maintenancePlans.projectId, p.id), eq(s.maintenancePlans.status, "ended"))).limit(1),
+  ]);
+  const approvedChanges = round2(changes.reduce((a, c) => a.plus(c.delta), D(0)));
+  const approvedReductions = round2(changes.filter((c) => D(c.delta).lt(0)).reduce((a, c) => a.plus(c.delta), D(0)));
+  // a maintenance plan that ran its whole term has earned the whole contract value (billed by periods while it ran)
+  if (!plan && ended.length) return { earned: round2(D(contract.total).plus(approvedChanges)), basis: "maintenance" as const };
+  const stages = plan ? [] : await stageView(d, p, round2(D(contract.total).plus(approvedChanges)), now);
+  const periods = plan ? billingSchedule(plan, contract.total).filter((b) => periodStarted(b.from, now)).map((b) => b.amount) : null;
+  return earnedValue({ contractTotal: contract.total, approvedChanges, approvedReductions, projectStatus: p.status, milestones: ms, stages: (stages ?? []).map((st) => ({ amount: st.amount, due: st.state !== "waiting" })), maintenancePeriods: periods });
+}
+
+/**
+ * E2E-M1: the amount the provider may still bill now, the same rule createInvoice enforces. With an agreed schedule
+ * or a maintenance plan the stage/period cards offer each due amount; this returns what is earned and not yet billed.
+ */
+export async function billableNow(d: DbOrTx, p: typeof s.projects.$inferSelect, contract: Pick<typeof s.contracts.$inferSelect, "total">, now = new Date()) {
+  const { earned, basis } = await earnedFor(d, p, contract, now);
+  const invs = await d.select({ total: s.invoices.total }).from(s.invoices).where(and(eq(s.invoices.projectId, p.id), inArray(s.invoices.type, [...BILLABLE_TYPES]), sql`${s.invoices.status} NOT IN ('cancelled')`));
+  const left = D(earned).minus(invs.reduce((a, i) => a.plus(i.total), D(0)));
+  return { billable: round2(left.lt(0) ? D(0) : left), earned, basis };
+}
