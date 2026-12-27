@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { dict } from "./dict";
-import { EXTRA_LANGS, inExtra, type ExtraLang } from "./extra";
+import { EXTRA_LANGS, type ExtraLang } from "./extraLangs";
 
 export type Locale = "ar" | "en";
 
@@ -86,8 +86,16 @@ export function I18nProvider({ children, defaultLocale }: { children: ReactNode;
     }
   }, [setExtra]);
 
-  const t = useCallback((key: string) => { const v = dict[locale].get(key) ?? dict.en.get(key) ?? key; return extra ? inExtra(extra, v) : v; }, [locale, extra]);
-  const L = useCallback((ar: string | null | undefined, en: string | null | undefined) => (locale === "ar" ? (ar ?? "") : extra ? inExtra(extra, en ?? "") : (en ?? "")), [locale, extra]);
+  // the Urdu/Hindi table loads only when one of them is chosen; until it arrives the page reads in English (E2E-P1)
+  const [inExtra, setInExtra] = useState<((l: ExtraLang, en: string) => string) | null>(null);
+  useEffect(() => {
+    if (!extra || inExtra) return;
+    let live = true;
+    void import("./extra").then((m) => { if (live) setInExtra(() => m.inExtra); });
+    return () => { live = false; };
+  }, [extra, inExtra]);
+  const t = useCallback((key: string) => { const v = dict[locale].get(key) ?? dict.en.get(key) ?? key; return extra && inExtra ? inExtra(extra, v) : v; }, [locale, extra, inExtra]);
+  const L = useCallback((ar: string | null | undefined, en: string | null | undefined) => (locale === "ar" ? (ar ?? "") : extra && inExtra ? inExtra(extra, en ?? "") : (en ?? "")), [locale, extra, inExtra]);
   const bi = useCallback((row: Bilingual | null | undefined) => (row ? (locale === "ar" ? row.nameAr ?? row.labelAr ?? row.ar ?? row.nameEn ?? row.labelEn ?? row.en ?? "" : row.nameEn ?? row.labelEn ?? row.en ?? row.nameAr ?? row.labelAr ?? row.ar ?? "") : ""), [locale]);
 
   const value = useMemo<Ctx>(

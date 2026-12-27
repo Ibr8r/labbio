@@ -1,6 +1,6 @@
 import { Languages } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { EXTRA_LANGS, type ExtraLang } from "@/i18n/extra";
+import { EXTRA_LANGS, type ExtraLang } from "@/i18n/extraLangs";
 import { cn } from "@/lib/utils";
 
 /**

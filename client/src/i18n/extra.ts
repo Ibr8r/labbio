@@ -5,11 +5,8 @@
  * actions and statuses. Machine-assisted translation: have a native speaker review before launch.
  * Coverage is checked by extra.coverage.test.ts.
  */
-export type ExtraLang = "ur" | "hi";
-export const EXTRA_LANGS: Record<ExtraLang, { name: string; dir: "rtl" | "ltr" }> = {
-  ur: { name: "اردو", dir: "rtl" },
-  hi: { name: "हिन्दी", dir: "ltr" },
-};
+import type { ExtraLang } from "./extraLangs";
+export { EXTRA_LANGS, type ExtraLang } from "./extraLangs";
 
 const ROWS: Record<string, readonly [string, string]> = {
   "Unavailable category": ["زمرہ دستیاب نہیں","श्रेणी उपलब्ध नहीं"],

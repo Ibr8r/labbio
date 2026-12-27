@@ -4,13 +4,11 @@
  * P19: each value sits under its own position on the range bar. P20: a single published month is a sentence, not a chart.
  * P22: one fixed «source of this price» line on every price card.
  */
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, Database, Info } from "lucide-react";
-import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { fmtNum } from "@/lib/format";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Num, Tag } from "@/components/app/ui";
 import { cn } from "@/lib/utils";
 import { periodName, periodSpan, unitLabel, type NBand } from "@shared/marketIndex";
@@ -180,7 +178,8 @@ export function PriceRangeBar({ low, median, high, ends, markers = [], testId = 
   );
 }
 
-const trendConfig = { median: { label: "Median", color: "var(--color-teal, #0f766e)" } } satisfies ChartConfig;
+// the drawing (recharts) loads only where a trend is shown (E2E-P1)
+const TrendLine = lazy(() => import("./TrendLine"));
 /**
  * The trend (P20): with fewer than two published months there is no chart, only a sentence; months without a
  * published value stay empty; the axis keeps a sensible margin so a small change does not look like a swing.
@@ -214,15 +213,9 @@ export function TrendChart({ points, change, unitSuffix = "" }: { points: Array<
   return (
     <div>
       {head}
-      <ChartContainer config={trendConfig} className="mt-3 aspect-auto h-52 w-full" data-testid="mi-trend">
-        <LineChart data={points.map((p) => ({ period: periodName(p.period, lang), median: p.median }))} margin={{ left: 8, right: 8, top: 8 }}>
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="period" tickLine={false} axisLine={false} reversed={lang === "ar"} tick={{ fontSize: 11 }} />
-          <YAxis tickLine={false} axisLine={false} width={52} orientation={lang === "ar" ? "right" : "left"} domain={[Math.max(0, Math.floor(min - margin)), Math.ceil(max + margin)]} tick={{ fontSize: 11 }} />
-          <ChartTooltip content={<ChartTooltipContent />} />
-          <Line dataKey="median" type="monotone" stroke="var(--color-median)" strokeWidth={2} dot connectNulls={false} />
-        </LineChart>
-      </ChartContainer>
+      <Suspense fallback={<div className="mt-3 h-52 w-full animate-pulse rounded-md bg-muted" aria-hidden />}>
+        <TrendLine data={points.map((p) => ({ period: periodName(p.period, lang), median: p.median }))} rtl={lang === "ar"} domain={[Math.max(0, Math.floor(min - margin)), Math.ceil(max + margin)]} />
+      </Suspense>
     </div>
   );
 }
