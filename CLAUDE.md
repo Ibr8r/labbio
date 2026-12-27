@@ -61,6 +61,6 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
   - No `railway_bak_*` copies and no throwaway databases on the live server. `demo-backup.mjs` and `demo-restore-drill.mjs` are no longer called.
   - When the demo MySQL version changes, change the image tag: the check refuses another version.
   - Self-test: `scripts/backup-check-selftest.mjs`.
-- The two old in-database backups (`railway_bak_mi3_before_2cc6d05`, `railway_bak_pre_refactor_3f48a59`) stay until the owner approves removing them.
-- Stable demo release: `63e5492` (deployment ae672bb2, 27 Dec 2026, review fixes FX-1..FX-8). Previous stable: `b25c6d6` (deployment 4241442e), the first deployed through the full gate. Disk 81.2%. New feature work (rental, installation, other extensions) is paused by the owner until they review the demo.
+- All in-database backups are gone (the last two, `railway_bak_mi3_before_2cc6d05` and `railway_bak_pre_refactor_3f48a59`, were removed with the owner's approval on 27 Dec 2026 after export and isolated restore). Their gzip exports and manifests stay on `/data/db-exports`.
+- Stable demo release: `63e5492` (deployment ae672bb2, 27 Dec 2026, review fixes FX-1..FX-8). Previous stable: `b25c6d6` (deployment 4241442e), the first deployed through the full gate. Disk 63.6% after the cleanup (was 81.2%). Redeployed as deployment 24f49d00 after an env change started an old `main` commit, which failed at the gate. New feature work (rental, installation, other extensions) is paused by the owner until they review the demo.
 - Read-only live check after a deploy: `node scripts/e2e/live-readonly-check.mjs`.
