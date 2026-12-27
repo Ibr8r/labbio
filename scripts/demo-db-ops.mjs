@@ -80,10 +80,14 @@ async function verifyOne(conn, db, n) {
   const sha = await fileSha(file);
   if (sha !== manifest.sha256) throw new Error(`${db}: file sha256 ${sha} does not match the manifest ${manifest.sha256}`);
   const u = await serverUsage(conn);
+  // what SQL cannot see (binary logs without privilege, doublewrite and system files): measured once against the
+  // platform's volume metric and given as LABBIO_DB_UNSEEN_MB
+  const unseen = Number(process.env.LABBIO_DB_UNSEEN_MB || 0) * 1048576;
   const need = (u.bySchema[db] ?? 0) * 1.3 + 16 * 1048576;
-  const free = volumeBytes - u.total;
-  log(`${db}: needs about ${mb(need)} to restore; free about ${mb(free)} of ${mb(volumeBytes)}`);
-  if (free < need) throw new Error(`${db}: not enough free space for a restore check; nothing restored`);
+  const free = volumeBytes - u.total - unseen;
+  const mode = process.env.LABBIO_DB_VERIFY_MODE === "table" ? "table" : free >= need ? "whole" : "table";
+  log(`${db}: a whole restore needs about ${mb(need)}; free about ${mb(free)} of ${mb(volumeBytes)} -> ${mode} mode`);
+  if (free < 24 * 1048576) throw new Error(`${db}: under 24 MB free; nothing restored`);
   const target = `${live}_verify_${n}`.slice(0, 64);
   const [ex] = await conn.query("SELECT schema_name FROM information_schema.schemata WHERE schema_name = ?", [target]);
   if (ex.length) throw new Error(`${target} exists already; refused`);
@@ -94,15 +98,29 @@ async function verifyOne(conn, db, n) {
     created = true;
     await rconn.query(`USE \`${target}\``);
     const rl = readline.createInterface({ input: fs.createReadStream(file).pipe(zlib.createGunzip()), crlfDelay: Infinity });
+    // whole mode: every table restored side by side. table mode (when space is short): each table is restored,
+    // compared and removed before the next, so the extra space at any moment is one table.
+    const perTable = mode === "table";
+    const again = { tables: {}, totalRows: 0 };
+    const settle = async () => {
+      if (!perTable) return;
+      const one = await dumpDatabase(rconn, target, () => undefined, { withSql: false });
+      for (const [t, v] of Object.entries(one.tables)) { again.tables[t] = v; again.totalRows += v.rows; await rconn.query(`DROP TABLE \`${t}\``); }
+    };
     let stmt = "";
     let count = 0;
     for await (const line of rl) {
       if (!stmt && (line.startsWith("--") || !line.trim())) continue;
       stmt += (stmt ? "\n" : "") + line;
-      if (line.endsWith(";")) { await rconn.query(stmt); stmt = ""; count++; }
+      if (line.endsWith(";")) {
+        if (perTable && stmt.startsWith("CREATE TABLE")) await settle();
+        if (perTable && stmt.startsWith("SET FOREIGN_KEY_CHECKS=1")) { await settle(); stmt = ""; continue; }
+        await rconn.query(stmt); stmt = ""; count++;
+      }
     }
     if (stmt.trim()) throw new Error("export ends in the middle of a statement");
-    const again = await dumpDatabase(rconn, target, () => undefined, { withSql: false });
+    await settle();
+    if (!perTable) Object.assign(again, await dumpDatabase(rconn, target, () => undefined, { withSql: false }));
     const bad = [];
     for (const [t, v] of Object.entries(manifest.tables)) {
       const w = again.tables[t];
@@ -110,9 +128,9 @@ async function verifyOne(conn, db, n) {
     }
     for (const t of Object.keys(again.tables)) if (!manifest.tables[t]) bad.push(`${t} (extra)`);
     if (bad.length) throw new Error(`${db}: restore differs in ${bad.length} tables: ${bad.slice(0, 5).join(", ")}`);
-    const result = { database: db, verifiedAt: new Date().toISOString(), restoredInto: target, statements: count, tableCount: Object.keys(again.tables).length, totalRows: again.totalRows, sha256: sha };
+    const result = { database: db, verifiedAt: new Date().toISOString(), restoredInto: target, mode, statements: count, tableCount: Object.keys(again.tables).length, totalRows: again.totalRows, sha256: sha };
     fs.writeFileSync(path.join(dir, `${db}.verified.json`), JSON.stringify(result, null, 2));
-    log(`verified ${db}: restored ${result.tableCount} tables, ${result.totalRows} rows into ${target}; every table matches the manifest (row count and content sha256)`);
+    log(`verified ${db} (${mode} mode): restored ${result.tableCount} tables, ${result.totalRows} rows into ${target}; every table matches the manifest (row count and content sha256)`);
   } finally {
     if (created) { await rconn.query(`DROP DATABASE IF EXISTS \`${target}\``).catch((e) => log(`could not remove ${target}: ${e.message}`)); log(`removed the throwaway database ${target}`); }
     await rconn.end().catch(() => undefined);
@@ -151,13 +169,13 @@ try {
         const [dbs] = await conn.query("SELECT schema_name AS s FROM information_schema.schemata ORDER BY schema_name");
         log(`databases: ${dbs.map((r) => r.s ?? r.SCHEMA_NAME).join(", ")}`);
       } else if (name === "export") {
-        for (const db of list) await exportOne(conn, db);
+        for (const db of list) await exportOne(conn, db).catch((e) => log(`FAILED export ${db}: ${e.message}`));
       } else if (name === "verify") {
         let n = 1;
-        for (const db of list) await verifyOne(conn, db, n++);
+        for (const db of list) await verifyOne(conn, db, n++).catch((e) => log(`FAILED verify ${db}: ${e.message}`));
       } else if (name === "drop") {
         const confirmed = (process.env.LABBIO_DEMO_DROP_CONFIRM ?? "").split("+").map((s) => s.trim());
-        for (const db of list) await dropOne(conn, db, confirmed);
+        for (const db of list) await dropOne(conn, db, confirmed).catch((e) => log(`FAILED drop ${db}: ${e.message}`));
       } else log(`unknown op ${name}`);
     } catch (e) {
       log(`FAILED ${op}: ${e.message}`);
