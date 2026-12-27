@@ -99,7 +99,7 @@ export async function startIsolatedServer(work) {
     "--innodb-buffer-pool-size=64M", "--innodb-redo-log-capacity=16M", "--innodb-log-buffer-size=8M",
     "--performance-schema=OFF", "--skip-log-bin", "--mysqlx=OFF", "--skip-networking",
     `--socket=${sock}`, `--pid-file=${path.join(work, "mysqld.pid")}`, `--log-error=${path.join(work, "error.log")}`,
-    `--tmpdir=${work}`, "--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci",
+    `--tmpdir=${work}`, `--secure-file-priv=${work}`, "--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci",
   ];
   const init = spawnSync(MYSQLD, [...common, "--initialize-insecure"], { encoding: "utf8" });
   if (init.status !== 0) throw new Error(`isolated server: initialisation failed (${init.status}): ${readErr(work) || init.stderr}`);
