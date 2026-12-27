@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -415,6 +415,11 @@ const URGENT_STATUS = new Set(["overdue", "late"]);
 const Dot = () => <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot)]" />;
 
 export type StatusKind =
+  | "plan"
+  | "milestone"
+  | "change"
+  | "return"
+  | "claim"
   | "request"
   | "quote"
   | "project"
@@ -426,6 +431,20 @@ export type StatusKind =
   | "dispute"
   | "ticket"
   | "auction";
+
+/**
+ * W9: the one source for a status's name, the `st.<kind>.<status>` dictionary. Every screen asks here, so a status
+ * reads the same in the badge, the hub cards, the lists and the timeline. Unknown values show as they are.
+ */
+export function useStatusText() {
+  const { t } = useI18n();
+  return useCallback((kind: StatusKind, status: string | null | undefined) => {
+    if (!status) return "—";
+    const key = `st.${kind}.${status}`;
+    const v = t(key);
+    return v === key ? status : v;
+  }, [t]);
+}
 
 export function StatusBadge({
   kind,

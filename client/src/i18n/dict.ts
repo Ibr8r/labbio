@@ -30,13 +30,19 @@ const R: Row[] = [
   // project statuses
   ["st.project.awaiting_confirmation", "بانتظار التأكيد"], ["st.project.scheduled", "مجدول"], ["st.project.in_progress", "قيد التنفيذ"], ["st.project.awaiting_acceptance", "بانتظار القبول"], ["st.project.completed", "مكتمل"], ["st.project.cancelled", "ملغى"], ["st.project.disputed", "نزاع"],
   // contract / invoice
-  ["st.contract.draft", "مسودة"], ["st.contract.issued", "صادر"], ["st.contract.signed_buyer", "وقّع العميل"], ["st.contract.signed_provider", "وقّع المزود"], ["st.contract.active", "نشط"], ["st.contract.completed", "مكتمل"], ["st.contract.cancelled", "ملغى"], ["st.contract.disputed", "نزاع"],
+  ["st.contract.draft", "مسودة"], ["st.contract.issued", "بانتظار التوقيع"], ["st.contract.signed_buyer", "وقّع العميل"], ["st.contract.signed_provider", "وقّع المزود"], ["st.contract.active", "ساري"], ["st.contract.completed", "مكتمل"], ["st.contract.cancelled", "ملغى"], ["st.contract.disputed", "عليه نزاع"],
   ["st.invoice.draft", "مسودة"], ["st.invoice.issued", "صادرة"], ["st.invoice.pending", "معلّقة"], ["st.invoice.partially_paid", "مدفوعة جزئياً"], ["st.invoice.paid", "مدفوعة"], ["st.invoice.overdue", "متأخرة"], ["st.invoice.failed", "فشلت"], ["st.invoice.refunded", "مستردة"], ["st.invoice.cancelled", "ملغاة"],
   ["st.payment.reported", "مُبلَّغ عنها"], ["st.payment.pending_confirmation", "بانتظار التأكيد"], ["st.payment.confirmed", "مؤكدة"], ["st.refund.pending", "بانتظار تأكيد العميل"], ["st.refund.processed", "مؤكد من العميل"], ["st.refund.rejected", "رفضه العميل"], ["st.payment.failed", "لم تؤكد"], ["st.payment.refunded", "مستردة"],
   ["st.verif.not_submitted", "لم يُقدَّم"], ["st.verif.pending", "قيد المراجعة"], ["st.verif.needs_information", "مطلوب معلومات"], ["st.verif.verified", "موثّق"], ["st.verif.rejected", "مرفوض"], ["st.verif.suspended", "موقوف"], ["st.verif.expired", "منتهي"],
   ["st.dispute.open", "مفتوح"], ["st.dispute.under_review", "قيد المراجعة"], ["st.dispute.awaiting_response", "بانتظار الرد"], ["st.dispute.resolved_buyer", "حُلّ لصالح العميل"], ["st.dispute.resolved_provider", "حُلّ لصالح المزود"], ["st.dispute.resolved_split", "حُلّ بالتسوية"], ["st.dispute.cancelled", "ملغى"], ["st.dispute.escalated", "مُصعَّد"],
   ["st.ticket.open", "مفتوحة"], ["st.ticket.in_progress", "قيد المعالجة"], ["st.ticket.pending_user", "بانتظار المستخدم"], ["st.ticket.resolved", "محلولة"], ["st.ticket.closed", "مغلقة"],
   ["st.auction.scheduled", "مجدول"], ["st.auction.running", "جارٍ"], ["st.auction.closed", "منتهٍ"], ["st.auction.cancelled", "ملغى"],
+  // W9: kinds that had their own text tables in single screens (one source now)
+  ["st.plan.proposed", "بانتظار الموافقة"], ["st.plan.active", "ساري"], ["st.plan.declined", "مرفوض"], ["st.plan.ended", "منتهٍ"], ["st.plan.cancelled", "ملغى"],
+  ["st.milestone.pending", "معلّقة"], ["st.milestone.in_progress", "قيد التنفيذ"], ["st.milestone.completed", "أُبلغ عن اكتمالها"], ["st.milestone.accepted", "مقبولة"], ["st.milestone.rejected", "تحتاج تعديلاً"],
+  ["st.change.pending", "بانتظار الطرف الآخر"], ["st.change.buyer_approved", "وافق العميل"], ["st.change.provider_approved", "وافق المزود"], ["st.change.approved", "معتمد"], ["st.change.rejected", "مرفوض"], ["st.change.cancelled", "ملغى"],
+  ["st.return.requested", "بانتظار القرار"], ["st.return.approved", "موافق عليه"], ["st.return.rejected", "مرفوض"], ["st.return.received", "تم الاستلام"], ["st.return.closed", "مغلق"],
+  ["st.claim.open", "مفتوح"], ["st.claim.accepted", "مقبول"], ["st.claim.declined", "مرفوض"], ["st.claim.fixed", "أُصلح"], ["st.claim.closed", "مغلق"],
   // enums
   ["type.service", "خدمة"], ["type.recurring", "خدمة دورية"], ["type.supply", "توريد"], ["type.rental", "إيجار"], ["type.multiphase", "متعدد المراحل"], ["type.tender", "منافسة"], ["type.rfi", "طلب معلومات"], ["type.rfq", "طلب عرض سعر"], ["type.rfp", "طلب عرض فني/مالي"],
   ["mode.rfq", "عروض أسعار"], ["mode.auction", "مزاد عكسي"], ["mode.sealed", "مزايدة مغلقة"],
@@ -74,6 +80,11 @@ const AR = new Map<string, string>();
 const EN = new Map<string, string>();
 for (const [k, ar] of R) AR.set(k, ar);
 const EN_ROWS: Record<string, string> = {
+  "st.plan.proposed": "Awaiting approval", "st.plan.active": "Active", "st.plan.declined": "Declined", "st.plan.ended": "Ended", "st.plan.cancelled": "Cancelled",
+  "st.milestone.pending": "Pending", "st.milestone.in_progress": "In progress", "st.milestone.completed": "Reported complete", "st.milestone.accepted": "Accepted", "st.milestone.rejected": "Needs revision",
+  "st.change.pending": "Awaiting the other party", "st.change.buyer_approved": "Client approved", "st.change.provider_approved": "Provider approved", "st.change.approved": "Approved", "st.change.rejected": "Rejected", "st.change.cancelled": "Cancelled",
+  "st.return.requested": "Requested", "st.return.approved": "Approved", "st.return.rejected": "Rejected", "st.return.received": "Received", "st.return.closed": "Closed",
+  "st.claim.open": "Open", "st.claim.accepted": "Accepted", "st.claim.declined": "Declined", "st.claim.fixed": "Fixed", "st.claim.closed": "Closed",
   "app.tagline": "Tell us what you need. Let professionals compete for your business.",
   "app.taglineEn": "Tell us what you need. Let professionals compete for your business.",
   "app.name": "LabiBid",
@@ -95,7 +106,7 @@ const EN_ROWS: Record<string, string> = {
   "st.request.draft": "Draft", "st.request.pending_approval": "Pending approval", "st.request.published": "Published", "st.request.closed": "Closed for offers", "st.request.awarded": "Awarded", "st.request.partially_awarded": "Partially awarded", "st.request.no_award": "No award", "st.request.in_progress": "In progress", "st.request.completed": "Completed", "st.request.cancelled": "Cancelled", "st.request.expired": "Expired", "st.request.disputed": "Disputed",
   "st.quote.draft": "Draft", "st.quote.submitted": "Submitted", "st.quote.revised": "Revised", "st.quote.withdrawn": "Withdrawn", "st.quote.shortlisted": "Shortlisted", "st.quote.accepted": "Accepted", "st.quote.rejected": "Not selected", "st.quote.expired": "Expired",
   "st.project.awaiting_confirmation": "Awaiting confirmation", "st.project.scheduled": "Scheduled", "st.project.in_progress": "In progress", "st.project.awaiting_acceptance": "Awaiting acceptance", "st.project.completed": "Completed", "st.project.cancelled": "Cancelled", "st.project.disputed": "Disputed",
-  "st.contract.draft": "Draft", "st.contract.issued": "Issued", "st.contract.signed_buyer": "Signed by client", "st.contract.signed_provider": "Signed by provider", "st.contract.active": "Active", "st.contract.completed": "Completed", "st.contract.cancelled": "Cancelled", "st.contract.disputed": "Disputed",
+  "st.contract.draft": "Draft", "st.contract.issued": "Awaiting signatures", "st.contract.signed_buyer": "Signed by client", "st.contract.signed_provider": "Signed by provider", "st.contract.active": "Active", "st.contract.completed": "Completed", "st.contract.cancelled": "Cancelled", "st.contract.disputed": "Disputed",
   "st.invoice.draft": "Draft", "st.invoice.issued": "Issued", "st.invoice.pending": "Pending", "st.invoice.partially_paid": "Partially paid", "st.invoice.paid": "Paid", "st.invoice.overdue": "Overdue", "st.invoice.failed": "Failed", "st.invoice.refunded": "Refunded", "st.invoice.cancelled": "Cancelled",
   "st.payment.reported": "Reported", "st.payment.pending_confirmation": "Pending confirmation", "st.payment.confirmed": "Confirmed", "st.refund.pending": "Awaiting buyer confirmation", "st.refund.processed": "Confirmed by buyer", "st.refund.rejected": "Rejected by buyer", "st.payment.failed": "Not confirmed", "st.payment.refunded": "Refunded",
   "st.verif.not_submitted": "Not submitted", "st.verif.pending": "Pending review", "st.verif.needs_information": "Needs information", "st.verif.verified": "Verified", "st.verif.rejected": "Rejected", "st.verif.suspended": "Suspended", "st.verif.expired": "Expired",

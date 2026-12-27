@@ -10,7 +10,7 @@ import { Link } from "wouter";
 import { Wallet, Activity, AlertTriangle, Building2, Clock, CreditCard, Download, FolderOpen, Handshake, Hammer, PenLine, UserRound, Zap, ArrowRight, ArrowUpRight, BellRing, CheckCircle2, ChevronDown, FileSignature, FileText, Info, ListChecks, FileDiff, PackageCheck, PackageSearch, CalendarClock, Receipt, ShieldCheck, Star, Scale, MessageSquare, Layers, Wrench, History, ClipboardCheck, RotateCcw, type LucideIcon } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
-import { Money, Num, Tag } from "@/components/app/ui";
+import { Money, Num, Tag, type StatusKind } from "@/components/app/ui";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { PENDING_KIND } from "./Pending";
 import type { Outputs, ProjectData } from "./common";
@@ -184,8 +184,10 @@ export function useHubExtras(projectId: string, opts: { maintenance: boolean; ma
 }
 
 /** Builds the smart cards of a project from what project.get already returns (real counts only). */
-export function smartCards({ d, base, items, can, L, extras, show, hub }: {
+export function smartCards({ d, base, items, can, L, statusText, extras, show, hub }: {
   d: ProjectData; base: string; items: PendingItem[]; L: (ar: string, en: string) => string;
+  /** W9: the one status dictionary (useStatusText) */
+  statusText: (kind: StatusKind, status: string) => string;
   /** an action is available on this part, so its card stays even when it holds nothing yet */
   can: { change: boolean; delivery: boolean; invoice: boolean; review: boolean; warrantyTab: boolean; paymentsTab: boolean };
   extras: ReturnType<typeof useHubExtras>;
@@ -198,11 +200,12 @@ export function smartCards({ d, base, items, can, L, extras, show, hub }: {
   const accepted = d.milestones.filter((m) => m.status === "accepted").length;
   const openChanges = d.changeOrders.filter((c) => ["pending", "buyer_approved", "provider_approved"].includes(c.status)).length;
   const stages = d.paymentStages ?? [];
-  const contractLabel: Record<string, string> = { draft: L("مسودة", "Draft"), issued: L("بانتظار التوقيع", "Awaiting signatures"), signed_buyer: L("وقّعه العميل", "Signed by client"), signed_provider: L("وقّعه المزوّد", "Signed by provider"), active: L("ساري", "Active"), completed: L("مكتمل", "Completed"), cancelled: L("ملغى", "Cancelled"), disputed: L("عليه نزاع", "Disputed") };
+  // W9: names come from the one status dictionary (st.contract.*, st.plan.*)
+  const contractLabel = (st: string) => statusText("contract", st);
   const quote = (d.contract.snapshot as { quotation?: { quoteNo?: string } } | null)?.quotation;
   const isPo = d.contract.type === "purchase_order" || d.contract.type === "lpo";
   const mt = extras.maintenance;
-  const planLabel: Record<string, string> = { proposed: L("بانتظار الموافقة", "Awaiting approval"), active: L("ساري", "Active"), declined: L("مرفوض", "Declined"), ended: L("منتهٍ", "Ended"), cancelled: L("ملغى", "Cancelled") };
+  const planLabel = (st: string) => statusText("plan", st);
   const openDisputes = d.disputes.some((x) => ["open", "under_review", "awaiting_response", "escalated"].includes(x.status));
   const dash = "—";
   const billingDocs = d.invoices.filter((x) => x.type !== "credit_note");
@@ -212,7 +215,7 @@ export function smartCards({ d, base, items, can, L, extras, show, hub }: {
   const cards: Array<SmartCard | false> = [
     { key: "request", icon: FileText, label: L("الطلب الأصلي", "Original request"), value: <Num>1</Num>, sub: <span dir="ltr">{d.request.requestNo}</span>, subRef: true, tab: "overview" },
     { key: "offer", icon: Handshake, label: L("العرض المعتمد", "Accepted offer"), value: quote ? <Num>1</Num> : dash, sub: quote?.quoteNo ? <span dir="ltr">{quote.quoteNo}</span> : undefined, subRef: true, href: `${base}/contracts/${d.contract.id}` },
-    { key: "contract", icon: PenLine, label: isPo ? L("أمر الشراء", "Purchase order") : L("العقد", "Contract"), value: contractLabel[d.contract.status] ?? d.contract.status, text: true, sub: <span dir="ltr">{d.contract.contractNo}</span>, subRef: true, href: `${base}/contracts/${d.contract.id}`, attention: waits("sign_contract") },
+    { key: "contract", icon: PenLine, label: isPo ? L("أمر الشراء", "Purchase order") : L("العقد", "Contract"), value: contractLabel(d.contract.status), text: true, sub: <span dir="ltr">{d.contract.contractNo}</span>, subRef: true, href: `${base}/contracts/${d.contract.id}`, attention: waits("sign_contract") },
     { key: "milestones", icon: ListChecks, label: L("مراحل التنفيذ", "Milestones"), value: d.milestones.length ? <Num>{accepted}/{d.milestones.length}</Num> : <Num>0</Num>, tab: "milestones", attention: waits("accept_milestone") },
     // tax invoices (LAB-INV) and payment claims (LAB-PAY) are counted apart; a company role without invoice.view sees none
     { key: "invoices", icon: Receipt, label: L("الفواتير والمطالبات", "Invoices & claims"), value: d.invoicesRestricted ? dash : <Num>{billingDocs.length}</Num>, sub: d.invoicesRestricted ? L("غير متاحة لدورك", "Not for your role") : billingSub, tab: "billing", attention: !d.invoicesRestricted && waits("pay_invoice", "confirm_payment") },
@@ -230,7 +233,7 @@ export function smartCards({ d, base, items, can, L, extras, show, hub }: {
     { key: "disputes", icon: Scale, label: L("النزاعات", "Disputes"), value: <Num>{d.disputes.length}</Num>, href: `${base}/disputes?project=${d.id}`, attention: openDisputes },
     can.warrantyTab && { key: "warranty", icon: ShieldCheck, label: L("الضمان", "Warranty"), value: d.warrantyClaims.length ? <Num>{d.warrantyClaims.length}</Num> : d.warranty.active ? L("ساري", "Active") : d.warranty.months ? L("انتهى", "Ended") : L("لا ضمان", "None"), text: !d.warrantyClaims.length, sub: d.warrantyClaims.length ? L("مطالبات", "claims") : undefined, tab: "warranty", attention: waits("warranty_claim", "confirm_warranty_fix") },
     (d.reviews.length > 0 || can.review) && { key: "reviews", icon: Star, label: L("التقييمات", "Reviews"), value: <Num>{d.reviews.length}</Num>, tab: "billing", attention: waits("leave_review") },
-    show.maintenance && { key: "maintenance", icon: Wrench, label: L("عقد الصيانة", "Maintenance"), value: mt?.plan ? <Num>{mt.visits.length}</Num> : dash, sub: mt?.plan ? <>{L("زيارات", "visits")} · {planLabel[mt.plan.status] ?? mt.plan.status}</> : mt?.canPropose ? L("يمكن إضافة عقد", "A plan can be added") : undefined, tab: "maintenance" },
+    show.maintenance && { key: "maintenance", icon: Wrench, label: L("عقد الصيانة", "Maintenance"), value: mt?.plan ? <Num>{mt.visits.length}</Num> : dash, sub: mt?.plan ? <>{L("زيارات", "visits")} · {planLabel(mt.plan.status)}</> : mt?.canPropose ? L("يمكن إضافة عقد", "A plan can be added") : undefined, tab: "maintenance" },
     d.siblings.length > 1 && { key: "parts", icon: Layers, label: L("أجزاء الطلب", "Parts of the request"), value: <><Num>{d.siblings.findIndex((x) => x.current) + 1}</Num>/<Num>{d.siblings.length}</Num></>, tab: "overview" },
   ];
   return cards.filter((c): c is SmartCard => Boolean(c));

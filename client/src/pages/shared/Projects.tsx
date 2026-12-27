@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ProjectMaterialsPanel } from "../provider/Sourcing";
 import { MaintenancePanel } from "./Maintenance";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, PrivacyNote, EmptyState, ErrorState, PageSkeleton, SkeletonRows, Spinner, Field, SimpleSelect, Tag, ConfirmDialog, Countdown } from "@/components/app/ui";
+import { PageHeader, Section, KV, StatusBadge, Money, Num, Note, PrivacyNote, EmptyState, ErrorState, PageSkeleton, SkeletonRows, Spinner, Field, SimpleSelect, Tag, ConfirmDialog, Countdown, useStatusText } from "@/components/app/ui";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, errMsg } from "@/lib/format";
@@ -40,9 +40,10 @@ type Review = ProjectData["reviews"][number];
 
 function useProjectLabels() {
   const { t, L } = useI18n();
+  const statusText = useStatusText(); // W9: milestone and change-order names come from st.milestone.* / st.change.*
   return {
-    milestone: (status: string) => ({ pending: L("معلّقة", "Pending"), in_progress: L("قيد التنفيذ", "In progress"), completed: L("أُبلغ عن اكتمالها", "Reported complete"), accepted: L("مقبولة", "Accepted"), rejected: L("تحتاج تعديلاً", "Needs revision") }[status] ?? L("حالة غير معروفة", "Unknown status")),
-    change: (status: string) => ({ pending: L("بانتظار الطرف الآخر", "Awaiting the other party"), buyer_approved: L("وافق العميل", "Client approved"), provider_approved: L("وافق المزود", "Provider approved"), approved: L("معتمد", "Approved"), rejected: L("مرفوض", "Rejected"), cancelled: L("ملغى", "Cancelled") }[status] ?? L("حالة غير معروفة", "Unknown status")),
+    milestone: (status: string) => statusText("milestone", status),
+    change: (status: string) => statusText("change", status),
     delivery: (status: string) => ({ draft: t("st.invoice.draft"), submitted: L("بانتظار قبول العميل", "Awaiting client acceptance"), accepted: L("مقبول", "Accepted"), rejected: L("مرفوض", "Rejected") }[status] ?? L("حالة غير معروفة", "Unknown status")),
     deliveryType: (type: string) => ({ service_receipt: L("إيصال خدمة", "Service receipt"), delivery_note: L("إشعار تسليم", "Delivery note"), partial_delivery: L("تسليم جزئي", "Partial delivery") }[type] ?? L("مستند تسليم", "Delivery document")),
     projectStatus: (status: string) => t(`st.project.${status}`),
@@ -282,6 +283,7 @@ function ReviewDialog({ projectId, reply, onClose }: { projectId: string; reply?
 
 export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
   const { t, L, locale } = useI18n();
+  const statusText = useStatusText();
   const base = useScopeBase(scope);
   const [, nav] = useLocation();
   const me = useMe();
@@ -372,7 +374,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_330px] lg:items-start xl:grid-cols-[minmax(0,1fr)_370px]">
       <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-3">
         <div className="order-1 min-w-0 lg:order-none"><TransactionNextAction projectId={d.id} base={base} items={projectPending} onTab={openTab} status={execNote} inPage={d.canStart && d.status === "scheduled" ? { start_work: { label: L("بدء العمل", "Start work"), run: () => start.mutate({ id }), busy: start.isPending } } : undefined} actions={nextActs.length ? <>{nextActs}</> : undefined} /></div>
-        <div className="order-3 min-w-0 lg:order-none"><SmartButtons active={tab} onTab={openTab} cards={smartCards({ d, base, items: projectPending, L, extras: hubExtras, hub: hubDocs.data ? { documents: hubDocs.data.documents.length, ...hubDocs.data.counts } : undefined, show: { maintenance: base !== "/supplier", materials: side === "provider" && scope === "provider" }, can: { change: !changeDisabled, delivery: side === "provider" && !deliveryDisabled, invoice: canInvoice, review: d.status === "completed" && !hasReview, warrantyTab: d.status === "completed" || d.warrantyClaims.length > 0, paymentsTab: Boolean(d.paymentStages?.length) } })} /></div>
+        <div className="order-3 min-w-0 lg:order-none"><SmartButtons active={tab} onTab={openTab} cards={smartCards({ d, base, items: projectPending, L, statusText, extras: hubExtras, hub: hubDocs.data ? { documents: hubDocs.data.documents.length, ...hubDocs.data.counts } : undefined, show: { maintenance: base !== "/supplier", materials: side === "provider" && scope === "provider" }, can: { change: !changeDisabled, delivery: side === "provider" && !deliveryDisabled, invoice: canInvoice, review: d.status === "completed" && !hasReview, warrantyTab: d.status === "completed" || d.warrantyClaims.length > 0, paymentsTab: Boolean(d.paymentStages?.length) } })} /></div>
         <div className="order-4 min-w-0 lg:order-none"><Tabs id="project-tabs" className="scroll-mt-20" value={tab} onValueChange={setTab}>
     <TabsContent value="documents"><DocumentsCenter projectId={d.id} base={base} /></TabsContent>
     {/* the full timeline and the company's approvals load only when their section is opened */}
