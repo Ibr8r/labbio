@@ -8,6 +8,7 @@
  *
  * Run:  manus-webdev-test run -- pnpm exec vitest run server/integration.acceptance.test.ts
  */
+import { bumpDataEpoch } from "./_core/dataEpoch";
 import { execSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import express from "express";
@@ -673,7 +674,12 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(await inTab("acceptance")).toBe(true);
     const acc = (await orgC.project.decideDelivery({ receiptId, accept: true })) as { projectStatus: string; requestCompleted: boolean };
     expect(acc.projectStatus).toBe("completed");
-    expect(acc.requestCompleted).toBe(true);
+    // WF-N6 (approved): the third mandatory line («Safety nets») was never awarded, so the request is not complete with
+    // the only part; it stays partially awarded until the buyer awards or ends that line (before WF-N6 it completed here)
+    expect(acc.requestCompleted).toBe(false);
+    expect((await orgC.request.get({ id: reqId }))!.status).toBe("partially_awarded");
+    const ended = await orgC.award.closeRemaining({ requestId: reqId, reason: "Safety nets are supplied by the main contractor", confirm: true });
+    expect(ended).toMatchObject({ items: 1, requestStatus: "completed" });
     expect((await orgC.request.get({ id: reqId }))!.status).toBe("completed");
     // R5: the project and the receipt moved through their state machines, each move written to the audit log
     const moves = await db().select({ action: s.auditLogs.action, before: s.auditLogs.before, after: s.auditLogs.after }).from(s.auditLogs)
@@ -10049,6 +10055,8 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
     const mk = async (count: number) => {
       const rows = Array.from({ length: count }, () => { const i = n++; return { ...seed, id: newId(), requestNo: `${seed.requestNo}-${i}`, title: `Volume AC cleaning request number ${i}`, searchText: `volume ac cleaning request number ${i}`, createdAt: new Date(seed.createdAt.getTime() + i * 1000), updatedAt: new Date(seed.updatedAt.getTime() + i * 1000) }; });
       for (let i = 0; i < rows.length; i += 50) await db().insert(s.serviceRequests).values(rows.slice(i, i + 50) as never);
+      // written straight to the database, outside the app: say so, as the sweeper does (WF-N7 cache, dataEpoch)
+      bumpDataEpoch();
     };
     await mk(11);
     const seen: string[] = [];
@@ -10063,6 +10071,8 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
     expect((await list(u, "buyer", { page: 4, pageSize: 5 })).items).toEqual([]);
     // statements for one page of 12 transactions …
     await list(u, "buyer", { pageSize: 20 });
+    // WF-N7: measured without the cache (a data change first), so the full computation is counted
+    bumpDataEpoch();
     let q0 = await questions();
     await list(u, "buyer", { pageSize: 20 });
     const small = (await questions()) - q0;
@@ -10076,6 +10086,7 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
       await u.award.accept({ quotationId: qq, confirm: true });
     }
     await list(u, "buyer", { pageSize: 20 });
+    bumpDataEpoch();
     q0 = await questions();
     const t0 = performance.now();
     const big = await list(u, "buyer", { pageSize: 20 });
@@ -10092,6 +10103,7 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
     // a thousand transactions: the same statements as at 164 (same parts), only the candidate rows grow
     await mk(836);
     await list(u, "buyer", { pageSize: 20 });
+    bumpDataEpoch();
     q0 = await questions();
     const t2 = performance.now();
     const k = await list(u, "buyer", { pageSize: 20, page: 3 });
@@ -10099,6 +10111,11 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
     const at1000 = (await questions()) - q0;
     expect(k.total).toBe(1000);
     expect(at1000).toBe(many);
+    // another page or tab of the same list reuses the summaries: only the page is built, the result is the same
+    q0 = await questions();
+    const again = await list(u, "buyer", { pageSize: 20, page: 3 });
+    expect((await questions()) - q0).toBeLessThan(at1000);
+    expect(ids(again)).toEqual(ids(k));
     console.log(`[WF-2 perf] list page: 12 tx ${small} statements; 164 tx ${many} statements, ${ms.toFixed(0)} ms; 1000 tx ${at1000} statements, ${ms1000.toFixed(0)} ms; search in 164 ${msSearch.toFixed(0)} ms`);
     expect(ms).toBeLessThan(3000);
     expect(ms1000).toBeLessThan(5000);
@@ -10296,5 +10313,83 @@ suite("WF-N6: the request's competition is apart from its parts — one status r
     expect(await bc.transaction.state({ requestId: reqId } as never)).toMatchObject({ unawardedItems: 0 });
     await start(pa, a);
     expect((await finish(pa, a)).requestCompleted).toBe(true);
+  });
+});
+
+suite("WF-N7: «معاملاتي» at volume — summaries once per account, the same answer, fresh after every change, bounded work", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  const items1 = [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }];
+  type L = { items: Array<{ requestId: string; stage: string; requestStatus: string }>; total: number; tabs: Record<string, number>; phases: Record<string, number> };
+  let bu: User, bcN: Caller, pv: Awaited<ReturnType<typeof newProvider>>;
+  const reqs: string[] = [];
+  const qs: string[] = [];
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    bu = await mkUser("N7 buyer", "user", `n7-buyer-${Date.now()}@labbio.test`);
+    bcN = caller(bu);
+    pv = await newProvider("N7-P", cat(), ["DXB"]);
+    for (let i = 0; i < 3; i++) {
+      const id = (await publish(bcN, reqInput(cat(), { title: `N7 cleaning request ${i}`, items: items1 }))).id;
+      reqs.push(id);
+      const it = await reqItems(id);
+      qs.push(await quoteFor(pv.c, id, [{ description: "Clean", quantity: "2", unitPrice: "100", requestItemId: it[0].id }]));
+    }
+  }, 120_000);
+
+  it("the cached list equals a fresh computation, for the buyer and the provider, in every tab", async () => {
+    if (!ISOLATED) return;
+    const { transactionList } = await import("./services/transactionStage");
+    const { loadActor } = await import("./services/core");
+    for (const [u, c, account] of [[bu, bcN, "buyer"], [pv.u, pv.c, "provider"]] as const) {
+      const a = await loadActor(u, account);
+      for (const tab of ["all", "active", "waiting", "closed"]) {
+        const cached = (await c.transaction.list({ account, tab, pageSize: 50 } as never)) as unknown as L;
+        const fresh = (await transactionList(a, { account, tab, page: 1, pageSize: 50 } as never, { now: new Date() })) as unknown as L;
+        expect(cached.items.map((x) => [x.requestId, x.stage])).toEqual(fresh.items.map((x) => [x.requestId, x.stage]));
+        expect(cached.tabs).toEqual(fresh.tabs);
+        expect(cached.phases).toEqual(fresh.phases);
+      }
+    }
+  });
+
+  it("a change made in the app shows at once (no stale cache): an award moves the row on both sides", async () => {
+    if (!ISOLATED) return;
+    const row = async (c: Caller, account: string) => ((await c.transaction.list({ account, tab: "all", pageSize: 50 } as never)) as unknown as L).items.find((x) => x.requestId === reqs[0]);
+    const before = await row(bcN, "buyer");
+    expect(before?.requestStatus).toBe("published");
+    await row(pv.c, "provider");
+    await bcN.award.accept({ quotationId: qs[0], confirm: true });
+    expect((await row(bcN, "buyer"))?.requestStatus).toBe("awarded");
+    expect((await row(pv.c, "provider"))?.requestStatus).toBe("awarded");
+    // a refused change also counts as a change (conservative): the next read is computed again, and is the same
+    await expect(bcN.award.accept({ quotationId: qs[0], confirm: true })).rejects.toBeTruthy();
+    expect((await row(bcN, "buyer"))?.requestStatus).toBe("awarded");
+  });
+
+  it("the same list asked many times at once is computed once; other pages and tabs reuse it", async () => {
+    if (!ISOLATED) return;
+    const { txListGuardStats } = await import("./services/transactionStage");
+    bumpDataEpoch();
+    const s0 = txListGuardStats();
+    const all = await Promise.all(Array.from({ length: 6 }, (_, i) => bcN.transaction.list({ account: "buyer", tab: i % 2 ? "active" : "all", page: 1, pageSize: 5 } as never)));
+    const s1 = txListGuardStats();
+    expect(s1.runs - s0.runs).toBe(1);
+    expect(s1.joins - s0.joins + (s1.hits - s0.hits)).toBe(5);
+    expect(new Set(all.map((l) => JSON.stringify((l as unknown as L).tabs))).size).toBe(1);
+    expect(s1.running).toBe(0);
+  });
+
+  it("a list whose caller has gone stops: an aborted read is refused and frees its slot", async () => {
+    if (!ISOLATED) return;
+    const { transactionList, txListGuardStats } = await import("./services/transactionStage");
+    const { loadActor } = await import("./services/core");
+    const { ReadAborted } = await import("./services/heavyReads");
+    bumpDataEpoch();
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await expect(transactionList(await loadActor(bu, "buyer"), { account: "buyer", tab: "all", page: 1, pageSize: 20 } as never, { signal: ctrl.signal })).rejects.toBeInstanceOf(ReadAborted);
+    expect(txListGuardStats().running).toBe(0);
+    expect(((await bcN.transaction.list({ account: "buyer", tab: "all", pageSize: 5 } as never)) as unknown as L).total).toBe(3);
   });
 });

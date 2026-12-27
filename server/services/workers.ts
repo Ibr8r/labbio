@@ -1,4 +1,5 @@
 import { sweepWarrantyEnding } from "./warranty";
+import { bumpDataEpoch } from "../_core/dataEpoch";
 import { deliverTextAlert, TEXT_EVENT } from "./textAlerts";
 import { deliverWebhook, WEBHOOK_EVENT } from "./companyApi";
 import { sweepSiteVisitReminders } from "./siteVisits";
@@ -519,11 +520,17 @@ export async function sweepVerificationLate(now = new Date()): Promise<number> {
   return n;
 }
 
+/** WF-N7: a sweep that changed records (closed a request, expired an offer…) makes cached heavy reads stale. */
+function noteSweep(sw: SweepResult): SweepResult {
+  if (Object.values(sw).some((n) => Number(n) > 0)) bumpDataEpoch();
+  return sw;
+}
+
 export async function runSweep(reason: string): Promise<SweepResult> {
   const t0 = Date.now();
   if (!(await writeAllowed(null))) return { ...EMPTY_SWEEP };
   const ob = await processOutbox(50);
-  const sw = await sweepDeadlines();
+  const sw = noteSweep(await sweepDeadlines());
   if (ob.processed || ob.failed || sw.requestsClosed || sw.auctionsClosed) console.log(`[worker:${reason}] outbox=${ob.processed}/${ob.failed} sweep=${JSON.stringify(sw)} ${Date.now() - t0}ms`);
   return sw;
 }
@@ -539,7 +546,7 @@ export function startWorkers() {
       // maintenance (read-only) mode: deadlines, emails and numbering wait until it is switched off
       if (!(await writeAllowed(null))) return;
       await processOutbox(50);
-      await sweepDeadlines();
+      noteSweep(await sweepDeadlines());
       await assignRecordNumbers();
       void maybeScheduledMarketBuild();
     } catch (e) {

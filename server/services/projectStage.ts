@@ -10,6 +10,7 @@ import { and, inArray, notInArray } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import type { db as dbFn } from "./core";
 import { warrantyOf } from "./warranty";
+import { groupBy, indexBy, rowsOf } from "../../shared/collections";
 
 type Db = ReturnType<typeof dbFn>;
 export const STAGES = ["award", "contract", "sourcing", "execution", "delivery", "warranty", "done", "cancelled"] as const;
@@ -33,11 +34,11 @@ const OPEN_REQUEST = ["pending_approval", "published", "closed"];
 const MS_OPEN = ["pending", "in_progress", "rejected"] as const;
 
 /** Worst state first: anything still being requested holds the project at "sourcing" more than an order on its way. */
-export function materialsOf(reqs: Array<{ id: string; status: string }>, orders: Array<{ requestId: string; status: string }>): Materials | null {
+export function materialsOf(reqs: Array<{ id: string; status: string }>, orders: Array<{ requestId: string; status: string }> | Map<string, Array<{ requestId: string; status: string }>>): Materials | null {
   let out: Materials | null = null;
   const rank = { received: 1, ordered: 2, requesting: 3 } as const;
   for (const r of reqs) {
-    const os = orders.filter((o) => o.requestId === r.id && o.status !== "cancelled");
+    const os = (orders instanceof Map ? rowsOf(orders, r.id) : orders.filter((o) => o.requestId === r.id)).filter((o) => o.status !== "cancelled");
     const st: Materials | null = OPEN_REQUEST.includes(r.status) ? "requesting"
       : os.length ? (os.every((o) => o.status === "completed") ? "received" : "ordered")
       : r.status === "completed" ? "received" : null;
@@ -47,13 +48,14 @@ export function materialsOf(reqs: Array<{ id: string; status: string }>, orders:
 }
 
 /** Stage of each project. `providerSide` lists the projects the caller sees as the provider. */
-export async function stagesFor(d: Db, projects: ProjectLike[], providerSide: Set<string>, now = new Date()): Promise<Map<string, StageInfo>> {
+export async function stagesFor(d: Db, projects: ProjectLike[], providerSide: Set<string>, now = new Date(), known: { contracts?: Array<{ id: string; status: string; snapshot: unknown }> } = {}): Promise<Map<string, StageInfo>> {
   const out = new Map<string, StageInfo>();
   if (!projects.length) return out;
   const ids = projects.map((p) => p.id);
   const provIds = ids.filter((id) => providerSide.has(id));
   const [contracts, overdueRows, reqs] = await Promise.all([
-    d.select({ id: s.contracts.id, status: s.contracts.status, snapshot: s.contracts.snapshot }).from(s.contracts).where(inArray(s.contracts.id, [...new Set(projects.map((p) => p.contractId))])),
+    // a caller that already read these contracts passes them (WF-N7)
+    known.contracts ? Promise.resolve(known.contracts) : d.select({ id: s.contracts.id, status: s.contracts.status, snapshot: s.contracts.snapshot }).from(s.contracts).where(inArray(s.contracts.id, [...new Set(projects.map((p) => p.contractId))])),
     d.select({ projectId: s.milestones.projectId, dueDate: s.milestones.dueDate }).from(s.milestones).where(and(inArray(s.milestones.projectId, ids), inArray(s.milestones.status, [...MS_OPEN]))),
     provIds.length
       ? d.select({ id: s.serviceRequests.id, status: s.serviceRequests.status, projectId: s.serviceRequests.sourcingProjectId }).from(s.serviceRequests)
@@ -61,13 +63,17 @@ export async function stagesFor(d: Db, projects: ProjectLike[], providerSide: Se
       : Promise.resolve([] as Array<{ id: string; status: string; projectId: string | null }>),
   ]);
   const orders = reqs.length ? await d.select({ requestId: s.projects.requestId, status: s.projects.status }).from(s.projects).where(inArray(s.projects.requestId, reqs.map((r) => r.id))) : [];
+  const contractOf = indexBy(contracts, (x) => x.id);
+  const reqsOf = groupBy(reqs, (r) => r.projectId);
+  const ordersOf = groupBy(orders, (o) => o.requestId);
+  const overdueOf = groupBy(overdueRows, (m) => m.projectId);
   for (const p of projects) {
-    const c = contracts.find((x) => x.id === p.contractId);
+    const c = contractOf.get(p.contractId);
     const isProv = providerSide.has(p.id);
-    const materials = isProv ? materialsOf(reqs.filter((r) => r.projectId === p.id), orders) : null;
+    const materials = isProv ? materialsOf([...rowsOf(reqsOf, p.id)], ordersOf) : null;
     const w = warrantyOf(p, c?.snapshot ?? null, now);
     const live = !["completed", "cancelled"].includes(p.status);
-    const overdue = live ? overdueRows.filter((m) => m.projectId === p.id && m.dueDate && m.dueDate.getTime() < now.getTime()).length : 0;
+    const overdue = live ? rowsOf(overdueOf, p.id).filter((m) => m.dueDate && m.dueDate.getTime() < now.getTime()).length : 0;
     const contractActive = c?.status === "active" || c?.status === "completed" || c?.status === "disputed";
     let stage: Stage;
     if (p.status === "cancelled") stage = "cancelled";

@@ -18,6 +18,7 @@ import * as s from "../../drizzle/schema";
 import type { DbOrTx } from "./core";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance } from "./credits";
 import { D, offerBreakdown, round2 } from "../domain/money";
+import { groupBy, rowsOf } from "../../shared/collections";
 
 type Dec = ReturnType<typeof D>;
 
@@ -131,17 +132,20 @@ export async function financeForProjects(d: DbOrTx, parts: Array<{ id: string; c
   const confirmedIds = pays.filter((x) => x.status === "confirmed" || x.status === "refunded").map((x) => x.id);
   const refunds = confirmedIds.length ? await d.select({ paymentId: s.refunds.paymentId, amount: s.refunds.amount }).from(s.refunds).where(and(inArray(s.refunds.paymentId, confirmedIds), eq(s.refunds.status, "processed"))) : [];
   const sum = (rows: Array<{ amount: string }>) => rows.reduce((acc, r) => acc.plus(r.amount), D(0));
+  // grouped once (WF-N7): each project reads its own rows instead of scanning all of them
+  const invsOf = groupBy(invs, (i) => i.projectId);
+  const paysOf = groupBy(pays, (x) => x.invoiceId);
+  const refundsOf = groupBy(refunds, (r) => r.paymentId);
+  const changesOf = groupBy(changes, (c) => c.projectId);
   for (const p of parts) {
-    const mine = invs.filter((i) => i.projectId === p.id);
-    const mineIds = new Set(mine.map((i) => i.id));
-    const myPays = pays.filter((x) => mineIds.has(x.invoiceId));
-    const myPayIds = new Set(myPays.map((x) => x.id));
+    const mine = rowsOf(invsOf, p.id);
+    const myPays = mine.flatMap((i) => rowsOf(paysOf, i.id));
     const summary = summarizeFinance({
       original: p.contract.total,
-      approvedChanges: round2(changes.filter((c) => c.projectId === p.id).reduce((acc, c) => acc.plus(c.delta), D(0))),
+      approvedChanges: round2(rowsOf(changesOf, p.id).reduce((acc, c) => acc.plus(c.delta), D(0))),
       invoices: mine.map((i) => ({ total: i.total, amountPaid: i.amountPaid, status: i.status, dueDate: i.dueDate, credited: credits.get(i.id) ?? D(0) })),
       awaitingConfirmation: round2(sum(myPays.filter((x) => x.status === "reported"))),
-      refunded: round2(sum(refunds.filter((r) => myPayIds.has(r.paymentId)))),
+      refunded: round2(sum(myPays.flatMap((x) => rowsOf(refundsOf, x.id)))),
       now,
     });
     out.set(p.id, { ...summary, currency: p.contract.currency, invoiceCount: mine.length });

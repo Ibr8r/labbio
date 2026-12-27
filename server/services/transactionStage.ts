@@ -37,6 +37,8 @@ import { warrantyOf } from "./warranty";
 import { likeTerm, textMatch } from "./paging";
 import { TX_PHASES, TX_PHASE_KEYS, phaseOf, type TxPhase } from "../../shared/txPhases";
 import { D, round2 } from "../domain/money";
+import { chunks, groupBy, indexBy, rowsOf } from "../../shared/collections";
+import { heavyReadGuard, ReadAborted } from "./heavyReads";
 
 const OPEN_CO = ["pending", "buyer_approved", "provider_approved"] as const;
 const OPEN_RETURN = ["requested", "approved", "received"] as const;
@@ -53,7 +55,20 @@ const ID_RE = /[0-9A-Z]{26}/g;
 const idsIn = (i: PendingItem) => [...new Set([...(`${i.path} ${i.href ?? ""}`.match(ID_RE) ?? []), ...(i.projectId ? [i.projectId] : [])])];
 const nextOf = (items: PendingItem[]) => (items[0] ? { kind: items[0].kind, side: items[0].side, path: items[0].path, href: items[0].href ?? null, priority: items[0].priority, count: items.length } : null);
 
-type ReqRow = typeof s.serviceRequests.$inferSelect;
+/** The request columns the stage needs (WF-N7: never the description, search text or snapshots of thousands of rows). */
+const R_COLS = {
+  id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title, requestType: s.serviceRequests.requestType,
+  requestKind: s.serviceRequests.requestKind, competitionMode: s.serviceRequests.competitionMode, status: s.serviceRequests.status,
+  groupCode: s.serviceRequests.groupCode, buyerUserId: s.serviceRequests.buyerUserId, buyerOrgId: s.serviceRequests.buyerOrgId,
+  allowPartialAward: s.serviceRequests.allowPartialAward, createdAt: s.serviceRequests.createdAt, updatedAt: s.serviceRequests.updatedAt,
+};
+type ReqRow = Pick<typeof s.serviceRequests.$inferSelect, keyof typeof R_COLS>;
+/** The project columns the list needs; one transaction's actions read the full row (projectActions). */
+const P_COLS = {
+  id: s.projects.id, projectNo: s.projects.projectNo, requestId: s.projects.requestId, awardId: s.projects.awardId, contractId: s.projects.contractId,
+  buyerUserId: s.projects.buyerUserId, buyerOrgId: s.projects.buyerOrgId, providerUserId: s.projects.providerUserId, providerOrgId: s.projects.providerOrgId,
+  status: s.projects.status, warrantyMonths: s.projects.warrantyMonths, warrantyEndsAt: s.projects.warrantyEndsAt, endDate: s.projects.endDate, updatedAt: s.projects.updatedAt,
+};
 type Ctx = { a: Actor; scope: AccountScope | null; d: DbOrTx; now: Date; pending: PendingItem[] };
 /** How much of the money a viewer is shown: a real amount (zero included), none yet, withheld, or not provable. */
 type ValueState = "ok" | "none" | "restricted" | "unknown";
@@ -62,7 +77,7 @@ type ValueState = "ok" | "none" | "restricted" | "unknown";
  * The views of many transactions for this person, in a fixed number of queries. A request the person cannot see
  * (in the account given) is simply absent from the result.
  */
-async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
+async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean; names?: boolean; buyerIds?: Set<string> }) {
   const { a, scope, d, now } = ctx;
   const out = new Map<string, NonNullable<ReturnType<typeof buildView>>>();
   if (!reqs.length) return out;
@@ -75,8 +90,10 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
   const memberScope = !scope || scope.kind === "buyer";
   const groupIds = reqs.filter((r) => r.groupCode).map((r) => r.id);
   const [buyerRows, projectRows, offerRows, memberRows, auctions, tenders] = await Promise.all([
-    scope ? (bf ? d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(inArray(s.serviceRequests.id, reqIds), bf)) : none<{ id: string }>()) : Promise.resolve(reqIds.map((id) => ({ id }))),
-    d.select().from(s.projects).where(scope ? and(inArray(s.projects.requestId, reqIds), partyFilter(a, scope, s.projects)) : inArray(s.projects.requestId, reqIds)),
+    // the list already knows which candidates are on this account's buyer side (summariesFor)
+    opts.buyerIds ? Promise.resolve(reqIds.filter((id) => opts.buyerIds!.has(id)).map((id) => ({ id })))
+      : scope ? (bf ? d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(inArray(s.serviceRequests.id, reqIds), bf)) : none<{ id: string }>()) : Promise.resolve(reqIds.map((id) => ({ id }))),
+    d.select(P_COLS).from(s.projects).where(scope ? and(inArray(s.projects.requestId, reqIds), partyFilter(a, scope, s.projects)) : inArray(s.projects.requestId, reqIds)),
     scope && !pqf ? none<{ id: string; requestId: string; status: string; providerUserId: number; providerOrgId: string | null }>()
       : d.select({ id: s.quotations.id, requestId: s.quotations.requestId, status: s.quotations.status, providerUserId: s.quotations.providerUserId, providerOrgId: s.quotations.providerOrgId })
           .from(s.quotations).where(and(inArray(s.quotations.requestId, reqIds), inArray(s.quotations.status, OFFER_SEEN as never), ...(pqf ? [pqf] : []))),
@@ -94,8 +111,10 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
   // the documents of the visible parts, one read per table
   const ids = visible.map((p) => p.id);
   const contractIds = [...new Set(visible.map((p) => p.contractId))];
-  const [contracts, receipts, changes, returns, disputes, claims, plans, invoiceRows, stages] = await Promise.all([
-    ids.length ? d.select().from(s.contracts).where(inArray(s.contracts.id, contractIds)) : none<typeof s.contracts.$inferSelect>(),
+  // contracts first: the stage reads the same rows (stagesFor), never a second copy of their snapshots
+  const contracts = await (ids.length ? d.select({ id: s.contracts.id, contractNo: s.contracts.contractNo, type: s.contracts.type, status: s.contracts.status, snapshot: s.contracts.snapshot, total: s.contracts.total, currency: s.contracts.currency })
+      .from(s.contracts).where(inArray(s.contracts.id, contractIds)) : none<{ id: string; contractNo: string | null; type: (typeof s.contracts.$inferSelect)["type"]; status: (typeof s.contracts.$inferSelect)["status"]; snapshot: unknown; total: string; currency: string }>());
+  const [receipts, changes, returns, disputes, claims, plans, invoiceRows, stages] = await Promise.all([
     ids.length ? d.select({ projectId: s.deliveryReceipts.projectId, type: s.deliveryReceipts.type, status: s.deliveryReceipts.status }).from(s.deliveryReceipts).where(inArray(s.deliveryReceipts.projectId, ids)) : none<{ projectId: string; type: "service_receipt" | "delivery_note" | "partial_delivery"; status: "draft" | "submitted" | "accepted" | "rejected" }>(),
     ids.length ? d.select({ projectId: s.changeOrders.projectId }).from(s.changeOrders).where(and(inArray(s.changeOrders.projectId, ids), inArray(s.changeOrders.status, [...OPEN_CO]))) : none<{ projectId: string }>(),
     ids.length ? d.select({ id: s.supplierReturns.id, projectId: s.supplierReturns.projectId }).from(s.supplierReturns).where(and(inArray(s.supplierReturns.projectId, ids), inArray(s.supplierReturns.status, [...OPEN_RETURN]))) : none<{ id: string; projectId: string }>(),
@@ -103,7 +122,7 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
     ids.length ? d.select({ projectId: s.warrantyClaims.projectId }).from(s.warrantyClaims).where(and(inArray(s.warrantyClaims.projectId, ids), inArray(s.warrantyClaims.status, [...LIVE_CLAIM]))) : none<{ projectId: string }>(),
     ids.length ? d.select({ projectId: s.maintenancePlans.projectId, status: s.maintenancePlans.status }).from(s.maintenancePlans).where(inArray(s.maintenancePlans.projectId, ids)) : none<{ projectId: string; status: string }>(),
     ids.length ? d.select({ id: s.invoices.id, projectId: s.invoices.projectId }).from(s.invoices).where(inArray(s.invoices.projectId, ids)) : none<{ id: string; projectId: string | null }>(),
-    stagesFor(d as never, visible, providerSide, now),
+    stagesFor(d as never, visible, providerSide, now, { contracts }),
   ]);
   const contractOf = new Map(contracts.map((c) => [c.id, c]));
   const invoiceIds = invoiceRows.map((i) => i.id);
@@ -114,7 +133,8 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
           .where(and(inArray(s.invoices.id, invoiceIds), eq(s.refunds.status, "pending")))
       : none<{ projectId: string | null }>(),
     financeForProjects(d, visible.filter((p) => contractOf.has(p.contractId)).map((p) => ({ id: p.id, contract: contractOf.get(p.contractId)! })), now),
-    counterpartiesFor(d, visible, (i) => !providerSide.has(visible[i].id)),
+    // names are shown, never counted: the list's summary pass (WF-N7) skips them
+    opts.names === false ? Promise.resolve([] as PartyName[]) : counterpartiesFor(d, visible, (i) => !providerSide.has(visible[i].id)),
     // the lines no award covers, for the buyer once something was awarded (WF-N6: counted, never a stage that cannot happen)
     buyerReqIds.length && visible.length
       ? d.select({ requestId: s.requestItems.requestId, c: sql<number>`COUNT(*)` }).from(s.requestItems)
@@ -124,7 +144,10 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
   const nameOf = new Map(visible.map((p, i) => [p.id, names[i]]));
   const unawardedOf = new Map(unawarded.map((x) => [x.requestId, Number(x.c)]));
   const actionsOf = new Map<string, string[]>();
-  if (opts.actions) for (const p of visible) actionsOf.set(p.id, (await projectActions(d, a, p)).map((x) => x.key));
+  if (opts.actions && visible.length) {
+    // one transaction's page: the actions read the whole project row
+    for (const p of await d.select().from(s.projects).where(inArray(s.projects.id, visible.map((x) => x.id)))) actionsOf.set(p.id, (await projectActions(d, a, p)).map((x) => x.key));
+  }
 
   // «بانتظارك» stays the one source of "your turn": each item goes to the transaction (and part) whose record it names
   const ownerOfId = new Map<string, { requestId: string; projectId?: string }>();
@@ -136,24 +159,34 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
   for (const x of returns) if (projOf.has(x.projectId)) ownerOfId.set(x.id, { requestId: projOf.get(x.projectId)!.requestId, projectId: x.projectId });
   const pendingByReq = new Map<string, PendingItem[]>();
   const pendingByPart = new Map<string, PendingItem[]>();
+  const push = <K>(m: Map<K, PendingItem[]>, k: K, i: PendingItem) => { const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); };
   for (const i of ctx.pending) {
     const owners = idsIn(i).map((id) => ownerOfId.get(id)).filter((x): x is { requestId: string; projectId?: string } => Boolean(x));
     if (!owners.length) continue;
     const reqId = owners[0].requestId;
-    pendingByReq.set(reqId, [...(pendingByReq.get(reqId) ?? []), i]);
+    push(pendingByReq, reqId, i);
     const part = owners.find((o) => o.projectId)?.projectId;
-    if (part) pendingByPart.set(part, [...(pendingByPart.get(part) ?? []), i]);
+    if (part) push(pendingByPart, part, i);
   }
+
+  // every row grouped by its owner once (WF-N7): a transaction reads its own rows, never all of them
+  const partsOfReq = groupBy(visible, (p) => p.requestId);
+  const offersOfReq = groupBy(offers, (q) => q.requestId);
+  const auctionOf = indexBy(auctions, (x) => x.requestId);
+  const tenderOf = indexBy(tenders, (x) => x.requestId);
+  const byPart = <T extends { projectId: string | null }>(rows: T[]) => groupBy(rows, (x) => x.projectId);
+  const receiptsOf = byPart(receipts), changesOf = byPart(changes), returnsOf = byPart(returns), claimsOf = byPart(claims), plansOf = byPart(plans), refundsOf = byPart(refundsPending);
+  const openDisputesOf = byPart(disputes.filter((x) => !DISPUTE_DONE.includes(x.status)));
 
   function buildView(r: ReqRow) {
     const isBuyer = isBuyerOf(r);
-    const myParts = visible.filter((p) => p.requestId === r.id);
-    const myOffers = isBuyer ? [] : offers.filter((q) => q.requestId === r.id);
+    const myParts = rowsOf(partsOfReq, r.id);
+    const myOffers = isBuyer ? [] : rowsOf(offersOfReq, r.id);
     const member = !isBuyer && members.has(r.id);
     if (!isBuyer && !myParts.length && !myOffers.length && !member) return null;
     const viewer: Viewer = isBuyer ? "buyer" : myOffers.length || myParts.some((p) => providerSide.has(p.id)) ? "provider" : "member";
-    const auction = auctions.find((x) => x.requestId === r.id) ?? null;
-    const tender = tenders.find((x) => x.requestId === r.id) ?? null;
+    const auction = auctionOf.get(r.id) ?? null;
+    const tender = tenderOf.get(r.id) ?? null;
     const method = methodOf(r.competitionMode, Boolean(tender));
     const tenderFacts: TenderFacts | null = tender ? { participation: tender.participation, twoEnvelope: tender.twoEnvelope, committeeEnabled: tender.committeeEnabled, prequalDeadline: tender.prequalDeadline, technicalClosedAt: tender.technicalClosedAt, cancelledAt: tender.cancelledAt } : null;
     const comp = { method, requestStatus: r.status as RequestStatus, auction, tender: tenderFacts };
@@ -166,18 +199,18 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
         projectStatus: p.status as ProjectStatus,
         contractStatus: (c?.status ?? null) as ContractStatus | null,
         variant,
-        receipts: receipts.filter((x) => x.projectId === p.id).map((x) => ({ type: x.type, status: x.status })),
+        receipts: rowsOf(receiptsOf, p.id).map((x) => ({ type: x.type, status: x.status })),
         finance: fin ? { current: fin.current, owed: fin.owed, upcoming: fin.upcoming, remaining: fin.remaining, awaitingConfirmation: fin.awaitingConfirmation, creditOwed: fin.creditOwed } satisfies FinanceFacts : null,
-        openChangeOrders: changes.filter((x) => x.projectId === p.id).length,
-        pendingRefunds: refundsPending.filter((x) => x.projectId === p.id).length,
-        openReturns: returns.filter((x) => x.projectId === p.id).length,
-        openDisputes: disputes.filter((x) => x.projectId === p.id && !DISPUTE_DONE.includes(x.status)).length,
-        openWarrantyClaims: claims.filter((x) => x.projectId === p.id).length,
+        openChangeOrders: rowsOf(changesOf, p.id).length,
+        pendingRefunds: rowsOf(refundsOf, p.id).length,
+        openReturns: rowsOf(returnsOf, p.id).length,
+        openDisputes: rowsOf(openDisputesOf, p.id).length,
+        openWarrantyClaims: rowsOf(claimsOf, p.id).length,
         warranty: { months: null, active: false },
         maintenancePlan: null,
         materials: stages.get(p.id)?.materials ?? null,
       };
-      const plan = plans.filter((x) => x.projectId === p.id);
+      const plan = rowsOf(plansOf, p.id);
       facts.maintenancePlan = (["active", "proposed", "ended"] as const).find((st) => plan.some((x) => x.status === st)) ?? null;
       const w = warrantyOf(p, c?.snapshot ?? null, now);
       facts.warranty = { months: w.months ?? null, active: w.active };
@@ -204,7 +237,7 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
         waitingOnMe: pending.length > 0,
         pending: pending.map((i) => i.kind),
         next: nextOf(pending),
-        disputeIds: disputes.filter((x) => x.projectId === p.id && !DISPUTE_DONE.includes(x.status)).map((x) => x.id),
+        disputeIds: rowsOf(openDisputesOf, p.id).map((x) => x.id),
       };
     });
 
@@ -243,9 +276,13 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
 export type TransactionView = Awaited<ReturnType<typeof viewsFor>> extends Map<string, infer V> ? V : never;
 export type TransactionState = Awaited<ReturnType<typeof transactionState>>;
 
-async function ctxFor(a: Actor, account: string | undefined, d: DbOrTx, now: Date): Promise<Ctx> {
+/** «بانتظارك» of one person, shared by the list and the hub for as long as no data changes (WF-N7: it was re-read on every page). */
+const pendingGuard = heavyReadGuard<PendingItem[]>({ ttlMs: 20_000, maxConcurrent: 4, maxEntries: 200, maxTotalSize: 200_000, sizeOf: (v) => v.length + 1 });
+
+async function ctxFor(a: Actor, account: string | undefined, d: DbOrTx, now: Date, own = false): Promise<Ctx> {
   const scope = parseAccount(a, account);
-  const all = await pendingItemsFor(a, now);
+  // a caller with its own clock or transaction (tests, a write in progress) reads afresh
+  const all = own ? await pendingItemsFor(a, now) : await pendingGuard.read(JSON.stringify([a.user.id, a.user.role]), () => pendingItemsFor(a, now));
   return { a, scope, d, now, pending: account ? all.filter((i) => i.account === account) : all };
 }
 
@@ -256,7 +293,7 @@ async function ctxFor(a: Actor, account: string | undefined, d: DbOrTx, now: Dat
 export async function transactionState(a: Actor, requestId: string, opts: { account?: string; now?: Date; d?: DbOrTx } = {}) {
   const d = opts.d ?? db();
   const now = opts.now ?? new Date();
-  const ctx = await ctxFor(a, opts.account, d, now);
+  const ctx = await ctxFor(a, opts.account, d, now, Boolean(opts.now || opts.d));
   const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)).limit(1))[0];
   if (!r) throw notFound("Transaction");
   const v = (await viewsFor(ctx, [r], { actions: true })).get(r.id);
@@ -323,7 +360,18 @@ function candidatesWhere(a: Actor, scope: AccountScope, input: TxListInput, now:
   return and(...conds)!;
 }
 
-const conditionOf: Record<(typeof TX_CONDITIONS)[number], (v: TransactionView) => boolean> = {
+/** What the list filters, counts and sorts on: a few fields of each view, kept small for large accounts (WF-N7). */
+type TxSummary = Pick<TransactionView, "requestId" | "requestNo" | "bucket" | "waitingOnMe" | "stage" | "summary" | "unawardedItems" | "pending"> & {
+  lastActivity: number;
+  flags: Pick<TransactionView["flags"], "disputeOnPart" | "changeOrderPending" | "returnOpen" | "awaitingConfirmation" | "creditOwed">;
+};
+const summaryOf = (v: TransactionView): TxSummary => ({
+  requestId: v.requestId, requestNo: v.requestNo, bucket: v.bucket, waitingOnMe: v.waitingOnMe, stage: v.stage, summary: v.summary,
+  unawardedItems: v.unawardedItems, pending: v.pending, lastActivity: v.lastActivity.getTime(),
+  flags: { disputeOnPart: v.flags.disputeOnPart, changeOrderPending: v.flags.changeOrderPending, returnOpen: v.flags.returnOpen, awaitingConfirmation: v.flags.awaitingConfirmation, creditOwed: v.flags.creditOwed },
+});
+
+const conditionOf: Record<(typeof TX_CONDITIONS)[number], (v: TxSummary) => boolean> = {
   dispute: (v) => v.flags.disputeOnPart > 0,
   change: (v) => v.flags.changeOrderPending > 0,
   return: (v) => v.flags.returnOpen > 0,
@@ -331,7 +379,7 @@ const conditionOf: Record<(typeof TX_CONDITIONS)[number], (v: TransactionView) =
   credit: (v) => v.flags.creditOwed > 0,
   unawarded: (v) => v.unawardedItems > 0,
 };
-const inTab: Record<TxListTab, (v: TransactionView) => boolean> = {
+const inTab: Record<TxListTab, (v: TxSummary) => boolean> = {
   active: (v) => v.bucket === "active",
   waiting: (v) => v.waitingOnMe,
   held: (v) => v.bucket === "held",
@@ -339,20 +387,58 @@ const inTab: Record<TxListTab, (v: TransactionView) => boolean> = {
   all: () => true,
 };
 
+/** Requests read and computed per step: bounds the memory of one list whatever the size of the account. */
+// above a few thousand values MySQL's range optimizer gives up on an IN list and scans the whole table
+const SUMMARY_CHUNK = 2_000;
+/**
+ * The summaries of one account's candidates (SQL filters applied), shared by every tab, phase, condition and page of
+ * the list: one computation per account and filters at a time, cached until any data changes (or 20 s, for jobs that
+ * change data outside a request), at most two at once in the process.
+ */
+const summaryGuard = heavyReadGuard<TxSummary[]>({ ttlMs: 20_000, maxConcurrent: 2, maxEntries: 50, maxTotalSize: 150_000, sizeOf: (v) => v.length + 1 });
+export const txListGuardStats = () => ({ ...summaryGuard.stats, running: summaryGuard.running, queued: summaryGuard.queued });
+
+async function summariesFor(ctx: Ctx, input: TxListInput, signal: AbortSignal): Promise<TxSummary[]> {
+  const { a, d, now } = ctx;
+  const R = s.serviceRequests;
+  const bf = buyerSideFilter(a, ctx.scope!, R);
+  // the candidates with the few columns the stage needs, in one read (no IN list), and whether each is on the buyer side
+  const cands = await d.select({ ...R_COLS, buyer: bf ? sql<number>`CASE WHEN ${bf} THEN 1 ELSE 0 END` : sql<number>`0` }).from(R).where(candidatesWhere(a, ctx.scope!, input, now));
+  const buyerIds = new Set(cands.filter((x) => Number(x.buyer) === 1).map((x) => x.id));
+  // two steps in flight at most: one step's rows are read while the other's are computed (bounded memory, no idle waits)
+  const steps = chunks(cands, SUMMARY_CHUNK);
+  const results: TxSummary[][] = new Array(steps.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < steps.length) {
+      if (signal.aborted) throw new ReadAborted();
+      const i = next++;
+      results[i] = [...(await viewsFor(ctx, steps[i], { actions: false, names: false, buyerIds })).values()].map(summaryOf);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  return results.flat();
+}
+
 /**
  * «معاملاتي»: each transaction once (the mother), with its stage computed by the engine for this account. SQL narrows
  * the candidates (party, search, type, method, period); the phase, condition, «waiting for me» and tab filters need the
- * engine and run on the batch; tab counts follow every filter but the tab, phase counts every filter but the phase. Only the page goes to the browser.
+ * engine and run on small summaries of the candidates, computed in steps; tab counts follow every filter but the tab,
+ * phase counts every filter but the phase. Only the page shown is built in full (names, parts, money), and only the
+ * page goes to the browser.
  */
-export async function transactionList(a: Actor, input: TxListInput, opts: { now?: Date; d?: DbOrTx } = {}) {
+export async function transactionList(a: Actor, input: TxListInput, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
   const d = opts.d ?? db();
   const now = opts.now ?? new Date();
-  const ctx = await ctxFor(a, input.account, d, now);
+  // the cache key holds everything the summaries depend on: who, which account, and the SQL filters (never the tab or page).
+  // A test or caller passing its own clock or transaction computes afresh.
+  const own = Boolean(opts.now || opts.d);
+  const ctx = await ctxFor(a, input.account, d, now, own);
   const scope = ctx.scope!;
-  const rows = await d.select().from(s.serviceRequests).where(candidatesWhere(a, scope, input, now)).orderBy(desc(s.serviceRequests.updatedAt));
-  const views = [...(await viewsFor(ctx, rows, { actions: false })).values()];
+  const key = JSON.stringify([a.user.id, a.user.role, input.account, input.q ?? "", input.variant ?? "", input.method ?? "", input.period ?? ""]);
+  const views = own ? await summariesFor(ctx, input, opts.signal ?? new AbortController().signal) : await summaryGuard.read(key, (signal) => summariesFor(ctx, input, signal), opts.signal);
   // a phase matches the transaction in it, and a mixed one with a part in it
-  const inPhase = (v: TransactionView, ph: TxPhase | "multi") => ph === "multi" ? v.stage === "multi"
+  const inPhase = (v: TxSummary, ph: TxPhase | "multi") => ph === "multi" ? v.stage === "multi"
     : phaseOf(v.stage) === ph || (v.stage === "multi" && (TX_PHASES[ph] as readonly string[]).some((st) => (v.summary[st as keyof typeof v.summary] ?? 0) > 0));
   const base = views.filter((v) => (!input.condition || conditionOf[input.condition](v)) && (!input.action || v.pending.includes(input.action as never)));
   const filtered = base.filter((v) => !input.phase || inPhase(v, input.phase));
@@ -360,11 +446,16 @@ export async function transactionList(a: Actor, input: TxListInput, opts: { now?
   const tabs = Object.fromEntries(TX_LIST_TABS.map((t) => [t, filtered.filter(inTab[t]).length])) as Record<TxListTab, number>;
   const inTabNow = base.filter(inTab[input.tab]);
   const phases = Object.fromEntries([...TX_PHASE_KEYS, "multi" as const].map((ph) => [ph, inTabNow.filter((v) => inPhase(v, ph)).length])) as Record<TxPhase | "multi", number>;
-  const inThisTab = filtered.filter(inTab[input.tab]).sort((x, y) => y.lastActivity.getTime() - x.lastActivity.getTime() || y.requestNo.localeCompare(x.requestNo));
+  const inThisTab = filtered.filter(inTab[input.tab]).sort((x, y) => y.lastActivity - x.lastActivity || y.requestNo.localeCompare(x.requestNo));
   const start = (input.page - 1) * input.pageSize;
+  const pageIds = inThisTab.slice(start, start + input.pageSize).map((v) => v.requestId);
+  // the page in full, from the same loader (one transaction reads only its own rows, so a page equals its rows in a full batch)
+  const pageRows = pageIds.length ? await d.select(R_COLS).from(s.serviceRequests).where(inArray(s.serviceRequests.id, pageIds)) : [];
+  const full = await viewsFor(ctx, pageRows, { actions: false });
+  const items = pageIds.map((id) => full.get(id)).filter((v): v is TransactionView => Boolean(v));
   // the actions waiting in this account, for the «الإجراء المطلوب» filter (kinds only, from «بانتظارك»)
   const actionKinds = [...new Set(views.flatMap((v) => v.pending))];
-  return { items: inThisTab.slice(start, start + input.pageSize), total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs, phases, actionKinds, viewerSide: scope.kind === "buyer" || scope.kind === "company" ? ("buyer" as const) : ("provider" as const) };
+  return { items, total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs, phases, actionKinds, viewerSide: scope.kind === "buyer" || scope.kind === "company" ? ("buyer" as const) : ("provider" as const) };
 }
 
 export const transactionRouter = router({
@@ -381,5 +472,6 @@ export const transactionRouter = router({
       return transactionState(ctx.actor, requestId!, { account: input.account });
     }),
   /** Read only: «معاملاتي» — the transactions of one account, a page at a time, with counts per tab. */
-  list: actorProcedure.input(txListInput).query(({ ctx, input }) => transactionList(ctx.actor, input)),
+  // the request's signal: a closed browser tab stops the computation once no other caller waits for it (WF-N7)
+  list: actorProcedure.input(txListInput).query(({ ctx, input, signal }) => transactionList(ctx.actor, input, { signal })),
 });

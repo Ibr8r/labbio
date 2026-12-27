@@ -3,6 +3,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
 import { safeErrorShape } from "./errorShape";
+import { bumpDataEpoch } from "./dataEpoch";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -19,6 +20,8 @@ const readOnlyGuard = t.middleware(async ({ ctx, type, path, next }) => {
   if (type === "mutation") {
     const { writeAllowed, READ_ONLY_ERROR } = await import("../services/readOnly");
     if (!(await writeAllowed(path))) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: READ_ONLY_ERROR });
+    // WF-N7: any change (done or failed half-way) makes cached heavy reads stale
+    try { return await next(); } finally { bumpDataEpoch(); }
   }
   return next();
 });
