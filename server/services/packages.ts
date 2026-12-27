@@ -14,6 +14,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, actorLabel, audit, badRequest, db, forbidden, newId, notFound, optionalActorProcedure, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
+import { followRequest } from "./transitions";
 import { computeQuote, D, round2 } from "../domain/money";
 import { nextDocNo } from "../domain/docnum";
 import { invalidateMatchCache, isBusy, saveInto } from "./requests";
@@ -128,7 +129,7 @@ export async function orderPackageTx(tx: DbOrTx, a: Actor, input: PackageOrderIn
       fieldValues: [], invitedUserIds: [], attachmentIds: [], clientRef: input.clientRef,
     } as never, "draft", "create");
     const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, saved.id)).limit(1))[0]!;
-    await tx.update(s.serviceRequests).set({ packageId: pkg.id, status: "published", publishedAt: now }).where(eq(s.serviceRequests.id, r.id));
+    await followRequest(tx, r, "published", a.user.id, { packageId: pkg.id, publishedAt: now });
     await tx.insert(s.requestInvitations).values({ id: newId(), requestId: r.id, providerUserId: prov.userId, invitedByUserId: a.user.id });
     const reqItem = (await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id)).limit(1))[0]!;
     // 2. the provider's standing offer: the package at its price

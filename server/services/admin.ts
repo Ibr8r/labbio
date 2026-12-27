@@ -12,6 +12,7 @@ import { router } from "../_core/trpc";
 import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
 import { privacyAdminProcedures } from "./privacy";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, staffUserIds, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
+import { followRequest } from "./transitions";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
@@ -1127,7 +1128,7 @@ export const adminRouter = router({
         const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).limit(1))[0];
         if (!r) throw notFound("Request");
         if (r.status === "cancelled" || r.status === "completed") throw badRequest("Request cannot be cancelled in its current status");
-        await tx.update(s.serviceRequests).set({ status: "cancelled" }).where(eq(s.serviceRequests.id, r.id));
+        await followRequest(tx, r, "cancelled", ctx.user.id); // R5: checked and logged (staff cancel from any open state stays as before)
         await tx.update(s.auctions).set({ status: "cancelled" }).where(and(eq(s.auctions.requestId, r.id), inArray(s.auctions.status, ["scheduled", "running"])));
         await notify(tx, [r.buyerUserId], {
           type: "request.moderated",

@@ -17,7 +17,7 @@ import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, 
 import { fieldsForCategory } from "./categoryFields";
 import { nextDocNo } from "../domain/docnum";
 import { assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, REQUEST_SM, TransitionError, type Actor as SMActor, type RequestStatus } from "../domain/statemachine";
-import { moveAll, moveStatus } from "./transitions";
+import { followRequest, moveAll, moveStatus } from "./transitions";
 import { ownSite, siteInfoFor } from "./sites";
 import { groupItemsAtPublish } from "./groupRequests";
 import { assertEmergencyRequest } from "./emergency";
@@ -1196,7 +1196,7 @@ export const requestRouter = router({
       if (input.decision === "rejected") {
         await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
         if (req) {
-          await tx.update(s.serviceRequests).set({ status: "draft" }).where(eq(s.serviceRequests.id, req.id));
+          await followRequest(tx, req, "draft", ctx.user.id);
           await notify(tx, [req.buyerUserId], { type: "approval.rejected", titleAr: "رُفض طلبك", titleEn: "Your request was rejected", bodyEn: `Request ${req.requestNo} was rejected internally.${input.comment ? ` Reason: ${input.comment}` : ""}`, bodyAr: `رُفض الطلب ${req.requestNo} داخلياً.${input.comment ? ` السبب: ${input.comment}` : ""}`, link: `/app/requests/${req.id}`, priority: "high" });
         }
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: "service_request", entityId: ar.entityId, reason: input.comment, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
@@ -1250,7 +1250,7 @@ export async function finalizePublish(tx: DbOrTx, actor: Actor, requestId: strin
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId)))[0];
   if (!r) throw notFound("Request");
   if (r.status === "published" && r.publishedAt) return; // already published (idempotent)
-  await tx.update(s.serviceRequests).set({ status: "published", publishedAt: new Date() }).where(eq(s.serviceRequests.id, requestId));
+  await followRequest(tx, r, "published", actor.user.id, { publishedAt: new Date() });
   const matches = await matchProviders(tx, r);
   if (r.emergency) {
     await notifyMatched(tx, matches, r.id, { type: "request.emergency", priority: "high", titleAr: "طلب عاجل في منطقتك", titleEn: "Urgent request in your area", bodyEn: `${r.title.slice(0, 100)} · offers close in a few hours`, bodyAr: `${r.title.slice(0, 100)} · تُغلق العروض خلال ساعات`, dedupeKey: `match:${r.id}` });

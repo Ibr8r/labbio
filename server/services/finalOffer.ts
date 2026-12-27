@@ -15,6 +15,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
+import { followRequest } from "./transitions";
 import { computeQuote, D, round2, storedFeeSplit } from "../domain/money";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderViewer, tenderHidesPrice } from "./tenderCore";
@@ -110,7 +111,7 @@ export const finalOfferRouter = router({
         if (qs.some((q) => !(ACTIVE_QUOTE as readonly string[]).includes(q.status))) throw badRequest("Only active (submitted, revised or shortlisted) offers can be invited");
         // stale rounds left "open" past their deadline are closed now
         await tx.update(s.finalOfferRounds).set({ status: "closed", closedAt: new Date() }).where(and(eq(s.finalOfferRounds.requestId, r!.id), eq(s.finalOfferRounds.status, "open")));
-        if (r!.status === "published") await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r!.id));
+        if (r!.status === "published") await followRequest(tx, r!, "closed", a.user.id, { closedAt: new Date() });
         const id = newId();
         const roundNo = existing.length + 1;
         await tx.insert(s.finalOfferRounds).values({ id, requestId: r!.id, roundNo, quotationIds: ids, deadline: input.deadline, message: input.message || null, createdByUserId: a.user.id });

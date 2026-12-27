@@ -9,7 +9,8 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, type SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
-import { assertTransition, TransitionError, type Actor, type SM } from "../domain/statemachine";
+import { assertTransition, canTransition, REQUEST_SM, TransitionError, type Actor, type RequestStatus, type SM } from "../domain/statemachine";
+import * as s from "../../drizzle/schema";
 import { audit, type DbOrTx } from "./core";
 
 type StatusTable = { id: MySqlColumn; status: MySqlColumn };
@@ -61,4 +62,22 @@ export async function moveAll<S extends string>(tx: DbOrTx, o: { sm: SM<S>; tabl
     .update(o.table).set({ ...(o.set ?? {}), status: o.to }).where(and(o.where, eq(o.table.status, o.from)));
   const header = (Array.isArray(res) ? res[0] : res) as { affectedRows?: number } | undefined;
   return header?.affectedRows ?? 0;
+}
+
+/**
+ * R5: a request follows its awards, projects and disputes. The move goes through REQUEST_SM as "system" (checked,
+ * only from the state read, logged). A move the machine does not list keeps the old behaviour, so nothing that worked
+ * stops working, but it is logged as `service_request.status_unlisted` for the final review.
+ */
+export async function followRequest(tx: DbOrTx, r: { id: string; status: string }, to: RequestStatus, actorUserId: number | null, set?: Record<string, unknown>) {
+  if (r.status === to) {
+    if (set) await tx.update(s.serviceRequests).set(set as never).where(eq(s.serviceRequests.id, r.id));
+    return;
+  }
+  if (canTransition(REQUEST_SM, r.status as RequestStatus, to, "system")) {
+    await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: r.status as RequestStatus, to, by: "system", actorUserId, requestId: r.id, set });
+    return;
+  }
+  await tx.update(s.serviceRequests).set({ ...(set ?? {}), status: to } as never).where(and(eq(s.serviceRequests.id, r.id), eq(s.serviceRequests.status, r.status as RequestStatus)));
+  await audit(tx, { actorUserId, actorRole: "system", action: "service_request.status_unlisted", entityType: "service_request", entityId: r.id, requestId: r.id, before: { status: r.status }, after: { status: to } });
 }

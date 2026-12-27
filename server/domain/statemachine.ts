@@ -14,8 +14,9 @@ export const REQUEST_SM: SM<RequestStatus> = {
   pending_approval: { to: ["published", "draft", "cancelled"], by: ["buyer", "system"] },
   published: { to: ["closed", "awarded", "partially_awarded", "no_award", "cancelled", "expired", "disputed"], by: ["buyer", "system", "admin"] },
   closed: { to: ["awarded", "partially_awarded", "no_award", "cancelled", "expired", "published"], by: ["buyer", "system"] },
-  awarded: { to: ["in_progress", "completed", "cancelled", "disputed", "partially_awarded"], by: ["buyer", "system"] },
-  partially_awarded: { to: ["awarded", "partially_awarded", "in_progress", "completed", "cancelled", "disputed"], by: ["buyer", "system"] },
+  // an award undone before work starts puts the decision back to the buyer (closed)
+  awarded: { to: ["in_progress", "completed", "cancelled", "disputed", "partially_awarded", "closed"], by: ["buyer", "system"] },
+  partially_awarded: { to: ["awarded", "partially_awarded", "in_progress", "completed", "cancelled", "disputed", "closed"], by: ["buyer", "system"] },
   no_award: { to: ["published", "closed", "cancelled"], by: ["buyer"] },
   in_progress: { to: ["completed", "disputed", "cancelled"], by: ["buyer", "system"] },
   completed: { to: ["disputed"], by: ["buyer", "provider"] },

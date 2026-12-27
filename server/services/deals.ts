@@ -44,8 +44,8 @@ import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
-import { assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
-import { moveAll, moveStatus } from "./transitions";
+import { assertTransition, canTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
+import { followRequest, moveAll, moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
@@ -424,7 +424,7 @@ export const awardRouter = router({
       // restore items
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
-      await tx.update(s.serviceRequests).set({ status: "closed" }).where(eq(s.serviceRequests.id, x.requestId));
+      await followRequest(tx, await loadRequest(tx, x.requestId), "closed", a.user.id);
       await notifySides(tx, { buyers: [x.buyerUserId], providers: [x.providerUserId] }, { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.` }, { buyer: `/app/requests/${x.requestId}`, provider: `/provider/quotes` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason });
       return { ok: true };
@@ -774,7 +774,7 @@ export const projectRouter = router({
       await tx.update(s.projects).set({ startDate: p.startDate ?? new Date() }).where(eq(s.projects.id, p.id));
       await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "pending", to: "in_progress", by: "system" });
       const req = await loadRequest(tx, p.requestId);
-      if (req.status === "awarded" || req.status === "partially_awarded") await tx.update(s.serviceRequests).set({ status: "in_progress" }).where(eq(s.serviceRequests.id, req.id));
+      if (req.status === "awarded" || req.status === "partially_awarded") await followRequest(tx, req, "in_progress", a.user.id);
       await notify(tx, withOwner(p, "buyer"), { type: "project.started", titleEn: "Work has started", titleAr: "بدأ العمل", bodyEn: `The provider started work on ${p.projectNo}.`, bodyAr: `بدأ مزود الخدمة العمل على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "project.start", entityType: "project", entityId: p.id });
       return { ok: true };
@@ -900,7 +900,7 @@ export const projectRouter = router({
       await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(partyProfileIs(p.providerUserId, p.providerOrgId));
       const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));
       const allDone = siblings.every((x) => x.id === p.id || x.status === "completed");
-      if (allDone) await tx.update(s.serviceRequests).set({ status: "completed" }).where(eq(s.serviceRequests.id, p.requestId));
+      if (allDone) await followRequest(tx, await loadRequest(tx, p.requestId), "completed", a.user.id);
       await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
       await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });
@@ -1356,7 +1356,7 @@ export const disputeRouter = router({
         await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: project.id, from: project.status, to: "disputed", by: "system", actorUserId: a.user.id, requestId: project.requestId });
         const dc = await loadContract(tx, project.contractId);
         if (dc.status !== "disputed") await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: dc.id, from: dc.status, to: "disputed", by: openerSide, actorUserId: a.user.id, requestId: project.requestId, reason: input.reason });
-        if (["in_progress", "completed", "awarded", "partially_awarded"].includes((await loadRequest(tx, project.requestId)).status)) await tx.update(s.serviceRequests).set({ status: "disputed" }).where(eq(s.serviceRequests.id, project.requestId));
+        { const rq = await loadRequest(tx, project.requestId); if (["in_progress", "completed", "awarded", "partially_awarded"].includes(rq.status)) await followRequest(tx, rq, "disputed", a.user.id); }
       }
       await notify(tx, [against], { type: "dispute.opened", titleEn: "A dispute was opened on your project", titleAr: "فُتح نزاع على مشروعك", bodyEn: `${disputeNo}: respond with your evidence within 7 days.`, bodyAr: `${disputeNo}: ردّ وأرفق أدلتك خلال 7 أيام.`, link: `/app/disputes/${id}`, priority: "high" });
       // everyone who can manage disputes: supervisors, super admins and legacy admins
@@ -1439,7 +1439,7 @@ export const disputeRouter = router({
         if (c.status !== cTo) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: cTo, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
         const r = await loadRequest(tx, p.requestId);
         const reqStatus = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "in_progress";
-        if (r.status === "disputed") await tx.update(s.serviceRequests).set({ status: reqStatus }).where(eq(s.serviceRequests.id, r.id));
+        if (r.status === "disputed") await followRequest(tx, r, reqStatus, a.user.id);
       }
       await notify(tx, partyIds(x.openedByUserId, x.againstUserId), { type: "dispute.resolved", titleEn: "Dispute resolved", titleAr: "حُلّ النزاع", bodyEn: `${x.disputeNo}: ${input.resolution.slice(0, 160)}`, bodyAr: `${x.disputeNo}: ${input.resolution.slice(0, 160)}`, link: `/app/disputes/${x.id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "dispute.resolve", entityType: "dispute", entityId: x.id, reason: input.resolution.slice(0, 400), after: { outcome: input.outcome } });

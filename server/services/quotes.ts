@@ -10,7 +10,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, notifySides, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { computeQuote, D, type QuoteLineInput } from "../domain/money";
-import { assertTransition, QUOTE_SM, TransitionError, type QuoteStatus } from "../domain/statemachine";
+import { assertTransition, QUOTE_SM, REQUEST_SM, TransitionError, type QuoteStatus } from "../domain/statemachine";
 import { moveStatus } from "./transitions";
 import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
@@ -642,7 +642,7 @@ export const quoteRouter = router({
       if (r.competitionMode === "sealed" && !sealedBidsOpen(r)) throw badRequest("Sealed bidding can only be closed at or after the official offers deadline");
       assertTransition(QUOTE_SM, "submitted", "rejected", "system"); // no-op sanity for state machine import usage
       const bids = r.competitionMode === "auction" ? await tx.select({ u: s.bids.providerUserId }).from(s.bids).where(eq(s.bids.requestId, r.id)) : [];
-      await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r.id));
+      await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: "published", to: "closed", by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { closedAt: new Date() } });
       await tx.update(s.auctions).set({ status: "closed" }).where(and(eq(s.auctions.requestId, r.id), sql`${s.auctions.status} IN ('scheduled','running')`));
       await notifySides(tx, { buyers: [r.buyerUserId], providers: bids.map((b) => b.u) }, { type: "request.closed", titleEn: "Request closed for offers", titleAr: "أُغلق الطلب", bodyEn: `Offers are closed on ${r.requestNo}. The buyer will choose within the offers' validity.`, bodyAr: `أُغلقت العروض على ${r.requestNo}. سيختار المشتري خلال صلاحية العروض.` }, { buyer: `/app/requests/${r.id}`, provider: `/provider/opportunities/${r.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.close", entityType: "service_request", entityId: r.id });
