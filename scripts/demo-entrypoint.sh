@@ -35,6 +35,9 @@ fi
 # LABBIO_DEMO_BACKUP=<label>: copy the whole demo database before this version migrates it (once per label)
 # LABBIO_DEMO_PRUNE_KEEP=<db1,db2>: remove older backup copies (keeps the named ones) to free disk, before a new backup
 node scripts/demo-prune-backups.mjs
+# LABBIO_DEMO_DB_OPS=usage,export=<db>+<db>,verify=<db>,drop=<db>: disk report, gzip SQL export of backup copies to /data,
+# restore check in a throwaway database, verified removal (see the script)
+node scripts/demo-db-ops.mjs
 node scripts/demo-backup.mjs
 # LABBIO_DEMO_RESTORE_DRILL=<label>: restore that backup into a throwaway database, compare, remove it (once per label)
 node scripts/demo-restore-drill.mjs
