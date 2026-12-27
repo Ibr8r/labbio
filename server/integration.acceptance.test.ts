@@ -7075,8 +7075,11 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     await expect(working.c.provider.setWorkSchedule({ schedule: { week: [{ day: 1, open: "08:00", close: "18:00" }, { day: 1, open: "09:00", close: "10:00" }], off: [] } })).rejects.toMatchObject({ message: "Each day can appear only once" });
     await expect(working.c.provider.setWorkSchedule({ schedule: { week: [], off: [{ from: "2020-01-01", to: "2020-01-02" }] } })).rejects.toMatchObject({ message: "Days off must be between today and one year ahead" });
     // working now: today's shift covers the next hour; closed now: today's shift ended an hour ago; on leave today
-    await working.c.provider.setWorkSchedule({ schedule: { week: [{ day, open: hhmm(nowMin - 60), close: hhmm(nowMin + 120) }], off: [] } });
-    await closed.c.provider.setWorkSchedule({ schedule: { week: [{ day, open: hhmm(nowMin - 180), close: hhmm(nowMin - 60) }], off: [] } });
+    // a shift belongs to the day it opens on: just after midnight (UAE) a shift that opened an hour ago opened yesterday
+    // (before: it was put on today's day, so between 00:00 and 03:00 it read as tonight's shift and the test failed by the clock)
+    const dayOf = (m: number) => (((day + Math.floor(m / 1440)) % 7) + 7) % 7;
+    await working.c.provider.setWorkSchedule({ schedule: { week: [{ day: dayOf(nowMin - 60), open: hhmm(nowMin - 60), close: hhmm(nowMin + 120) }], off: [] } });
+    await closed.c.provider.setWorkSchedule({ schedule: { week: [{ day: dayOf(nowMin - 180), open: hhmm(nowMin - 180), close: hhmm(nowMin - 60) }], off: [] } });
     await leave.c.provider.setWorkSchedule({ schedule: { week: [], off: [{ from: today, to: today, note: "Eid" }] } });
     invalidateMatchCache();
     const me = caller(await mkUser("Hours buyer"));
@@ -7091,7 +7094,7 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     const items = await reqItems(rid2);
     await quoteFor(closed.c, rid2, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "100", requestItemId: it.id })));
     const cmp = (await me.quote.compare({ requestId: rid2 })) as unknown as { offers: Array<{ availability: { workingNow: boolean; offUntil: string | null; week: unknown[] } | null }> };
-    expect(cmp.offers[0].availability).toMatchObject({ workingNow: false, offUntil: null, week: [{ day }] });
+    expect(cmp.offers[0].availability).toMatchObject({ workingNow: false, offUntil: null, week: [{ day: dayOf(nowMin - 180) }] });
     // clearing the schedule makes the provider available again
     await leave.c.provider.setWorkSchedule({ schedule: null });
     expect((await leave.c.provider.profile())?.workSchedule).toBeNull();
