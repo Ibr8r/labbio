@@ -44,7 +44,7 @@ import type { OrgRole } from "../domain/constants";
 import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
-import { assertTransition, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
+import { assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
 import { moveAll, moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
@@ -291,16 +291,11 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   const after = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id));
   const allDone = after.filter((i) => i.isMandatory).every((i) => D(i.awardedQuantity).gte(D(i.quantity)));
   const nextReqStatus = allDone ? "awarded" : "partially_awarded";
-  assertTransition(REQUEST_SM, r.status as never, nextReqStatus, "buyer");
-  await tx.update(s.serviceRequests).set({ status: nextReqStatus, closedAt: r.closedAt ?? now }).where(eq(s.serviceRequests.id, r.id));
+  // R5: request and offers through their machines, only from the state read (a parallel award gets CONFLICT)
+  await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: r.status as RequestStatus, to: nextReqStatus, by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { closedAt: r.closedAt ?? now } });
+  await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: "accepted", by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { decidedAt: now } });
   if (allDone) {
-    await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
-    await tx
-      .update(s.quotations)
-      .set({ status: "rejected", decidedAt: now, decisionReason: "Another offer was selected", lossReasons })
-      .where(and(eq(s.quotations.requestId, r.id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted')`));
-  } else {
-    await tx.update(s.quotations).set({ status: "accepted", decidedAt: now }).where(eq(s.quotations.id, q.id));
+    for (const from of OPEN_QUOTE_STATES) await moveAll(tx, { sm: QUOTE_SM, table: s.quotations, where: eq(s.quotations.requestId, r.id), from, to: "rejected", by: "system", set: { decidedAt: now, decisionReason: "Another offer was selected", lossReasons } });
   }
   // contract
   const cType = r.requestType === "rental" ? "rental_agreement" : r.requestType === "supply" ? "purchase_order" : "service_contract";

@@ -16,7 +16,8 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
 import { fieldsForCategory } from "./categoryFields";
 import { nextDocNo } from "../domain/docnum";
-import { assertTransition, REQUEST_SM, TransitionError, type Actor as SMActor } from "../domain/statemachine";
+import { assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, REQUEST_SM, TransitionError, type Actor as SMActor, type RequestStatus } from "../domain/statemachine";
+import { moveAll, moveStatus } from "./transitions";
 import { ownSite, siteInfoFor } from "./sites";
 import { groupItemsAtPublish } from "./groupRequests";
 import { assertEmergencyRequest } from "./emergency";
@@ -1228,9 +1229,9 @@ export async function cancelRequestTx(tx: DbOrTx, a: Actor, id: string, reason: 
     if (e instanceof TransitionError) throw badRequest(e.message);
     throw e;
   }
-  await tx.update(s.serviceRequests).set({ status: "cancelled", cancelledReason: reason }).where(eq(s.serviceRequests.id, id));
+  await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id, from: r.status as RequestStatus, to: "cancelled", by: "buyer", actorUserId: a.user.id, requestId: id, reason, set: { cancelledReason: reason } });
   const qs = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
-  await tx.update(s.quotations).set({ status: "rejected", decisionReason: "Request cancelled by buyer" }).where(and(eq(s.quotations.requestId, id), sql`${s.quotations.status} IN ('submitted','revised','shortlisted','draft')`));
+  for (const from of [...OPEN_QUOTE_STATES, "draft" as const]) await moveAll(tx, { sm: QUOTE_SM, table: s.quotations, where: eq(s.quotations.requestId, id), from, to: "rejected", by: "system", set: { decisionReason: "Request cancelled by buyer" } });
   await notify(tx, qs.map((q) => q.u), { type: "request.cancelled", titleAr: "أُلغي الطلب", titleEn: "Request cancelled", bodyEn: `Request ${r.requestNo} was cancelled by the buyer.`, bodyAr: `ألغى المشتري الطلب ${r.requestNo}.`, link: "/provider/opportunities" });
   await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.cancel", entityType: "service_request", entityId: id, reason: reason, before: { status: r.status } });
   return { ok: true, request: r };

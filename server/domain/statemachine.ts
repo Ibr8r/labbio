@@ -1,4 +1,5 @@
 import type { QuoteStatus, RequestStatus, ProjectStatus } from "./constants";
+export type { QuoteStatus, RequestStatus, ProjectStatus };
 
 /**
  * Explicit state machines. Every transition goes through `assertTransition` on the server;
@@ -24,7 +25,8 @@ export const REQUEST_SM: SM<RequestStatus> = {
 };
 
 export const QUOTE_SM: SM<QuoteStatus> = {
-  draft: { to: ["submitted", "withdrawn"], by: ["provider"] },
+  // a cancelled request closes the provider's unsent draft too (system)
+  draft: { to: ["submitted", "withdrawn", "rejected"], by: ["provider"] },
   submitted: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   revised: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
@@ -189,6 +191,9 @@ export const PAYMENT_STAGE_SM: SM<PaymentStageStatus> = {
   active: { to: ["cancelled"], by: ["system"] },
   cancelled: { to: [], by: [] },
 };
+
+/** Offers still in the competition: they are closed (rejected) when the request is fully awarded or cancelled. */
+export const OPEN_QUOTE_STATES = ["submitted", "revised", "shortlisted"] as const satisfies readonly QuoteStatus[];
 
 export class TransitionError extends Error {
   code = "INVALID_TRANSITION" as const;

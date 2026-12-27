@@ -10,7 +10,8 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, newId, notFound, notify, notifySides, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
 import { computeQuote, D, type QuoteLineInput } from "../domain/money";
-import { assertTransition, QUOTE_SM, TransitionError } from "../domain/statemachine";
+import { assertTransition, QUOTE_SM, TransitionError, type QuoteStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 import { matchProviders, providerView } from "./requests";
 import { aliasFor } from "../domain/ids";
 import { assertQuotableProducts, priceForQty } from "./supplier";
@@ -245,7 +246,7 @@ async function submitQuote(tx: DbOrTx, a: Actor, quotationId: string) {
   const items = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder));
   const snapshot = { quotation: { ...q, status: newStatus, version, submittedAt: now, validUntil: q.validUntil }, items };
   await tx.insert(s.quotationVersions).values({ id: newId(), quotationId: q.id, version, snapshot: snapshot as object });
-  await tx.update(s.quotations).set({ status: newStatus, version, submittedAt: now, needsReconfirmation: false, forRequestVersion: r.version, validUntil: q.validUntil ?? new Date(now.getTime() + 30 * 86400_000), currentVersionId: null }).where(eq(s.quotations.id, q.id));
+  await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: newStatus, by: "provider", actorUserId: a.user.id, requestId: r.id, set: { version, submittedAt: now, needsReconfirmation: false, forRequestVersion: r.version, validUntil: q.validUntil ?? new Date(now.getTime() + 30 * 86400_000), currentVersionId: null } });
   // provider response-time metric: first submission only, so revisions do not inflate the count
   if (!isRevision) {
     const minutes = Math.max(0, Math.round((now.getTime() - r.publishedAt!.getTime()) / 60_000));
@@ -302,7 +303,7 @@ export const quoteRouter = router({
       const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q.requestId)))[0];
       if (r.competitionMode === "auction") throw badRequest("In an auction use the bid withdrawal request; a confirmed bid cannot be raised or silently removed");
       try { assertTransition(QUOTE_SM, q.status as never, "withdrawn", "provider"); } catch (e) { if (e instanceof TransitionError) throw badRequest(e.message); throw e; }
-      await tx.update(s.quotations).set({ status: "withdrawn", withdrawnReason: input.reason }).where(eq(s.quotations.id, q.id));
+      await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: "withdrawn", by: "provider", actorUserId: a.user.id, requestId: r.id, reason: input.reason, set: { withdrawnReason: input.reason } });
       await notify(tx, [r.buyerUserId], { type: "quote.withdrawn", titleEn: "An offer was withdrawn", titleAr: "سُحب عرض", bodyEn: `An offer on ${r.requestNo} was withdrawn by its provider.`, bodyAr: `سحب أحد المزودين عرضه على ${r.requestNo}.`, link: `/app/requests/${r.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "quote.withdraw", entityType: "quotation", entityId: q.id, reason: input.reason });
       return { ok: true };
