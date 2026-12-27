@@ -53,11 +53,17 @@ export function DemoBadge({ show }: { show?: boolean }) {
   const { t } = useI18n();
   return show ? <Tag tone="gold">{t("mi.demo")}</Tag> : null;
 }
+/** M-MI5: the badge says how it is decided (stats.ts confidence), in plain words and without the thresholds' values. */
+export function confidenceWhy(c: "high" | "medium" | null | undefined, L: (ar: string, en: string) => string) {
+  if (c === "high") return L("عالية: عدد المعاملات والمزوّدين والمشترين يبلغ ضعف حد النشر على الأقل، والأسعار متقاربة.", "High: transactions, providers and buyers are at least twice the publishing threshold, and prices are close together.");
+  if (c === "medium") return L("متوسطة: البيانات تبلغ حد النشر، لكنها أقل من ضعفه أو الأسعار متباعدة.", "Medium: the data meets the publishing threshold, but not twice it, or prices are spread out.");
+  return L("غير كافية: لم تبلغ البيانات حد النشر، فلا يُعرض رقم.", "Not enough: the data is below the publishing threshold, so no figure is shown.");
+}
 export function ConfidenceBadge({ c }: { c: "high" | "medium" | null | undefined }) {
-  const { t } = useI18n();
-  if (c === "high") return <Tag tone="green">{t("mi.confHigh")}</Tag>;
-  if (c === "medium") return <Tag tone="teal">{t("mi.confMedium")}</Tag>;
-  return <Tag tone="neutral">{t("mi.notEnough")}</Tag>;
+  const { t, L } = useI18n();
+  const why = confidenceWhy(c, L);
+  const tag = c === "high" ? <Tag tone="green">{t("mi.confHigh")}</Tag> : c === "medium" ? <Tag tone="teal">{t("mi.confMedium")}</Tag> : <Tag tone="neutral">{t("mi.notEnough")}</Tag>;
+  return <span title={why} aria-label={why} data-testid="mi-confidence" className="inline-flex cursor-help">{tag}</span>;
 }
 
 /** The two series as tabs, each with its own name and explanation; never «all» (owner decision: sources are not mixed). */
@@ -184,7 +190,7 @@ export function TrendChart({ points, change, unitSuffix = "" }: { points: Array<
   const shown = points.filter((p) => p.median !== null) as Array<{ period: string; median: number }>;
   const head = (
     <div className="flex items-center justify-between gap-2">
-      <p className="text-sm font-semibold">{L("اتجاه السعر الوسيط (آخر 6 أشهر)", "Median price trend (last 6 months)")}</p>
+      <p className="text-sm font-semibold">{L("اتجاه السعر الوسيط", "Median price trend")}{points.length > 0 && <span className="ms-1 font-normal text-muted-foreground">({periodName(points[0].period, lang)} – {periodName(points[points.length - 1].period, lang)})</span>}</p>
       {change === null ? <span className="text-xs text-muted-foreground" data-testid="mi-no-change">{L("لا يتوفر اتجاه بعد", "No trend yet")}</span> : (
         // neutral colour: a fall is good for a buyer and not for a provider (decision 15)
         <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs font-medium" data-testid="mi-change">{change.pct >= 0 ? <ArrowUpRight className="size-3.5" aria-hidden /> : <ArrowDownRight className="size-3.5" aria-hidden />}<Num>{change.pct >= 0 ? "+" : ""}{change.pct.toFixed(1)}%</Num></span>
@@ -222,7 +228,7 @@ export function TrendChart({ points, change, unitSuffix = "" }: { points: Array<
 }
 
 /** «Indicative» and «before VAT», the same words everywhere (dictionary). */
-export function IndicativeNote({ className }: { className?: string }) {
+export function IndicativeNote({ className, taxSaid = false }: { className?: string; /** M-MI4: a SourceLine on the page already says «before VAT» */ taxSaid?: boolean }) {
   const { t } = useI18n();
-  return <p className={cn("text-[11px] text-muted-foreground", className)}>{t("mi.indicative")} · {t("mi.beforeTax")}</p>;
+  return <p className={cn("text-[11px] text-muted-foreground", className)}>{t("mi.indicative")}{!taxSaid && <> · {t("mi.beforeTax")}</>}</p>;
 }

@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { nBand, periodEnd, periodSpan, periodVisible, roundDisplay, unitLabel, visibleFrom } from "../../../shared/marketIndex";
 import { quantile } from "./stats";
-import { audienceOf, detailOf, overviewOf, pickCell, relativeIndex, releaseCells, toPublic, visibleCells, type Release, type ReleaseCell } from "./userView";
+import { audienceOf, detailOf, lastMonthOf, overviewOf, pickCell, relativeIndex, releaseCells, toPublic, visibleCells, type Release, type ReleaseCell } from "./userView";
 
 const row = (over: Record<string, unknown> = {}) => ({
   series: "award", categoryId: "CAT", kind: "service", basis: "unit", unit: "m2", emirateCode: null, buyerType: "all",
@@ -130,6 +130,16 @@ describe("MI3 — trend and the all-categories index", () => {
     const d = detailOf(r, "buyer", now, { series: "award", categoryId: "CAT", kind: "service", basis: "unit", unit: "m2", periodKind: "quarter", emirateCode: null });
     expect(d.trend.map((t) => t.median)).toEqual([null, null, null, 12, null, 14]);
     expect(d.change).toBeNull();
+  });
+  it("M-MI1: the trend ends with the selected period, never later than the latest visible month", () => {
+    expect([lastMonthOf("2026-Q3"), lastMonthOf("2026-Q1"), lastMonthOf("2025"), lastMonthOf("2026-05")]).toEqual(["2026-09", "2026-03", "2025-12", "2026-05"]);
+    const months = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"].map((period, i) => cell({ period, p50: 10 + i }));
+    const r = rel([...months, cell({ periodKind: "quarter", period: "2026-Q2" }), cell({ periodKind: "quarter", period: "2026-Q3" })]);
+    const q = { series: "award" as const, categoryId: "CAT", kind: "service", basis: "unit" as const, unit: "m2", periodKind: "quarter" as const, emirateCode: null };
+    expect(detailOf(r, "buyer", now, { ...q, period: "2026-Q2" }).trend.map((t) => t.period)).toEqual(["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]);
+    expect(detailOf(r, "buyer", now, { ...q, period: "2026-Q3" }).trend.at(-1)?.period).toBe("2026-09");
+    // the latest quarter by default; a period beyond the latest month is clamped to it
+    expect(detailOf(r, "buyer", now, q).trend.at(-1)?.period).toBe("2026-09");
   });
   it("needs 3 groups in two consecutive months; chains equal-weight median ratios", () => {
     const g = (period: string, f: number) => ["A", "B", "C"].map((categoryId) => cell({ period, categoryId, p50: 10 * f }));

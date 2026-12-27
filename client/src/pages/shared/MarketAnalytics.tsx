@@ -5,8 +5,9 @@
  * off the server refuses and this page says the feature is not available. Loaded only when opened (L5).
  */
 import { useMemo, useState } from "react";
+import { Input } from "@/components/ui/input";
 import { Link, useLocation, useParams, useSearchParams } from "wouter";
-import { ArrowRight, BarChart3, CalendarRange, ClipboardCheck, Info, Layers, MapPin, ShieldAlert, Tag as TagIcon, TrendingUp } from "lucide-react";
+import { ArrowRight, BarChart3, CalendarRange, ClipboardCheck, Info, Layers, MapPin, Search, ShieldAlert, Tag as TagIcon, TrendingUp } from "lucide-react";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -17,7 +18,7 @@ import { EmptyState, ErrorState, Note, Num, PageHeader, PageSkeleton, Section, S
 import { useProviderCatalog } from "@/pages/provider/_shared";
 import { periodName, periodSpan } from "@shared/marketIndex";
 import {
-  ConfidenceBadge, DemoBadge, IndicativeNote, MedianExplain, NotEnoughData, PriceRangeBar, SERIES_TEXT, SourceLine, SourceTabs, TrendChart,
+  ConfidenceBadge, confidenceWhy, DemoBadge, IndicativeNote, MedianExplain, NotEnoughData, PriceRangeBar, SERIES_TEXT, SourceLine, SourceTabs, TrendChart,
   bandText, basisText, kindText, money, uaeDate, useMarketStatus, type Basis, type SeriesKey,
 } from "@/components/market/MarketUi";
 
@@ -66,7 +67,13 @@ function Overview({ account, audience }: { account: string; audience: "buyer" | 
   const q = trpc.marketView.overview.useQuery({ account, series, periodKind, period: period || undefined, emirateCode: emirate || null }, { staleTime: 300_000, retry: false });
   const data = q.data;
   const mine = useMemo(() => new Set(data?.mine ?? []), [data?.mine]);
-  const rows = useMemo(() => [...(data?.rows ?? [])].sort((a, b) => Number(mine.has(b.categoryId)) - Number(mine.has(a.categoryId))), [data?.rows, mine]);
+  // M-MI3: a text search on the category name (Arabic or English) inside the published rows; nothing new is fetched
+  const [search, setSearch] = useState("");
+  const allRows = useMemo(() => [...(data?.rows ?? [])].sort((a, b) => Number(mine.has(b.categoryId)) - Number(mine.has(a.categoryId))), [data?.rows, mine]);
+  const rows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return term ? allRows.filter((r) => catalog.categoryName(r.categoryId).toLowerCase().includes(term)) : allRows;
+  }, [allRows, search, catalog]);
   const detailHref = (r: (typeof rows)[number]) => `${root}/market/${r.categoryId}?${withOrg(new URLSearchParams({ series: r.series, kind: r.kind, basis: r.basis, unit: r.unit ?? "", periodKind: data?.periodKind ?? "quarter", ...(emirate ? { emirate } : {}) }))}`;
 
   return (
@@ -125,7 +132,13 @@ function Overview({ account, audience }: { account: string; audience: "buyer" | 
 
           <Section title={audience === "buyer" ? L("التصنيفات ذات الأسعار المنشورة", "Categories with published prices") : L("التصنيفات في السوق", "Categories in the market")}
             description={L("مرتبة حسب نطاق عدد المعاملات، وتصنيفاتك أولاً. اضغط تصنيفاً لتفاصيله.", "Ordered by the range of transactions, your categories first. Open one for its detail.")}>
-            {rows.length === 0 ? <NotEnoughData /> : (
+            {allRows.length > 0 && (
+              <div className="relative mb-3 max-w-sm">
+                <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={L("ابحث عن تصنيف…", "Search a category…")} aria-label={L("ابحث عن تصنيف", "Search a category")} className="ps-9" data-testid="mi-search" />
+              </div>
+            )}
+            {allRows.length > 0 && rows.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground" data-testid="mi-search-empty">{L("لا تصنيف يطابق البحث.", "No category matches the search.")}</p> : rows.length === 0 ? <NotEnoughData /> : (
               <div className="scroll-x">
                 <table className="w-full min-w-[640px] text-sm" data-testid="mi-table">
                   <thead className="bg-muted/50 text-xs text-muted-foreground"><tr>
@@ -209,6 +222,7 @@ function Detail({ account, categoryId }: { account: string; categoryId: string }
                     <>
                       <p className="num mt-1 text-3xl font-bold" dir="ltr">{money(d.cell.median)} AED<span className="text-base font-medium text-muted-foreground">{basis === "lump" ? "" : ` / ${basisText(basis, unit, L, lang).replace(/^(لكل|Per) /, "")}`}</span></p>
                       <MedianExplain />
+                      <p className="mt-1 text-[11px] text-muted-foreground" data-testid="mi-confidence-why">{L("موثوقية البيانات", "Data reliability")} — {confidenceWhy(d.cell.confidence, L)}</p>
                     </>
                   )}
                 </div>
@@ -259,7 +273,7 @@ function Detail({ account, categoryId }: { account: string; categoryId: string }
               </div>
             </div>
           </div>
-          <IndicativeNote />
+          <IndicativeNote taxSaid={Boolean(d?.cell && d.period)} />
         </>
       )}
     </div>

@@ -209,6 +209,14 @@ export function overviewOf(rel: Release | null, audience: MarketAudience, now: D
   };
 }
 
+/** The last calendar month of a period: "2026-Q3" → "2026-09", "2026" → "2026-12", "2026-05" → itself. */
+export function lastMonthOf(period: string): string {
+  const q = /^(\d{4})-Q([1-4])$/.exec(period);
+  if (q) return `${q[1]}-${String(Number(q[2]) * 3).padStart(2, "0")}`;
+  if (/^\d{4}$/.test(period)) return `${period}-12`;
+  return period;
+}
+
 export type DetailInput = { series: UserSeries; categoryId: string; kind: string; basis: ReleaseCell["basis"]; unit: string | null; periodKind: UserPeriodKind; period?: string; emirateCode: string | null };
 export function detailOf(rel: Release | null, audience: MarketAudience, now: Date, input: DetailInput) {
   const cells = visibleCells(rel, audience, now).filter((c) => c.series === input.series && c.categoryId === input.categoryId);
@@ -218,14 +226,17 @@ export function detailOf(rel: Release | null, audience: MarketAudience, now: Dat
   const periods = [...new Set(mine.filter((c) => c.periodKind === kind && c.emirateCode === input.emirateCode).map((c) => c.period))].sort().reverse();
   const period = input.period && periods.includes(input.period) ? input.period : periods[0] ?? null;
   const head = period ? mine.find((c) => c.periodKind === kind && c.period === period && c.emirateCode === input.emirateCode) ?? null : null;
-  // trend: the last 6 calendar months up to the latest visible one; a month without a published cell stays empty (null)
+  // trend: 6 calendar months ending with the selected period (M-MI1: the chart follows the chosen quarter, year or
+  // month, never later than the latest visible month); a month without a published cell stays empty (null)
   const lastMonth = latestPeriod(mine.filter((c) => c.emirateCode === input.emirateCode), "month");
+  const selEnd = period ? lastMonthOf(period) : null;
+  const trendEnd = lastMonth && selEnd && selEnd < lastMonth ? selEnd : lastMonth;
   const trend: Array<{ period: string; median: number | null }> = [];
-  if (lastMonth) {
-    let p = lastMonth;
+  if (trendEnd) {
+    let p = trendEnd;
     for (let i = 0; i < 6; i++) { const c = mine.find((x) => x.periodKind === "month" && x.period === p && x.emirateCode === input.emirateCode); trend.unshift({ period: p, median: c ? roundDisplay(c.p50) : null }); p = previousPeriod(p); }
   }
-  const lastCell = lastMonth ? mine.find((x) => x.periodKind === "month" && x.period === lastMonth && x.emirateCode === input.emirateCode) ?? null : null;
+  const lastCell = trendEnd ? mine.find((x) => x.periodKind === "month" && x.period === trendEnd && x.emirateCode === input.emirateCode) ?? null : null;
   const change = lastCell ? changeOf(mine, lastCell) : null;
   // every emirate is listed; one without a published cell reads «not enough» (each row has its own threshold)
   const emirates = period ? UAE_EMIRATES.map((e) => {
