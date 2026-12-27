@@ -21,7 +21,8 @@
     "seed:demo": "tsx server/seed.ts --demo",
     "worker:sweep": "tsx -e \"import(\\\"./server/services/workers\\\").then(async m=>{console.log(await m.sweepDeadlines());process.exit(0)})\"",
     "demo:purge": "tsx server/purgeDemo.ts",
-    "db:backup": "node scripts/db-backup.mjs"
+    "db:backup": "node scripts/db-backup.mjs",
+    "integrity:check": "node scripts/integrity-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
