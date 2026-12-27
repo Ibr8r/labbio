@@ -29,5 +29,27 @@
     "status": "stable",
     "evidence": "Railway verifier four-accounts-after-deploy-gate: VERIFIED (health commit 039a5ec, 5 accounts sign in, pending.list loads)",
     "note": "D1 gate, disk monitor, /api/health commit. Deployed before the pre-deploy command was set on the service. Deployment 90a807f8 of the same commit was then refused by the gate (disk 99%), as designed."
+  },
+  {
+    "commit": "0e1411b1fab28a827625b2441b51251dfdabf84a",
+    "deployment": "b4f9902e-294e-4e33-b8dc-c54fc87c00d9",
+    "date": "2026-12-27T16:16Z",
+    "status": "refused",
+    "note": "Refused by the gate at the restore check: the isolated MySQL server did not start (secure-file-priv directory missing in the image). Backup and integrity had passed. Live version unchanged."
+  },
+  {
+    "commit": "6be05a4ba19c79749afd0a4e09e8e0bd5387dd1a",
+    "deployment": "16c2d353-ed06-4f9a-b8eb-ca414855139e",
+    "date": "2026-12-27T16:23Z",
+    "status": "refused",
+    "note": "Refused by the gate at the tests: server/brand.test.ts needed git, absent in the image. Disk, backup, integrity and restore check had passed. Live version unchanged."
+  },
+  {
+    "commit": "b25c6d69ea3db526116a41dc011b702964d81c4d",
+    "deployment": "4241442e-93d4-4c47-a39a-a0687647b9d8",
+    "date": "2026-12-27T16:39Z",
+    "status": "stable",
+    "evidence": "Gate: disk 81.2% (342.8/422 MB), backup pre_b25c6d6.sql.gz sha256 58cb1352..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8244 rows, every table matched), 586 unit tests. Start backup kept on /data/db-exports/pre_b25c6d6_20261227T163904.sql.gz (sha256 8505b9e1..., 129 tables, 8245 rows, restore-checked). postdeploy-verify PASS (5 accounts). scripts/e2e/live-readonly-check.mjs PASS. Railway verifiers four-accounts-deals-isolation, buyer-signs-in-sees-transactions-page, no-server-errors-after-file-backups: VERIFIED",
+    "note": "Workflow phases 3-6 (R5-N1, transaction stages, board/calendar, migration 0067) and backups as files outside the MySQL disk. Disk after migrations 81.2%. Old in-database backups kept. Verifier four-accounts-deals-after-file-backups FAILED on a wrong assumption of the check (the merchant is a real party to the company's supply contract), replaced by four-accounts-deals-isolation."
   }
 ]
