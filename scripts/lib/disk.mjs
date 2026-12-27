@@ -59,8 +59,10 @@ export async function mysqlFiles(conn) {
  * `opts.usableMB` and `opts.unseenMB` default to LABBIO_DB_USABLE_MB (422) and LABBIO_DB_UNSEEN_MB (26).
  */
 export async function measureDisk(conn, _live, opts = {}) {
-  const usableMB = Number(opts.usableMB ?? process.env.LABBIO_DB_USABLE_MB ?? 422);
-  const unseenMB = Number(opts.unseenMB ?? process.env.LABBIO_DB_UNSEEN_MB ?? 26);
+  const setting = (v, d) => (v == null || String(v).trim() === "" || !Number.isFinite(Number(v)) ? d : Number(v));
+  const usableMB = setting(opts.usableMB ?? process.env.LABBIO_DB_USABLE_MB, 422);
+  const unseenMB = setting(opts.unseenMB ?? process.env.LABBIO_DB_UNSEEN_MB, 26);
+  if (usableMB <= 0) throw new Error("LABBIO_DB_USABLE_MB must be above 0");
   const parts = await mysqlFiles(conn);
   if (parts.binlogs == null) throw new Error("binary logging is on but the binary logs cannot be listed: disk use unknown");
   const seen = parts.tablespaces + parts.sessionTemp + parts.redo + parts.binlogs;
