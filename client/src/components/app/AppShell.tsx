@@ -77,6 +77,7 @@ const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
     { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/app/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
     { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 3, group: "work" },
     { to: "/app/projects", labelKey: "nav.projects", icon: Package, mobile: 4, group: "work" },
     { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
@@ -89,6 +90,7 @@ const NAV: Record<Workspace, NavItem[]> = {
   provider: [
     { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/provider/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
     { to: "/provider/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "work" },
     { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, mobile: 4, group: "work" },
     { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
@@ -103,6 +105,7 @@ const NAV: Record<Workspace, NavItem[]> = {
   company: [
     { to: "/company", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/company/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
     { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
     { to: "/company/tenders", labelKey: "nav.tenders", icon: Landmark, group: "work" },
     { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
@@ -115,6 +118,7 @@ const NAV: Record<Workspace, NavItem[]> = {
   supplier: [
     { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
     { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
+    { to: "/supplier/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
     { to: "/supplier/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
     { to: "/supplier/quotes", labelKey: "nav.quotesHub", icon: PenLine, group: "work" },
     { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", mobile: 4, group: "store" },

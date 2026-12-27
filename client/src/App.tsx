@@ -54,6 +54,7 @@ const Auctions = lazy(() => import("./pages/provider/Auctions"));
 const Quotes = lazy(() => import("./pages/provider/Quotes"));
 const Sourcing = lazy(() => import("./pages/provider/Sourcing"));
 const Pending = lazy(() => import("./pages/shared/Pending"));
+const Transactions = lazy(() => import("./pages/shared/Transactions"));
 const Notifications = lazy(() => import("./pages/shared/Notifications"));
 const Neighbourhood = lazy(() => import("./pages/buyer/Neighbourhood"));
 const QuoteEditor = lazy(() => import("./pages/provider/QuoteEditor"));
@@ -261,6 +262,7 @@ const BuyerArea = area(function BuyerRoutes() {
       <Route path="/app" component={BuyerDashboard} />
       <Route path="/app/ai">{() => <Redirect to="/app" replace />}</Route>
       <Route path="/app/pending" component={Pending} />
+      <Route path="/app/transactions" component={Transactions} />
       <Route path="/app/notifications" component={Notifications} />
       <Route path="/app/neighbourhood" component={Neighbourhood} />
       <Route path="/app/market" component={MarketAnalytics} />
@@ -301,6 +303,7 @@ const ProviderArea = area(function ProviderRoutes() {
       <Route path="/provider/auctions" component={Auctions} />
       <Route path="/provider/quote/:requestId" component={QuoteEditor} />
       <Route path="/provider/pending" component={Pending} />
+      <Route path="/provider/transactions" component={Transactions} />
       <Route path="/provider/notifications" component={Notifications} />
       <Route path="/provider/quotes" component={Quotes} />
       <Route path="/provider/sourcing" component={Sourcing} />
@@ -340,6 +343,7 @@ const CompanyArea = area(function CompanyRoutes() {
       <Route path="/company/members" component={Members} />
       <Route path="/company/approvals" component={Approvals} />
       <Route path="/company/pending" component={Pending} />
+      <Route path="/company/transactions" component={Transactions} />
       <Route path="/company/notifications" component={Notifications} />
       <Route path="/company/branches" component={Branches} />
       <Route path="/company/requests" component={CompanyRequests} />
@@ -382,6 +386,7 @@ const SupplierArea = area(function SupplierRoutes() {
       <Route path="/supplier/auctions" component={Auctions} />
       <Route path="/supplier/quote/:requestId" component={QuoteEditor} />
       <Route path="/supplier/pending" component={Pending} />
+      <Route path="/supplier/transactions" component={Transactions} />
       <Route path="/supplier/notifications" component={Notifications} />
       <Route path="/supplier/quotes" component={Quotes} />
       <Route path="/supplier/catalog" component={SupplierCatalog} />
