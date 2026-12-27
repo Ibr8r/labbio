@@ -80,6 +80,11 @@ describe("smart request intake (rules, no AI)", () => {
   it("titles drop the opener and keep the person's words", () => {
     expect(titleFrom("ابغى سباك ضروري اليوم في ديرة")).toBe("سباك ضروري اليوم في ديرة");
     expect(titleFrom("I need 20 office chairs in Dubai")).toBe("20 office chairs in Dubai");
+    // digits inside a name are not quantities
+    expect(extractQuantities("E2E test: refill R410A gas for 3 units", null).map((q) => q.qty)).toEqual([3]);
+    // a decimal point is not the end of the first sentence
+    expect(titleFrom("Supply and install four 1.5-ton split units. Old units removed")).toBe("Supply and install four 1.5-ton split units");
+    expect(titleFrom("بدي دهان جدار بارتفاع 2.5 متر. في الشارقة")).toBe("دهان جدار بارتفاع 2.5 متر");
     expect(hasPhrase("سباك في ديره", "ديرة")).toBe(true);
     expect(extractPlace("سباك في ديرة")).toEqual({ emirateCode: "DXB", city: "Deira" });
   });
