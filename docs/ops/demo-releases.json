@@ -1,0 +1,25 @@
+[
+  {
+    "commit": "3f48a595ed3d0acc95f20e1a244b769fb59a64e4",
+    "deployment": "6162b9aa-3aae-4597-b490-e4b35e019718",
+    "date": "2026-12-27T04:42Z",
+    "status": "stable",
+    "evidence": "Railway verifiers four-accounts-signin-pending, ask-button-compact-off-home, no-server-errors-after-deploy: VERIFIED",
+    "note": "R1-R4 refactoring; backup railway_bak_pre_refactor_3f48a59 taken; restore drill failed (disk full, D1)"
+  },
+  {
+    "commit": "32a4c76bf558863cc05a0e3f1d0c20478faed69d",
+    "deployment": "f69e45b4-40c7-40f7-9e83-ac03b347efac",
+    "date": "2026-12-27T05:04Z",
+    "status": "superseded",
+    "note": "D1 maintenance: scripts only (exports of before_market1/2 to /data); app code identical to 3f48a59"
+  },
+  {
+    "commit": "39e6640355a71af1e1d4dd16d15fc4f1371c6a36",
+    "deployment": "3954774d-997a-422f-aa33-0d3974e13ca9",
+    "date": "2026-12-27T05:10Z",
+    "status": "stable",
+    "evidence": "Railway verifier four-accounts-after-d1-tools: VERIFIED (5 accounts sign in, pending.list loads)",
+    "note": "D1 maintenance: scripts only; app code identical to 3f48a59. Live as of 2026-12-27 05:16Z"
+  }
+]

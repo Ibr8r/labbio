@@ -21,6 +21,7 @@ import zlib from "node:zlib";
 import readline from "node:readline";
 import mysql from "mysql2/promise";
 import { dumpConnOptions, dumpDatabase, serverUsage, listTables, mb } from "./lib/db-dump.mjs";
+import { measureDisk } from "./lib/disk.mjs";
 
 const ops = (process.env.LABBIO_DEMO_DB_OPS ?? "").trim();
 const log = (...a) => console.log("[demo-db-ops]", ...a);
@@ -80,11 +81,9 @@ async function verifyOne(conn, db, n) {
   const sha = await fileSha(file);
   if (sha !== manifest.sha256) throw new Error(`${db}: file sha256 ${sha} does not match the manifest ${manifest.sha256}`);
   const u = await serverUsage(conn);
-  // what SQL cannot see (binary logs without privilege, doublewrite and system files): measured once against the
-  // platform's volume metric and given as LABBIO_DB_UNSEEN_MB
-  const unseen = Number(process.env.LABBIO_DB_UNSEEN_MB || 0) * 1048576;
+  // free space measured by a real write (scripts/lib/disk.mjs): SQL file sizes and the platform metric proved wrong
   const need = (u.bySchema[db] ?? 0) * 1.3 + 16 * 1048576;
-  const free = volumeBytes - u.total - unseen;
+  const free = (await measureDisk(conn, live, volumeBytes / 1048576)).freeMB * 1048576;
   const mode = process.env.LABBIO_DB_VERIFY_MODE === "table" ? "table" : free >= need ? "whole" : "table";
   log(`${db}: a whole restore needs about ${mb(need)}; free about ${mb(free)} of ${mb(volumeBytes)} -> ${mode} mode`);
   if (free < 24 * 1048576) throw new Error(`${db}: under 24 MB free; nothing restored`);
@@ -162,6 +161,8 @@ try {
     const list = arg.split("+").map((s) => s.trim()).filter(Boolean);
     try {
       if (name === "usage") {
+        const d = await measureDisk(conn, live, Number(process.env.LABBIO_DB_VOLUME_MB || 500));
+        log(`disk (measured by a real write): ${d.usedMB} of ${d.volumeMB} MB used (${d.pct}%), ${d.freeMB} MB free, level=${d.level}`);
         const u = await serverUsage(conn);
         const rows = Object.entries(u.bySchema).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${mb(v)}`);
         log(`usage (${u.source}) total≈${mb(u.total)} tablespaces=${mb(u.tablespaces)} binlogs=${mb(u.binlogs)} (${u.binlogFiles} files) redo=${mb(u.redo)} temp=${mb(u.tmp)}`);

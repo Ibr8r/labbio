@@ -49,4 +49,6 @@ echo "[demo] loading demo data (safe to re-run)..."
 pnpm -s seed:demo
 echo "[demo] ready: open /dev/demo on this site"
 # NODE_ENV=demo serves the built site (not Vite) while keeping demo sign-in enabled.
+# watch the database disk in the background (alerts at 70/80/90%; scripts/db-disk-monitor.mjs)
+node scripts/db-disk-monitor.mjs &
 NODE_ENV=demo exec node dist/index.js
