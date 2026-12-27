@@ -16,7 +16,7 @@
  * Money figures are returned only to someone who may see the invoices (canViewInvoices); the stage itself is the same
  * for everyone with access, as the project lists already show it.
  */
-import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -39,6 +39,7 @@ import { TX_PHASES, TX_PHASE_KEYS, phaseOf, type TxPhase } from "../../shared/tx
 import { D, round2 } from "../domain/money";
 import { chunks, groupBy, indexBy, rowsOf } from "../../shared/collections";
 import { heavyReadGuard, ReadAborted } from "./heavyReads";
+import { BOARD_COLUMNS, boardColumnOf, cardsPerColumn, type BoardColumn } from "../../shared/txBoard";
 
 const OPEN_CO = ["pending", "buyer_approved", "provider_approved"] as const;
 const OPEN_RETURN = ["requested", "approved", "received"] as const;
@@ -361,13 +362,13 @@ function candidatesWhere(a: Actor, scope: AccountScope, input: TxListInput, now:
 }
 
 /** What the list filters, counts and sorts on: a few fields of each view, kept small for large accounts (WF-N7). */
-type TxSummary = Pick<TransactionView, "requestId" | "requestNo" | "bucket" | "waitingOnMe" | "stage" | "summary" | "unawardedItems" | "pending"> & {
+type TxSummary = Pick<TransactionView, "requestId" | "requestNo" | "bucket" | "waitingOnMe" | "stage" | "summary" | "unawardedItems" | "pending" | "remaining" | "viewer"> & {
   lastActivity: number;
   flags: Pick<TransactionView["flags"], "disputeOnPart" | "changeOrderPending" | "returnOpen" | "awaitingConfirmation" | "creditOwed">;
 };
 const summaryOf = (v: TransactionView): TxSummary => ({
   requestId: v.requestId, requestNo: v.requestNo, bucket: v.bucket, waitingOnMe: v.waitingOnMe, stage: v.stage, summary: v.summary,
-  unawardedItems: v.unawardedItems, pending: v.pending, lastActivity: v.lastActivity.getTime(),
+  unawardedItems: v.unawardedItems, pending: v.pending, remaining: v.remaining, viewer: v.viewer, lastActivity: v.lastActivity.getTime(),
   flags: { disputeOnPart: v.flags.disputeOnPart, changeOrderPending: v.flags.changeOrderPending, returnOpen: v.flags.returnOpen, awaitingConfirmation: v.flags.awaitingConfirmation, creditOwed: v.flags.creditOwed },
 });
 
@@ -427,35 +428,217 @@ async function summariesFor(ctx: Ctx, input: TxListInput, signal: AbortSignal): 
  * phase counts every filter but the phase. Only the page shown is built in full (names, parts, money), and only the
  * page goes to the browser.
  */
-export async function transactionList(a: Actor, input: TxListInput, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
+/** The account's summaries with the filters that hold for every view of the list (search, type, method, period, condition, action). */
+async function filteredSummaries(a: Actor, input: Omit<TxListInput, "page" | "pageSize" | "tab" | "phase"> & { account: string }, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal }) {
   const d = opts.d ?? db();
   const now = opts.now ?? new Date();
   // the cache key holds everything the summaries depend on: who, which account, and the SQL filters (never the tab or page).
   // A test or caller passing its own clock or transaction computes afresh.
   const own = Boolean(opts.now || opts.d);
   const ctx = await ctxFor(a, input.account, d, now, own);
-  const scope = ctx.scope!;
+  const full = { ...input, tab: "all", page: 1, pageSize: 20 } as TxListInput;
   const key = JSON.stringify([a.user.id, a.user.role, input.account, input.q ?? "", input.variant ?? "", input.method ?? "", input.period ?? ""]);
-  const views = own ? await summariesFor(ctx, input, opts.signal ?? new AbortController().signal) : await summaryGuard.read(key, (signal) => summariesFor(ctx, input, signal), opts.signal);
+  const views = own ? await summariesFor(ctx, full, opts.signal ?? new AbortController().signal) : await summaryGuard.read(key, (signal) => summariesFor(ctx, full, signal), opts.signal);
+  const base = views.filter((v) => (!input.condition || conditionOf[input.condition](v)) && (!input.action || v.pending.includes(input.action as never)));
+  return { ctx, d, now, views, base };
+}
+const byActivity = (x: TxSummary, y: TxSummary) => y.lastActivity - x.lastActivity || y.requestNo.localeCompare(x.requestNo);
+
+export async function transactionList(a: Actor, input: TxListInput, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
+  const { ctx, d, views, base } = await filteredSummaries(a, input, opts);
+  const scope = ctx.scope!;
   // a phase matches the transaction in it, and a mixed one with a part in it
   const inPhase = (v: TxSummary, ph: TxPhase | "multi") => ph === "multi" ? v.stage === "multi"
     : phaseOf(v.stage) === ph || (v.stage === "multi" && (TX_PHASES[ph] as readonly string[]).some((st) => (v.summary[st as keyof typeof v.summary] ?? 0) > 0));
-  const base = views.filter((v) => (!input.condition || conditionOf[input.condition](v)) && (!input.action || v.pending.includes(input.action as never)));
   const filtered = base.filter((v) => !input.phase || inPhase(v, input.phase));
   // counts follow every other filter: the tabs ignore the tab picked, the phases ignore the phase picked
   const tabs = Object.fromEntries(TX_LIST_TABS.map((t) => [t, filtered.filter(inTab[t]).length])) as Record<TxListTab, number>;
   const inTabNow = base.filter(inTab[input.tab]);
   const phases = Object.fromEntries([...TX_PHASE_KEYS, "multi" as const].map((ph) => [ph, inTabNow.filter((v) => inPhase(v, ph)).length])) as Record<TxPhase | "multi", number>;
-  const inThisTab = filtered.filter(inTab[input.tab]).sort((x, y) => y.lastActivity - x.lastActivity || y.requestNo.localeCompare(x.requestNo));
+  const inThisTab = filtered.filter(inTab[input.tab]).sort(byActivity);
   const start = (input.page - 1) * input.pageSize;
   const pageIds = inThisTab.slice(start, start + input.pageSize).map((v) => v.requestId);
-  // the page in full, from the same loader (one transaction reads only its own rows, so a page equals its rows in a full batch)
-  const pageRows = pageIds.length ? await d.select(R_COLS).from(s.serviceRequests).where(inArray(s.serviceRequests.id, pageIds)) : [];
-  const full = await viewsFor(ctx, pageRows, { actions: false });
-  const items = pageIds.map((id) => full.get(id)).filter((v): v is TransactionView => Boolean(v));
+  const items = await fullViews(ctx, d, pageIds);
   // the actions waiting in this account, for the «الإجراء المطلوب» filter (kinds only, from «بانتظارك»)
   const actionKinds = [...new Set(views.flatMap((v) => v.pending))];
-  return { items, total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs, phases, actionKinds, viewerSide: scope.kind === "buyer" || scope.kind === "company" ? ("buyer" as const) : ("provider" as const) };
+  return { items, total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs, phases, actionKinds, viewerSide: sideOf(scope) };
+}
+
+const sideOf = (scope: AccountScope) => (scope.kind === "buyer" || scope.kind === "company" ? ("buyer" as const) : ("provider" as const));
+
+/** Some transactions in full, in the order given, from the same loader (one transaction reads only its own rows). */
+async function fullViews(ctx: Ctx, d: DbOrTx, ids: string[]) {
+  const rows = ids.length ? await d.select(R_COLS).from(s.serviceRequests).where(inArray(s.serviceRequests.id, ids)) : [];
+  const full = await viewsFor(ctx, rows, { actions: false });
+  return ids.map((id) => full.get(id)).filter((v): v is TransactionView => Boolean(v));
+}
+
+/* -------------------------------------------------------------------------------------------- the board (Kanban) */
+
+export const txBoardInput = txListInput.omit({ page: true, pageSize: true, phase: true }).extend({ perColumn: z.number().int().min(3).max(30).default(12) });
+export type TxBoardInput = z.infer<typeof txBoardInput>;
+
+/**
+ * «معاملاتي» as a board: per column the number of cards and the latest ones, each a part under its mother (shared/txBoard).
+ * Read only — the same summaries, tabs and filters as the table, and the same «next» action, which opens the page
+ * where the action is taken under its own rules (availableActions, pending). Nothing on the board moves a state.
+ */
+export async function transactionBoard(a: Actor, input: TxBoardInput, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
+  const { ctx, d, base } = await filteredSummaries(a, input, opts);
+  const showCancelled = input.tab === "closed" || input.tab === "all";
+  const inThisTab = base.filter(inTab[input.tab]).sort(byActivity);
+  const counts = Object.fromEntries(BOARD_COLUMNS.map((c) => [c, 0])) as Record<BoardColumn, number>;
+  // per column, the latest transactions that put a card in it, until the column has enough cards
+  const pick = Object.fromEntries(BOARD_COLUMNS.map((c) => [c, [] as string[]])) as Record<BoardColumn, string[]>;
+  const taken = Object.fromEntries(BOARD_COLUMNS.map((c) => [c, 0])) as Record<BoardColumn, number>;
+  for (const v of inThisTab) {
+    for (const [col, n] of Object.entries(cardsPerColumn(v, showCancelled)) as Array<[BoardColumn, number]>) {
+      counts[col] += n;
+      if (taken[col] < input.perColumn) { pick[col].push(v.requestId); taken[col] += n; }
+    }
+  }
+  const ids = [...new Set(BOARD_COLUMNS.flatMap((c) => pick[c]))];
+  const views = new Map((await fullViews(ctx, d, ids)).map((v) => [v.requestId, v]));
+  const columns = BOARD_COLUMNS.map((col) => {
+    const cards = pick[col].flatMap((id) => { const v = views.get(id); return v ? cardsOf(v, showCancelled).filter((c) => boardColumnOf(c.stage) === col) : []; });
+    return { key: col, count: counts[col], cards: cards.slice(0, input.perColumn) };
+  });
+  const tabs = Object.fromEntries(TX_LIST_TABS.map((t) => [t, base.filter(inTab[t]).length])) as Record<TxListTab, number>;
+  return { columns, tabs, viewerSide: sideOf(ctx.scope!) };
+}
+
+/** One card of the board: a part, the lines still in competition, or a transaction with no part yet. */
+export type TxBoardCard = {
+  key: string; kind: "part" | "remaining" | "transaction";
+  requestId: string; requestNo: string; title: string; variant: string; method: string; viewer: Viewer; isGroup: boolean; groupCode: string | null; partCount: number;
+  stage: string; labels: Partial<Record<string, string>>; projectId: string | null; projectNo: string | null; contractNo: string | null;
+  counterparty: PartyName | null; next: TransactionView["next"]; lastActivity: Date; items: number;
+  flags: { dispute: boolean; change: boolean; return: boolean; payment: boolean; credit: boolean };
+};
+const NO_FLAGS = { dispute: false, change: false, return: false, payment: false, credit: false };
+
+/** The cards of one transaction: one per part, the lines still in competition, or the transaction itself before any part. */
+function cardsOf(v: TransactionView, showCancelled: boolean): TxBoardCard[] {
+  const mother = { requestId: v.requestId, requestNo: v.requestNo, title: v.title, variant: v.variant as string, method: v.method as string, viewer: v.viewer, isGroup: v.isGroup, groupCode: v.groupCode, partCount: v.parts.length };
+  const plain = { labels: {}, projectId: null, projectNo: null, contractNo: null, counterparty: null, lastActivity: v.lastActivity, flags: NO_FLAGS };
+  if (!v.parts.length) return [{ ...mother, ...plain, key: v.requestId, kind: "transaction", stage: v.stage, next: v.next, items: 0 }];
+  const cards: TxBoardCard[] = v.parts.filter((p) => p.stage !== "cancelled" || showCancelled).map((p) => ({
+    ...mother, key: p.projectId, kind: "part", stage: p.stage, labels: p.labels, projectId: p.projectId, projectNo: p.projectNo, contractNo: p.contractNo,
+    counterparty: p.counterparty, next: p.next, lastActivity: p.updatedAt, items: 0,
+    flags: { dispute: p.flags.disputeOpen, change: p.flags.changeOrderPending, return: p.flags.returnOpen, payment: p.flags.awaitingConfirmation, credit: p.flags.creditOwed },
+  }));
+  // the lines still in competition carry the request's own action (a part's action stays on its part card)
+  const ownNext = v.next && !v.parts.some((p) => p.next?.kind === v.next!.kind && p.next?.path === v.next!.path) ? v.next : null;
+  if (v.remaining) cards.push({ ...mother, ...plain, key: `${v.requestId}:remaining`, kind: "remaining", stage: v.remaining, next: ownNext, items: v.unawardedItems });
+  return cards;
+}
+
+/* ------------------------------------------------------------------------------------------------ the calendar */
+
+export const TX_EVENT_KINDS = ["offers_deadline", "final_offer_deadline", "prequal_deadline", "auction_start", "auction_end", "site_visit", "milestone_due", "planned_end", "invoice_due", "payment_stage_due", "maintenance_visit", "warranty_end"] as const;
+export type TxEventKind = (typeof TX_EVENT_KINDS)[number];
+const DAY = 86_400_000;
+/** The most dates one calendar answer carries (the earliest of the range); the total is returned beside them. */
+export const CALENDAR_MAX = 1_000;
+export const txCalendarInput = z.object({
+  account: accountInput.unwrap(),
+  from: z.date(),
+  to: z.date(),
+  /** the viewer's offset from UTC in minutes (Date.getTimezoneOffset), so the days counted are the viewer's days */
+  tzOffset: z.number().int().min(-840).max(840).default(0),
+}).refine((x) => x.to > x.from && x.to.getTime() - x.from.getTime() <= 62 * DAY, "A calendar range is at most 62 days");
+
+const OPEN_REQ = ["published"];
+const LIVE_MS = ["pending", "in_progress"] as const;
+const OPEN_INV = ["issued", "pending", "partially_paid", "overdue"] as const;
+const LIVE_PROJECT = ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance", "disputed"];
+
+/**
+ * The dates of the account's transactions in a range, from the data only (§18.5): offers deadlines, final-offer rounds,
+ * prequalification, auctions, booked site visits, milestones, planned ends, invoices and payment stages due, maintenance
+ * visits, warranty ends. Read only. A date shows only where its record does: the request's dates on a transaction
+ * the account follows (the list's own candidates), a part's dates on a part it may open (the same partyFilter and
+ * partyAccess as the list), money dates only to someone who may see the invoices, a site visit to the buyer and to
+ * the provider who booked it. No amounts are shown.
+ */
+export async function transactionCalendar(a: Actor, input: z.infer<typeof txCalendarInput>, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
+  const { ctx, d, views } = await filteredSummaries(a, { account: input.account }, opts);
+  const scope = ctx.scope!;
+  const seen = new Map(views.map((v) => [v.requestId, v]));
+  const { from, to } = input;
+  const inRange = (col: Parameters<typeof gte>[0]) => and(gte(col, from), lt(col, to))!;
+  const R = s.serviceRequests;
+  const cands = sql`(SELECT ${R.id} FROM ${R} WHERE ${candidatesWhere(a, scope, { ...input, tab: "all", page: 1, pageSize: 20 } as TxListInput, ctx.now)})`;
+  const P = s.projects;
+  const partsWhere = and(partyFilter(a, scope, P), sql`${P.requestId} IN ${cands}`)!;
+  const partIds = sql`(SELECT ${P.id} FROM ${P} WHERE ${partsWhere})`;
+  const [reqs, rounds, tenders, auctions, visits, projects, milestones, invoices, payStages, mVisits] = await Promise.all([
+    d.select({ id: R.id, at: R.quotesDeadline, status: R.status }).from(R).where(and(sql`${R.id} IN ${cands}`, inRange(R.quotesDeadline), inArray(R.status, OPEN_REQ as never))),
+    d.select({ requestId: s.finalOfferRounds.requestId, at: s.finalOfferRounds.deadline, status: s.finalOfferRounds.status, quotationIds: s.finalOfferRounds.quotationIds }).from(s.finalOfferRounds).where(and(sql`${s.finalOfferRounds.requestId} IN ${cands}`, inRange(s.finalOfferRounds.deadline))),
+    d.select({ requestId: s.tenders.requestId, at: s.tenders.prequalDeadline, tenderNo: s.tenders.tenderNo, participation: s.tenders.participation }).from(s.tenders).where(and(sql`${s.tenders.requestId} IN ${cands}`, inRange(s.tenders.prequalDeadline))),
+    d.select({ requestId: s.auctions.requestId, startAt: s.auctions.startAt, endAt: s.auctions.endAt, status: s.auctions.status, auctionNo: s.auctions.auctionNo }).from(s.auctions).where(and(sql`${s.auctions.requestId} IN ${cands}`, or(inRange(s.auctions.startAt), inRange(s.auctions.endAt)), inArray(s.auctions.status, ["scheduled", "running"]))),
+    d.select({ requestId: s.siteVisitSlots.requestId, at: s.siteVisitSlots.startsAt, providerUserId: s.siteVisitSlots.providerUserId }).from(s.siteVisitSlots).where(and(sql`${s.siteVisitSlots.requestId} IN ${cands}`, inRange(s.siteVisitSlots.startsAt), eq(s.siteVisitSlots.status, "booked"))),
+    d.select(P_COLS).from(P).where(partsWhere),
+    d.select({ id: s.milestones.id, projectId: s.milestones.projectId, at: s.milestones.dueDate, title: s.milestones.title }).from(s.milestones).where(and(sql`${s.milestones.projectId} IN ${partIds}`, inRange(s.milestones.dueDate), inArray(s.milestones.status, [...LIVE_MS]))),
+    d.select({ id: s.invoices.id, projectId: s.invoices.projectId, at: s.invoices.dueDate, invoiceNo: s.invoices.invoiceNo, status: s.invoices.status }).from(s.invoices).where(and(sql`${s.invoices.projectId} IN ${partIds}`, inRange(s.invoices.dueDate), inArray(s.invoices.status, [...OPEN_INV]), sql`${s.invoices.creditForInvoiceId} IS NULL`)),
+    // a stage already invoiced shows as its invoice, never twice
+    d.select({ id: s.paymentStages.id, projectId: s.paymentStages.projectId, at: s.paymentStages.dueDate }).from(s.paymentStages).where(and(sql`${s.paymentStages.projectId} IN ${partIds}`, inRange(s.paymentStages.dueDate), eq(s.paymentStages.status, "active"), sql`${s.paymentStages.id} NOT IN (SELECT ${s.invoices.paymentStageId} FROM ${s.invoices} WHERE ${s.invoices.paymentStageId} IS NOT NULL AND ${s.invoices.status} <> 'cancelled')`)),
+    d.select({ id: s.maintenanceVisits.id, projectId: s.maintenancePlans.projectId, at: s.maintenanceVisits.dueDate }).from(s.maintenanceVisits).innerJoin(s.maintenancePlans, eq(s.maintenancePlans.id, s.maintenanceVisits.planId))
+      .where(and(sql`${s.maintenancePlans.projectId} IN ${partIds}`, inRange(s.maintenanceVisits.dueDate), eq(s.maintenanceVisits.status, "scheduled"))),
+  ]);
+  // the parts this person may open, as the list decides (partyFilter narrows in SQL, partyAccess decides)
+  const visible = new Map(projects.filter((p) => seen.has(p.requestId) && ok(() => partyAccess(a, partiesOf(p), "either"))).map((p) => [p.id, p]));
+  const money = (p: (typeof projects)[number]) => canViewInvoices(a, partiesOf(p));
+  type Ev = { kind: TxEventKind; at: Date; requestId: string; projectId: string | null; projectNo: string | null; ref: string | null; refId: string | null; label: string | null };
+  const ev: Ev[] = [];
+  const onReq = (requestId: string, kind: TxEventKind, at: Date | null, ref: string | null = null) => { if (at && seen.has(requestId)) ev.push({ kind, at, requestId, projectId: null, projectNo: null, ref, refId: null, label: null }); };
+  const onPart = (projectId: string | null, kind: TxEventKind, at: Date | null, x: { ref?: string | null; refId?: string | null; label?: string | null; money?: boolean } = {}) => {
+    const p = projectId ? visible.get(projectId) : undefined;
+    if (!p || !at || (x.money && !money(p))) return;
+    ev.push({ kind, at, requestId: p.requestId, projectId: p.id, projectNo: p.projectNo, ref: x.ref ?? null, refId: x.refId ?? null, label: x.label ?? null });
+  };
+  for (const r of reqs) onReq(r.id, "offers_deadline", r.at);
+  // a final-offer round: the buyer side, and a provider only when one of its own offers is invited to it
+  const pqf = providerSideFilter(a, scope, s.quotations);
+  const roundReqs = rounds.filter((r) => r.status === "open" && seen.get(r.requestId)?.viewer === "provider").map((r) => r.requestId);
+  const myQuotes = new Set(pqf && roundReqs.length ? (await d.select({ id: s.quotations.id }).from(s.quotations).where(and(inArray(s.quotations.requestId, roundReqs), pqf))).map((q) => q.id) : []);
+  for (const r of rounds) {
+    if (r.status !== "open") continue;
+    const v = seen.get(r.requestId);
+    const invited = Array.isArray(r.quotationIds) && (r.quotationIds as unknown[]).some((id) => myQuotes.has(String(id)));
+    if (v?.viewer === "buyer" || invited) onReq(r.requestId, "final_offer_deadline", r.at);
+  }
+  for (const t of tenders) if (t.participation === "prequal") onReq(t.requestId, "prequal_deadline", t.at, t.tenderNo);
+  for (const x of auctions) {
+    if (x.status === "scheduled" && x.startAt >= from && x.startAt < to) onReq(x.requestId, "auction_start", x.startAt, x.auctionNo);
+    if (x.endAt >= from && x.endAt < to) onReq(x.requestId, "auction_end", x.endAt, x.auctionNo);
+  }
+  // a booked visit: the buyer side sees it, a provider only its own booking
+  for (const x of visits) { const v = seen.get(x.requestId); if (v && (v.viewer === "buyer" || (v.viewer === "provider" && x.providerUserId === a.user.id))) onReq(x.requestId, "site_visit", x.at); }
+  for (const m of milestones) onPart(m.projectId, "milestone_due", m.at, { label: m.title, refId: m.id });
+  for (const p of visible.values()) if (LIVE_PROJECT.includes(p.status) && p.endDate && p.endDate >= from && p.endDate < to) onPart(p.id, "planned_end", p.endDate);
+  for (const p of visible.values()) if (p.status === "completed" && p.warrantyEndsAt && p.warrantyEndsAt >= from && p.warrantyEndsAt < to) onPart(p.id, "warranty_end", p.warrantyEndsAt);
+  for (const i of invoices) onPart(i.projectId, "invoice_due", i.at, { ref: i.invoiceNo, refId: i.id, money: true });
+  for (const x of payStages) onPart(x.projectId, "payment_stage_due", x.at, { refId: x.id, money: true });
+  for (const x of mVisits) onPart(x.projectId, "maintenance_visit", x.at, { refId: x.id });
+
+  // a bounded answer for very large accounts: the first dates of the range, and how many there are in all
+  const total = ev.length;
+  // every date counted on its day (the viewer's day), the ones cut off included
+  const dayCounts: Record<string, number> = {};
+  for (const e of ev) { const k = new Date(e.at.getTime() - input.tzOffset * 60_000).toISOString().slice(0, 10); dayCounts[k] = (dayCounts[k] ?? 0) + 1; }
+  ev.sort((x, y) => x.at.getTime() - y.at.getTime() || x.kind.localeCompare(y.kind));
+  ev.length = Math.min(ev.length, CALENDAR_MAX);
+  // the transactions' names, for the events only
+  const reqIds = [...new Set(ev.map((e) => e.requestId))];
+  const names = new Map((reqIds.length ? await d.select({ id: R.id, title: R.title, requestNo: R.requestNo, groupCode: R.groupCode }).from(R).where(inArray(R.id, reqIds)) : []).map((r) => [r.id, r]));
+  const now = ctx.now;
+  const events = ev.map((e) => {
+    const r = names.get(e.requestId)!;
+    const v = seen.get(e.requestId)!;
+    return { ...e, title: r.title, requestNo: r.requestNo, viewer: v.viewer, groupCode: v.viewer === "member" && !e.projectId ? r.groupCode : null, overdue: e.at < now && (e.kind === "invoice_due" || e.kind === "milestone_due" || e.kind === "payment_stage_due" || e.kind === "maintenance_visit") };
+  });
+  return { events, dayCounts, total, truncated: total > events.length, from, to, viewerSide: sideOf(scope) };
 }
 
 export const transactionRouter = router({
@@ -474,4 +657,8 @@ export const transactionRouter = router({
   /** Read only: «معاملاتي» — the transactions of one account, a page at a time, with counts per tab. */
   // the request's signal: a closed browser tab stops the computation once no other caller waits for it (WF-N7)
   list: actorProcedure.input(txListInput).query(({ ctx, input, signal }) => transactionList(ctx.actor, input, { signal })),
+  /** Read only: the same transactions as a board — columns by phase, a card per part (Phase 4). Nothing on it moves a state. */
+  board: actorProcedure.input(txBoardInput).query(({ ctx, input, signal }) => transactionBoard(ctx.actor, input, { signal })),
+  /** Read only: the dates of the account's transactions in a range of at most 62 days (Phase 4). */
+  calendar: actorProcedure.input(txCalendarInput).query(({ ctx, input, signal }) => transactionCalendar(ctx.actor, input, { signal })),
 });

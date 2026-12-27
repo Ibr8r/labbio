@@ -1,9 +1,8 @@
 import { Fragment, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { ArrowRight, ChevronDown, Layers, Lock } from "lucide-react";
+import { Link } from "wouter";
+import { ArrowRight, CalendarDays, ChevronDown, Columns3, Layers, Lock, Rows3 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
-import { providerBase, workspaceOf } from "@/lib/me";
 import { fmtDate, fmtRel } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { useUrlState } from "@/lib/listContext";
@@ -13,7 +12,10 @@ import { EmptyState, ErrorState, Field, Money, Num, PageHeader, SimpleSelect, Sk
 import { TX_PHASE_KEYS, type TxPhase } from "@shared/txPhases";
 import { useDebounced, type RouterOutputs } from "../buyer/_shared";
 import { PENDING_KIND } from "./Pending";
+import { BUCKET_TONE, CONDITION, METHOD, NextAction, PHASE, Party, VARIANT, openHref, pick, stageText, useBases, STAGE } from "./txLabels";
 import { PeriodField, QueryErrorRetry } from "./common";
+import { TransactionsBoard, useTransactionsBoard } from "./TransactionsBoard";
+import { TransactionsCalendar } from "./TransactionsCalendar";
 
 /**
  * «معاملاتي» (WF-2): every transaction of the account in use, once, at the stage the engine gives it (server/services/
@@ -26,57 +28,7 @@ type Out = RouterOutputs["transaction"]["list"];
 type Row = Out["items"][number];
 type Part = Row["parts"][number];
 type Tab = "active" | "waiting" | "held" | "closed" | "all";
-type L = (ar: string, en: string) => string;
-
-const STAGE: Record<string, [string, string]> = {
-  draft: ["مسودة", "Draft"], approval: ["الموافقة الداخلية", "Internal approval"], competition: ["استقبال العروض", "Receiving offers"],
-  evaluation: ["التقييم والترسية", "Evaluation & award"], contract: ["التعاقد", "Contracting"], preparation: ["التجهيز", "Preparation"],
-  execution: ["التنفيذ", "Execution"], delivery: ["التسليم والاستلام", "Delivery & acceptance"], settlement: ["التسوية المالية", "Settlement"],
-  closed: ["مقفلة", "Closed"], aftercare: ["الضمان وما بعد الإقفال", "Warranty & aftercare"],
-  held: ["موقوفة (نزاع)", "Held (dispute)"], cancelled: ["ملغاة", "Cancelled"], no_award: ["انتهت دون ترسية", "Ended without award"],
-  not_awarded: ["لم تُرسَ عليك", "Not awarded to you"], multi: ["متعددة المراحل", "Multiple stages"],
-  // the type-specific names of a shared stage (STEP_VARIANTS)
-  prepare_shipment: ["تجهيز الشحنة", "Preparing the shipment"], dispatch: ["الشحن والتوصيل", "Dispatch & delivery"],
-  rental_period: ["فترة الإيجار", "Rental period"], plan_approval: ["اعتماد خطة الصيانة", "Maintenance plan approval"], visits: ["الزيارات الدورية", "Scheduled visits"],
-};
-const PHASE: Record<TxPhase | "multi", [string, string]> = {
-  sourcing: ["المشتريات والمنافسات", "Sourcing & competition"], contracting: ["التعاقد", "Contracting"], preparation: ["التجهيز", "Preparation"],
-  execution: ["التنفيذ", "Execution"], delivery: ["التسليم والاستلام", "Delivery & acceptance"], settlement: ["التسوية والإقفال", "Settlement & closing"],
-  multi: ["متعددة المراحل", "Multiple stages"],
-};
-const VARIANT: Record<string, [string, string]> = { service: ["خدمة", "Service"], supply: ["توريد", "Supply"], rental: ["إيجار", "Rental"], recurring: ["خدمة دورية", "Recurring service"] };
-const METHOD: Record<string, [string, string]> = { rfq: ["طلب عروض", "Request for quotes"], sealed: ["عروض مغلقة", "Sealed offers"], auction: ["مزاد عكسي", "Reverse auction"], tender: ["مناقصة", "Tender"] };
-const CONDITION: Record<string, [string, string]> = {
-  dispute: ["نزاع على جزء", "Dispute on a part"], change: ["أمر تغيير معلّق", "Change order pending"], return: ["إرجاع مفتوح", "Open return"],
-  payment: ["دفعة بانتظار التأكيد", "Payment awaiting confirmation"], credit: ["رصيد دائن مستحق", "Credit owed"], unawarded: ["بنود لم تُرسَ بعد", "Lines not yet awarded"],
-};
-const BUCKET_TONE = { active: "blue", held: "red", done: "green" } as const;
-
-const stageText = (L: L, stage: string, labels?: Partial<Record<string, string>>) => { const k = labels?.[stage] ?? stage; const x = STAGE[k] ?? STAGE[stage]; return x ? L(x[0], x[1]) : stage; };
-const pick = (L: L, m: Record<string, [string, string]>, k: string) => (m[k] ? L(m[k][0], m[k][1]) : k);
-
-function useBases() {
-  const [path] = useLocation();
-  const ws = workspaceOf(path);
-  const base = ws === "company" ? "/company" : ws === "provider" ? "/provider" : ws === "supplier" ? "/supplier" : "/app";
-  const sideBase = (side: "buyer" | "provider") => (side === "buyer" ? (ws === "company" ? "/company" : "/app") : providerBase());
-  return { base, sideBase, isBuyerSide: ws === "buyer" || ws === "company" };
-}
-
-/** Where the row opens: the request for its buyer side, the provider's own part (or its opportunity), a member's share (or the group). */
-function openHref(r: Row, base: string) {
-  if (r.viewer === "buyer") return `${base}/requests/${r.requestId}`;
-  if (r.parts.length === 1) return `${base}/projects/${r.parts[0].projectId}`;
-  if (r.viewer === "provider") return `${base}/opportunities/${r.requestId}`;
-  return r.groupCode ? `/group/${r.groupCode}` : `${base}/requests/${r.requestId}`;
-}
-
-function Party({ name }: { name: Part["counterparty"] }) {
-  const { locale } = useI18n();
-  if (!name) return null;
-  return <>{typeof name === "string" ? name : locale === "ar" ? name.ar : name.en}</>;
-}
-
+type View = "table" | "board" | "calendar";
 /** The value as the viewer may see it: a real amount (zero included), not awarded yet, withheld, or incomplete data. */
 function Value({ v, state }: { v: { amount: string; currency: string } | null | undefined; state: Row["valueState"] }) {
   const { L } = useI18n();
@@ -107,16 +59,6 @@ function Conditions({ r }: { r: Pick<Row, "flags" | "unawardedItems"> }) {
   return <>{on.map(([k, tone]) => <Tag key={k} tone={tone}>{pick(L, CONDITION, k)}{k === "unawarded" && <Num>{r.unawardedItems}</Num>}</Tag>)}</>;
 }
 
-function NextAction({ next, sideBase, compact }: { next: Row["next"]; sideBase: (s: "buyer" | "provider") => string; compact?: boolean }) {
-  const { L } = useI18n();
-  if (!next) return <span className="text-xs text-muted-foreground">—</span>;
-  const k = PENDING_KIND[next.kind as keyof typeof PENDING_KIND];
-  const href = next.href ?? `${sideBase(next.side)}/${next.path}`;
-  return <Button size="sm" variant={next.priority === "high" ? "default" : "outline"} className={compact ? "h-7 px-2 text-xs" : "w-full"} asChild>
-    <Link href={href} onClick={(e) => e.stopPropagation()}>{k ? k.action(L) : L("متابعة", "Continue")}{next.count > 1 && <span className="num rounded-full bg-white/25 px-1.5 text-[11px]">{next.count}</span>}</Link>
-  </Button>;
-}
-
 export default function Transactions() {
   const { L, locale } = useI18n();
   const account = useAccountKey();
@@ -132,23 +74,28 @@ export default function Transactions() {
   const [period, setPeriod] = useUrlState<"" | "30" | "90" | "365">("period", "", ["", "30", "90", "365"]);
   const [action, setAction] = useUrlState("action", "");
   const [page, setPage] = useUrlState("page", 1);
+  const [view, setView] = useUrlState<View>("view", "table", ["table", "board", "calendar"]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const pageSize = 20;
   const reset = () => setPage(1);
-  const q = trpc.transaction.list.useQuery({
-    account: account!, tab, page, pageSize, q: qText.trim() || undefined, phase: phase || undefined,
+  // the same filters for the table and the board: one list, two ways to look at it
+  const filters = {
+    account: account!, tab, q: qText.trim() || undefined,
     variant: (variant || undefined) as never, method: (method || undefined) as never, condition: (condition || undefined) as never,
     period: period || undefined, action: action || undefined,
-  }, { enabled: Boolean(account), retry: 1, placeholderData: (prev) => prev });
+  };
+  const q = trpc.transaction.list.useQuery({ ...filters, page, pageSize, phase: phase || undefined }, { enabled: Boolean(account) && view === "table", retry: 1, placeholderData: (prev) => prev });
+  const boardQ = useTransactionsBoard(filters, Boolean(account) && view === "board");
   const d = q.data;
+  const counts = view === "board" ? boardQ.data?.tabs : d?.tabs;
   const total = d?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const tabs: Array<BoardTab<Tab>> = [
-    { key: "active", label: L("النشطة", "Active"), count: d?.tabs.active },
-    { key: "waiting", label: L("بانتظاري", "Waiting for me"), count: d?.tabs.waiting, tone: "amber" },
-    { key: "held", label: L("الموقوفة", "On hold"), count: d?.tabs.held },
-    { key: "closed", label: L("المقفلة", "Closed"), count: d?.tabs.closed },
-    { key: "all", label: L("الكل", "All"), count: d?.tabs.all },
+    { key: "active", label: L("النشطة", "Active"), count: counts?.active },
+    { key: "waiting", label: L("بانتظاري", "Waiting for me"), count: counts?.waiting, tone: "amber" },
+    { key: "held", label: L("الموقوفة", "On hold"), count: counts?.held },
+    { key: "closed", label: L("المقفلة", "Closed"), count: counts?.closed },
+    { key: "all", label: L("الكل", "All"), count: counts?.all },
   ];
   const opt = (m: Record<string, [string, string]>) => [{ value: "", label: L("الكل", "All") }, ...Object.keys(m).map((k) => ({ value: k, label: pick(L, m, k) }))];
   const activeFilters = [variant, method, condition, period, action].filter(Boolean).length;
@@ -212,14 +159,31 @@ export default function Transactions() {
     </>}
   </li>; })}</ul>;
 
-  return <div className="space-y-3.5" data-testid="tx-board">
-    <PageHeader title={L("معاملاتي", "My transactions")} subtitle={L("كل معاملة مرة واحدة، من الطلب حتى الإقفال، مع المرحلة الحالية والإجراء التالي.", "Each transaction once, from request to closing, with its current stage and next action.")} />
-    <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف المعاملات", "Transaction groups")} testid="tx" />
-    <div className="scroll-x -mx-1 px-1" role="group" aria-label={L("المرحلة", "Stage")}><div className="flex w-max gap-1">{[...TX_PHASE_KEYS, "multi" as const].map((ph) => { const n = d?.phases[ph] ?? 0; const on = phase === ph; if (!n && !on && ph === "multi") return null; return <button key={ph} type="button" aria-pressed={on} data-testid={`tx-phase-${ph}`} onClick={() => { setPhase(on ? "" : ph); reset(); }} className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${on ? "border-teal bg-teal/10 text-teal" : "border-border text-muted-foreground hover:text-foreground"}`}>{pick(L, PHASE, ph)}<span className="num">{n}</span></button>; })}</div></div>
-    <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في المعاملات", "Search transactions")} placeholder={L("رقم الطلب أو العقد أو المشروع أو الاسم…", "Request, contract or project no., or name…")} testid="tx" filterPanel={filterPanel} activeFilters={activeFilters} />
-    {!account ? <SkeletonRows rows={4} /> : q.error && !d ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.isLoading ? <SkeletonRows rows={5} /> : !d?.items.length
-      ? <EmptyState title={L("لا توجد معاملات هنا", "No transactions here")} hint={search || activeFilters || phase ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : isBuyerSide ? L("تبدأ المعاملة عند إنشاء طلب.", "A transaction starts when you create a request.") : L("تظهر المعاملة هنا عند تقديم عرض.", "A transaction appears here once you send an offer.")} />
-      : <>{q.error && <QueryErrorRetry error={q.error as unknown as Error} retry={() => void q.refetch()} />}{table}{cards}</>}
-    <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} />
+  const views: Array<{ key: View; icon: typeof Rows3; label: string }> = [
+    { key: "table", icon: Rows3, label: L("جدول", "Table") },
+    { key: "board", icon: Columns3, label: L("لوحة المراحل", "Stage board") },
+    { key: "calendar", icon: CalendarDays, label: L("التقويم", "Calendar") },
+  ];
+  const switcher = <div role="group" aria-label={L("طريقة العرض", "View")} className="inline-flex rounded-md border border-border p-0.5" data-testid="tx-views">
+    {views.map((v) => { const I = v.icon; const on = view === v.key; return <button key={v.key} type="button" aria-pressed={on} data-testid={`tx-view-${v.key}`} onClick={() => setView(v.key)}
+      className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${on ? "bg-teal text-white" : "text-muted-foreground hover:text-foreground"}`}><I className="size-3.5" aria-hidden />{v.label}</button>; })}
+  </div>;
+
+  return <div className="space-y-3.5" data-testid="tx-page">
+    <PageHeader title={L("معاملاتي", "My transactions")} subtitle={L("كل معاملة مرة واحدة، من الطلب حتى الإقفال، مع المرحلة الحالية والإجراء التالي.", "Each transaction once, from request to closing, with its current stage and next action.")} actions={switcher} />
+    {view === "calendar" ? <TransactionsCalendar account={account ?? null} /> : <>
+      <BoardTabs tabs={tabs} value={tab} onChange={(k) => { setTab(k); reset(); }} label={L("تصنيف المعاملات", "Transaction groups")} testid="tx" />
+      {view === "table" && <div className="scroll-x -mx-1 px-1" role="group" aria-label={L("المرحلة", "Stage")}><div className="flex w-max gap-1">{[...TX_PHASE_KEYS, "multi" as const].map((ph) => { const n = d?.phases[ph] ?? 0; const on = phase === ph; if (!n && !on && ph === "multi") return null; return <button key={ph} type="button" aria-pressed={on} data-testid={`tx-phase-${ph}`} onClick={() => { setPhase(on ? "" : ph); reset(); }} className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${on ? "border-teal bg-teal/10 text-teal" : "border-border text-muted-foreground hover:text-foreground"}`}>{pick(L, PHASE, ph)}<span className="num">{n}</span></button>; })}</div></div>}
+      <BoardToolbar search={search} onSearch={(v) => { setSearch(v); reset(); }} searchLabel={L("ابحث في المعاملات", "Search transactions")} placeholder={L("رقم الطلب أو العقد أو المشروع أو الاسم…", "Request, contract or project no., or name…")} testid="tx" filterPanel={filterPanel} activeFilters={activeFilters} />
+      {view === "board" ? <TransactionsBoard q={boardQ} enabled={Boolean(account)} onColumn={(col) => {
+        // «show all» opens the table on that column: a phase, or the tab of the side tracks
+        if (col === "held") setTab("held"); else if (col === "ended") setTab("closed"); else setPhase(col as TxPhase);
+        setView("table"); reset();
+      }} />
+        : <>{!account ? <SkeletonRows rows={4} /> : q.error && !d ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : q.isLoading ? <SkeletonRows rows={5} /> : !d?.items.length
+          ? <EmptyState title={L("لا توجد معاملات هنا", "No transactions here")} hint={search || activeFilters || phase ? L("جرّب بحثاً آخر أو امسح التصفية.", "Try another search or clear the filters.") : isBuyerSide ? L("تبدأ المعاملة عند إنشاء طلب.", "A transaction starts when you create a request.") : L("تظهر المعاملة هنا عند تقديم عرض.", "A transaction appears here once you send an offer.")} />
+          : <>{q.error && <QueryErrorRetry error={q.error as unknown as Error} retry={() => void q.refetch()} />}{table}{cards}</>}
+        <BoardPager page={page} pages={pages} total={total} onPage={setPage} busy={q.isFetching} /></>}
+    </>}
   </div>;
 }

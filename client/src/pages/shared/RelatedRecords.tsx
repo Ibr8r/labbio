@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAccountKey } from "@/components/app/HeaderMenus";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Outputs } from "./common";
+import { TransactionStageBar } from "./TransactionStageBar";
 
 type View = Outputs["transaction"]["state"];
 type Part = View["parts"][number];
@@ -60,7 +61,9 @@ export function RelatedRecords({ requestId, projectId, current, currentId }: {
   const idle = "border-border text-muted-foreground hover:border-[var(--acc)] hover:text-foreground";
   const here = "border-[var(--acc)] bg-accent text-foreground";
 
-  return (
+  // the part this page shows (a project, its contract or one of its invoices), for the stage bar of its type
+  const focus = v.parts.find((p) => p.projectId === projectId || p.projectId === currentId || p.contractId === currentId) ?? null;
+  return (<div className="space-y-2">
     <nav aria-label={L("سجلات هذه المعاملة", "Records of this transaction")} className="scroll-x -mx-1 px-1" data-testid="related-records">
       <ol className="flex w-max items-center gap-1">
         {steps.map((s, i) => {
@@ -101,5 +104,6 @@ export function RelatedRecords({ requestId, projectId, current, currentId }: {
         })}
       </ol>
     </nav>
-  );
+    <TransactionStageBar v={v} focus={current === "request" || current === "offers" ? null : focus} onProject={current === "project"} />
+  </div>);
 }

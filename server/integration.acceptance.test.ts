@@ -10393,3 +10393,135 @@ suite("WF-N7: «معاملاتي» at volume — summaries once per account, the
     expect(((await bcN.transaction.list({ account: "buyer", tab: "all", pageSize: 5 } as never)) as unknown as L).total).toBe(3);
   });
 });
+
+suite("Phase 4: «معاملاتي» board and calendar — the same transactions, a card per part, read only, each date only to whom may see it", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  const three = [
+    { description: "Split AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+    { description: "Drain line flush", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+    { description: "Filter replacement", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 2 },
+  ];
+  type Card = { key: string; kind: string; requestId: string; projectId: string | null; stage: string; next: { kind: string; path: string } | null };
+  type Board = { columns: Array<{ key: string; count: number; cards: Card[] }>; tabs: Record<string, number> };
+  type Ev = { kind: string; at: Date; requestId: string; projectId: string | null; refId: string | null };
+  type Aw = { projectId: string; contractId: string; awardId: string };
+  let pa: Awaited<ReturnType<typeof newProvider>>, pb: Awaited<ReturnType<typeof newProvider>>, pc: Awaited<ReturnType<typeof newProvider>>, pd: Awaited<ReturnType<typeof newProvider>>;
+  let bc: Caller;
+  let r1 = "", r2 = "", a1: Aw, a2: Aw, invoiceId = "";
+  const board = async (c: Caller, account: string, tab = "all") => (await c.transaction.board({ account, tab } as never)) as unknown as Board;
+  const cards = (b: Board) => b.columns.flatMap((col) => col.cards.map((x) => ({ ...x, col: col.key })));
+  const cal = async (c: Caller, account: string, from: Date, to: Date) => ((await c.transaction.calendar({ account, from, to } as never)) as unknown as { events: Ev[] }).events;
+  const day = 86_400_000;
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    [pa, pb, pc, pd] = [await newProvider("P4-A", cat(), ["DXB"]), await newProvider("P4-B", cat(), ["DXB"]), await newProvider("P4-C", cat(), ["DXB"]), await newProvider("P4-D", cat(), ["DXB"])];
+    bc = caller(await mkUser("P4 buyer", "user", `p4-buyer-${Date.now()}@labbio.test`));
+    // r1: three lines, two awarded to two providers (one started), the third still in competition
+    r1 = (await publish(bc, reqInput(cat(), { title: "P4 three lines, two providers", items: three, allowPartialAward: true }))).id;
+    const it = await reqItems(r1);
+    const lines = (p: string) => it.map((x) => ({ description: x.description, quantity: x.quantity, unitPrice: p, requestItemId: x.id }));
+    const qa = await quoteFor(pa.c, r1, lines("100")), qb = await quoteFor(pb.c, r1, lines("90"));
+    await quoteFor(pc.c, r1, lines("95"));
+    a1 = (await bc.award.accept({ quotationId: qa, itemIds: [it[0].id], confirm: true })) as unknown as Aw;
+    a2 = (await bc.award.accept({ quotationId: qb, itemIds: [it[1].id], confirm: true })) as unknown as Aw;
+    await bc.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "P4 Buyer" });
+    await pa.c.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "P4 A" });
+    await pa.c.project.start({ id: a1.projectId });
+    // r2: one line, still receiving offers, one offer from A
+    r2 = (await publish(bc, reqInput(cat(), { title: "P4 still receiving offers", items: [three[0]] }))).id;
+    const it2 = await reqItems(r2);
+    await quoteFor(pa.c, r2, [{ description: "Clean", quantity: "2", unitPrice: "80", requestItemId: it2[0].id }]);
+  }, 180_000);
+
+  it("the buyer's board: one card per part, the open lines as one card, a transaction without parts as itself — never the mother of parts", async () => {
+    if (!ISOLATED) return;
+    const b = await board(bc, "buyer");
+    const mine = cards(b).filter((x) => x.requestId === r1);
+    expect(mine.map((x) => [x.kind, x.col]).sort()).toEqual([["part", "contracting"], ["part", "execution"], ["remaining", "sourcing"]].sort());
+    expect(mine.find((x) => x.projectId === a1.projectId)?.stage).toBe("execution");
+    expect(mine.find((x) => x.projectId === a2.projectId)?.stage).toBe("contract");
+    expect(mine.some((x) => x.kind === "transaction")).toBe(false);
+    expect(cards(b).filter((x) => x.requestId === r2).map((x) => [x.kind, x.col, x.stage])).toEqual([["transaction", "sourcing", "competition"]]);
+    // every card once; the counts are the cards (below the per-column limit); the tabs are the table's
+    const keys = cards(b).map((x) => x.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const col of b.columns) expect(col.count).toBe(col.cards.length);
+    const list = (await bc.transaction.list({ account: "buyer", tab: "all", pageSize: 50 } as never)) as unknown as { tabs: Record<string, number>; items: Array<{ requestId: string; parts: Array<{ projectId: string; next: unknown }> }> };
+    expect(b.tabs).toEqual(list.tabs);
+    // a card's action is the part's own «next», the same as the table's (one source: «بانتظارك»)
+    const p2 = list.items.find((x) => x.requestId === r1)!.parts.find((p) => p.projectId === a2.projectId)!;
+    expect(mine.find((x) => x.projectId === a2.projectId)?.next).toEqual(p2.next);
+  });
+
+  it("a provider's board shows its own part only; a provider not awarded sees no part of anyone", async () => {
+    if (!ISOLATED) return;
+    const a = cards(await board(pa.c, "provider")).filter((x) => x.requestId === r1);
+    expect(a.map((x) => [x.kind, x.projectId])).toEqual([["part", a1.projectId]]);
+    const bb = cards(await board(pb.c, "provider")).filter((x) => x.requestId === r1);
+    expect(bb.map((x) => [x.kind, x.projectId])).toEqual([["part", a2.projectId]]);
+    const cc = cards(await board(pc.c, "provider"));
+    expect(cc.filter((x) => x.requestId === r1).every((x) => x.kind === "transaction" && x.projectId === null)).toBe(true);
+    expect(cc.some((x) => x.projectId === a1.projectId || x.projectId === a2.projectId)).toBe(false);
+    // a provider with no offer at all has nothing of these transactions
+    expect(cards(await board(pd.c, "provider")).some((x) => x.requestId === r1 || x.requestId === r2)).toBe(false);
+  });
+
+  it("the board moves nothing: reading it leaves every status as it was", async () => {
+    if (!ISOLATED) return;
+    const snap = async () => JSON.stringify([
+      (await db().select({ id: s.serviceRequests.id, st: s.serviceRequests.status }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, [r1, r2]))).sort((x, y) => x.id.localeCompare(y.id)),
+      (await db().select({ id: s.projects.id, st: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, r1))).sort((x, y) => x.id.localeCompare(y.id)),
+    ]);
+    const before = await snap();
+    for (const tab of ["active", "waiting", "held", "closed", "all"]) { await board(bc, "buyer", tab); await board(pa.c, "provider", tab); }
+    expect(await snap()).toBe(before);
+    expect(Object.keys(appRouter._def.procedures).filter((k) => k.startsWith("transaction.")).sort()).toEqual(["transaction.board", "transaction.calendar", "transaction.list", "transaction.state"]);
+  });
+
+  it("the calendar: the offers deadline to the buyer and to the provider with an offer, an invoice due to the parties of its part only", async () => {
+    if (!ISOLATED) return;
+    const deadline = (await db().select({ d: s.serviceRequests.quotesDeadline }).from(s.serviceRequests).where(eq(s.serviceRequests.id, r2)))[0].d;
+    const from = new Date(deadline.getTime() - 3 * day), to = new Date(deadline.getTime() + 3 * day);
+    const has = (evs: Ev[], kind: string, id: string) => evs.some((e) => e.kind === kind && e.requestId === id);
+    expect(has(await cal(bc, "buyer", from, to), "offers_deadline", r2)).toBe(true);
+    expect(has(await cal(pa.c, "provider", from, to), "offers_deadline", r2)).toBe(true);
+    expect(has(await cal(pd.c, "provider", from, to), "offers_deadline", r2)).toBe(false);
+    // A's part: milestones done and accepted, delivery accepted, an invoice due in 14 days
+    const ms = ((await pa.c.project.get({ id: a1.projectId })) as unknown as { milestones: Array<{ id: string }> }).milestones;
+    for (const m of ms) { await pa.c.project.completeMilestone({ projectId: a1.projectId, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    await pa.c.project.submitDelivery({ projectId: a1.projectId, type: "service_receipt", notes: "Done" } as never);
+    const rc = (await db().select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, a1.projectId)))[0];
+    await bc.project.decideDelivery({ receiptId: rc.id, accept: true });
+    invoiceId = ((await pa.c.billing.createInvoice({ projectId: a1.projectId, type: "invoice", dueInDays: 14 })) as { id: string }).id;
+    const due = (await db().select({ d: s.invoices.dueDate }).from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0].d!;
+    const f2 = new Date(due.getTime() - 2 * day), t2 = new Date(due.getTime() + 2 * day);
+    const inv = (evs: Ev[]) => evs.filter((e) => e.kind === "invoice_due" && e.refId === invoiceId);
+    expect(inv(await cal(bc, "buyer", f2, t2))).toHaveLength(1);
+    // every date is counted on its day, and the counts add up to the total (nothing cut off at this size)
+    const full = (await bc.transaction.calendar({ account: "buyer", from: f2, to: t2, tzOffset: -240 } as never)) as unknown as { events: Ev[]; dayCounts: Record<string, number>; total: number; truncated: boolean };
+    expect(Object.values(full.dayCounts).reduce((x, y) => x + y, 0)).toBe(full.total);
+    expect(full).toMatchObject({ truncated: false, total: full.events.length });
+    const dubaiDay = new Date(due.getTime() + 240 * 60_000).toISOString().slice(0, 10);
+    expect(full.dayCounts[dubaiDay]).toBeGreaterThanOrEqual(1);
+    expect(inv(await cal(pa.c, "provider", f2, t2))).toHaveLength(1);
+    expect(inv(await cal(pb.c, "provider", f2, t2))).toHaveLength(0);
+    expect(inv(await cal(pc.c, "provider", f2, t2))).toHaveLength(0);
+    // nothing of a part a provider does not hold, whatever the range
+    for (const e of await cal(pb.c, "provider", f2, t2)) expect(e.projectId === null || e.projectId === a2.projectId).toBe(true);
+  });
+
+  it("the calendar takes a range of at most 62 days, in the account asked only", async () => {
+    if (!ISOLATED) return;
+    const now = new Date();
+    await expect(bc.transaction.calendar({ account: "buyer", from: now, to: new Date(now.getTime() + 63 * day) } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.transaction.calendar({ account: "buyer", from: now, to: now } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // the provider account of someone with no provider side holds nothing of theirs (the list's own rule: own records only)
+    expect((await cal(bc, "provider", new Date(now.getTime() - 30 * day), new Date(now.getTime() + 30 * day)))).toHaveLength(0);
+    expect(cards(await board(bc, "provider"))).toHaveLength(0);
+    // a company the person is not a member of is refused, as everywhere else
+    const foreign = `company:${newId()}`;
+    await expect(bc.transaction.calendar({ account: foreign, from: now, to: new Date(now.getTime() + day) } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(bc.transaction.board({ account: foreign } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
