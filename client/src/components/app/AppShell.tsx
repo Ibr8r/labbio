@@ -514,7 +514,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} tour={Boolean(TOURS[ws])} ws={ws} />
           </div>
         </header>
-        <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-10">
+        <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-36 pt-6 sm:px-6 lg:px-8 lg:pb-24">
           <WorkspaceGate ws={ws} path={path}>
             {isSettingsPath(ws, path) ? (
               <SettingsFrame ws={ws} path={path} accountTitle={ws === "buyer" ? undefined : curAccount?.title}>{children}</SettingsFrame>
