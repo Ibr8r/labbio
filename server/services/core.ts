@@ -12,6 +12,7 @@ import { DEFAULT_PAGE_SIZE, FLAGS, MAX_PAGE_SIZE, type AppRole, type OrgRole } f
 import { categoryOf, emailDedupeKey } from "./email/categories";
 import { orgCan, staffCan, type OrgCapability, type StaffCapability } from "../domain/permissions";
 import { newId } from "../domain/ids";
+import type { NotificationType } from "../../shared/notificationTypes";
 import { providerLinkFor, scopeFor } from "./notifyScope";
 
 export { newId };
@@ -214,7 +215,8 @@ export function invalidateFlags() {
 
 /* --------------------------------------------------------- notifications */
 export type NotifyInput = {
-  type: string;
+  /** R5 (A6): one of shared/notificationTypes.ts */
+  type: NotificationType;
   titleAr: string;
   titleEn: string;
   bodyAr?: string;

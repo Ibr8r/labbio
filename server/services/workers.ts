@@ -406,7 +406,7 @@ export async function sweepQuoteReminders(now = new Date()): Promise<number> {
     const h = hoursLeft(r.deadline!, now);
     const withDraft = targets.filter((u) => drafts.has(u));
     const without = targets.filter((u) => !drafts.has(u));
-    const base = { type: "request.quote_reminder", link: `/provider/opportunities/${r.id}`, priority: "high" as const, dedupeKey: `quote-remind:${r.id}` };
+    const base = { type: "request.quote_reminder" as const, link: `/provider/opportunities/${r.id}`, priority: "high" as const, dedupeKey: `quote-remind:${r.id}` };
     if (without.length) await notify(d, without, { ...base,
       titleAr: `يُغلق خلال ${h} ساعة ولم ترسل عرضك`, titleEn: `Closes in ${h}h and you have not sent an offer`,
       bodyAr: `${r.no}: ${r.title.slice(0, 120)}. أرسل عرضك قبل الإغلاق إن كان يناسبك.`, bodyEn: `${r.no}: ${r.title.slice(0, 120)}. Send your offer before it closes if it suits you.` });
