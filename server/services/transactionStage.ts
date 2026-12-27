@@ -118,7 +118,7 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
     // the lines no award covers, for the buyer once something was awarded (WF-N6: counted, never a stage that cannot happen)
     buyerReqIds.length && visible.length
       ? d.select({ requestId: s.requestItems.requestId, c: sql<number>`COUNT(*)` }).from(s.requestItems)
-          .where(and(inArray(s.requestItems.requestId, buyerReqIds), sql`COALESCE(${s.requestItems.awardedQuantity}, 0) < ${s.requestItems.quantity}`)).groupBy(s.requestItems.requestId)
+          .where(and(inArray(s.requestItems.requestId, buyerReqIds), eq(s.requestItems.isMandatory, true), sql`${s.requestItems.closedWithoutAwardAt} IS NULL`, sql`COALESCE(${s.requestItems.awardedQuantity}, 0) < ${s.requestItems.quantity}`)).groupBy(s.requestItems.requestId)
       : none<{ requestId: string; c: number }>(),
   ]);
   const nameOf = new Map(visible.map((p, i) => [p.id, names[i]]));
@@ -208,7 +208,9 @@ async function viewsFor(ctx: Ctx, reqs: ReqRow[], opts: { actions: boolean }) {
       };
     });
 
-    const unawardedItems = isBuyer && parts.length ? (unawardedOf.get(r.id) ?? 0) : 0;
+    // the same rule as the request's status (domain/requestSettle.openItems): mandatory lines not awarded and not
+    // ended; a request without partial award is settled by its award (WF-N8)
+    const unawardedItems = isBuyer && parts.length && r.allowPartialAward ? (unawardedOf.get(r.id) ?? 0) : 0;
     const mother = motherStage({ requestStatus: r.status as RequestStatus, viewer, parts, unawardedItems, hasOffer: myOffers.some((q) => LIVE_OFFER.includes(q.status)) });
     const pending = pendingByReq.get(r.id) ?? [];
     // the mother's value: the sum of the live parts' current values, only when every one of them can be shown

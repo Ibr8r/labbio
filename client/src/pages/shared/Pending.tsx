@@ -15,6 +15,7 @@ type L = (ar: string, en: string) => string;
 export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L, i: Item) => string; action: (L: L, i?: Item) => string }> = {
   sign_contract: { icon: FileSignature, label: (L) => L("عقد بانتظار توقيعك", "Contract awaiting your signature"), action: (L) => L("مراجعة وتوقيع", "Review & sign") },
   decide_offers: { icon: Gavel, label: (L, i) => L(`انتهى استقبال العروض — بانتظار قرارك (${i.meta?.offers ?? ""})`, `Offers closed — awaiting your decision (${i.meta?.offers ?? ""})`), action: (L) => L("مقارنة وترسية", "Compare & award") },
+  award_remaining: { icon: Gavel, label: (L, i) => L(`بنود لم تُرسَ بعد (${i.meta?.items ?? ""}) — رسِّها أو أنهِها دون ترسية`, `Items not awarded yet (${i.meta?.items ?? ""}) — award or end them`), action: (L) => L("قرار البنود الباقية", "Decide the remaining items") },
   accept_delivery: { icon: PackageCheck, label: (L) => L("سلّم المزود العمل — راجع واقبل", "Work delivered — review and accept"), action: (L) => L("مراجعة التسليم", "Review delivery") },
   accept_milestone: { icon: ListChecks, label: (L, i) => L(`أنجز المزود مرحلة من العمل — راجعها واقبلها (${i.meta?.count ?? ""})`, `The provider finished a milestone — review and accept it (${i.meta?.count ?? ""})`), action: (L) => L("مراجعة المرحلة", "Review milestone") },
   approve_plan: { icon: Wrench, label: (L) => L("خطة صيانة بانتظار موافقتك", "Maintenance plan awaiting approval"), action: (L) => L("مراجعة الخطة", "Review plan") },

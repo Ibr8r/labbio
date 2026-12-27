@@ -848,6 +848,11 @@ export const requestItems = mysqlTable("request_items", {
   rentalPeriodValue: int("rentalPeriodValue"),
   rentalPeriodUnit: varchar("rentalPeriodUnit", { length: 16 }),
   sortOrder: int("sortOrder").default(0).notNull(),
+  // WF-N6: the buyer ended the competition on what is left of this line without awarding it. NULL = not ended.
+  // The line's state is derived (awarded / ended / open), never stored as text. The audit log keeps the full record.
+  closedWithoutAwardAt: timestamp("closedWithoutAwardAt"),
+  closedWithoutAwardByUserId: int("closedWithoutAwardByUserId"), // users.id, logical link (no FK, like decidedByUserId)
+  closedWithoutAwardReason: varchar("closedWithoutAwardReason", { length: 500 }),
 }, (t) => ({ byRequest: index("ri_request").on(t.requestId, t.itemNo) }));
 
 export const requestFieldValues = mysqlTable("request_field_values", {

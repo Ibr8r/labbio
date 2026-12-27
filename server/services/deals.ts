@@ -45,7 +45,8 @@ import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
 import { assertTransition, canTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
-import { followRequest, moveAll, moveStatus } from "./transitions";
+import { moveAll, moveStatus, settleRequestStatus } from "./transitions";
+import { openItems } from "../domain/requestSettle";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
@@ -208,10 +209,10 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   }
   // request status
   const after = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r.id));
-  const allDone = after.filter((i) => i.isMandatory).every((i) => D(i.awardedQuantity).gte(D(i.quantity)));
-  const nextReqStatus = allDone ? "awarded" : "partially_awarded";
-  // R5: request and offers through their machines, only from the state read (a parallel award gets CONFLICT)
-  await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: r.status as RequestStatus, to: nextReqStatus, by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { closedAt: r.closedAt ?? now } });
+  // WF-N6/N8: lines still open after this award, by the one rule (lines ended without award do not count; a request
+  // without partial award is settled by its single live award, even when the offer linked no line)
+  const allDone = openItems({ allowPartialAward: r.allowPartialAward, liveAwards: 1, items: after.map((i) => ({ quantity: i.quantity, awardedQuantity: i.awardedQuantity, isMandatory: i.isMandatory, closedWithoutAward: i.closedWithoutAwardAt != null })) }) === 0;
+  // R5: offers through their machine; the request moves once its new part exists (settleRequestStatus, below)
   await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: "accepted", by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { decidedAt: now } });
   if (allDone) {
     for (const from of OPEN_QUOTE_STATES) await moveAll(tx, { sm: QUOTE_SM, table: s.quotations, where: eq(s.quotations.requestId, r.id), from, to: "rejected", by: "system", set: { decidedAt: now, decisionReason: "Another offer was selected", lossReasons } });
@@ -257,6 +258,9 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
     if (party.memberId) await tx.update(s.requestGroupMembers).set({ projectId: pId }).where(eq(s.requestGroupMembers.id, party.memberId));
     if (pi === 0) { contractId = cId; contractNo = cNo; projectId = pId; projectNo = pNo; }
   }
+  // the request's status from its lines and parts, through REQUEST_SM as the buyer's decision (a parallel award on the
+  // same request is serialized by the lock above; a stale state gets CONFLICT)
+  const nextReqStatus = (await settleRequestStatus(tx, r.id, a.user.id, { by: "buyer", set: { closedAt: r.closedAt ?? now } })) ?? (allDone ? "awarded" : "partially_awarded");
   // identity reveal (both directions) — only parties of this deal
   const buyerMembers = await orgUserIds(tx, r.buyerOrgId);
   const providerMembers = await orgUserIds(tx, provider.orgId);
@@ -299,6 +303,52 @@ export const awardRouter = router({
         return acceptAwardTx(tx, a, input);
       });
     }),
+
+  /**
+   * WF-N6: the buyer ends the competition on the lines still open, without awarding them. Same right as awarding
+   * (quote.decide). Each line records when, by whom and why (request_items.closedWithoutAward*), with an audit row;
+   * the live offers that only priced ended or awarded lines are declined with that reason; the request then settles
+   * (awarded / in progress / completed). Nothing reopens: an ended line stays ended.
+   */
+  closeRemaining: actorProcedure.input(z.object({ requestId: z.string().max(26), itemIds: z.array(z.string().max(26)).min(1).max(200).optional(), reason: z.string().trim().min(5).max(500), confirm: z.literal(true) })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    rateLimit(`award:${a.user.id}`, 30, 60_000);
+    return db().transaction(async (tx) => {
+      const r0 = await loadRequest(tx, input.requestId);
+      const rl = (await selectForUpdate<{ id: string; status: string }>(tx, sql`SELECT id, status FROM service_requests WHERE id = ${r0.id} FOR UPDATE`))[0];
+      if (!rl) throw notFound("Request");
+      assertBuyerAccess(a, r0, "quote.decide");
+      if (rl.status !== "partially_awarded") throw badRequest("Only a partially awarded request has items left to end");
+      await assertNoLiveRound(tx, r0.id);
+      const waiting = await first(tx.select({ id: s.approvalRequests.id }).from(s.approvalRequests).innerJoin(s.quotations, eq(s.quotations.id, s.approvalRequests.entityId)).where(and(eq(s.approvalRequests.entityType, "award"), eq(s.approvalRequests.status, "pending"), eq(s.quotations.requestId, r0.id))));
+      if (waiting) throw badRequest("An award on this request is waiting for approval; decide it first");
+      const items = await tx.select().from(s.requestItems).where(eq(s.requestItems.requestId, r0.id)).orderBy(asc(s.requestItems.itemNo));
+      const open = items.filter((i) => i.closedWithoutAwardAt == null && D(i.awardedQuantity).lt(D(i.quantity)));
+      const chosen = input.itemIds ? open.filter((i) => input.itemIds!.includes(i.id)) : open;
+      if (input.itemIds && chosen.length !== new Set(input.itemIds).size) throw badRequest("Some items are already awarded, ended or not on this request");
+      if (!chosen.length) throw badRequest("No items are left to end");
+      const now = new Date();
+      for (const it of chosen) {
+        await tx.update(s.requestItems).set({ closedWithoutAwardAt: now, closedWithoutAwardByUserId: a.user.id, closedWithoutAwardReason: input.reason }).where(and(eq(s.requestItems.id, it.id), sql`${s.requestItems.closedWithoutAwardAt} IS NULL`));
+        await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request_item.close_without_award", entityType: "request_item", entityId: it.id, requestId: r0.id, reason: input.reason, after: { requestNo: r0.requestNo, itemNo: it.itemNo, endedQuantity: round4(D(it.quantity).minus(D(it.awardedQuantity))) } });
+      }
+      // live offers with nothing left to win: every request line they priced is now awarded or ended
+      const stillOpen = new Set(open.filter((i) => !chosen.some((c) => c.id === i.id)).map((i) => i.id));
+      const live = await tx.select({ id: s.quotations.id, status: s.quotations.status, providerUserId: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r0.id), inArray(s.quotations.status, [...OPEN_QUOTE_STATES])));
+      const lines = live.length ? await tx.select({ quotationId: s.quotationItems.quotationId, requestItemId: s.quotationItems.requestItemId }).from(s.quotationItems).where(inArray(s.quotationItems.quotationId, live.map((q) => q.id))) : [];
+      const declined: number[] = [];
+      for (const q of live) {
+        const mine = lines.filter((l) => l.quotationId === q.id && l.requestItemId);
+        if (mine.some((l) => stillOpen.has(l.requestItemId!))) continue;
+        await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: "rejected", by: "buyer", actorUserId: a.user.id, requestId: r0.id, reason: input.reason, set: { decidedAt: now, decisionReason: "The remaining items were closed without award" } });
+        declined.push(q.providerUserId);
+      }
+      const status = await settleRequestStatus(tx, r0.id, a.user.id, { by: "buyer" });
+      if (declined.length) await notifySides(tx, { buyers: [], providers: [...new Set(declined)] }, { type: "quote.not_selected", titleEn: "Request items closed without award", titleAr: "أُنهيت بنود الطلب دون ترسية", bodyEn: `${r0.requestNo}: the buyer closed the remaining items without awarding them.`, bodyAr: `${r0.requestNo}: أنهى المشتري البنود المتبقية دون ترسية.` }, { buyer: `/app/requests/${r0.id}`, provider: `/provider/quotes` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.close_remaining", entityType: "service_request", entityId: r0.id, requestId: r0.id, reason: input.reason, after: { items: chosen.length, offersDeclined: declined.length, status } });
+      return { ok: true, items: chosen.length, offersDeclined: declined.length, requestStatus: status };
+    });
+  }),
 
   /** Buyer/parties: awards on a request. */
   forRequest: actorProcedure.input(idIn).query(async ({ ctx, input }) => {
@@ -343,7 +393,9 @@ export const awardRouter = router({
       // restore items
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
-      await followRequest(tx, await loadRequest(tx, x.requestId), "closed", a.user.id);
+      // WF-N6: with other parts still live the request stays partially awarded (the restored lines can be awarded
+      // again); with none it is closed, the decision back with the buyer, as before
+      await settleRequestStatus(tx, x.requestId, a.user.id);
       await notifySides(tx, { buyers: [x.buyerUserId], providers: [x.providerUserId] }, { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.` }, { buyer: `/app/requests/${x.requestId}`, provider: `/provider/quotes` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason });
       return { ok: true };
@@ -679,8 +731,8 @@ export const projectRouter = router({
       await setProjectStatus(tx, p, "in_progress", "provider");
       await tx.update(s.projects).set({ startDate: p.startDate ?? new Date() }).where(eq(s.projects.id, p.id));
       await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "pending", to: "in_progress", by: "system" });
-      const req = await loadRequest(tx, p.requestId);
-      if (req.status === "awarded" || req.status === "partially_awarded") await followRequest(tx, req, "in_progress", a.user.id);
+      // WF-N6: starting one part does not close the competition on the request's open lines
+      await settleRequestStatus(tx, p.requestId, a.user.id);
       await notify(tx, withOwner(p, "buyer"), { type: "project.started", titleEn: "Work has started", titleAr: "بدأ العمل", bodyEn: `The provider started work on ${p.projectNo}.`, bodyAr: `بدأ مزود الخدمة العمل على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "project.start", entityType: "project", entityId: p.id });
       return { ok: true };
@@ -804,9 +856,9 @@ export const projectRouter = router({
       await tx.update(s.projects).set({ progress: 100, endDate: handover, warrantyMonths, warrantyEndsAt: warrantyMonths ? addMonths(handover, warrantyMonths) : null }).where(eq(s.projects.id, p.id));
       await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "completed", by: "buyer", actorUserId: a.user.id, requestId: p.requestId });
       await tx.update(s.providerProfiles).set({ completedCount: sql`${s.providerProfiles.completedCount} + 1` }).where(partyProfileIs(p.providerUserId, p.providerOrgId));
-      const siblings = await tx.select({ id: s.projects.id, status: s.projects.status }).from(s.projects).where(eq(s.projects.requestId, p.requestId));
-      const allDone = siblings.every((x) => x.id === p.id || x.status === "completed");
-      if (allDone) await followRequest(tx, await loadRequest(tx, p.requestId), "completed", a.user.id);
+      // WF-N6: the request completes once every live part is completed and no line is left open (a cancelled part
+      // does not hold it back, an unawarded line does)
+      const allDone = (await settleRequestStatus(tx, p.requestId, a.user.id)) === "completed";
       await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
       await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });

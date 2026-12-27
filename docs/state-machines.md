@@ -22,11 +22,11 @@ Column and services: service_requests.status — requests, quotes (award), deals
 | `awarded` | `in_progress`, `completed`, `cancelled`, `disputed`, `partially_awarded`, `closed` | buyer, system |
 | `partially_awarded` | `awarded`, `partially_awarded`, `in_progress`, `completed`, `cancelled`, `disputed`, `closed` | buyer, system |
 | `no_award` | `published`, `closed`, `cancelled` | buyer |
-| `in_progress` | `completed`, `disputed`, `cancelled` | buyer, system |
-| `completed` | `disputed` | buyer, provider |
+| `in_progress` | `completed`, `disputed`, `cancelled`, `partially_awarded` | buyer, system |
+| `completed` | `disputed` | buyer, provider, system |
 | `cancelled` | — (final) | — |
 | `expired` | `published`, `no_award`, `cancelled` | buyer, system |
-| `disputed` | `in_progress`, `completed`, `cancelled` | admin, system |
+| `disputed` | `in_progress`, `completed`, `cancelled`, `partially_awarded`, `awarded` | admin, system |
 
 ### QUOTE_SM
 

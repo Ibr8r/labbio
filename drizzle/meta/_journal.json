@@ -470,6 +470,13 @@
       "when": 1798317582362,
       "tag": "0066_market_flags",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "5",
+      "when": 1798375845303,
+      "tag": "0067_wf_n6_item_closure",
+      "breakpoints": true
     }
   ]
 }

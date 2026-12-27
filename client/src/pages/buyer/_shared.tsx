@@ -323,7 +323,8 @@ export function RequestItemsTable({
     columns.push({
       key: "awarded",
       header: L("المُرسّى", "Awarded"),
-      cell: r => <Num>{trimQty(r.awardedQuantity)}</Num>,
+      // WF-N6: the line's state is derived: awarded, ended without award (with its reason) or still open
+      cell: r => <span className="inline-flex flex-wrap items-center gap-1.5"><Num>{trimQty(r.awardedQuantity)}</Num>{r.closedWithoutAwardAt && <span data-testid="item-ended" title={r.closedWithoutAwardReason ?? undefined} className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{L("أُنهي دون ترسية", "Ended without award")}</span>}</span>,
       sortValue: r => r.awardedQuantity,
       searchValue: r => r.awardedQuantity,
     });

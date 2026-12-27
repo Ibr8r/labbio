@@ -23,7 +23,7 @@ export type PendingKind =
   | "final_offer" | "reconfirm_quote" | "extend_quote" | "warranty_claim" | "confirm_warranty_fix" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period" | "claim_stage"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
   | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due"
-  | "approve_change" | "confirm_payment" | "leave_review" | "decide_return";
+  | "approve_change" | "confirm_payment" | "leave_review" | "decide_return" | "award_remaining";
 
 export type PendingItem = {
   key: string;
@@ -78,6 +78,12 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
 
   for (const c of bContracts) items.push({ key: `bc:${c.id}`, kind: "sign_contract", side: "buyer", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}`, projectId: c.pid });
   for (const r of bRequests) if (Number(r.offers) > 0 && Number(r.liveRound) === 0) items.push({ key: `br:${r.id}`, kind: "decide_offers", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}`, meta: { offers: Number(r.offers) } });
+  // WF-N6: a partially awarded request with lines still open: award them from the live offers, or end them without award
+  const bRemaining = await d.select({ id: s.serviceRequests.id, no: s.serviceRequests.requestNo, title: s.serviceRequests.title,
+    open: sql<number>`(SELECT COUNT(*) FROM request_items ri WHERE ri.requestId = service_requests.id AND ri.isMandatory = 1 AND ri.closedWithoutAwardAt IS NULL AND ri.awardedQuantity < ri.quantity)`,
+    offers: sql<number>`(SELECT COUNT(*) FROM quotations q WHERE q.requestId = service_requests.id AND q.status IN ${ACTIVE_Q})` })
+    .from(s.serviceRequests).where(and(buyerWith(s.serviceRequests.buyerUserId, s.serviceRequests.buyerOrgId, "quote.decide"), eq(s.serviceRequests.status, "partially_awarded"))).limit(LIMIT);
+  for (const r of bRemaining) if (Number(r.open) > 0) items.push({ key: `bra:${r.id}`, kind: "award_remaining", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}`, meta: { items: Number(r.open), offers: Number(r.offers) } });
   for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id });
   // milestones the provider reported done, waiting for the buyer to accept or send back (one item per project)
   const bMilestones = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, n: sql<number>`COUNT(${s.milestones.id})`, at: sql<Date>`MAX(${s.milestones.completedAt})` })

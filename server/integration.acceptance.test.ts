@@ -9633,10 +9633,10 @@ suite("WF-1: transaction stage engine — read only, every account, partial and 
     await pa.c.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "WF A" });
     await pa.c.project.start({ id: a1.projectId });
     b = await st(bc, reqId);
-    // starting one part moves the request to in_progress (deals.ts), so the third line can no longer be awarded:
-    // it is counted, but not shown as a stage that cannot happen (WF-N6)
-    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].status).toBe("in_progress");
-    expect(b).toMatchObject({ stage: "multi", remaining: null, unawardedItems: 1, summary: { execution: 1, contract: 1 } });
+    // WF-N6 (owner decision): starting one part no longer closes the competition on the third line; the request stays
+    // partially awarded and the buyer still sees that line in evaluation
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].status).toBe("partially_awarded");
+    expect(b).toMatchObject({ stage: "multi", remaining: "evaluation", unawardedItems: 1, summary: { execution: 1, contract: 1 } });
     expect(b.parts.map((p) => p.projectId).sort()).toEqual([a1.projectId, a2.projectId].sort());
     const va = await st(pa.c, reqId);
     expect(va).toMatchObject({ viewer: "provider", stage: "execution", remaining: null, unawardedItems: 0 });
@@ -10103,4 +10103,198 @@ suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs,
     expect(ms).toBeLessThan(3000);
     expect(ms1000).toBeLessThan(5000);
   }, 300_000);
+});
+
+suite("WF-N6: the request's competition is apart from its parts — one status rule, lines ended without award, no reopening, no double award", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  const three = [
+    { description: "Split AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+    { description: "Drain line flush", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+    { description: "Filter replacement", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 2 },
+  ];
+  let pa: Awaited<ReturnType<typeof newProvider>>, pb: Awaited<ReturnType<typeof newProvider>>, pc: Awaited<ReturnType<typeof newProvider>>;
+  let bc: Caller;
+  type Pend = Array<{ kind: string; ref: string | null; meta?: Record<string, unknown> }>;
+  const pend = async (c: Caller) => ((await c.pending.list()) as unknown as { items: Pend }).items;
+  const reqStatus = async (id: string) => (await db().select({ s: s.serviceRequests.status }).from(s.serviceRequests).where(eq(s.serviceRequests.id, id)))[0].s;
+  type Aw = { projectId: string; contractId: string; awardId: string; requestStatus: string };
+  const award = async (q: string, itemIds?: string[]) => (await bc.award.accept({ quotationId: q, itemIds, confirm: true })) as unknown as Aw;
+  const sign = async (p: { c: Caller }, aw: Aw) => { await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "N6 Buyer" }); await p.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "N6 Provider" }); };
+  const start = async (p: { c: Caller }, aw: Aw) => { await sign(p, aw); await p.c.project.start({ id: aw.projectId }); };
+  /** milestones done and accepted, delivery submitted and accepted */
+  const finish = async (p: { c: Caller }, aw: Aw) => {
+    const ms = ((await p.c.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> }).milestones;
+    for (const m of ms) { await p.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    await p.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" } as never);
+    const rc = (await db().select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, aw.projectId)))[0];
+    return (await bc.project.decideDelivery({ receiptId: rc.id, accept: true })) as { requestCompleted: boolean };
+  };
+  const threeLineRequest = async (title: string) => {
+    const reqId = (await publish(bc, reqInput(cat(), { title, items: three, allowPartialAward: true }))).id;
+    const items = await reqItems(reqId);
+    const lines = (p: string) => items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: p, requestItemId: it.id }));
+    return { reqId, items, qa: await quoteFor(pa.c, reqId, lines("100")), qb: await quoteFor(pb.c, reqId, lines("90")), qc: await quoteFor(pc.c, reqId, lines("95")) };
+  };
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    pa = await newProvider("N6-A", cat(), ["DXB"]);
+    pb = await newProvider("N6-B", cat(), ["DXB"]);
+    pc = await newProvider("N6-C", cat(), ["DXB"]);
+    bc = caller(await mkUser("N6 buyer", "user", `n6-buyer-${Date.now()}@labbio.test`));
+  }, 90_000);
+
+  it("rfq: a started part does not stop the award of the remaining lines; the request then follows its parts", async () => {
+    if (!ISOLATED) return;
+    const { reqId, items, qa, qb, qc } = await threeLineRequest("N6 rfq: three lines to three providers");
+    const a1 = await award(qa, [items[0].id]);
+    expect(a1.requestStatus).toBe("partially_awarded");
+    const a2 = await award(qb, [items[1].id]);
+    await start(pa, a1);
+    expect(await reqStatus(reqId)).toBe("partially_awarded");
+    expect(await bc.transaction.state({ requestId: reqId } as never)).toMatchObject({ remaining: "evaluation", unawardedItems: 1 });
+    // the third line goes to the third provider; the request is settled and follows its started part
+    const a3 = await award(qc, [items[2].id]);
+    expect(a3.requestStatus).toBe("in_progress");
+    expect(await reqStatus(reqId)).toBe("in_progress");
+    expect(await bc.transaction.state({ requestId: reqId } as never)).toMatchObject({ remaining: null, unawardedItems: 0 });
+    // every line awarded: nothing more can be awarded, and no audit row of an unlisted move was written
+    await expect(award(qa, [items[2].id])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const unlisted = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.requestId, reqId), eq(s.auditLogs.action, "service_request.status_unlisted")));
+    expect(unlisted).toHaveLength(0);
+    // the request completes only when all three parts are accepted
+    await start(pb, a2); await start(pc, a3);
+    expect((await finish(pa, a1)).requestCompleted).toBe(false);
+    expect((await finish(pb, a2)).requestCompleted).toBe(false);
+    expect((await finish(pc, a3)).requestCompleted).toBe(true);
+    expect(await reqStatus(reqId)).toBe("completed");
+  });
+
+  it("a dispute holds its part only; the open line stays awardable and the resolution does not rewrite the request from one part", async () => {
+    if (!ISOLATED) return;
+    const { reqId, items, qa, qb, qc } = await threeLineRequest("N6 dispute on one part");
+    const a1 = await award(qa, [items[0].id]);
+    await award(qb, [items[1].id]);
+    await start(pa, a1);
+    await bc.dispute.open({ projectId: a1.projectId, reason: "quality", description: "The first unit still leaks after the cleaning" } as never);
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, a1.projectId)))[0].status).toBe("disputed");
+    expect(await reqStatus(reqId)).toBe("partially_awarded");
+    const dsp = (await db().select().from(s.disputes).where(eq(s.disputes.projectId, a1.projectId)))[0];
+    await adminC.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_provider", resolution: "Provider fixed the leak; work continues as agreed" });
+    expect(await reqStatus(reqId)).toBe("partially_awarded");
+    expect((await award(qc, [items[2].id])).requestStatus).toBe("in_progress");
+  });
+
+  it("a single-part request keeps its old dispute behaviour: held while disputed, cancelled with its only part", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(bc, reqInput(cat(), { title: "N6 single part dispute", items: three.slice(0, 1) }))).id;
+    const items = await reqItems(reqId);
+    const q = await quoteFor(pa.c, reqId, [{ description: "Clean", quantity: "2", unitPrice: "100", requestItemId: items[0].id }]);
+    const a = await award(q);
+    expect(a.requestStatus).toBe("awarded");
+    await start(pa, a);
+    expect(await reqStatus(reqId)).toBe("in_progress");
+    await bc.dispute.open({ projectId: a.projectId, reason: "quality", description: "The work was not done as agreed at all" } as never);
+    expect(await reqStatus(reqId)).toBe("disputed");
+    const dsp = (await db().select().from(s.disputes).where(eq(s.disputes.projectId, a.projectId)))[0];
+    await adminC.dispute.resolve({ disputeId: dsp.id, outcome: "cancelled", resolution: "The parties agreed to cancel the work entirely" });
+    expect(await reqStatus(reqId)).toBe("cancelled");
+  });
+
+  it("an award undone while another part runs keeps the request partially awarded, and its lines can be awarded again", async () => {
+    if (!ISOLATED) return;
+    const { reqId, items, qa, qb, qc } = await threeLineRequest("N6 award cancelled beside a running part");
+    const a1 = await award(qa, [items[0].id]);
+    const a2 = await award(qb, [items[1].id]);
+    expect(a2.requestStatus).toBe("partially_awarded");
+    await start(pa, a1);
+    expect(await reqStatus(reqId)).toBe("partially_awarded");
+    // before WF-N6 this cancel wrote «closed» on the request although part A is running
+    await bc.award.cancel({ id: a2.awardId, reason: "Provider B cannot start this month" });
+    expect(await reqStatus(reqId)).toBe("partially_awarded");
+    const back = await reqItems(reqId);
+    expect(back.filter((i) => Number(i.awardedQuantity) === 0).map((i) => i.id).sort()).toEqual([items[1].id, items[2].id].sort());
+    expect((await award(qc, [items[1].id, items[2].id])).requestStatus).toBe("in_progress");
+    // undoing the last live award puts the decision back with the buyer, as before
+    const rid2 = (await threeLineRequest("N6 last award cancelled")).reqId;
+    const it2 = await reqItems(rid2);
+    const q2 = (await db().select().from(s.quotations).where(and(eq(s.quotations.requestId, rid2), eq(s.quotations.providerUserId, pa.u.id))))[0].id;
+    const only = await award(q2, [it2[0].id]);
+    await bc.award.cancel({ id: only.awardId, reason: "Changed our mind on this one" });
+    expect(await reqStatus(rid2)).toBe("closed");
+  });
+
+  it("ending the remaining lines without award: the buyer's right only, recorded per line, offers left with nothing declined, the request settles and nothing reopens", async () => {
+    if (!ISOLATED) return;
+    const { reqId, items, qa, qb, qc } = await threeLineRequest("N6 end the remaining lines");
+    const a1 = await award(qa, [items[0].id]);
+    await start(pa, a1);
+    // «بانتظارك»: the buyer is asked to decide the remaining lines; providers are not
+    const buyerPending = await pend(bc);
+    const req = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0];
+    expect(buyerPending.find((p) => p.kind === "award_remaining" && p.ref === req.requestNo)?.meta).toMatchObject({ items: 2 });
+    for (const p of [pa, pb, pc]) expect((await pend(p.c)).some((x) => x.kind === "award_remaining")).toBe(false);
+    // only the buyer, with a reason, and only for open lines of this request
+    await expect(pa.c.award.closeRemaining({ requestId: reqId, reason: "Not needed anymore", confirm: true })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+    await expect(bc.award.closeRemaining({ requestId: reqId, reason: "No", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.award.closeRemaining({ requestId: reqId, itemIds: [items[0].id], reason: "Already awarded line", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // end one line: the offers still price the other open line, so none is declined yet
+    let r = await bc.award.closeRemaining({ requestId: reqId, itemIds: [items[1].id], reason: "The drain was flushed by the building", confirm: true });
+    expect(r).toMatchObject({ items: 1, offersDeclined: 0, requestStatus: "partially_awarded" });
+    // end the last one: pb and pc have nothing left to win; the request follows its started part
+    r = await bc.award.closeRemaining({ requestId: reqId, reason: "Filters will be bought directly", confirm: true });
+    expect(r).toMatchObject({ items: 1, offersDeclined: 2, requestStatus: "in_progress" });
+    const after = await reqItems(reqId);
+    const ended = after.filter((i) => i.closedWithoutAwardAt);
+    expect(ended.map((i) => i.id).sort()).toEqual([items[1].id, items[2].id].sort());
+    expect(ended.every((i) => i.closedWithoutAwardReason && i.closedWithoutAwardByUserId)).toBe(true);
+    expect(after.find((i) => i.id === items[0].id)?.closedWithoutAwardAt).toBeNull();
+    const logs = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.requestId, reqId), eq(s.auditLogs.action, "request_item.close_without_award")));
+    expect(logs).toHaveLength(2);
+    const qs = await db().select({ id: s.quotations.id, status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.requestId, reqId));
+    expect(qs.find((q) => q.id === qb)?.status).toBe("rejected");
+    expect(qs.find((q) => q.id === qc)?.status).toBe("rejected");
+    expect(qs.find((q) => q.id === qa)?.status).toBe("accepted");
+    // nothing reopens: the request is not partially awarded any more, no more awards, no more endings, no card
+    await expect(bc.award.closeRemaining({ requestId: reqId, reason: "Again, just to check", confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await pend(bc)).some((p) => p.kind === "award_remaining" && p.ref === req.requestNo)).toBe(false);
+    expect(await bc.transaction.state({ requestId: reqId } as never)).toMatchObject({ remaining: null, unawardedItems: 0 });
+    // the request completes with its only part, the ended lines do not hold it back
+    expect((await finish(pa, a1)).requestCompleted).toBe(true);
+  });
+
+  it("company: ending lines needs the same right as awarding (quote.decide); an employee cannot", async () => {
+    if (!ISOLATED) return;
+    const owner = await mkUser("N6 co owner", "user", `n6-co-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const emp = await mkUser("N6 co employee", "user", `n6-emp-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values({ id: newId(), orgId, userId: emp.id, orgRole: "employee", status: "active" } as never);
+    const reqId = (await publish(oc, reqInput(cat(), { buyerOrgId: orgId, items: three.slice(0, 2), allowPartialAward: true }))).id;
+    const items = await reqItems(reqId);
+    const q = await quoteFor(pa.c, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "100", requestItemId: it.id })));
+    await oc.award.accept({ quotationId: q, itemIds: [items[0].id], confirm: true });
+    await expect(caller(emp).award.closeRemaining({ requestId: reqId, reason: "Employee trying to end lines", confirm: true })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND/) });
+    expect((await reqItems(reqId)).every((i) => !i.closedWithoutAwardAt)).toBe(true);
+    expect(await oc.award.closeRemaining({ requestId: reqId, reason: "The second line is no longer needed", confirm: true })).toMatchObject({ items: 1, requestStatus: "awarded" });
+  });
+
+  it("WF-N8: without partial award, an offer priced on free-form lines settles the whole request; a second award is refused", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(bc, reqInput(cat(), { title: "N6 free-form offer lines", items: three.slice(0, 2), allowPartialAward: false }))).id;
+    const q = await quoteFor(pa.c, reqId, [{ description: "Whole job, lump sum", quantity: "1", unitPrice: "450" }]);
+    const q2 = await quoteFor(pb.c, reqId, [{ description: "Whole job, lump sum", quantity: "1", unitPrice: "470" }]);
+    const a = await award(q);
+    expect(a.requestStatus).toBe("awarded");
+    // historical rule kept: the lines' awarded quantities are not rewritten
+    expect((await reqItems(reqId)).every((i) => Number(i.awardedQuantity) === 0)).toBe(true);
+    await expect(award(q2)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await db().select().from(s.awards).where(and(eq(s.awards.requestId, reqId), eq(s.awards.status, "active")))).toHaveLength(1);
+    const reqNo = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].requestNo;
+    expect((await pend(bc)).some((p) => p.kind === "award_remaining" && p.ref === reqNo)).toBe(false);
+    expect(await bc.transaction.state({ requestId: reqId } as never)).toMatchObject({ unawardedItems: 0 });
+    await start(pa, a);
+    expect((await finish(pa, a)).requestCompleted).toBe(true);
+  });
 });

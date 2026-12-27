@@ -2328,6 +2328,9 @@ export function ReviewStep(props: StepProps) {
     alternativesAllowed: i.alternativesAllowed,
     isMandatory: i.isMandatory,
     awardedQuantity: "0",
+    closedWithoutAwardAt: null,
+    closedWithoutAwardByUserId: null,
+    closedWithoutAwardReason: null,
     rentalPeriodValue:
       form.requestType === "rental" || i.rentalPeriodValue !== ""
         ? Number(i.rentalPeriodValue || 0)

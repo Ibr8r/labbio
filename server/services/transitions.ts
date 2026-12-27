@@ -7,7 +7,8 @@
  * Callers lock the row (SELECT … FOR UPDATE) when the decision depends on other rows too.
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { requestSettledStatus } from "../domain/requestSettle";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 import { assertTransition, canTransition, REQUEST_SM, TransitionError, type Actor, type RequestStatus, type SM } from "../domain/statemachine";
 import * as s from "../../drizzle/schema";
@@ -80,4 +81,31 @@ export async function followRequest(tx: DbOrTx, r: { id: string; status: string 
   }
   await tx.update(s.serviceRequests).set({ ...(set ?? {}), status: to } as never).where(and(eq(s.serviceRequests.id, r.id), eq(s.serviceRequests.status, r.status as RequestStatus)));
   await audit(tx, { actorUserId, actorRole: "system", action: "service_request.status_unlisted", entityType: "service_request", entityId: r.id, requestId: r.id, before: { status: r.status }, after: { status: to } });
+}
+
+/**
+ * WF-N6: the single writer of a request's status after an award. Every event on a part (award, start, dispute and its
+ * outcome, delivery accepted, award cancelled) calls this instead of writing the request itself. It reads the lines,
+ * the live awards and their parts under the request lock, applies `requestSettledStatus`, and moves the request
+ * through REQUEST_SM as "system" (checked and logged). It never writes `published` and never clears an ended line.
+ */
+export async function settleRequestStatus(tx: DbOrTx, requestId: string, actorUserId: number | null, o: { by?: Actor; set?: Record<string, unknown> } = {}) {
+  const rows = (await (tx as unknown as { execute: (q: SQL) => Promise<unknown> }).execute(sql`SELECT id, status, allowPartialAward FROM service_requests WHERE id = ${requestId} FOR UPDATE`)) as unknown as [Array<{ id: string; status: string; allowPartialAward: number | boolean }>];
+  const r = rows[0]?.[0];
+  if (!r) return null;
+  const items = await tx.select({ quantity: s.requestItems.quantity, awardedQuantity: s.requestItems.awardedQuantity, isMandatory: s.requestItems.isMandatory, closedAt: s.requestItems.closedWithoutAwardAt }).from(s.requestItems).where(eq(s.requestItems.requestId, requestId));
+  const awards = await tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.requestId, requestId), eq(s.awards.status, "active")));
+  const parts = awards.length ? await tx.select({ status: s.projects.status }).from(s.projects).where(and(eq(s.projects.requestId, requestId), inArray(s.projects.awardId, awards.map((x) => x.id)))) : [];
+  const to = requestSettledStatus({
+    status: r.status, allowPartialAward: Boolean(r.allowPartialAward), liveAwards: awards.length,
+    items: items.map((x) => ({ quantity: x.quantity, awardedQuantity: x.awardedQuantity, isMandatory: x.isMandatory, closedWithoutAward: x.closedAt != null })),
+    parts: parts.map((p) => p.status),
+  });
+  if (!to) return r.status;
+  if (o.by && to !== r.status) {
+    await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: r.status as RequestStatus, to, by: o.by, actorUserId, requestId: r.id, set: o.set });
+  } else {
+    await followRequest(tx, r, to, actorUserId, o.set);
+  }
+  return to;
 }

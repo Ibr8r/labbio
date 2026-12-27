@@ -18,11 +18,13 @@ export const REQUEST_SM: SM<RequestStatus> = {
   awarded: { to: ["in_progress", "completed", "cancelled", "disputed", "partially_awarded", "closed"], by: ["buyer", "system"] },
   partially_awarded: { to: ["awarded", "partially_awarded", "in_progress", "completed", "cancelled", "disputed", "closed"], by: ["buyer", "system"] },
   no_award: { to: ["published", "closed", "cancelled"], by: ["buyer"] },
-  in_progress: { to: ["completed", "disputed", "cancelled"], by: ["buyer", "system"] },
-  completed: { to: ["disputed"], by: ["buyer", "provider"] },
+  // WF-N6: a part's start or dispute no longer closes the competition on open lines; a request moved there before the
+  // fix, or whose other award is undone, goes back to partially_awarded (settleRequestStatus only, never published)
+  in_progress: { to: ["completed", "disputed", "cancelled", "partially_awarded"], by: ["buyer", "system"] },
+  completed: { to: ["disputed"], by: ["buyer", "provider", "system"] },
   cancelled: { to: [], by: [] },
   expired: { to: ["published", "no_award", "cancelled"], by: ["buyer", "system"] },
-  disputed: { to: ["in_progress", "completed", "cancelled"], by: ["admin", "system"] },
+  disputed: { to: ["in_progress", "completed", "cancelled", "partially_awarded", "awarded"], by: ["admin", "system"] },
 };
 
 export const QUOTE_SM: SM<QuoteStatus> = {

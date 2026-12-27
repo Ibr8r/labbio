@@ -43,7 +43,7 @@ const INVOICE_STATUS: Record<string, [string, string]> = {
   issued: ["صادرة — بانتظار الدفع", "Issued — awaiting payment"], pending: ["بانتظار الدفع", "Awaiting payment"], partially_paid: ["مدفوعة جزئياً", "Partly paid"], overdue: ["متأخرة", "Overdue"],
 };
 const PENDING_LABEL: Partial<Record<PendingItem["kind"], [string, string]>> = {
-  sign_contract: ["عقد بانتظار توقيعك", "Contract awaiting your signature"], decide_offers: ["عروض بانتظار قرارك", "Offers awaiting your decision"],
+  sign_contract: ["عقد بانتظار توقيعك", "Contract awaiting your signature"], decide_offers: ["عروض بانتظار قرارك", "Offers awaiting your decision"], award_remaining: ["بنود لم تُرسَ بعد", "Items not awarded yet"],
   accept_delivery: ["عمل مسلَّم بانتظار قبولك", "Delivered work awaiting your acceptance"], accept_milestone: ["مرحلة منجزة بانتظار قبولك", "A finished milestone awaits your acceptance"],
   pay_invoice: ["فاتورة بانتظار الدفع", "Invoice to pay"], approve_request: ["طلب بانتظار موافقتك", "Request awaiting your approval"], no_offers: ["طلب لم يصله عرض بعد", "Request with no offers yet"],
   answer_questions: ["أسئلة بانتظار جوابك", "Questions awaiting your answer"], final_offer: ["دعوة لتقديم عرض نهائي", "Invited to give a final offer"],

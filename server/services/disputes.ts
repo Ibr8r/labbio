@@ -46,7 +46,7 @@ import { nextDocNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
 import { assertTransition, canTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
-import { followRequest, moveAll, moveStatus } from "./transitions";
+import { moveAll, moveStatus, settleRequestStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
@@ -97,7 +97,8 @@ export const disputeRouter = router({
         await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: project.id, from: project.status, to: "disputed", by: "system", actorUserId: a.user.id, requestId: project.requestId });
         const dc = await loadContract(tx, project.contractId);
         if (dc.status !== "disputed") await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: dc.id, from: dc.status, to: "disputed", by: openerSide, actorUserId: a.user.id, requestId: project.requestId, reason: input.reason });
-        { const rq = await loadRequest(tx, project.requestId); if (["in_progress", "completed", "awarded", "partially_awarded"].includes(rq.status)) await followRequest(tx, rq, "disputed", a.user.id); }
+        // WF-N6: a dispute holds its own part; the request follows only when that part is its only one and no line is open
+        await settleRequestStatus(tx, project.requestId, a.user.id);
       }
       await notify(tx, [against], { type: "dispute.opened", titleEn: "A dispute was opened on your project", titleAr: "فُتح نزاع على مشروعك", bodyEn: `${disputeNo}: respond with your evidence within 7 days.`, bodyAr: `${disputeNo}: ردّ وأرفق أدلتك خلال 7 أيام.`, link: `/app/disputes/${id}`, priority: "high" });
       // everyone who can manage disputes: supervisors, super admins and legacy admins
@@ -178,9 +179,8 @@ export const disputeRouter = router({
         const c = await loadContract(tx, p.contractId);
         const cTo = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active";
         if (c.status !== cTo) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: cTo, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
-        const r = await loadRequest(tx, p.requestId);
-        const reqStatus = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "in_progress";
-        if (r.status === "disputed") await followRequest(tx, r, reqStatus, a.user.id);
+        // WF-N6: the request from all its parts and lines, not from this one part's outcome
+        await settleRequestStatus(tx, p.requestId, a.user.id);
       }
       await notify(tx, partyIds(x.openedByUserId, x.againstUserId), { type: "dispute.resolved", titleEn: "Dispute resolved", titleAr: "حُلّ النزاع", bodyEn: `${x.disputeNo}: ${input.resolution.slice(0, 160)}`, bodyAr: `${x.disputeNo}: ${input.resolution.slice(0, 160)}`, link: `/app/disputes/${x.id}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "dispute.resolve", entityType: "dispute", entityId: x.id, reason: input.resolution.slice(0, 400), after: { outcome: input.outcome } });

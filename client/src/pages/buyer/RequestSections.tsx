@@ -94,7 +94,7 @@ export function OverviewPanel({ request, categories, regions, canEdit = false, b
 }
 function RequestItemsTableWithAwards({ items }: { items: RequestFull["items"] }) {
   const { L } = useI18n();
-  return <RequestItemsTable items={items} showAwarded={items.some((i) => i.awardedQuantity !== "0" && i.awardedQuantity !== "0.0000")} />;
+  return <RequestItemsTable items={items} showAwarded={items.some((i) => (i.awardedQuantity !== "0" && i.awardedQuantity !== "0.0000") || !!i.closedWithoutAwardAt)} />;
 }
 
 export function RevealIdentities({ requestId, awards }: { requestId: string; awards?: Award[] }) {
