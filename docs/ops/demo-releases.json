@@ -58,5 +58,12 @@
     "date": "2026-12-27T20:23Z",
     "status": "stable",
     "evidence": "Fixes FX-1..FX-8 of the b25c6d6 review. Gate passed in 83 s: disk 81.2% (342.8/422 MB, warning), backup pre_63e5492.sql.gz sha256 2f4e5ee5..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8328 rows, every table matched), unit tests. Start backup kept on /data/db-exports/pre_63e5492_20261227T202256.sql.gz (sha256 57701680..., restore-checked). Local: predeploy-local PASS (610 unit, 353/353 integration, build). postdeploy-verify PASS (5 accounts). live-readonly-check PASS (6 isolation refusals). Railway verifier fx8-live-63e5492 VERIFIED (commit 63e5492, home reviews are service reviews only). No migration."
+  },
+  {
+    "commit": "b72ffff68829b465af81a305b249e08ff97576da",
+    "deployment": "0dedca06-8054-49f8-83ea-23f1f9ff230c",
+    "date": "2026-12-27T21:07Z",
+    "status": "stable",
+    "evidence": "Request header layout fix (UI1). Gate passed in 63 s: disk 63.6% (268.4/422 MB, ok), backup pre_b72ffff.sql.gz sha256 9cce1c71..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8360 rows, every table matched), unit tests. Start backup kept on /data/db-exports/pre_b72ffff_20261227T210712.sql.gz (sha256 d43f6a79..., restore-checked). Local: predeploy-local PASS (610 unit, 353/353 integration, build). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, Railway verifier ui-header-b72ffff (95b4e93f) VERIFIED: ok b72ffff 1 true."
   }
 ]
