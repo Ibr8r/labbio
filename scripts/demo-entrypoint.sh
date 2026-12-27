@@ -32,15 +32,19 @@ if [ -z "$SESSION_SECRET" ]; then
   echo "[demo] no SESSION_SECRET set: generated one (demo sessions reset on restart)"
 fi
 
-# LABBIO_DEMO_BACKUP=<label>: copy the whole demo database before this version migrates it (once per label)
 # LABBIO_DEMO_PRUNE_KEEP=<db1,db2>: remove older backup copies (keeps the named ones) to free disk, before a new backup
 node scripts/demo-prune-backups.mjs
 # LABBIO_DEMO_DB_OPS=usage,export=<db>+<db>,verify=<db>,drop=<db>: disk report, gzip SQL export of backup copies to /data,
 # restore check in a throwaway database, verified removal (see the script)
 node scripts/demo-db-ops.mjs
-node scripts/demo-backup.mjs
-# LABBIO_DEMO_RESTORE_DRILL=<label>: restore that backup into a throwaway database, compare, remove it (once per label)
-node scripts/demo-restore-drill.mjs
+# The kept backup before this version migrates: a gzip SQL file on the site's volume (/data/db-exports) with its manifest,
+# restore-checked on an isolated MySQL server in this container; once per commit; a failure stops here (set -e).
+# It replaces the copies inside the MySQL server (demo-backup.mjs, demo-restore-drill.mjs), which filled its disk (D1).
+# (The local compose demo's throwaway database, @db:3306/labbio_demo, has no volume to keep files on and is skipped.)
+case "$DATABASE_URL" in
+  *@db:3306/labbio_demo) echo "[start-backup] local compose demo: no kept backup" ;;
+  *) node scripts/demo-start-backup.mjs ;;
+esac
 echo "[demo] applying migrations..."
 node scripts/demo-migrate.mjs
 # LABBIO_DEMO_RESET_ACCOUNTS=<new token>: one-time fresh start (backup first; keeps the admin and platform setup)

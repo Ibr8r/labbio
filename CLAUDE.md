@@ -55,8 +55,10 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
   - a successful isolated restore (`verified.json`);
   - `demo-db-ops.mjs drop=` with `LABBIO_DEMO_DROP_CONFIRM`.
 - Never delete operational tables, user data or other backups. No paid Railway upgrade.
-- D1 is not closed:
-  - the database disk is at 81% (warning);
-  - a third in-database backup with its restore check would cross 90%, so the gate refuses the next deploy;
-  - the old hourly write-probe monitor still runs in the live 039a5ec.
-- Approved direction, documented and not applied: backups as gzip SQL files outside the MySQL disk, restore check on a separate MySQL server, no `railway_bak_*` copies. See `docs/ops/demo-backup-redesign-ar.md`. Apply only with the owner's approval.
+- Backups are files outside the MySQL disk (owner approval, 27 Dec 2026, no extra cost): `scripts/lib/backup-check.mjs`.
+  - The gate (steps 2-4) writes a gzip SQL file and its manifest in its own container. It restores the file on an isolated MySQL of the same version, started from `/opt/mysql` in the image (copied from `mysql:9.7.4` in `Dockerfile.demo`), and compares every table.
+  - The gate's container has no volume, so the kept copy is taken at start, before migrations, by `scripts/demo-start-backup.mjs`. It goes on `/data/db-exports`, once per commit, with the same checks. A failure stops the start.
+  - No `railway_bak_*` copies and no throwaway databases on the live server. `demo-backup.mjs` and `demo-restore-drill.mjs` are no longer called.
+  - When the demo MySQL version changes, change the image tag: the check refuses another version.
+  - Self-test: `scripts/backup-check-selftest.mjs`.
+- The two old in-database backups (`railway_bak_mi3_before_2cc6d05`, `railway_bak_pre_refactor_3f48a59`) stay until the owner approves removing them.
