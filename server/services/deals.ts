@@ -49,6 +49,7 @@ import { followRequest, moveAll, moveStatus } from "./transitions";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
+import { counterpartiesFor } from "./partyNames";
 import { projectFinance } from "./projectFinance";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
@@ -568,11 +569,7 @@ export const projectRouter = router({
     const branchIds = [...new Set(reqs.map((r) => r.branchId).filter(Boolean))] as string[];
     const branchRows = branchIds.length ? await d.select({ id: s.branches.id, name: s.branches.name }).from(s.branches).where(inArray(s.branches.id, branchIds)) : [];
     // the other party, named as on the project page (identities are shown to both sides once awarded)
-    const provProfiles = rows.length ? await d.select({ userId: s.providerProfiles.userId, orgId: s.providerProfiles.orgId, displayName: s.providerProfiles.displayName }).from(s.providerProfiles)
-      .where(sql`${s.providerProfiles.userId} IN (${sql.join([...new Set(rows.map((p) => p.providerUserId))].map((x) => sql`${x}`), sql`, `)})`) : [];
-    const buyerOrgIds = [...new Set(rows.map((p) => p.buyerOrgId).filter(Boolean))] as string[];
-    const orgRows = buyerOrgIds.length ? await d.select({ id: s.organizations.id, name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(inArray(s.organizations.id, buyerOrgIds)) : [];
-    const buyerUsers = rows.length ? await d.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...new Set(rows.map((p) => p.buyerUserId))])) : [];
+    const names = await counterpartiesFor(d, rows, (i) => isBuyer(rows[i]));
     // the person in charge on the caller's own side only
     const ownerOf = (p: (typeof rows)[number]) => (isBuyer(p) ? p.buyerOwnerUserId : p.providerOwnerUserId) ?? null;
     const owners = await ownerNames(d, rows.map(ownerOf).filter((x): x is number => x !== null));
@@ -581,12 +578,10 @@ export const projectRouter = router({
       items: rows.map((p, i) => {
         const r = reqs.find((x) => x.id === p.requestId);
         const buyer = isBuyer(p);
-        const prov = provProfiles.find((x) => (p.providerOrgId ? x.orgId === p.providerOrgId : x.userId === p.providerUserId && !x.orgId)) ?? provProfiles.find((x) => x.userId === p.providerUserId);
-        const org = orgRows.find((o) => o.id === p.buyerOrgId);
         const snap = (p.priceSnapshot ?? {}) as { total?: string | null; currency?: string | null };
         return {
           id: p.id, projectNo: p.projectNo, title: r?.title ?? p.title, status: p.status, side: buyer ? ("buyer" as const) : ("provider" as const),
-          counterparty: buyer ? (prov?.displayName ?? null) : org ? { ar: org.nameAr ?? org.name, en: org.nameEn ?? org.name } : (buyerUsers.find((u) => u.id === p.buyerUserId)?.name ?? null),
+          counterparty: names[i],
           counterpartyImage: buyer ? images[i].provider : images[i].buyer,
           total: snap.total ?? null, currency: snap.currency ?? null, startDate: p.startDate, updatedAt: p.updatedAt,
           // a company's branches are its own business: only its own side sees them

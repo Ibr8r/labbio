@@ -9772,3 +9772,335 @@ suite("WF-1: transaction stage engine — read only, every account, partial and 
     await expect(oc.transaction.state({ projectId: pOf(n1.id).id } as never)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
+
+suite("WF-2: «معاملاتي» — one row per transaction, server-side tabs, filters and paging, account isolation, no N+1", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  type List = Awaited<ReturnType<Caller["transaction"]["list"]>>;
+  type Row = List["items"][number];
+  const list = (c: Caller, account: string, extra: Record<string, unknown> = {}) => c.transaction.list({ account, tab: "all", pageSize: 50, ...extra } as never) as Promise<List>;
+  const rowOf = (l: List, id: string) => l.items.find((r) => r.requestId === id);
+  const ids = (l: List) => l.items.map((r) => r.requestId);
+  const one = (d = "One lot") => [{ description: d, quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }];
+  const three = [
+    { description: "Split AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+    { description: "Drain line flush", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+    { description: "Filter replacement", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 2 },
+  ];
+  const counts = async () => {
+    const count = async (t: Parameters<ReturnType<ReturnType<typeof db>["select"]>["from"]>[0]) => Number((await db().select({ c: sql<number>`COUNT(*)` }).from(t))[0].c);
+    return JSON.stringify(await Promise.all([s.auditLogs, s.notifications, s.projects, s.contracts, s.invoices, s.payments, s.serviceRequests, s.quotations, s.changeOrders, s.disputes, s.outboxEvents].map(count)));
+  };
+  /** Statements MySQL ran (the isolated test server runs nothing else while a list is read). */
+  const questions = async () => {
+    const res = (await db().execute(sql`SHOW GLOBAL STATUS LIKE 'Questions'`)) as unknown as [Array<{ Value: string }>];
+    return Number(res[0][0].Value);
+  };
+  let pa: Awaited<ReturnType<typeof newProvider>>, pb: Awaited<ReturnType<typeof newProvider>>, pc: Awaited<ReturnType<typeof newProvider>>;
+  let buyer: User, bc: Caller, outsider: Caller;
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    pa = await newProvider("WF2-A", cat(), ["DXB"]);
+    pb = await newProvider("WF2-B", cat(), ["DXB"]);
+    pc = await newProvider("WF2-C", cat(), ["DXB"]);
+    buyer = await mkUser("WF2 buyer", "user", `wf2-buyer-${Date.now()}@labbio.test`);
+    bc = caller(buyer);
+    outsider = caller(await mkUser("WF2 outsider", "user", `wf2-out-${Date.now()}@labbio.test`));
+  }, 90_000);
+
+  it("individual buyer and providers: each transaction once, waiting/closed tabs, counterparty and value only after award, a loser sees «not awarded», reading writes nothing", async () => {
+    if (!ISOLATED) return;
+    const r1 = (await publish(bc, reqInput(cat(), { items: three.slice(0, 2) }))).id;
+    const draft = ((await bc.request.saveDraft(reqInput(cat(), { title: "Draft: clean the kitchen hood", items: one() }) as never)) as { id: string }).id;
+    const items = await reqItems(r1);
+    const qa = await quoteFor(pa.c, r1, [{ description: "Clean", quantity: "2", unitPrice: "100", requestItemId: items[0].id }, { description: "Flush", quantity: "1", unitPrice: "50", requestItemId: items[1].id }]);
+    await quoteFor(pb.c, r1, [{ description: "Clean", quantity: "2", unitPrice: "120", requestItemId: items[0].id }, { description: "Flush", quantity: "1", unitPrice: "60", requestItemId: items[1].id }]);
+    // before award: no counterparty, no value, for anyone
+    let b = await list(bc, "buyer");
+    expect(rowOf(b, r1)).toMatchObject({ viewer: "buyer", stage: "competition", counterparties: [], value: null, valueState: "none", parts: [] });
+    expect(rowOf(await list(pa.c, "provider"), r1)).toMatchObject({ viewer: "provider", stage: "competition", counterparties: [], value: null, parts: [] });
+    expect(rowOf(await list(pc.c, "provider"), r1)).toBeUndefined();
+    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, r1));
+    await bc.quote.close({ requestId: r1 });
+    const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { projectId: string; contractId: string };
+    const before = await counts();
+    b = await list(bc, "buyer");
+    // one row per request (the mother), never one per part or per document
+    expect(ids(b).filter((x) => x === r1)).toHaveLength(1);
+    expect(new Set(ids(b)).size).toBe(b.items.length);
+    expect(rowOf(b, draft)).toMatchObject({ stage: "draft", bucket: "active", valueState: "none" });
+    const row = rowOf(b, r1)!;
+    expect(row).toMatchObject({ stage: "contract", bucket: "active", waitingOnMe: true, next: { kind: "sign_contract" }, valueState: "ok" });
+    expect(row.parts.map((p) => p.projectId)).toEqual([aw.projectId]);
+    expect(row.counterparties).toEqual([pa.displayName]);
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(money(row.value!.amount)).toBe(money(contract.total));
+    expect(b.tabs.all).toBe(b.total);
+    const waiting = await list(bc, "buyer", { tab: "waiting" });
+    expect(ids(waiting)).toContain(r1);
+    expect(ids(waiting)).not.toContain(draft);
+    expect(waiting.tabs).toEqual(b.tabs);
+    expect(b.actionKinds).toContain("sign_contract");
+    expect(ids(await list(bc, "buyer", { action: "sign_contract" }))).toEqual([r1]);
+    // the winner sees its part and the buyer's name; the loser sees «not awarded», closed, and nothing of the winner
+    const wa = rowOf(await list(pa.c, "provider"), r1)!;
+    expect(wa).toMatchObject({ viewer: "provider", stage: "contract", counterparties: ["WF2 buyer"] });
+    expect(wa.parts.map((p) => p.projectId)).toEqual([aw.projectId]);
+    const lb = await list(pb.c, "provider", { tab: "closed" });
+    expect(rowOf(lb, r1)).toMatchObject({ stage: "not_awarded", bucket: "done", parts: [], counterparties: [], value: null });
+    expect(JSON.stringify(lb)).not.toContain(aw.projectId);
+    expect(JSON.stringify(lb)).not.toContain(pa.displayName);
+    expect(ids(await list(pb.c, "provider", { tab: "active" }))).not.toContain(r1);
+    // a provider never sees a buyer's draft, a provider without an offer sees nothing, an outsider has an empty list
+    expect(ids(await list(pa.c, "provider"))).not.toContain(draft);
+    expect(rowOf(await list(pc.c, "provider"), r1)).toBeUndefined();
+    const out = await list(outsider, "buyer");
+    expect(out).toMatchObject({ total: 0, items: [], tabs: { active: 0, waiting: 0, held: 0, closed: 0, all: 0 } });
+    // the provider's own personal buyer account holds nothing of its sale
+    expect(ids(await list(pa.c, "buyer"))).not.toContain(r1);
+    expect(await counts()).toBe(before);
+  });
+
+  it("partial award to two providers: one mother row with its parts, «multiple stages», lines left to award for the buyer only; phase, condition and search filters", async () => {
+    if (!ISOLATED) return;
+    const r = (await publish(bc, reqInput(cat(), { title: "Three-line AC service for the office", items: three, allowPartialAward: true }))).id;
+    const items = await reqItems(r);
+    const lines = (p: string) => items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: p, requestItemId: it.id }));
+    const qa = await quoteFor(pa.c, r, lines("100"));
+    const qb = await quoteFor(pb.c, r, lines("90"));
+    const a1 = (await bc.award.accept({ quotationId: qa, itemIds: [items[0].id], confirm: true })) as unknown as { projectId: string; contractId: string };
+    const a2 = (await bc.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true })) as unknown as { projectId: string; contractId: string };
+    await bc.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "WF2 Buyer" });
+    await pa.c.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "WF2 A" });
+    await pa.c.project.start({ id: a1.projectId });
+    const b = await list(bc, "buyer");
+    const row = rowOf(b, r)!;
+    expect(row).toMatchObject({ stage: "multi", unawardedItems: 1, summary: { execution: 1, contract: 1 } });
+    expect(row.parts.map((p) => p.projectId).sort()).toEqual([a1.projectId, a2.projectId].sort());
+    expect(row.counterparties.sort()).toEqual([pa.displayName, pb.displayName].sort());
+    expect(ids(b).filter((x) => x === r)).toHaveLength(1);
+    // a mixed transaction answers to the phase of each of its parts, and to «multiple stages»
+    for (const phase of ["execution", "contracting", "multi"]) expect(ids(await list(bc, "buyer", { phase }))).toContain(r);
+    for (const phase of ["sourcing", "delivery", "settlement"]) expect(ids(await list(bc, "buyer", { phase }))).not.toContain(r);
+    expect(ids(await list(bc, "buyer", { condition: "unawarded" }))).toContain(r);
+    expect((await list(bc, "buyer")).phases.multi).toBeGreaterThanOrEqual(1);
+    // each provider: its own part only, no lines-left count, no other provider's name or numbers
+    const va = await list(pa.c, "provider");
+    const ra = rowOf(va, r)!;
+    expect(ra).toMatchObject({ stage: "execution", unawardedItems: 0, counterparties: ["WF2 buyer"] });
+    expect(ra.parts.map((p) => p.projectId)).toEqual([a1.projectId]);
+    const pjA = (await db().select().from(s.projects).where(eq(s.projects.id, a1.projectId)))[0];
+    const pjB = (await db().select().from(s.projects).where(eq(s.projects.id, a2.projectId)))[0];
+    const ctB = (await db().select().from(s.contracts).where(eq(s.contracts.id, a2.contractId)))[0];
+    for (const leak of [a2.projectId, a2.contractId, pjB.projectNo, ctB.contractNo, pb.displayName]) expect(JSON.stringify(va)).not.toContain(leak);
+    expect(ids(await list(pa.c, "provider", { condition: "unawarded" }))).not.toContain(r);
+    expect(rowOf(await list(pb.c, "provider"), r)).toMatchObject({ stage: "contract" });
+    // search: by the request number, by a part's own project or contract number — never by numbers of a part one does not hold
+    const req = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r)))[0];
+    expect(ids(await list(bc, "buyer", { q: req.requestNo }))).toEqual([r]);
+    expect(ids(await list(bc, "buyer", { q: pjA.projectNo }))).toEqual([r]);
+    expect(ids(await list(bc, "buyer", { q: ctB.contractNo }))).toEqual([r]);
+    expect(ids(await list(pa.c, "provider", { q: pjA.projectNo }))).toEqual([r]);
+    expect((await list(pa.c, "provider", { q: ctB.contractNo })).total).toBe(0);
+    expect((await list(pa.c, "provider", { q: pjB.projectNo })).total).toBe(0);
+    expect((await list(outsider, "buyer", { q: req.requestNo })).total).toBe(0);
+    // a dispute on one part: still one active mother row with the flag; the condition filter finds it
+    await bc.dispute.open({ projectId: a1.projectId, reason: "quality", description: "The first unit still smells after cleaning" } as never);
+    const d = rowOf(await list(bc, "buyer", { condition: "dispute" }), r)!;
+    expect(d).toMatchObject({ stage: "multi", bucket: "active", flags: { disputeOnPart: 1 }, summary: { held: 1, contract: 1 } });
+    expect(rowOf(await list(pb.c, "provider", { condition: "dispute" }), r)).toBeUndefined();
+    // the provider whose part is held finds it in «on hold»
+    expect(ids(await list(pa.c, "provider", { tab: "held" }))).toContain(r);
+  });
+
+  it("type, method and period filters come from the stored fields", async () => {
+    if (!ISOLATED) return;
+    const u = caller(await mkUser("WF2 types", "user", `wf2-types-${Date.now()}@labbio.test`));
+    const rental = (await publish(u, reqInput(catIds["scaffolding-rental"], { title: "Rent steel scaffolding for a villa facade", description: "Scaffolding for facade painting of a two-storey villa in Dubai for about two months.", requestType: "rental", items: one() }))).id;
+    const sealed = (await publish(u, reqInput(cat(), { competitionMode: "sealed", items: one() }))).id;
+    const plain = (await publish(u, reqInput(cat(), { items: one() }))).id;
+    const auc = (await publish(u, reqInput(cat(), { competitionMode: "auction", budget: "6000", quotesDeadline: inSec(300), items: one(),
+      auction: { startAt: inSec(120), endAt: inSec(600), decrementType: "amount", decrementValue: "10", minBid: "500", maxBid: "5000", antiSnipeEnabled: false } }))).id;
+    expect(ids(await list(u, "buyer", { variant: "rental" }))).toEqual([rental]);
+    expect(ids(await list(u, "buyer", { variant: "service" })).sort()).toEqual([sealed, plain, auc].sort());
+    expect(ids(await list(u, "buyer", { method: "sealed" }))).toEqual([sealed]);
+    expect(ids(await list(u, "buyer", { method: "auction" }))).toEqual([auc]);
+    expect(ids(await list(u, "buyer", { method: "rfq" })).sort()).toEqual([rental, plain].sort());
+    expect((await list(u, "buyer", { method: "tender" })).total).toBe(0);
+    expect((await list(u, "buyer", { period: "30" })).total).toBe(4);
+    await db().update(s.serviceRequests).set({ createdAt: new Date(Date.now() - 100 * 86_400_000) }).where(eq(s.serviceRequests.id, plain));
+    expect(ids(await list(u, "buyer", { period: "90" }))).not.toContain(plain);
+    expect(ids(await list(u, "buyer", { period: "365" }))).toContain(plain);
+    const row = rowOf(await list(u, "buyer"), auc)!;
+    expect(row).toMatchObject({ method: "auction", variant: "service", stage: "competition" });
+  });
+
+  it("company: every member sees the company's transactions at the same stage; money only for roles with invoice rights; the personal account and the provider's other accounts stay apart", async () => {
+    if (!ISOLATED) return;
+    const owner = await mkUser("WF2 co owner", "user", `wf2-co-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgId = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgId));
+    const emp = await mkUser("WF2 co employee", "user", `wf2-emp-${Date.now()}@labbio.test`);
+    const fin = await mkUser("WF2 co finance", "user", `wf2-fin-${Date.now()}@labbio.test`);
+    const pm = await mkUser("WF2 co PM", "user", `wf2-pm-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values([
+      { id: newId(), orgId, userId: emp.id, orgRole: "employee", status: "active" },
+      { id: newId(), orgId, userId: fin.id, orgRole: "finance", status: "active" },
+      { id: newId(), orgId, userId: pm.id, orgRole: "project_manager", status: "active" },
+    ] as never);
+    const r = (await publish(oc, reqInput(cat(), { buyerOrgId: orgId, items: one("Clean units") }))).id;
+    const personal = (await publish(oc, reqInput(cat(), { title: "My own flat: AC cleaning", items: one() }))).id;
+    const items = await reqItems(r);
+    const q = await quoteFor(pa.c, r, [{ description: "Clean units", quantity: "1", unitPrice: "250", requestItemId: items[0].id }]);
+    const aw = (await oc.award.accept({ quotationId: q, confirm: true })) as unknown as { projectId: string };
+    const acct = `company:${orgId}`;
+    const o = await list(oc, acct);
+    expect(ids(o)).toEqual([r]);
+    expect(rowOf(o, r)).toMatchObject({ stage: "contract", valueState: "ok" });
+    for (const u of [emp, pm]) {
+      const l = await list(caller(u), acct);
+      expect(ids(l)).toEqual([r]);
+      const x = rowOf(l, r)!;
+      expect(x).toMatchObject({ stage: "contract", value: null, valueState: "restricted" });
+      expect(x.parts[0]).toMatchObject({ finance: null, valueState: "restricted" });
+      expect(x.parts[0].closing).toEqual(rowOf(o, r)!.parts[0].closing);
+    }
+    expect(rowOf(await list(caller(fin), acct), r)!.valueState).toBe("ok");
+    // the owner's personal account holds the personal request only, the company account never shows it
+    expect(ids(await list(oc, "buyer"))).toEqual([personal]);
+    expect(ids(o)).not.toContain(personal);
+    // a member of the company is not a member of the owner's personal account
+    expect(ids(await list(caller(emp), "buyer"))).toEqual([]);
+    // the provider sees the company's name as the counterparty
+    const prow = rowOf(await list(pa.c, "provider"), r)!;
+    expect(prow.parts.map((p) => p.projectId)).toEqual([aw.projectId]);
+    expect(prow.counterparties).toHaveLength(1);
+    expect(JSON.stringify(prow.counterparties)).not.toContain("WF2 co owner");
+    // another person cannot ask for this company's list at all
+    await expect(list(outsider, acct)).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|NOT_FOUND|BAD_REQUEST/) });
+  });
+
+  it("merchant: a supply sale is listed in the merchant account with supply labels, never in its personal or another provider account", async () => {
+    if (!ISOLATED) return;
+    const mu = await mkUser("WF2 merchant", "user", `wf2-mer-${Date.now()}@labbio.test`);
+    const mc = caller(mu);
+    const mOrg = (await registerMerchant(mc, { ...biz(`WF2 Supplies ${Date.now()}`), name: `WF2 Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: `DED-WF2-${Date.now()}`, categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
+    const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, mu.id)))[0];
+    await approveProvider(prof.id, "ok");
+    invalidateMatchCache();
+    const r = (await publish(bc, reqInput(catIds["air-conditioning-installation"], { title: "Supply two inverter split AC units", requestType: "supply" }))).id;
+    const items = await reqItems(r);
+    const q = await quoteFor(mc, r, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "500", requestItemId: it.id })), { pricingModel: "unit_price" });
+    const acct = `supplier:${mOrg}`;
+    expect(rowOf(await list(mc, acct), r)).toMatchObject({ viewer: "provider", variant: "supply", stage: "competition", parts: [] });
+    const aw = (await bc.award.accept({ quotationId: q, confirm: true })) as unknown as { projectId: string; contractId: string };
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF2 Buyer" });
+    await mc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF2 Merchant" });
+    const m = rowOf(await list(mc, acct, { variant: "supply" }), r)!;
+    expect(m).toMatchObject({ stage: "preparation", counterparties: ["WF2 buyer"], valueState: "ok" });
+    expect(m.parts[0].labels).toEqual({ preparation: "prepare_shipment", execution: "dispatch" });
+    expect(m.next).toMatchObject({ kind: "start_work" });
+    expect(ids(await list(mc, "buyer"))).not.toContain(r);
+    expect(ids(await list(pa.c, "provider"))).not.toContain(r);
+    expect(rowOf(await list(bc, "buyer", { variant: "supply" }), r)).toMatchObject({ stage: "preparation", counterparties: [expect.any(String)] });
+  });
+
+  it("group request: organizer, members and the provider each list it once, with only their own shares", async () => {
+    if (!ISOLATED) return;
+    const org = await mkUser("WF2 group organizer", "user", `wf2-gorg-${Date.now()}@labbio.test`);
+    const oc = caller(org);
+    const n1 = await mkUser("WF2 neighbour one", "user", `wf2-n1-${Date.now()}@labbio.test`);
+    const n2 = await mkUser("WF2 neighbour two", "user", `wf2-n2-${Date.now()}@labbio.test`);
+    const input = () => reqInput(cat(), { title: "AC cleaning for our tower", description: "Deep cleaning of split AC units for several flats in the same tower in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] });
+    const draft = (await oc.request.saveDraft(input() as never)) as { id: string };
+    const { code } = await oc.groupRequest.open({ requestId: draft.id, units: 2 });
+    await caller(n1).groupRequest.join({ code, units: 3, addressLine: "Flat 2201, Pearl Tower" });
+    await caller(n2).groupRequest.join({ code, units: 1, addressLine: "Flat 707, Pearl Tower" });
+    await publish(oc, { ...input(), id: draft.id } as never);
+    const m0 = rowOf(await list(caller(n1), "buyer"), draft.id)!;
+    expect(m0).toMatchObject({ viewer: "member", isGroup: true, stage: "competition", groupCode: code, parts: [] });
+    const items = await reqItems(draft.id);
+    const q = await quoteFor(pa.c, draft.id, [{ description: "AC unit deep cleaning", quantity: "6", unitPrice: "100", requestItemId: items[0].id }]);
+    await oc.award.accept({ quotationId: q, confirm: true });
+    const projects = await db().select().from(s.projects).where(eq(s.projects.requestId, draft.id));
+    expect(projects).toHaveLength(3);
+    for (const u of [org, n1, n2]) {
+      const l = await list(caller(u), "buyer");
+      expect(ids(l).filter((x) => x === draft.id)).toHaveLength(1);
+      const row = rowOf(l, draft.id)!;
+      expect(row.parts.map((p) => p.projectId)).toEqual([projects.find((p) => p.buyerUserId === u.id)!.id]);
+      const js = JSON.stringify(l);
+      for (const p of projects.filter((x) => x.buyerUserId !== u.id)) { expect(js).not.toContain(p.id); expect(js).not.toContain(p.projectNo); }
+      for (const leak of ["Pearl Tower", "@labbio.test", "+971"]) expect(js).not.toContain(leak);
+      if (u !== org) expect(js).not.toContain("WF2 neighbour");
+    }
+    const pv = rowOf(await list(pa.c, "provider"), draft.id)!;
+    expect(pv.parts).toHaveLength(3);
+    expect(ids(await list(outsider, "buyer"))).not.toContain(draft.id);
+  });
+
+  it("paging: disjoint pages, no duplicates, stable totals; the number of statements does not grow with the number of transactions (no N+1), measured at volume", async () => {
+    if (!ISOLATED) return;
+    const u = caller(await mkUser("WF2 volume", "user", `wf2-vol-${Date.now()}@labbio.test`));
+    // publishing is rate-limited per person: one request goes through the API, the volume is copies of it in the test database
+    const seed = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, (await publish(u, reqInput(cat(), { title: "Volume AC cleaning request number 0", items: one() }))).id)))[0];
+    let n = 1;
+    const mk = async (count: number) => {
+      const rows = Array.from({ length: count }, () => { const i = n++; return { ...seed, id: newId(), requestNo: `${seed.requestNo}-${i}`, title: `Volume AC cleaning request number ${i}`, searchText: `volume ac cleaning request number ${i}`, createdAt: new Date(seed.createdAt.getTime() + i * 1000), updatedAt: new Date(seed.updatedAt.getTime() + i * 1000) }; });
+      for (let i = 0; i < rows.length; i += 50) await db().insert(s.serviceRequests).values(rows.slice(i, i + 50) as never);
+    };
+    await mk(11);
+    const seen: string[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const l = await list(u, "buyer", { page, pageSize: 5 });
+      expect(l.total).toBe(12);
+      expect(l.tabs.all).toBe(12);
+      seen.push(...ids(l));
+    }
+    expect(seen).toHaveLength(12);
+    expect(new Set(seen).size).toBe(12);
+    expect((await list(u, "buyer", { page: 4, pageSize: 5 })).items).toEqual([]);
+    // statements for one page of 12 transactions …
+    await list(u, "buyer", { pageSize: 20 });
+    let q0 = await questions();
+    await list(u, "buyer", { pageSize: 20 });
+    const small = (await questions()) - q0;
+    // … and of many more, several of them awarded with a contract and a project
+    await mk(150);
+    const ra = (await publish(u, reqInput(cat(), { items: one() }))).id;
+    const rb = (await publish(u, reqInput(cat(), { items: one() }))).id;
+    for (const r of [ra, rb]) {
+      const it = await reqItems(r);
+      const qq = await quoteFor(pa.c, r, [{ description: "One lot", quantity: "1", unitPrice: "300", requestItemId: it[0].id }]);
+      await u.award.accept({ quotationId: qq, confirm: true });
+    }
+    await list(u, "buyer", { pageSize: 20 });
+    q0 = await questions();
+    const t0 = performance.now();
+    const big = await list(u, "buyer", { pageSize: 20 });
+    const ms = performance.now() - t0;
+    const many = (await questions()) - q0;
+    expect(big.total).toBe(164);
+    expect(new Set(ids(big)).size).toBe(20);
+    expect(big.items).toHaveLength(20);
+    // the same fixed set of statements whatever the count (parts add their document reads once, not per row)
+    expect(many).toBeLessThanOrEqual(small + 25);
+    const t1 = performance.now();
+    await list(u, "buyer", { q: "number 149" });
+    const msSearch = performance.now() - t1;
+    // a thousand transactions: the same statements as at 164 (same parts), only the candidate rows grow
+    await mk(836);
+    await list(u, "buyer", { pageSize: 20 });
+    q0 = await questions();
+    const t2 = performance.now();
+    const k = await list(u, "buyer", { pageSize: 20, page: 3 });
+    const ms1000 = performance.now() - t2;
+    const at1000 = (await questions()) - q0;
+    expect(k.total).toBe(1000);
+    expect(at1000).toBe(many);
+    console.log(`[WF-2 perf] list page: 12 tx ${small} statements; 164 tx ${many} statements, ${ms.toFixed(0)} ms; 1000 tx ${at1000} statements, ${ms1000.toFixed(0)} ms; search in 164 ${msSearch.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(3000);
+    expect(ms1000).toBeLessThan(5000);
+  }, 300_000);
+});

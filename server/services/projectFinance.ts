@@ -110,3 +110,41 @@ export async function projectFinance(d: DbOrTx, p: Pick<typeof s.projects.$infer
   const money = snap.money ? { net: snap.money.net, tax: snap.money.tax, total: snap.money.total, taxBasis: snap.money.taxBasis } : null;
   return { ...summary, currency: contract.currency, offer, contractMoney: money, invoiceCount: invs.length };
 }
+
+/**
+ * The same summary for many projects at once (lists): the same rows and the same counting rules as projectFinance,
+ * read in a fixed number of queries whatever the number of projects. The offer breakdown is left out (one project's page).
+ */
+export async function financeForProjects(d: DbOrTx, parts: Array<{ id: string; contract: Pick<typeof s.contracts.$inferSelect, "total" | "currency"> }>, now = new Date()) {
+  const out = new Map<string, FinanceSummary & { currency: string; invoiceCount: number }>();
+  if (!parts.length) return out;
+  const ids = parts.map((p) => p.id);
+  const [changes, invs] = await Promise.all([
+    d.select({ projectId: s.changeOrders.projectId, delta: s.changeOrders.priceDelta }).from(s.changeOrders).where(and(inArray(s.changeOrders.projectId, ids), eq(s.changeOrders.status, "approved"))),
+    d.select().from(s.invoices).where(and(inArray(s.invoices.projectId, ids), inArray(s.invoices.type, [...BILLABLE_TYPES]), sql`${s.invoices.status} NOT IN ('draft','cancelled')`)),
+  ]);
+  const invIds = invs.map((i) => i.id);
+  const [credits, pays] = await Promise.all([
+    creditedFor(d, invIds),
+    invIds.length ? d.select({ id: s.payments.id, invoiceId: s.payments.invoiceId, amount: s.payments.amount, status: s.payments.status }).from(s.payments).where(inArray(s.payments.invoiceId, invIds)) : Promise.resolve([] as Array<{ id: string; invoiceId: string; amount: string; status: string }>),
+  ]);
+  const confirmedIds = pays.filter((x) => x.status === "confirmed" || x.status === "refunded").map((x) => x.id);
+  const refunds = confirmedIds.length ? await d.select({ paymentId: s.refunds.paymentId, amount: s.refunds.amount }).from(s.refunds).where(and(inArray(s.refunds.paymentId, confirmedIds), eq(s.refunds.status, "processed"))) : [];
+  const sum = (rows: Array<{ amount: string }>) => rows.reduce((acc, r) => acc.plus(r.amount), D(0));
+  for (const p of parts) {
+    const mine = invs.filter((i) => i.projectId === p.id);
+    const mineIds = new Set(mine.map((i) => i.id));
+    const myPays = pays.filter((x) => mineIds.has(x.invoiceId));
+    const myPayIds = new Set(myPays.map((x) => x.id));
+    const summary = summarizeFinance({
+      original: p.contract.total,
+      approvedChanges: round2(changes.filter((c) => c.projectId === p.id).reduce((acc, c) => acc.plus(c.delta), D(0))),
+      invoices: mine.map((i) => ({ total: i.total, amountPaid: i.amountPaid, status: i.status, dueDate: i.dueDate, credited: credits.get(i.id) ?? D(0) })),
+      awaitingConfirmation: round2(sum(myPays.filter((x) => x.status === "reported"))),
+      refunded: round2(sum(refunds.filter((r) => myPayIds.has(r.paymentId)))),
+      now,
+    });
+    out.set(p.id, { ...summary, currency: p.contract.currency, invoiceCount: mine.length });
+  }
+  return out;
+}

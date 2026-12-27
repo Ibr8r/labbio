@@ -353,12 +353,16 @@ export async function approvalsFor(a: Actor): Promise<PendingItem[]> {
   return out;
 }
 
+/** Everything waiting for this person, each item with its account, the most urgent first (the one «بانتظارك» list). */
+export async function pendingItemsFor(a: Actor, now = new Date()): Promise<PendingItem[]> {
+  const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
+  return [...(await withAccounts(a.user.id, await pendingFor(a.user.id, now))), ...(await approvalsFor(a))]
+    .sort((x, y) => rank(x) - rank(y) || (x.dueAt?.getTime() ?? Infinity) - (y.dueAt?.getTime() ?? Infinity));
+}
+
 export const pendingRouter = router({
   list: actorProcedure.query(async ({ ctx }) => {
-    const userId = ctx.actor.user.id;
-    const rank = (i: PendingItem) => (i.priority === "high" ? 0 : 1);
-    const items = [...(await withAccounts(userId, await pendingFor(userId))), ...(await approvalsFor(ctx.actor))]
-      .sort((x, y) => rank(x) - rank(y) || (x.dueAt?.getTime() ?? Infinity) - (y.dueAt?.getTime() ?? Infinity));
+    const items = await pendingItemsFor(ctx.actor);
     const byAccount: Record<string, number> = {};
     for (const i of items) byAccount[i.account!] = (byAccount[i.account!] ?? 0) + 1;
     return { items, byAccount, counts: { buyer: items.filter((i) => i.side === "buyer").length, provider: items.filter((i) => i.side === "provider").length, high: items.filter((i) => i.priority === "high").length } };
