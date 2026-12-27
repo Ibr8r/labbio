@@ -10525,3 +10525,86 @@ suite("Phase 4: «معاملاتي» board and calendar — the same transaction
     await expect(bc.transaction.board({ account: foreign } as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
+
+suite("WF-N1: «مغلقة مالياً» follows the engine's financial closing — an approved change not paid, or a payment awaiting confirmation, keeps the project open", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  let pv: Awaited<ReturnType<typeof newProvider>>;
+  let bc: Caller;
+  let aw: { projectId: string; contractId: string };
+  type Tabs = Record<string, number>;
+  const tabs = async (c: Caller, account: string) => ((await c.project.list({ account, page: 1, pageSize: 20 } as never)) as unknown as { tabs: Tabs }).tabs;
+  const closedIds = async (c: Caller, account: string) => ((await c.project.list({ account, tab: "closed", page: 1, pageSize: 20 } as never)) as unknown as { items: Array<{ id: string }> }).items.map((x) => x.id);
+  const engine = async (c: Caller, account: string, requestId: string) => ((await c.transaction.state({ requestId, account } as never)) as unknown as { parts: Array<{ projectId: string; closing: { financialClosed: string }; reasons: string[] }> }).parts.find((p) => p.projectId === aw.projectId)!;
+  const pay = async (invoiceId: string, amount: string) => (await bc.billing.reportPayment({ invoiceId, amount, method: "bank_transfer", idempotencyKey: `wfn1-${invoiceId}-${amount}-${Date.now()}` } as never)) as { id: string };
+  let requestId = "";
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    pv = await newProvider("WFN1-P", cat(), ["DXB"]);
+    bc = caller(await mkUser("WFN1 buyer", "user", `wfn1-buyer-${Date.now()}@labbio.test`));
+    requestId = (await publish(bc, reqInput(cat(), { title: "WF-N1 one line" }))).id;
+    const it = await reqItems(requestId);
+    const q = await quoteFor(pv.c, requestId, it.map((x) => ({ description: x.description, quantity: x.quantity, unitPrice: "500", requestItemId: x.id })));
+    aw = (await bc.award.accept({ quotationId: q, confirm: true } as never)) as unknown as { projectId: string; contractId: string };
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WFN1 Buyer" });
+    await pv.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WFN1 P" });
+    await pv.c.project.start({ id: aw.projectId });
+  }, 180_000);
+
+  it("paid in full, then a change approved and the work completed: not closed until the change is invoiced, paid and confirmed", async () => {
+    if (!ISOLATED) return;
+    // 1) the original value invoiced and paid in full while the work runs
+    const inv1 = (await pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
+    await pv.c.billing.confirmPayment({ paymentId: (await pay(inv1.id, inv1.total)).id, accept: true });
+    // 2) a change order adds to the value, approved by both
+    const co = await pv.c.project.proposeChange({ projectId: aw.projectId, description: "Extra drain line", priceDelta: "200", timeDeltaDays: 0 });
+    await bc.project.decideChange({ changeOrderId: co.id, approve: true });
+    // 3) the work completed and accepted
+    const ms = ((await pv.c.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> }).milestones;
+    for (const m of ms) { await pv.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id }); await bc.project.decideMilestone({ milestoneId: m.id, accept: true }); }
+    await pv.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" } as never);
+    const rc = (await db().select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, aw.projectId)))[0];
+    await bc.project.decideDelivery({ receiptId: rc.id, accept: true });
+    expect((await db().select({ st: s.projects.status }).from(s.projects).where(eq(s.projects.id, aw.projectId)))[0].st).toBe("completed");
+    // the old rule (paid ≥ the contract's original total, no open invoice) called this closed; the engine does not
+    const contract = (await db().select({ total: s.contracts.total }).from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(money(inv1.total)).toBe(money(contract.total));
+    for (const [c, acc] of [[bc, "buyer"], [pv.c, "provider"]] as const) {
+      expect(await tabs(c, acc)).toMatchObject({ complete: 1, closed: 0 });
+      expect(await closedIds(c, acc)).not.toContain(aw.projectId);
+      const part = await engine(c, acc, requestId);
+      expect(part.closing.financialClosed).toBe("no");
+    }
+    // 4) the change invoiced and a payment reported, not yet confirmed: still open (awaiting confirmation)
+    const inv2 = (await pv.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
+    expect(Number(inv2.total)).toBeCloseTo(200, 2);
+    const p2 = await pay(inv2.id, inv2.total);
+    expect(await tabs(bc, "buyer")).toMatchObject({ complete: 1, closed: 0 });
+    expect((await engine(bc, "buyer", requestId)).reasons).toContain("awaiting_confirmation");
+    // one source of "your turn": the provider's «بانتظارك» item is the transaction's «بانتظاري» and the part's next step
+    const pend = (await pv.c.pending.list()) as unknown as { items: Array<{ kind: string; account: string; projectId?: string | null }>; byAccount: Record<string, number> };
+    const mine = pend.items.filter((i) => i.account === "provider");
+    expect(mine.map((i) => i.kind)).toContain("confirm_payment");
+    const pl = (await pv.c.transaction.list({ account: "provider", tab: "waiting", pageSize: 20 } as never)) as unknown as { tabs: Record<string, number>; items: Array<{ requestId: string; pending: string[]; parts: Array<{ projectId: string; pending: string[]; next: { kind: string } | null }> }> };
+    expect(pl.tabs.waiting).toBe(1);
+    expect(pl.items.map((x) => x.requestId)).toEqual([requestId]);
+    const part = pl.items[0].parts.find((x) => x.projectId === aw.projectId)!;
+    expect(part.pending.sort()).toEqual(mine.filter((i) => i.projectId === aw.projectId).map((i) => i.kind).sort());
+    expect(pl.items[0].pending.length).toBe(pend.byAccount.provider);
+    // 5) confirmed: closed, in the list and in the engine alike, for both sides
+    await pv.c.billing.confirmPayment({ paymentId: p2.id, accept: true });
+    for (const [c, acc] of [[bc, "buyer"], [pv.c, "provider"]] as const) {
+      expect(await tabs(c, acc)).toMatchObject({ complete: 0, closed: 1 });
+      expect(await closedIds(c, acc)).toEqual([aw.projectId]);
+      expect((await engine(c, acc, requestId)).closing.financialClosed).toBe("yes");
+    }
+  });
+
+  it("the provider dashboard counts the same projects as the provider account's list", async () => {
+    if (!ISOLATED) return;
+    const dash = (await pv.c.provider.dashboard()) as unknown as { projectsActive: number; completed: number };
+    const t = await tabs(pv.c, "provider");
+    expect(dash.projectsActive).toBe(t.sign + t.start + t.progress + t.acceptance);
+    expect(dash.completed).toBe(t.complete + t.closed);
+  });
+});

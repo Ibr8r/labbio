@@ -52,6 +52,8 @@ import { assertTenderAwardable } from "./tenderCore";
 import { stagesFor } from "./projectStage";
 import { counterpartiesFor } from "./partyNames";
 import { projectFinance } from "./projectFinance";
+import { financialClosingFor } from "./projectClosing";
+import { heavyReadGuard } from "./heavyReads";
 import { approvalActions, findApprovalPolicy, openApproval } from "./requests";
 import { assertBuyerAccess, standardTaxRate } from "./quotes";
 import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FILES, proofFilesOf, warrantyOf } from "./warranty";
@@ -543,18 +545,17 @@ async function refreshProgress(tx: DbOrTx, projectId: string) {
 }
 
 /**
- * R3: the tabs of «المشاريع» as SQL over projects, from the existing statuses of the project, its contract and its
- * invoices. Nothing is stored or changed to fill a tab. The seven tabs do not overlap.
- * «مغلقة مالياً»: the work is completed, no billable invoice is still open, and what was paid plus credit notes covers
- * the contract total. «موقوفة أو ملغاة»: a dispute is open (the platform has no separate «suspended» status) or cancelled.
+ * R3: the tabs of «المشاريع» as SQL over projects, from the existing statuses of the project and its contract. Nothing is
+ * stored or changed to fill a tab. The seven tabs do not overlap.
+ * «مغلقة مالياً» (WF-N1): the work is completed and the engine's financial closing says "yes" for it
+ * (services/projectClosing: the finance summary after approved changes, nothing awaiting confirmation, no credit owed,
+ * no change order or refund pending). The ids come from that one rule; SQL only places them in the tabs.
+ * «موقوفة أو ملغاة»: a dispute is open (the platform has no separate «suspended» status) or cancelled.
  */
-function projectTabSql(): Record<ProjectTab, SQL> {
+function projectTabSql(closedIds: string[]): Record<ProjectTab, SQL> {
   const st = s.projects.status;
   const cSigned = sql`(SELECT c.status FROM contracts c WHERE c.id = ${s.projects.contractId}) IN ('active','completed','disputed')`;
-  const openBill = sql`EXISTS (SELECT 1 FROM invoices i WHERE i.contractId = ${s.projects.contractId} AND i.type IN ('invoice','payment_claim') AND i.status IN ('draft','issued','pending','partially_paid','overdue'))`;
-  const settled = sql`(SELECT COALESCE(SUM(CASE WHEN i.type IN ('invoice','payment_claim') THEN i.amountPaid WHEN i.type = 'credit_note' THEN i.total ELSE 0 END), 0) FROM invoices i WHERE i.contractId = ${s.projects.contractId} AND i.status <> 'cancelled')
-    >= (SELECT c.total FROM contracts c WHERE c.id = ${s.projects.contractId})`;
-  const closed = sql`(${st} = 'completed' AND NOT ${openBill} AND ${settled})`;
+  const closed = closedIds.length ? sql`(${st} = 'completed' AND ${inArray(s.projects.id, closedIds)})` : sql`0 = 1`;
   return {
     sign: sql`(${st} IN ('awaiting_confirmation','scheduled') AND NOT ${cSigned})`,
     start: sql`(${st} IN ('awaiting_confirmation','scheduled') AND ${cSigned})`,
@@ -566,9 +567,19 @@ function projectTabSql(): Record<ProjectTab, SQL> {
   };
 }
 
+/** The completed projects of one list (account + filter) whose money is settled; shared while no data changes. */
+const closedGuard = heavyReadGuard<string[]>({ ttlMs: 20_000, maxConcurrent: 2, maxEntries: 100, maxTotalSize: 200_000, sizeOf: (v) => v.length + 1 });
+async function financiallyClosedIds(d: DbOrTx, key: string, where: SQL | undefined, signal?: AbortSignal): Promise<string[]> {
+  return closedGuard.read(key, async () => {
+    const done = await d.select({ id: s.projects.id, contractId: s.projects.contractId }).from(s.projects).where(and(where, eq(s.projects.status, "completed")));
+    const fin = await financialClosingFor(d, done);
+    return done.filter((p) => fin.get(p.id)?.value === "yes").map((p) => p.id);
+  }, signal);
+}
+
 export const projectRouter = router({
   /** Projects where the caller is buyer or provider. */
-  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), tab: z.enum(PROJECT_TABS).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(pageInput.extend({ status: z.string().max(24).optional(), tab: z.enum(PROJECT_TABS).optional(), side: z.enum(["buyer", "provider"]).optional(), account: accountInput })).query(async ({ ctx, input, signal }) => {
     const a = ctx.actor;
     const d = db();
     const conds = [];
@@ -582,8 +593,9 @@ export const projectRouter = router({
     else conds.push(sql`((${sql.join(buyerConds, sql` OR `)}) OR (${sql.join(provConds, sql` OR `)}))`);
     if (input.status) conds.push(eq(s.projects.status, input.status as never));
     // the tab counts follow the account and the status filter, not the tab picked
-    const tabSql = projectTabSql();
     const base = and(...conds);
+    const closedIds = await financiallyClosedIds(d, JSON.stringify([a.user.id, a.user.role, input.account ?? "", input.side ?? "", input.status ?? ""]), base, signal);
+    const tabSql = projectTabSql(closedIds);
     const tc = ((await d.execute(sql`SELECT COUNT(*) AS \`all\`, ${sql.join(PROJECT_TABS.map((k) => sql`SUM(CASE WHEN ${tabSql[k]} THEN 1 ELSE 0 END) AS ${sql.raw(`\`${k}\``)}`), sql`, `)} FROM projects WHERE ${base}`)) as unknown as [Array<Record<string, unknown>>])[0][0] ?? {};
     const tabs = Object.fromEntries((["all", ...PROJECT_TABS] as const).map((k) => [k, Number(tc[k] ?? 0)])) as Record<"all" | ProjectTab, number>;
     if (input.tab) conds.push(tabSql[input.tab]);

@@ -9,6 +9,7 @@ import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
+import { parseAccount, partyFilter } from "./accountScope";
 import { responseStatsFor } from "./responseTime";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, merchantSlot, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
@@ -446,13 +447,16 @@ export const providerRouter = router({
     const d = db();
     const pid = a.provider.id;
     const one = async (q: ReturnType<typeof sql>) => Number(((await d.execute(q)) as unknown as [Array<{ c: number }>])[0]?.[0]?.c ?? 0);
+    const provScope = partyFilter(a, parseAccount(a, "provider")!, s.projects);
     const [openOpportunities, activeQuotes, won, lost, projectsActive, completed] = await Promise.all([
       one(sql`SELECT COUNT(DISTINCT r.id) as c FROM service_requests r WHERE r.status='published' AND r.quotesDeadline > NOW()`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('submitted','revised','shortlisted')`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status='accepted'`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('rejected','expired')`),
-      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status IN ('scheduled','in_progress','awaiting_acceptance','awaiting_confirmation')`),
-      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status='completed'`),
+      // the same projects as the provider account's «المشاريع» list (partyFilter), so the card and the list agree:
+      // «جارية» = its tabs sign + start + progress + acceptance, «مكتملة» = complete + closed
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE ${provScope} AND status IN ('scheduled','in_progress','awaiting_acceptance','awaiting_confirmation')`),
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE ${provScope} AND status='completed'`),
     ]);
     const decided = won + lost;
     const p = a.provider;

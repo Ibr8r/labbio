@@ -32,6 +32,7 @@ import { canViewInvoices, partyAccess, type DealParties } from "./dealsCore";
 import { counterpartiesFor, type PartyName } from "./partyNames";
 import { pendingItemsFor, type PendingItem } from "./pending";
 import { financeForProjects } from "./projectFinance";
+import { OPEN_CO } from "./projectClosing";
 import { stagesFor } from "./projectStage";
 import { warrantyOf } from "./warranty";
 import { likeTerm, textMatch } from "./paging";
@@ -41,7 +42,6 @@ import { chunks, groupBy, indexBy, rowsOf } from "../../shared/collections";
 import { heavyReadGuard, ReadAborted } from "./heavyReads";
 import { BOARD_COLUMNS, boardColumnOf, cardsPerColumn, type BoardColumn } from "../../shared/txBoard";
 
-const OPEN_CO = ["pending", "buyer_approved", "provider_approved"] as const;
 const OPEN_RETURN = ["requested", "approved", "received"] as const;
 const DISPUTE_DONE = ["resolved_buyer", "resolved_provider", "resolved_split", "cancelled"];
 const LIVE_CLAIM = ["open", "accepted", "fixed"] as const;
