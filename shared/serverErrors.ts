@@ -573,6 +573,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "You already gave your final offer in this round": "قدّمت عرضك النهائي في هذه الجولة بالفعل",
   "You already reviewed this project": "قيّمت هذا المشروع بالفعل",
   "Your side already reviewed this project": "قُيّم هذا المشروع من جهتكم بالفعل",
+  "Value for price applies only to a review of the provider": "معيار القيمة مقابل السعر خاص بتقييم مزود الخدمة",
   "A dispute is already open on this project": "يوجد نزاع مفتوح على هذا المشروع بالفعل",
   "You already signed this contract": "وقّعت هذا العقد بالفعل",
   "This record was changed by another action; reload and try again": "تغيّر هذا السجل بإجراء آخر في اللحظة نفسها؛ حدّث الصفحة وأعد المحاولة",

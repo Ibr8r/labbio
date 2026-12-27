@@ -72,6 +72,10 @@ export const reviewRouter = router({
       const sideDone = await first(tx.select({ id: s.reviews.id }).from(s.reviews).where(and(eq(s.reviews.projectId, p.id), eq(s.reviews.targetType, side === "buyer" ? "provider" : "buyer"))));
       if (sideDone) throw badRequest("Your side already reviewed this project");
       const target = side === "buyer" ? p.providerUserId : p.buyerUserId;
+      // N1: a provider rates the buyer's conduct, not the service: the same criteria columns read by direction
+      // (targetType "buyer": quality = clear requirements, commitment = paying and accepting on time, communication),
+      // and "value for price" has no meaning there; the provider's service index (ratingSum) stays fed by buyers only
+      if (side === "provider" && input.price != null) throw badRequest("Value for price applies only to a review of the provider");
       const filt = input.comment ? filterContactInfo(input.comment).clean : null;
       const id = newId();
       try {
@@ -96,8 +100,9 @@ export const reviewRouter = router({
       if (rv.replyText) throw badRequest("A reply already exists; it cannot be edited");
       const filt = filterContactInfo(input.text).clean;
       await tx.update(s.reviews).set({ replyText: filt, replyAt: new Date() }).where(eq(s.reviews.id, rv.id));
-      await notify(tx, [rv.authorUserId], { type: "review.reply", titleEn: "The provider replied to your review", titleAr: "رد مزود الخدمة على تقييمك", bodyEn: filt.slice(0, 160), bodyAr: filt.slice(0, 160), link: `/app/projects/${rv.projectId}` });
-      await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "review.reply", entityType: "review", entityId: rv.id });
+      const byProvider = rv.targetType === "provider";
+      await notify(tx, [rv.authorUserId], { type: "review.reply", titleEn: byProvider ? "The provider replied to your review" : "The buyer replied to your review", titleAr: byProvider ? "رد مزود الخدمة على تقييمك" : "رد المشتري على تقييمك", bodyEn: filt.slice(0, 160), bodyAr: filt.slice(0, 160), link: byProvider ? `/app/projects/${rv.projectId}` : `/provider/projects/${rv.projectId}` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: byProvider ? "provider" : "buyer", action: "review.reply", entityType: "review", entityId: rv.id });
       return { ok: true };
     });
   }),
@@ -105,7 +110,8 @@ export const reviewRouter = router({
   /** Public: published reviews for a provider (display name only, no contact info). */
   forProvider: actorProcedure.input(z.object({ providerUserId: z.number().int().positive() })).query(async ({ input }) => {
     const d = db();
-    const rows = await d.select().from(s.reviews).where(and(eq(s.reviews.targetUserId, input.providerUserId), eq(s.reviews.status, "published"))).orderBy(desc(s.reviews.createdAt)).limit(30);
+    // N1: only reviews of the service; a review of the same person's conduct as a buyer is never mixed in
+    const rows = await d.select().from(s.reviews).where(and(eq(s.reviews.targetUserId, input.providerUserId), eq(s.reviews.targetType, "provider"), eq(s.reviews.status, "published"))).orderBy(desc(s.reviews.createdAt)).limit(30);
     return rows.map((r) => ({ id: r.id, rating: r.rating, comment: r.comment, replyText: r.replyText, createdAt: r.createdAt, authorLabel: "Verified buyer" }));
   }),
 

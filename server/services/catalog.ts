@@ -237,13 +237,14 @@ export const cmsRouter = router({
     return rows[0] ?? null;
   }),
   faq: publicProcedure.query(async () => db().select().from(s.faqEntries).where(eq(s.faqEntries.isPublished, true)).orderBy(asc(s.faqEntries.sortOrder))),
-  /** Real, non-fake provider reviews shown on the landing page: only published reviews with a verified completed project. */
+  /** Real, non-fake provider reviews shown on the landing page: only published reviews with a verified completed project.
+   *  N1: reviews of the service only, never a provider's review of a buyer. */
   recentReviews: publicProcedure.query(async () => {
     const rows = await db()
       .select({ rating: s.reviews.rating, comment: s.reviews.comment, createdAt: s.reviews.createdAt, targetType: s.reviews.targetType })
       .from(s.reviews)
       .innerJoin(s.projects, eq(s.projects.id, s.reviews.projectId))
-      .where(and(eq(s.reviews.status, "published"), eq(s.projects.status, "completed")))
+      .where(and(eq(s.reviews.status, "published"), eq(s.reviews.targetType, "provider"), eq(s.projects.status, "completed")))
       .orderBy(sql`${s.reviews.createdAt} DESC`).limit(6);
     return rows;
   }),

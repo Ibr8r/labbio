@@ -12,7 +12,7 @@ import { bumpDataEpoch } from "./_core/dataEpoch";
 import { execSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import express from "express";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as s from "../drizzle/schema";
 import type { User } from "../drizzle/schema";
@@ -10955,5 +10955,95 @@ suite("E2E-S1/S2: a record links only what its author may see, and who-may-act i
   it("leaving a group tells a non-member nothing about the group's state (S2)", async () => {
     const r = await publish(caller(await mkUser("S2 group owner")), reqInput(catIds["air-conditioning-installation"]));
     await expect(caller(await mkUser("S2 stranger")).groupRequest.leave({ requestId: r.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+suite("FX-7 (N1): buyer and provider review each other once after completion, and the two kinds never mix", () => {
+  /** a personal deal taken to a completed, accepted project */
+  async function completedDeal(bc: Caller, prov: { c: Caller }, cat: string, label: string) {
+    const r = await publish(bc, reqInput(cat, { title: `N1 ${label}: finished job` }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(prov.c, r.id, items.map((it) => ({ description: `Work for ${it.description ?? "item"}`, quantity: String(it.quantity), unitPrice: "500", requestItemId: it.id })));
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true })) as unknown as { contractId: string; projectId: string };
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: `N1 ${label} buyer` });
+    await prov.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: `N1 ${label} provider` });
+    await prov.c.project.start({ id: aw.projectId });
+    await acceptAllWork(prov.c, bc, aw.projectId);
+    const rc = (await prov.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" })) as { receiptId: string };
+    await bc.project.decideDelivery({ receiptId: rc.receiptId, accept: true });
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, aw.projectId)))[0].status).toBe("completed");
+    return aw.projectId;
+  }
+  const actionKeys = async (c: Caller, id: string) => (((await c.project.get({ id })) as unknown as { actions: Array<{ key: string }> }).actions ?? []).map((x) => x.key);
+  const profileOf = async (userId: number) => (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, userId)))[0];
+
+  it("the provider rates the buyer's conduct with its own criteria; the service index is fed by buyers only", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const b = await mkUser("N1 buyer", "user", `n1-b-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const prov = await newProvider("N1a", cat);
+    const projectId = await completedDeal(bc, prov, cat, "a");
+    // both sides are offered the action once the project is complete
+    expect(await actionKeys(bc, projectId)).toContain("review.leave");
+    expect(await actionKeys(prov.c, projectId)).toContain("review.leave");
+    // value for price is a service criterion: refused on a review of the buyer
+    await expect(prov.c.review.create({ projectId, rating: 4, price: 3 } as never)).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Value for price applies only to a review of the provider" });
+    const before = await profileOf(prov.u.id);
+    const pr = (await prov.c.review.create({ projectId, rating: 4, quality: 5, commitment: 4, communication: 5, comment: "Clear scope, paid on time" } as never)) as { id: string };
+    const row = (await db().select().from(s.reviews).where(eq(s.reviews.id, pr.id)))[0];
+    expect(row).toMatchObject({ targetType: "buyer", targetUserId: b.id, authorUserId: prov.u.id, priceRating: null });
+    // the provider's own service index does not move when the provider rates a buyer
+    const mid = await profileOf(prov.u.id);
+    expect([mid.ratingSum, mid.reviewCount]).toEqual([before.ratingSum, before.reviewCount]);
+    expect(await actionKeys(prov.c, projectId)).not.toContain("review.leave");
+    // the buyer's review of the service is separate and moves the index
+    await bc.review.create({ projectId, rating: 5, quality: 5, price: 4 } as never);
+    const after = await profileOf(prov.u.id);
+    expect([after.ratingSum - before.ratingSum, after.reviewCount - before.reviewCount]).toEqual([5, 1]);
+    // each side once
+    await expect(prov.c.review.create({ projectId, rating: 1 } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.review.create({ projectId, rating: 1 } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await db().select().from(s.reviews).where(eq(s.reviews.projectId, projectId))).toHaveLength(2);
+    // the buyer answers the review of its conduct; the provider is told it was the buyer
+    await bc.review.reply({ reviewId: pr.id, text: "Thank you, a pleasure to work with." });
+    const note = (await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, "review.reply"))).orderBy(desc(s.notifications.createdAt)))[0];
+    expect(note).toMatchObject({ titleEn: "The buyer replied to your review" });
+    expect(note.link).toContain(`/provider/projects/${projectId}`);
+  });
+
+  it("no review before completion and none from outside the deal", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const b = await mkUser("N1 early buyer", "user", `n1-e-${Date.now()}@labbio.test`);
+    const bc = caller(b);
+    const prov = await newProvider("N1b", cat);
+    const r = await publish(bc, reqInput(cat, { title: "N1 early: not finished" }));
+    const items = await reqItems(r.id);
+    const qid = await quoteFor(prov.c, r.id, items.map((it) => ({ description: "Work", quantity: String(it.quantity), unitPrice: "300", requestItemId: it.id })));
+    const aw = (await bc.award.accept({ quotationId: qid, confirm: true })) as unknown as { projectId: string };
+    await expect(bc.review.create({ projectId: aw.projectId, rating: 5 } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(prov.c.review.create({ projectId: aw.projectId, rating: 5 } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const done = await completedDeal(bc, prov, cat, "b");
+    const stranger = caller(await mkUser("N1 stranger"));
+    const otherProv = await newProvider("N1c", cat);
+    for (const c of [stranger, otherProv.c]) {
+      const code = await c.review.create({ projectId: done, rating: 1 } as never).then(() => "OK", (e: { code: string }) => e.code);
+      expect(["FORBIDDEN", "NOT_FOUND"]).toContain(code);
+    }
+    expect(await db().select().from(s.reviews).where(eq(s.reviews.projectId, done))).toHaveLength(0);
+  });
+
+  it("a provider's public reviews and the home page show reviews of the service only, never of the same person as a buyer", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const both = await newProvider("N1both", cat); // a provider who also buys
+    const seller = await newProvider("N1seller", cat);
+    const projectId = await completedDeal(both.c, seller, cat, "both");
+    const conduct = (await seller.c.review.create({ projectId, rating: 2, comment: "N1 conduct review: slow to accept" } as never)) as { id: string };
+    const listed = (await caller(await mkUser("N1 reader")).review.forProvider({ providerUserId: both.u.id })) as Array<{ id: string }>;
+    expect(listed.map((x) => x.id)).not.toContain(conduct.id);
+    const home = (await caller(await mkUser("N1 home reader")).cms.recentReviews()) as Array<{ comment: string | null; targetType: string }>;
+    expect(home.every((x) => x.targetType === "provider")).toBe(true);
+    expect(home.some((x) => x.comment === "N1 conduct review: slow to accept")).toBe(false);
+    // and the provider's service index never counted it
+    expect((await profileOf(both.u.id)).reviewCount).toBe(0);
   });
 });
