@@ -18,8 +18,16 @@
     "commit": "39e6640355a71af1e1d4dd16d15fc4f1371c6a36",
     "deployment": "3954774d-997a-422f-aa33-0d3974e13ca9",
     "date": "2026-12-27T05:10Z",
-    "status": "stable",
+    "status": "superseded",
     "evidence": "Railway verifier four-accounts-after-d1-tools: VERIFIED (5 accounts sign in, pending.list loads)",
     "note": "D1 maintenance: scripts only; app code identical to 3f48a59. Live as of 2026-12-27 05:16Z"
+  },
+  {
+    "commit": "039a5ec2887864fcccf387c1a823e4c1858fb8d3",
+    "deployment": "ae9242ca-04ae-4c80-8d03-2ebb2d8f4850",
+    "date": "2026-12-27T05:18Z",
+    "status": "stable",
+    "evidence": "Railway verifier four-accounts-after-deploy-gate: VERIFIED (health commit 039a5ec, 5 accounts sign in, pending.list loads)",
+    "note": "D1 gate, disk monitor, /api/health commit. Deployed before the pre-deploy command was set on the service. Deployment 90a807f8 of the same commit was then refused by the gate (disk 99%), as designed."
   }
 ]

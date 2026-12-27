@@ -5,14 +5,14 @@
 // on 27 Dec 2026 (78% shown while every 1 MB write failed), so the gate and the alerts rely on this measure.
 
 export const LEVELS = [
-  { pct: 90, level: "critical", ar: "حرجة: النشر ممنوع", en: "critical: deploys blocked" },
-  { pct: 80, level: "warning", ar: "تحذير", en: "warning" },
-  { pct: 70, level: "notice", ar: "تنبيه مبكر", en: "early notice" },
+  { min: 90, level: "critical", ar: "حرجة: النشر ممنوع", en: "critical: deploys blocked" },
+  { min: 80, level: "warning", ar: "تحذير", en: "warning" },
+  { min: 70, level: "notice", ar: "تنبيه مبكر", en: "early notice" },
 ];
 
 export function levelOf(pct) {
-  for (const l of LEVELS) if (pct >= l.pct) return l;
-  return { pct: 0, level: "ok", ar: "سليم", en: "ok" };
+  for (const l of LEVELS) if (pct >= l.min) return l;
+  return { min: 0, level: "ok", ar: "سليم", en: "ok" };
 }
 
 const probeDb = (live) => {

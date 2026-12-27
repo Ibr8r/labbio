@@ -28,3 +28,28 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 
 ## Saved for later
 - Ideas the owner asked to keep and run together later: `docs/backlog-ar.md`. Read it when the owner says to implement them.
+
+## Demo deploy rules (owner decision, 27 Dec 2026, D1)
+- Mandatory order, all checked before the new version starts:
+  1. Free space on the database disk.
+  2. Backup.
+  3. Backup integrity.
+  4. Restore drill on an isolated database.
+  5. Tests.
+  6. Allow the deploy.
+  7. Verify the live version.
+- Any failed step stops the deploy automatically. Railway's pre-deploy command `node scripts/predeploy-gate.mjs` is set on the service (demo environment). Railway did not take it from `railway.json`.
+- Before asking for a deploy, run `node scripts/predeploy-local.mjs`. It checks:
+  - git state;
+  - that the live commit (`/api/health` → `commit`) is the last `stable` entry in `docs/ops/demo-releases.json`;
+  - typecheck, unit tests, build and the integration suite.
+- Never use a remembered commit ID as "last stable"; read it from the live site and the release log.
+- After a deploy: run `node scripts/postdeploy-verify.mjs --expect=<sha7>` and a Railway verifier, then add the release to `docs/ops/demo-releases.json` as `stable`.
+- Database disk alerts (`scripts/db-disk-monitor.mjs`, hourly): 70% notice, 80% warning, 90% critical, at which deploys are refused.
+  - Measure free space with `scripts/lib/disk.mjs`, which uses a real write.
+  - The Railway volume metric and SQL file sizes are wrong for this.
+- Old in-database backups are removed only with the owner's approval, and only after:
+  - a gzip SQL export outside the database disk with a sha256 manifest;
+  - a successful isolated restore (`verified.json`);
+  - `demo-db-ops.mjs drop=` with `LABBIO_DEMO_DROP_CONFIRM`.
+- Never delete operational tables, user data or other backups. No paid Railway upgrade.
