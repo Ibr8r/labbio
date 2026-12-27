@@ -6037,11 +6037,17 @@ suite("scenario 61: proof photos on milestones, then the warranty: report, answe
     // claim: buyer side only, with photos; the provider hears of it and sees it waiting
     await expect(prov.c.warranty.open({ projectId, description: "Provider cannot open a claim on own work." })).rejects.toBeTruthy();
     await expect(xc.warranty.open({ projectId, description: "Outsiders cannot open a claim here." })).rejects.toBeTruthy();
+    // R5: the project's action list says the same as the procedures, at each step of the claim
+    const wk = async (c: Caller) => ((await c.project.get({ id: projectId })) as unknown as { actions: Array<{ key: string; targetId?: string }> }).actions.filter((x) => x.key.startsWith("warranty."));
+    expect(await wk(bc)).toEqual([{ key: "warranty.open", targetId: projectId }]);
+    expect(await wk(prov.c)).toEqual([]);
     const photo = (await up(buyer, projectId, "leak.png")).id;
     const cl = await bc.warranty.open({ projectId, description: "Unit leaks water near the wall.", attachmentIds: [photo] });
     expect(cl.claimNo).toMatch(/^LAB-WCL-/);
     expect(await db().select().from(s.notifications).where(and(eq(s.notifications.userId, prov.u.id), eq(s.notifications.type, "warranty.claim_opened")))).toHaveLength(1);
     expect((await prov.c.pending.list()).items.some((i) => i.kind === "warranty_claim" && i.key === `pw:${cl.id}`)).toBe(true);
+    expect(await wk(prov.c)).toEqual([{ key: "warranty.respond", targetId: cl.id }, { key: "warranty.fix", targetId: cl.id }]);
+    expect((await wk(bc)).some((x) => x.targetId === cl.id)).toBe(false);
     await expect(bc.warranty.respond({ claimId: cl.id, accept: true })).rejects.toBeTruthy();
     await expect(prov.c.warranty.respond({ claimId: cl.id, accept: false })).rejects.toThrow(/Explain why/);
     await prov.c.warranty.respond({ claimId: cl.id, accept: true, note: "Visit on Sunday", visitAt: inDays(2) });
@@ -6050,6 +6056,8 @@ suite("scenario 61: proof photos on milestones, then the warranty: report, answe
     await expect(prov.c.warranty.markFixed({ claimId: cl.id, attachmentIds: [f1] })).rejects.toThrow(/already attached/);
     await prov.c.warranty.markFixed({ claimId: cl.id, note: "Drain pipe re-sealed", attachmentIds: [fixedPhoto] });
     expect((await bc.pending.list()).items.some((i) => i.kind === "confirm_warranty_fix" && i.key === `bw:${cl.id}`)).toBe(true);
+    expect(await wk(bc)).toContainEqual({ key: "warranty.confirm", targetId: cl.id });
+    expect(await wk(prov.c)).toEqual([]);
     // not fixed: back to the provider with what is still wrong
     await expect(bc.warranty.confirm({ claimId: cl.id, resolved: false })).rejects.toThrow(/still wrong/);
     await bc.warranty.confirm({ claimId: cl.id, resolved: false, comment: "Still dripping at night" });
@@ -9400,6 +9408,11 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     expect(await pendingPay(owner)).toBe(true);
     expect(await pendingPay(fin)).toBe(true); // M1: finance, who pays, now sees the invoice too
     expect(await pendingPay(rdr)).toBe(false);
+    // R5: «report a payment» follows billing.reportPayment (payment.confirm): finance yes, a reader no
+    type A = { key: string; targetId?: string };
+    const acts = async (c: Caller) => ((await c.project.get({ id: aw.projectId })) as unknown as G).actions as A[];
+    expect(await acts(fc)).toContainEqual({ key: "payment.report", targetId: inv.id });
+    expect((await acts(rc)).some((x) => x.key === "payment.report")).toBe(false);
     expect((await withAccounts(fin.id, await pendingFor(fin.id))).find((i) => i.key === `bi:${inv.id}`)?.account).toBe(`company:${orgId}`);
     const pay = (await fc.billing.reportPayment({ invoiceId: inv.id, amount: inv.total, method: "bank_transfer", idempotencyKey: `r2co-${Date.now()}` })) as { id: string };
     expect(await pendingPay(owner)).toBe(false); // M2: reported in full, waiting for the provider, not asked again
@@ -9407,6 +9420,16 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     expect(await keys(oc)).not.toContain("payment.confirm");
     expect((await prov.c.project.get({ id: aw.projectId }) as unknown as G).actions).toContainEqual({ key: "payment.confirm", targetId: pay.id });
     await prov.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    // R5: a confirmed payment: the provider may ask to refund part of it, the buyer side confirms (or not) once
+    expect(await acts(prov.c)).toContainEqual({ key: "refund.request", targetId: pay.id });
+    expect((await acts(fc)).some((x) => x.key === "refund.request")).toBe(false);
+    expect((await acts(fc)).some((x) => x.key === "payment.report")).toBe(false); // paid in full
+    const rf = (await prov.c.billing.requestRefund({ paymentId: pay.id, amount: "10", reason: "Over-measured one item" })) as { id: string };
+    expect((await acts(prov.c)).some((x) => x.key === "refund.request")).toBe(false); // one pending refund per payment
+    expect(await acts(fc)).toContainEqual({ key: "refund.confirm", targetId: rf.id });
+    expect((await acts(rc)).some((x) => x.key === "refund.confirm")).toBe(false);
+    await fc.billing.confirmRefund({ refundId: rf.id, accept: false, note: "Not received yet" });
+    expect((await acts(fc)).some((x) => x.key === "refund.confirm")).toBe(false);
 
     // finish the work, then one review per side whoever writes it
     for (const m of await db().select().from(s.milestones).where(eq(s.milestones.projectId, aw.projectId))) {
@@ -9418,6 +9441,14 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
     expect(await keys(oc)).toContain("delivery.accept");
     await oc.project.decideDelivery({ receiptId: rcpt.receiptId, accept: true });
     expect(await keys(fc)).toContain("review.leave");
+    // R5: warranty claims are opened by the buyer side with project.accept while a warranty runs (warranty.open)
+    const { warrantyOf } = await import("./services/warranty");
+    const pj = (await db().select().from(s.projects).where(eq(s.projects.id, aw.projectId)))[0]!;
+    const ct = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0]!;
+    const w = warrantyOf(pj, ct.snapshot);
+    expect((await keys(oc)).includes("warranty.open")).toBe(Boolean(w.months && w.active));
+    expect(await keys(rc)).not.toContain("warranty.open");
+    expect(await keys(prov.c)).not.toContain("warranty.open");
     const both = await Promise.allSettled([
       oc.review.create({ projectId: aw.projectId, rating: 5 } as never),
       fc.review.create({ projectId: aw.projectId, rating: 1 } as never),

@@ -16,7 +16,7 @@ import { WARRANTY_CLAIM_SM } from "../domain/statemachine";
 import { moveStatus } from "./transitions";
 
 export const MAX_PROOF_FILES = 10;
-const MAX_OPEN_CLAIMS = 5;
+export const MAX_OPEN_CLAIMS = 5;
 const DAY = 86400_000;
 
 export function addMonths(d: Date, months: number): Date {

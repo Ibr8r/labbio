@@ -11,10 +11,17 @@ import * as s from "../../drizzle/schema";
 import type { OrgCapability } from "../domain/permissions";
 import type { Actor, DbOrTx } from "./core";
 import { DISPUTABLE_PROJECT, first, partyAccess, type DealParties } from "./deals";
+import { MAX_OPEN_CLAIMS, warrantyOf } from "./warranty";
+
+/** Claims that still count against the per-project limit (warranty.open). */
+const LIVE_CLAIMS = ["open", "accepted", "fixed"];
 
 export type ActionKey =
   | "contract.sign" | "project.start" | "milestone.complete" | "milestone.accept" | "delivery.submit" | "delivery.accept"
-  | "invoice.create" | "change.propose" | "change.decide" | "payment.confirm" | "dispute.open" | "review.leave";
+  | "invoice.create" | "change.propose" | "change.decide" | "payment.confirm" | "dispute.open" | "review.leave"
+  // R5: the rest of the hub (billing.reportPayment / requestRefund / confirmRefund, warranty.*)
+  | "payment.report" | "refund.request" | "refund.confirm"
+  | "warranty.open" | "warranty.respond" | "warranty.fix" | "warranty.confirm";
 
 export type AvailableAction = { key: ActionKey; targetId?: string };
 
@@ -60,7 +67,7 @@ export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$
     d.select({ id: s.milestones.id, status: s.milestones.status }).from(s.milestones).where(eq(s.milestones.projectId, p.id)),
     d.select({ id: s.deliveryReceipts.id, status: s.deliveryReceipts.status }).from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, p.id)),
     d.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), inArray(s.changeOrders.status, ["pending", "buyer_approved", "provider_approved"]))),
-    d.select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.projectId, p.id)),
+    d.select({ id: s.invoices.id, status: s.invoices.status }).from(s.invoices).where(eq(s.invoices.projectId, p.id)),
     d.select({ authorUserId: s.reviews.authorUserId, targetType: s.reviews.targetType }).from(s.reviews).where(eq(s.reviews.projectId, p.id)),
     d.select({ status: s.disputes.status }).from(s.disputes).where(eq(s.disputes.projectId, p.id)),
   ]);
@@ -91,6 +98,30 @@ export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$
   if (payer && invoices.length) {
     const reported = await d.select({ id: s.payments.id, by: s.payments.reportedByUserId }).from(s.payments).where(and(inArray(s.payments.invoiceId, invoices.map((i) => i.id)), eq(s.payments.status, "reported")));
     for (const r of reported) if (r.by !== a.user.id && (await sideOfUser(d, parties, r.by)) !== payer) out.push({ key: "payment.confirm", targetId: r.id });
+  }
+
+  // billing.reportPayment: either side (payment.confirm) on an invoice still to be paid
+  if (payer) for (const inv of invoices) if (!["cancelled", "paid", "refunded"].includes(inv.status)) out.push({ key: "payment.report", targetId: inv.id });
+  // billing.requestRefund (provider, a confirmed payment without a pending refund) and confirmRefund (buyer)
+  if (payer && invoices.length) {
+    const pays = await d.select({ id: s.payments.id, status: s.payments.status }).from(s.payments).where(inArray(s.payments.invoiceId, invoices.map((i) => i.id)));
+    const confirmed = pays.filter((x) => x.status === "confirmed");
+    const refunds = pays.length ? await d.select({ id: s.refunds.id, paymentId: s.refunds.paymentId, status: s.refunds.status }).from(s.refunds).where(inArray(s.refunds.paymentId, pays.map((x) => x.id))) : [];
+    const pending = refunds.filter((x) => x.status === "pending");
+    if (payer === "provider") for (const x of confirmed) if (!pending.some((rf) => rf.paymentId === x.id)) out.push({ key: "refund.request", targetId: x.id });
+    if (payer === "buyer") for (const rf of pending) out.push({ key: "refund.confirm", targetId: rf.id });
+  }
+
+  // warranty: the buyer opens a claim while the warranty runs; the provider answers and fixes; the buyer confirms
+  if (p.status === "completed") {
+    const claims = await d.select({ id: s.warrantyClaims.id, status: s.warrantyClaims.status }).from(s.warrantyClaims).where(eq(s.warrantyClaims.projectId, p.id));
+    const w = warrantyOf(p, c.snapshot);
+    if (buyerAccept && w.months && w.active && claims.filter((x) => LIVE_CLAIMS.includes(x.status)).length < MAX_OPEN_CLAIMS) out.push({ key: "warranty.open", targetId: p.id });
+    for (const cl of claims) {
+      if (provUpdate && cl.status === "open") out.push({ key: "warranty.respond", targetId: cl.id });
+      if (provUpdate && (cl.status === "open" || cl.status === "accepted")) out.push({ key: "warranty.fix", targetId: cl.id });
+      if (buyerAccept && cl.status === "fixed") out.push({ key: "warranty.confirm", targetId: cl.id });
+    }
   }
 
   const either = sideWith(a, parties, "either");
