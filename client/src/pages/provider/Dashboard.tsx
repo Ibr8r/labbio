@@ -65,7 +65,6 @@ export default function Dashboard() {
       <SetupChecklist workspace="provider" slim />
 
       <ExtraLangPicker />
-      <SatisfactionPrompt accountKind="provider" />
 
       <BusyMode />
       <EmergencyAlerts />
@@ -111,6 +110,8 @@ export default function Dashboard() {
         <DataTable data={quotes.data?.items} columns={quoteColumns} rowKey={(r) => r.id} isLoading={quotes.isLoading} error={quotes.error} onRetry={() => void quotes.refetch()} onRowClick={(r) => nav(`${providerBase()}/quotes?quote=${r.id}`)} initialPageSize={5} pageSizeOptions={[5]} empty={L("قدّم أول عرضك على طلب مناسب. تظهر هنا المسودات والعروض المقدّمة وقرارات العميل.", "Submit your first offer on a suitable request. Drafts, submitted offers and buyer decisions will appear here.")} />
       </Section>
       <LegalLine />
+      {/* U4: the survey comes after the work, not before it */}
+      <SatisfactionPrompt accountKind="provider" />
     </div>
   );
 }

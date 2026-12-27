@@ -33,7 +33,6 @@ export default function SupplierDashboard() {
         actions={<Button asChild><Link href="/supplier/opportunities"><Briefcase className="size-4" aria-hidden />{L("فرص التوريد", "Supply opportunities")}</Link></Button>} />
 
       <SetupChecklist workspace="supplier" orgId={org.orgId} slim />
-      <SatisfactionPrompt accountKind="supplier" />
       <BusyMode />
 
       {isNew && (
@@ -79,6 +78,8 @@ export default function SupplierDashboard() {
 
       <LossInsights data={d.lossInsights} />
 
+      {/* U4: the survey comes after the work, not before it */}
+      <SatisfactionPrompt accountKind="supplier" />
     </div>
   );
 }

@@ -17,7 +17,7 @@ type Ret = SupplierOutputs["returns"][number];
 type Item = { productId: string | null; description: string; quantity: string; unitPrice: string | null };
 
 export default function SupplierReturns() {
-  const { L, locale } = useI18n();
+  const { L, locale, sys } = useI18n();
   const org = useSupplierOrg();
   const utils = trpc.useUtils();
   const list = trpc.supplier.returns.useQuery({ ...org.input, side: "supplier" }, { enabled: Boolean(org.orgId) });
@@ -67,7 +67,7 @@ export default function SupplierReturns() {
       <Dialog open={Boolean(receive)} onOpenChange={(v) => { if (!v && !receiveM.isPending) setReceive(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{L("استلام المرتجع", "Receive return")} — <Num>{receive?.returnNo ?? ""}</Num></DialogTitle></DialogHeader>
-          <Field label={L("إعادة للمخزون في", "Restock into")} htmlFor="r-wh" hint={L("اختر «بدون إعادة» إذا كانت البضاعة تالفة.", "Choose “no restock” if the goods are damaged.")}><SimpleSelect id="r-wh" value={wh} onChange={setWh} options={[{ value: "", label: L("بدون إعادة للمخزون", "No restock") }, ...(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` }))]} /></Field>
+          <Field label={L("إعادة للمخزون في", "Restock into")} htmlFor="r-wh" hint={L("اختر «بدون إعادة» إذا كانت البضاعة تالفة.", "Choose “no restock” if the goods are damaged.")}><SimpleSelect id="r-wh" value={wh} onChange={setWh} options={[{ value: "", label: L("بدون إعادة للمخزون", "No restock") }, ...(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${sys(w.name)}` }))]} /></Field>
           <DialogFooter><Button variant="outline" onClick={() => setReceive(null)}>{L("إلغاء", "Cancel")}</Button><Button disabled={receiveM.isPending} onClick={() => receive && receiveM.mutate({ ...org.input, id: receive.id, restockWarehouseId: wh || undefined })}>{receiveM.isPending && <Spinner />}{L("تأكيد الاستلام", "Confirm receipt")}</Button></DialogFooter>
         </DialogContent>
       </Dialog>

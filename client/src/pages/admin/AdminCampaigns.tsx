@@ -57,11 +57,11 @@ function CampaignsContent() {
           <Field label={L("الوصف بالإنجليزية (اختياري)", "Description in English (optional)")} htmlFor="camp-ben"><Textarea id="camp-ben" dir="ltr" rows={2} value={f.bodyEn} onChange={(e) => set({ bodyEn: e.target.value })} maxLength={1000} /></Field>
           <Field label={L("الخدمة (اختياري: دونها تشمل كل الخدمات)", "Service (optional: none = any service)")} htmlFor="camp-cat"><ServicePick value={f.category} onChange={(c) => set({ category: c })} /></Field>
           <fieldset className="space-y-1.5"><legend className="text-sm font-medium">{L("الإمارات (دون اختيار: كل الإمارات)", "Emirates (none = all)")}</legend>
-            <div className="flex flex-wrap gap-3">{EMIRATE_PLACES.map((e) => <label key={e.code} className="flex items-center gap-1.5 text-sm"><Checkbox checked={f.emirates.includes(e.code)} onCheckedChange={(v) => set({ emirates: v ? [...f.emirates, e.code] : f.emirates.filter((x) => x !== e.code) })} />{L(e.ar, e.en)}</label>)}</div>
+            <div className="flex flex-wrap gap-3">{EMIRATE_PLACES.map((e) => <label key={e.code} className="flex min-h-8 items-center gap-1.5 text-sm"><Checkbox checked={f.emirates.includes(e.code)} onCheckedChange={(v) => set({ emirates: v ? [...f.emirates, e.code] : f.emirates.filter((x) => x !== e.code) })} />{L(e.ar, e.en)}</label>)}</div>
           </fieldset>
           <Field label={L("تبدأ", "Starts")} htmlFor="camp-start"><Input id="camp-start" type="datetime-local" value={f.startsAt} onChange={(e) => set({ startsAt: e.target.value })} required /></Field>
           <Field label={L("تنتهي", "Ends")} htmlFor="camp-end"><Input id="camp-end" type="datetime-local" value={f.endsAt} onChange={(e) => set({ endsAt: e.target.value })} required /></Field>
-          <label className="flex items-center gap-2 text-sm"><Checkbox checked={f.active} onCheckedChange={(v) => set({ active: Boolean(v) })} />{L("مفعّلة", "Active")}</label>
+          <label className="flex min-h-8 items-center gap-2 text-sm"><Checkbox checked={f.active} onCheckedChange={(v) => set({ active: Boolean(v) })} />{L("مفعّلة", "Active")}</label>
           <div className="flex gap-2 sm:col-span-2">
             <Button type="submit" disabled={save.isPending} data-testid="camp-save">{save.isPending ? <Spinner /> : <Save className="size-4" aria-hidden />}{f.id ? L("حفظ التعديل", "Save changes") : L("إنشاء الحملة", "Create campaign")}</Button>
             {f.id && <Button type="button" variant="ghost" onClick={() => setF(blank())}>{L("إلغاء التعديل", "Cancel editing")}</Button>}

@@ -63,11 +63,22 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
   // the full label shows on the dashboard home only; on every other page the button is its icon, in the
   // margin the shell keeps free at the bottom (AppShell main padding), so it never covers a table row or a button
   const compact = !/^\/(app|company|provider|supplier)\/?$/.test(location);
-  // and on every page it steps aside while the page scrolls, so it never sits on what is being read
+  // and on every page it steps aside while the page scrolls, so it never sits on what is being read.
+  // U2: reading down a list it stays aside; it comes back when the reader scrolls up, or at the top or the end of
+  // the page (where the shell keeps its space free)
   const [scrolling, setScrolling] = useState(false);
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;
-    const on = () => { setScrolling(true); clearTimeout(t); t = setTimeout(() => setScrolling(false), 900); };
+    let lastY = window.scrollY;
+    const on = () => {
+      const y = window.scrollY;
+      const down = y > lastY + 2;
+      lastY = y;
+      const atEdge = y < 80 || window.innerHeight + y >= document.documentElement.scrollHeight - 120;
+      setScrolling(true);
+      clearTimeout(t);
+      if (!down || atEdge) t = setTimeout(() => setScrolling(false), atEdge ? 300 : 900);
+    };
     window.addEventListener("scroll", on, { passive: true });
     return () => { window.removeEventListener("scroll", on); clearTimeout(t); };
   }, []);
@@ -172,8 +183,8 @@ export function AskLabiBid({ ws }: { ws: Workspace }) {
                 )}
                 <div className="flex items-center gap-1 text-muted-foreground">
                   <span className="text-[11px]">{L("هل أفادك الجواب؟", "Was this helpful?")}</span>
-                  <button type="button" onClick={() => setFeedback(m, "up")} className={cn("rounded p-1 hover:bg-muted", m.feedback === "up" && "text-emerald-600")} aria-pressed={m.feedback === "up"} aria-label={L("مفيد", "Helpful")} data-testid="ask-up"><ThumbsUp className="size-3.5" aria-hidden /></button>
-                  <button type="button" onClick={() => setFeedback(m, "down")} className={cn("rounded p-1 hover:bg-muted", m.feedback === "down" && "text-red-600")} aria-pressed={m.feedback === "down"} aria-label={L("غير مفيد", "Not helpful")} data-testid="ask-down"><ThumbsDown className="size-3.5" aria-hidden /></button>
+                  <button type="button" onClick={() => setFeedback(m, "up")} className={cn("grid size-8 place-items-center rounded hover:bg-muted", m.feedback === "up" && "text-emerald-600")} aria-pressed={m.feedback === "up"} aria-label={L("مفيد", "Helpful")} data-testid="ask-up"><ThumbsUp className="size-3.5" aria-hidden /></button>
+                  <button type="button" onClick={() => setFeedback(m, "down")} className={cn("grid size-8 place-items-center rounded hover:bg-muted", m.feedback === "down" && "text-red-600")} aria-pressed={m.feedback === "down"} aria-label={L("غير مفيد", "Not helpful")} data-testid="ask-down"><ThumbsDown className="size-3.5" aria-hidden /></button>
                 </div>
               </div>
             ))}

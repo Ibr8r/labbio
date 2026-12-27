@@ -167,7 +167,7 @@ function NotFound({ onPick }: { onPick: (c: PickedCategory) => void }) {
   const [text, setText] = useState("");
   const m = trpc.catalog.suggest.useMutation({ onError: (e) => toast.error(errMsg(e, t)) });
   if (!open) return (
-    <button type="button" onClick={() => setOpen(true)} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-teal-700 hover:underline dark:text-teal-300">
+    <button type="button" onClick={() => setOpen(true)} className="mt-2 inline-flex min-h-8 items-center gap-1.5 text-sm font-medium text-teal-700 hover:underline dark:text-teal-300">
       <HelpCircle className="size-4" aria-hidden />{L("لم تجد ما تبحث عنه؟", "Didn't find what you're looking for?")}
     </button>
   );

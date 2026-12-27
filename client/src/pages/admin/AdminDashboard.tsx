@@ -45,7 +45,7 @@ function FindByNumber() {
 }
 
 function DashboardContent() {
-  const { t, L } = useI18n();
+  const { t, L, sys } = useI18n();
   const canReview = useCan("verification.review");
   const canReports = useCan("reports.view");
   const canDisputes = useCan("disputes.manage");
@@ -80,7 +80,7 @@ function DashboardContent() {
   ];
   const ticketColumns : Column<PagedRow<"tickets">>[] = [
     { key: "number", header: L("رقم التذكرة", "Ticket number"), cell: (r: PagedRow<"tickets">) => <Num className="font-medium">{r.ticketNo}</Num> },
-    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: PagedRow<"tickets">) => r.subject },
+    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: PagedRow<"tickets">) => sys(r.subject) },
     { key: "user", header: L("المستخدم", "User"), cell: (r: PagedRow<"tickets">) => r.user?.name ?? <>{L("المستخدم", "User")} <Num>{r.userId}</Num></> },
     { key: "status", header: t("a.status"), cell: (r: PagedRow<"tickets">) => <StatusBadge kind="ticket" status={r.status} /> },
   ];

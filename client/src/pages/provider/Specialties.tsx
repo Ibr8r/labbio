@@ -227,7 +227,7 @@ function SpecCard({ spec, name, crumb, canEdit, primaryFull, invalid, onPatch, o
   return (
     <li className={cn("rounded-xl border p-3 sm:p-4", invalid ? "border-destructive/60" : spec.isPrimary ? "border-gold/60 bg-gold/5" : "border-border")}>
       <div className="flex items-start gap-2">
-        <button type="button" disabled={!canEdit || (!spec.isPrimary && primaryFull)} aria-pressed={spec.isPrimary} title={spec.isPrimary ? L("نشاط رئيسي", "Main activity") : primaryFull ? L("وصلت للحد الأقصى للأنشطة الرئيسية", "Main activity limit reached") : L("اجعله نشاطاً رئيسياً", "Make it a main activity")} onClick={() => onPatch({ isPrimary: !spec.isPrimary })} className="rounded p-1 hover:bg-muted disabled:opacity-40">
+        <button type="button" disabled={!canEdit || (!spec.isPrimary && primaryFull)} aria-pressed={spec.isPrimary} title={spec.isPrimary ? L("نشاط رئيسي", "Main activity") : primaryFull ? L("وصلت للحد الأقصى للأنشطة الرئيسية", "Main activity limit reached") : L("اجعله نشاطاً رئيسياً", "Make it a main activity")} onClick={() => onPatch({ isPrimary: !spec.isPrimary })} className="grid size-9 place-items-center rounded hover:bg-muted disabled:opacity-40">
           <Star className={cn("size-5", spec.isPrimary ? "fill-gold text-gold" : "text-muted-foreground")} aria-hidden />
           <span className="sr-only">{L("نشاط رئيسي", "Main activity")}</span>
         </button>
@@ -236,13 +236,13 @@ function SpecCard({ spec, name, crumb, canEdit, primaryFull, invalid, onPatch, o
           {crumb && <p className="text-xs text-muted-foreground">{crumb}</p>}
         </div>
         {spec.isPrimary && <Tag tone="gold">{L("رئيسي", "Main")}</Tag>}
-        <button type="button" disabled={!canEdit} onClick={onRemove} className="rounded p-1 hover:bg-muted" aria-label={`${L("إزالة", "Remove")}: ${name}`}><X className="size-4" aria-hidden /></button>
+        <button type="button" disabled={!canEdit} onClick={onRemove} className="grid size-9 place-items-center rounded hover:bg-muted" aria-label={`${L("إزالة", "Remove")}: ${name}`}><X className="size-4" aria-hidden /></button>
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={L("نوع العرض", "Offer type")}>
         {offer.map(([k, label]) => {
           const on = spec.offerTypes.includes(k);
-          return <button key={k} type="button" disabled={!canEdit} aria-pressed={on} onClick={() => onPatch({ offerTypes: on ? spec.offerTypes.filter((x) => x !== k) : [...spec.offerTypes, k], ...(k === "sale" && !on && !spec.saleMode ? { saleMode: "both" as SaleMode } : {}) })} className={cn("rounded-full border px-3 py-1 text-xs font-medium", on ? "border-teal bg-teal text-white" : "border-border hover:bg-muted")}>{label}</button>;
+          return <button key={k} type="button" disabled={!canEdit} aria-pressed={on} onClick={() => onPatch({ offerTypes: on ? spec.offerTypes.filter((x) => x !== k) : [...spec.offerTypes, k], ...(k === "sale" && !on && !spec.saleMode ? { saleMode: "both" as SaleMode } : {}) })} className={cn("min-h-8 rounded-full border px-3 py-1 text-xs font-medium", on ? "border-teal bg-teal text-white" : "border-border hover:bg-muted")}>{label}</button>;
         })}
         {!spec.offerTypes.some((x) => x === "service" || x === "sale" || x === "rental") && <span className="text-xs text-destructive">{L("اختر خدمة أو بيعاً أو تأجيراً على الأقل", "Choose service, sale or rental at least")}</span>}
       </div>

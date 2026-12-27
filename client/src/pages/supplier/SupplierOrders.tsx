@@ -14,7 +14,7 @@ import { n4, useSupplierOrg, type SupplierOutputs } from "./_shared";
 type Order = SupplierOutputs["orders"][number];
 
 function DispatchDialog({ order, onClose }: { order: Order | null; onClose: () => void }) {
-  const { L } = useI18n();
+  const { L, sys } = useI18n();
   const org = useSupplierOrg();
   const utils = trpc.useUtils();
   const warehouses = trpc.supplier.warehouses.useQuery(org.input, { enabled: Boolean(order && org.orgId) });
@@ -33,7 +33,7 @@ function DispatchDialog({ order, onClose }: { order: Order | null; onClose: () =
     <Dialog open={Boolean(order)} onOpenChange={(v) => { if (!v && !dispatch.isPending) onClose(); }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>{L("شحن بضاعة", "Dispatch goods")} — <Num>{order?.projectNo ?? ""}</Num></DialogTitle></DialogHeader>
-        <Field label={L("من مستودع", "From warehouse")} htmlFor="d-wh"><SimpleSelect id="d-wh" value={wh} onChange={setWh} options={(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` }))} /></Field>
+        <Field label={L("من مستودع", "From warehouse")} htmlFor="d-wh"><SimpleSelect id="d-wh" value={wh} onChange={setWh} options={(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${sys(w.name)}` }))} /></Field>
         <div className="space-y-2">{order?.lines.filter((l) => l.supplierProductId).map((l) => <div key={l.id} className="flex items-end gap-3">
           <div className="min-w-0 flex-1 text-sm"><p className="truncate font-medium">{l.description}</p><p className="text-xs text-muted-foreground">{L("مطلوب", "Ordered")} <Num>{n4(l.quantity)}</Num> · {L("تم شحنه", "Dispatched")} <Num>{n4(l.dispatched)}</Num></p></div>
           <Input aria-label={L("كمية الشحن", "Dispatch qty")} className="num w-28" dir="ltr" inputMode="decimal" value={qty[l.supplierProductId!] ?? ""} onChange={(e) => setQty((q) => ({ ...q, [l.supplierProductId!]: e.target.value.replace(/[^\d.]/g, "") }))} />

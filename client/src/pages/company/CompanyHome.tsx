@@ -104,7 +104,6 @@ export default function CompanyHome() {
       {header}
       <OrgPublishingNote org={o} />
       <SetupChecklist workspace="company" orgId={orgId} slim />
-      <SatisfactionPrompt accountKind="company" />
       {isNew ? (
         <StartSteps
           title={L("ثلاث خطوات لتبدأ الشراء باسم الشركة", "Three steps to start buying as the company")}
@@ -162,6 +161,8 @@ export default function CompanyHome() {
       )}
       {view === "full" && <SavingsCard orgId={orgId} />}
       <Note>{t("flags.free")} {t("m.noTaxInvoice")} {t("m.noFunds")}</Note>
+      {/* U4: the survey comes after the work, not before it */}
+      <SatisfactionPrompt accountKind="company" />
     </div>
   );
 }

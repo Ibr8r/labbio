@@ -1008,8 +1008,8 @@ export function FileUploader({
               </span>
               <button
                 type="button"
-                className="rounded p-1 hover:bg-muted"
-                aria-label={`remove ${f.name}`}
+                className="grid size-8 place-items-center rounded hover:bg-muted"
+                aria-label={`${L("إزالة", "Remove")}: ${f.name}`}
                 onClick={() => onChange(value.filter(x => x.id !== f.id))}
               >
                 <X className="size-4" />

@@ -262,6 +262,7 @@ const BuyerArea = area(function BuyerRoutes() {
   return (
     <Switch>
       <Route path="/app" component={BuyerDashboard} />
+      {/* D1: kept on purpose: old bookmarks and emails from before the assistant was removed land on the dashboard, not on a 404; nothing in the app links here */}
       <Route path="/app/ai">{() => <Redirect to="/app" replace />}</Route>
       <Route path="/app/pending" component={Pending} />
       <Route path="/app/transactions" component={Transactions} />

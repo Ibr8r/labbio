@@ -20,7 +20,7 @@ const STATUSES = ["open", "in_progress", "pending_user", "resolved", "closed"] a
 const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 
 function TicketsList() {
-  const { t, L } = useI18n();
+  const { t, L, sys } = useI18n();
   const [, nav] = useLocation();
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -33,7 +33,7 @@ function TicketsList() {
   const query = trpc.admin.tickets.useQuery({ page, pageSize, status: status ? status as typeof STATUSES[number] : "all", q: q || undefined, category: category || undefined, assigned, overdue: overdue || undefined });
   const columns : Column<TicketRow>[] = [
     { key: "number", header: L("رقم التذكرة", "Ticket number"), cell: (r: TicketRow) => <Num className="font-semibold text-teal">{r.ticketNo}</Num>, searchValue: (r: TicketRow) => r.ticketNo, sortValue: (r: TicketRow) => r.ticketNo },
-    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: TicketRow) => r.subject, searchValue: (r: TicketRow) => r.subject, sortValue: (r: TicketRow) => r.subject },
+    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: TicketRow) => sys(r.subject), searchValue: (r: TicketRow) => r.subject, sortValue: (r: TicketRow) => r.subject },
     { key: "user", header: L("المستخدم", "User"), cell: (r: TicketRow) => <div><p>{r.user?.name ?? L("مستخدم بدون اسم", "Unnamed user")}</p><p dir="ltr" className="text-xs text-muted-foreground">{r.user?.email ?? r.userId}</p></div>, searchValue: (r: TicketRow) => `${r.user?.name ?? ""} ${r.user?.email ?? ""} ${r.userId}` },
     { key: "category", header: L("الفئة", "Category"), cell: (r: TicketRow) => ticketCategoryLabel(r.category, L), searchValue: (r: TicketRow) => ticketCategoryLabel(r.category, L) },
     { key: "priority", header: L("الأولوية", "Priority"), cell: (r: TicketRow) => <Tag tone={priorityTone(r.priority)}>{priorityLabel(r.priority, L)}</Tag>, searchValue: (r: TicketRow) => r.priority },
@@ -59,7 +59,7 @@ function TicketsList() {
 }
 
 function TicketDetail({ id }: { id: string }) {
-  const { t, L } = useI18n();
+  const { t, L, sys } = useI18n();
   const me = useMe();
   const utils = trpc.useUtils();
   const query = trpc.support.get.useQuery({ id });
@@ -82,9 +82,9 @@ function TicketDetail({ id }: { id: string }) {
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!detail) return <ErrorState title={L("لم يُعثر على التذكرة","Ticket not found")} onRetry={() => void query.refetch()} />;
   return <div className="space-y-6">
-    <PageHeader title={<Num>{detail.ticketNo}</Num>} subtitle={detail.subject} back={<Link href="/admin/tickets" className="inline-flex items-center gap-2 text-sm text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{t("nav.tickets")}</Link>} badge={<StatusBadge kind="ticket" status={detail.status} />} actions={<Button variant="outline" disabled={query.isFetching || mutation.isPending} onClick={() => { setNextStatus(""); setNextPriority(""); setAssignee("unchanged"); setOtherAssignee(""); setEditOpen(true); }}>{L("تعديل التذكرة","Edit ticket")}</Button>} />
+    <PageHeader title={<Num>{detail.ticketNo}</Num>} subtitle={sys(detail.subject)} back={<Link href="/admin/tickets" className="inline-flex items-center gap-2 text-sm text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{t("nav.tickets")}</Link>} badge={<StatusBadge kind="ticket" status={detail.status} />} actions={<Button variant="outline" disabled={query.isFetching || mutation.isPending} onClick={() => { setNextStatus(""); setNextPriority(""); setAssignee("unchanged"); setOtherAssignee(""); setEditOpen(true); }}>{L("تعديل التذكرة","Edit ticket")}</Button>} />
     <Section title={L("بيانات التذكرة","Ticket information")}><KV items={[
-      { k: L("الموضوع","Subject"), v: detail.subject },
+      { k: L("الموضوع","Subject"), v: sys(detail.subject) },
       { k: L("حالة التذكرة","Ticket status"), v: <StatusBadge kind="ticket" status={detail.status} /> },
       { k: L("الأولوية","Priority"), v: <Tag tone={priorityTone(detail.priority)}>{priorityLabel(detail.priority, L)}</Tag> },
       { k: L("الفئة","Category"), v: ticketCategoryLabel(detail.category, L) },

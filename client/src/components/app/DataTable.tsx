@@ -49,11 +49,11 @@ export function DataTable<T>({
   dense,
   className,
   footer,
-  mobileCards,
+  mobileCards: mobileCardsProp,
   bare,
 }: {
   data: T[] | undefined;
-  /** below the md breakpoint, show each row as a card (label: value) instead of a wide table */
+  /** below the md breakpoint, show each row as a card (label: value) instead of a wide table; on by default past three columns */
   mobileCards?: boolean;
   /** a short list: no search box, filters or export row */
   bare?: boolean;
@@ -133,6 +133,8 @@ export function DataTable<T>({
   // Those cells are rendered once, hidden, inside this table (so every provider and translation applies), and read back.
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLTableSectionElement>(null);
+  // U1: on a phone a table of more than three columns reads as cards (each row a card), unless the page says otherwise
+  const mobileCards = mobileCardsProp ?? columns.filter((c) => !c.hideOnMobile).length > 3;
   const textCols = columns.filter((c) => c.key !== "actions");
   function exportCsv() {
     if (textCols.every((c) => c.csv)) return finishExport(null);
@@ -249,7 +251,7 @@ export function DataTable<T>({
                       aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
                     >
                       {c.sortValue ? (
-                        <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => toggleSort(c.key)}>
+                        <button type="button" className="relative inline-flex items-center gap-1 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] hover:text-foreground" onClick={() => toggleSort(c.key)}>
                           {c.header}
                           {sort?.key === c.key ? sort.dir === "asc" ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden /> : <ArrowUpDown className="size-3.5 opacity-60" aria-hidden />}
                         </button>

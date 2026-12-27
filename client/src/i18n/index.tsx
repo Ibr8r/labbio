@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { dict } from "./dict";
 import { EXTRA_LANGS, type ExtraLang } from "./extraLangs";
+import { sysText } from "@shared/systemText";
 
 export type Locale = "ar" | "en";
 
@@ -16,6 +17,8 @@ type Ctx = {
   L: (ar: string | null | undefined, en: string | null | undefined) => string;
   /** pick the right field of a bilingual DB row (nameAr/nameEn, labelAr/labelEn or ar/en) */
   bi: (row: Bilingual | null | undefined) => string;
+  /** L1: a text the platform stored for itself (deleted account, first warehouse, deletion ticket) in the reader's language */
+  sys: (value: string | null | undefined) => string;
   /** Urdu or Hindi shown over the English interface (provider pages are translated; the rest stays in English). */
   extra: ExtraLang | null;
   setExtra: (l: ExtraLang | null) => void;
@@ -98,9 +101,10 @@ export function I18nProvider({ children, defaultLocale }: { children: ReactNode;
   const L = useCallback((ar: string | null | undefined, en: string | null | undefined) => (locale === "ar" ? (ar ?? "") : extra && inExtra ? inExtra(extra, en ?? "") : (en ?? "")), [locale, extra, inExtra]);
   const bi = useCallback((row: Bilingual | null | undefined) => (row ? (locale === "ar" ? row.nameAr ?? row.labelAr ?? row.ar ?? row.nameEn ?? row.labelEn ?? row.en ?? "" : row.nameEn ?? row.labelEn ?? row.en ?? row.nameAr ?? row.labelAr ?? row.ar ?? "") : ""), [locale]);
 
+  const sys = useCallback((value: string | null | undefined) => sysText(value, locale), [locale]);
   const value = useMemo<Ctx>(
-    () => ({ locale, dir, isRTL: dir === "rtl", setLocale, toggleLocale: () => setLocale(locale === "ar" ? "en" : "ar"), t, L, bi, extra, setExtra }),
-    [locale, dir, setLocale, t, L, bi, extra, setExtra],
+    () => ({ locale, dir, isRTL: dir === "rtl", setLocale, toggleLocale: () => setLocale(locale === "ar" ? "en" : "ar"), t, L, bi, sys, extra, setExtra }),
+    [locale, dir, setLocale, t, L, bi, sys, extra, setExtra],
   );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

@@ -44,7 +44,7 @@ function WarehouseDialog({ row, open, onOpenChange, onSaved }: { row: WarehouseR
 }
 
 function MoveDialog({ mode, onClose, warehouses, products, onSaved, preset }: { mode: Mode | null; onClose: () => void; warehouses: WarehouseRow[]; products: Array<{ id: string; name: string; sku: string | null }>; onSaved: () => void; preset?: { productId?: string; warehouseId?: string } }) {
-  const { L } = useI18n();
+  const { L, sys } = useI18n();
   const org = useSupplierOrg();
   const [f, setF] = useState({ productId: "", warehouseId: "", toWarehouseId: "", quantity: "", reason: "", reorderPoint: "" });
   useEffect(() => { if (mode) setF({ productId: preset?.productId ?? products[0]?.id ?? "", warehouseId: preset?.warehouseId ?? warehouses[0]?.id ?? "", toWarehouseId: "", quantity: "", reason: "", reorderPoint: "" }); }, [mode, preset, products, warehouses]);
@@ -55,7 +55,7 @@ function MoveDialog({ mode, onClose, warehouses, products, onSaved, preset }: { 
   const qtyOk = mode === "adjustment" ? /^-?\d{1,14}(\.\d{1,4})?$/.test(f.quantity) && Number(f.quantity) !== 0 : /^\d{1,14}(\.\d{1,4})?$/.test(f.quantity) && Number(f.quantity) > 0;
   const valid = Boolean(f.productId && f.warehouseId && qtyOk && (mode === "transfer" ? f.toWarehouseId && f.toWarehouseId !== f.warehouseId : f.reason.trim().length >= 2));
   const title: Record<Mode, string> = { receipt: L("استلام بضاعة", "Receive goods"), adjustment: L("تسوية رصيد (+/−)", "Stock adjustment (+/−)"), reservation: L("حجز كمية", "Reserve quantity"), release: L("فك حجز", "Release reservation"), transfer: L("تحويل بين مستودعين", "Transfer between warehouses") };
-  const whOpts = warehouses.filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` }));
+  const whOpts = warehouses.filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${sys(w.name)}` }));
   return (
     <Dialog open={Boolean(mode)} onOpenChange={(v) => { if (!v && !pending) onClose(); }}>
       <DialogContent className="sm:max-w-lg">
@@ -81,7 +81,7 @@ function MoveDialog({ mode, onClose, warehouses, products, onSaved, preset }: { 
 type Balance = { key: string; productId: string; name: string; sku: string | null; warehouseId: string | null; warehouse: string; quantity: string; reserved: string; available: number; reorderPoint: string };
 
 export default function SupplierInventory() {
-  const { L, locale } = useI18n();
+  const { L, locale, sys } = useI18n();
   const org = useSupplierOrg();
   const utils = trpc.useUtils();
   const enabled = Boolean(org.orgId);
@@ -106,7 +106,7 @@ export default function SupplierInventory() {
 
   const balanceCols: Column<Balance>[] = [
     { key: "p", header: L("المنتج", "Product"), cell: (b) => <div><p className="font-medium">{b.name}</p>{b.sku && <p className="text-xs text-muted-foreground" dir="ltr">{b.sku}</p>}</div>, sortValue: (b) => b.name, searchValue: (b) => `${b.name} ${b.sku ?? ""}`, csv: (b) => b.name },
-    { key: "w", header: L("المستودع", "Warehouse"), cell: (b) => b.warehouse, sortValue: (b) => b.warehouse, csv: (b) => b.warehouse },
+    { key: "w", header: L("المستودع", "Warehouse"), cell: (b) => sys(b.warehouse), sortValue: (b) => sys(b.warehouse), csv: (b) => sys(b.warehouse) },
     { key: "q", header: L("الرصيد", "On hand"), cell: (b) => <Num>{n4(b.quantity)}</Num>, sortValue: (b) => Number(b.quantity), csv: (b) => b.quantity },
     { key: "r", header: L("محجوز", "Reserved"), cell: (b) => <Num>{n4(b.reserved)}</Num>, sortValue: (b) => Number(b.reserved), csv: (b) => b.reserved },
     { key: "a", header: L("المتاح", "Available"), cell: (b) => <span className="flex items-center gap-2"><Num>{String(b.available)}</Num>{b.available <= Number(b.reorderPoint) && <Tag tone="red">{L("تحت الحد", "Low")}</Tag>}</span>, sortValue: (b) => b.available, csv: (b) => b.available },
@@ -132,7 +132,7 @@ export default function SupplierInventory() {
       <Section title={L("المستودعات", "Warehouses")} actions={canStock && <Button size="sm" variant="outline" onClick={() => setWhDialog({ open: true, row: null })}><Plus className="size-4" aria-hidden />{L("مستودع", "Warehouse")}</Button>}>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {(warehouses.data ?? []).map((w) => <div key={w.id} className={`surface flex items-start justify-between gap-3 p-4 transition ${whFilter === w.id ? "ring-2 ring-teal" : ""}`}>
-            <button type="button" aria-pressed={whFilter === w.id} onClick={() => setWhFilter(whFilter === w.id ? "" : w.id)} className="min-w-0 flex-1 text-start"><p className="flex items-center gap-2 font-semibold"><Warehouse className="size-4 text-teal" aria-hidden />{w.name}</p><p className="mt-1 text-xs text-muted-foreground" dir="ltr">{w.code}{w.city ? ` · ${w.city}` : ""}</p><p className="mt-2 text-sm"><Num>{w.lines}</Num> {L("صنف", "items")} · <Num>{n4(w.units)}</Num> {L("وحدة", "units")}</p></button>
+            <button type="button" aria-pressed={whFilter === w.id} onClick={() => setWhFilter(whFilter === w.id ? "" : w.id)} className="min-w-0 flex-1 text-start"><p className="flex items-center gap-2 font-semibold"><Warehouse className="size-4 text-teal" aria-hidden />{sys(w.name)}</p><p className="mt-1 text-xs text-muted-foreground" dir="ltr">{w.code}{w.city ? ` · ${w.city}` : ""}</p><p className="mt-2 text-sm"><Num>{w.lines}</Num> {L("صنف", "items")} · <Num>{n4(w.units)}</Num> {L("وحدة", "units")}</p></button>
             <div className="flex flex-col items-end gap-2">{!w.isActive && <Tag>{L("متوقف", "Inactive")}</Tag>}{canStock && <button type="button" aria-label={`${L("تعديل", "Edit")} ${w.name}`} className="rounded p-1 hover:bg-muted" onClick={() => setWhDialog({ open: true, row: w })}><Pencil className="size-4" aria-hidden /></button>}</div>
           </div>)}
         </div>
