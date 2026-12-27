@@ -116,6 +116,7 @@ export const NOTIFICATION_TYPES = [
   "quote.final_round_closed",
   "quote.new",
   "quote.not_selected",
+  "quote.restored",
   "quote.revised",
   "quote.revision_requested",
   "quote.withdrawn",

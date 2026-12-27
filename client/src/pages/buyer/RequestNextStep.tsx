@@ -24,10 +24,12 @@ type Props = {
   canAwardRest: boolean;
   openQuestions: number;
   onTab: (tab: string) => void;
+  /** E2E-F1: an award was cancelled before signing and the buyer decides what happens next */
+  decision?: { partial: boolean } | null;
 };
 
 /** One clear action for the request as it stands now: the first thing the buyer reads on the page. */
-export function RequestNextStep({ request: r, base, offers, sealed, deadline, serverOffsetMs, projects, canEdit, canPublish, editable, canInviteBack, canAwardRest, openQuestions, onTab }: Props) {
+export function RequestNextStep({ request: r, base, offers, sealed, deadline, serverOffsetMs, projects, canEdit, canPublish, editable, canInviteBack, canAwardRest, openQuestions, onTab, decision }: Props) {
   const { L } = useI18n();
   const stageLabel = useStageLabels();
   const count = offers?.length ?? 0;
@@ -40,7 +42,12 @@ export function RequestNextStep({ request: r, base, offers, sealed, deadline, se
   let hint: ReactNode = null;
   let action: ReactNode = null;
 
-  if (r.status === "draft") {
+  if (decision && !decision.partial) {
+    tone = "amber"; icon = <Scale className="size-5" aria-hidden />;
+    title = L("أُلغيت الترسية: القرار لك", "The award was cancelled: your decision");
+    hint = L("اختر عرضاً آخر، أو اطلب تجديد العروض المنتهية، أو أعد فتح المنافسة بموعد جديد، أو ألغِ الطلب.", "Choose another offer, ask for lapsed offers to be renewed, re-open the competition with a new deadline, or cancel the request.");
+    action = <Button onClick={() => document.querySelector("[data-testid=award-recovery]")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{L("اتخذ القرار", "Decide")}<ArrowRight className="size-4 rtl:rotate-180" aria-hidden /></Button>;
+  } else if (r.status === "draft") {
     icon = <Pencil className="size-5" aria-hidden />;
     title = L("أكمل طلبك وانشره", "Finish your request and publish it");
     hint = L("المسودة لا يراها أي مزوّد حتى تنشرها.", "No provider sees a draft until you publish it.");

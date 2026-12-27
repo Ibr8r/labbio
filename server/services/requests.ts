@@ -876,7 +876,15 @@ export const requestRouter = router({
       if ((await tx.select({ id: s.tenders.id }).from(s.tenders).where(eq(s.tenders.requestId, r.id)).limit(1)).length) throw badRequest("Tenders keep their own timing: use an addendum instead");
       const offers = Number(((await tx.execute(sql`SELECT COUNT(*) c FROM quotations WHERE requestId = ${r.id} AND status NOT IN ('draft','withdrawn')`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
       const reopen = r.status === "closed";
-      if (!(r.status === "published" || (reopen && offers === 0))) throw badRequest("Only an open request, or one that closed with no offer, can be extended");
+      // E2E-F1: a request whose award was cancelled before signing can also be re-opened with a new deadline
+      // loaded here: awardRecovery reaches deals, which registers on this module (no import cycle at load time)
+      const { recoveryState, restoreOffersTx } = await import("./awardRecovery");
+      const recovery = reopen && offers > 0 ? await recoveryState(tx, r.id) : null;
+      const afterCancel = !!recovery?.deciding && recovery.canReopen;
+      if (!(r.status === "published" || (reopen && (offers === 0 || afterCancel)))) throw badRequest("Only an open request, one that closed with no offer, or one whose award was cancelled can be extended");
+      // the providers whose offers lost to the cancelled award are the eligible participants: their offers come back
+      // so they can revise or withdraw, and each hears only about their own offer (withdrawn/excluded ones stay out)
+      if (afterCancel && recovery!.restorable.length) await restoreOffersTx(tx, a, r.id, recovery!.restorable.map((o) => o.id), "Request re-opened with a new deadline after the award was cancelled");
       const from = Math.max(Date.now(), new Date(r.quotesDeadline).getTime());
       const deadline = new Date(from + input.days * 86400_000);
       const version = r.version + 1;
@@ -1228,6 +1236,11 @@ export async function cancelRequestTx(tx: DbOrTx, a: Actor, id: string, reason: 
   const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, id)))[0];
   if (!r) throw notFound("Request");
   assertOwnerOrOrg(a, r, "request.cancel");
+  // E2E-F1: cancelling the request must never take down a part that is already awarded to someone else
+  if (["partially_awarded", "awarded", "in_progress"].includes(r.status)) {
+    const live = await tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.requestId, id), eq(s.awards.status, "active"))).limit(1);
+    if (live.length) throw badRequest("Other parts of this request are awarded: end the open items without award instead of cancelling the request");
+  }
   try {
     assertTransition(REQUEST_SM, r.status as never, "cancelled", "buyer");
   } catch (e) {

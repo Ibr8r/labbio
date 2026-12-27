@@ -14,7 +14,7 @@ export function ExtendDeadline({ requestId, reopen }: { requestId: string; reope
       toast.success(res.reopened
         ? L(`أُعيد فتح الطلب حتى ${fmtDateTime(res.quotesDeadline, "ar")}، وأبلغنا المزودين المطابقين.`, `Re-opened until ${fmtDateTime(res.quotesDeadline, "en")}; matching providers were told.`)
         : L(`صار آخر موعد للعروض ${fmtDateTime(res.quotesDeadline, "ar")}.`, `Offers now close ${fmtDateTime(res.quotesDeadline, "en")}.`));
-      await Promise.all([utils.request.get.invalidate({ id: requestId }), utils.request.mine.invalidate(), utils.pending.invalidate()]);
+      await Promise.all([utils.request.get.invalidate({ id: requestId }), utils.request.mine.invalidate(), utils.pending.invalidate(), utils.award.recovery.invalidate({ requestId }), utils.quote.compare.invalidate({ requestId })]);
     },
     onError: (e) => toast.error(errMsg(e, t)),
   });

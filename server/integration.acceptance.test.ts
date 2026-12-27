@@ -10608,3 +10608,170 @@ suite("WF-N1: «مغلقة مالياً» follows the engine's financial closing
     expect(dash.completed).toBe(t.complete + t.closed);
   });
 });
+
+/* ========================================================================================== */
+/**
+ * E2E review of b25c6d6 (docs/review/e2e-review-b25c6d6-ar.md): the fixes, each with its proof.
+ * F1/N2/U3: an award cancelled before signing hands the request back to the buyer, who decides.
+ */
+suite("E2E-F1: after an award is cancelled before signing, the buyer decides", () => {
+  let bu: User, bc: Caller;
+  let P: Array<Awaited<ReturnType<typeof newProvider>>> = [];
+  const cat = () => catIds["air-conditioning-installation"];
+  const lines = (items: Array<{ id: string }>, price: string) => [
+    { description: "Split AC unit 1.5 ton, supply and install", quantity: "2", unitPrice: price, requestItemId: items[0].id },
+    { description: "Copper piping 5 metre run", quantity: "1", unitPrice: "100", requestItemId: items[1].id },
+  ];
+  const qStatus = async (id: string) => (await db().select().from(s.quotations).where(eq(s.quotations.id, id)))[0].status;
+  const reqStatus = async (id: string) => (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, id)))[0].status;
+  type Rec = { deciding: boolean; restorable: Array<{ id: string; expired: boolean }>; canReopen: boolean; canCancel: boolean; canCloseRemaining: boolean; cancelledAwards: Array<{ awardNo: string; reason: string | null; cancelledAt: Date | null }> };
+
+  it("sets up a buyer and four providers", async () => {
+    bu = await mkUser("F1 Buyer", "user", `f1-buyer-${Date.now()}@labbio.test`);
+    bc = caller(bu);
+    P = [];
+    for (let i = 0; i < 4; i++) P.push(await newProvider(`F1-${i}`, cat()));
+  });
+
+  it("cancelling the award keeps the request for the buyer's decision; only offers that lost to it can come back, by choice", async () => {
+    const r = await publish(bc, reqInput(cat(), { title: "F1 award cancelled before signing" }));
+    const items = await reqItems(r.id);
+    const q = [] as string[];
+    for (const [i, p] of P.entries()) q.push(await quoteFor(p.c, r.id, lines(items, String(1000 + i * 100))));
+    await P[3].c.quote.withdraw({ quotationId: q[3], reason: "We can no longer take this job" } as never);
+    const aw = (await bc.award.accept({ quotationId: q[1], confirm: true })) as unknown as { awardId: string; contractId: string; projectId: string };
+    expect(await qStatus(q[0])).toBe("rejected");
+    // nothing to decide before a cancellation
+    expect(((await bc.award.recovery({ requestId: r.id })) as Rec).deciding).toBe(false);
+    await expect(bc.award.restoreOffers({ requestId: r.id, quotationIds: [q[0]], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    await bc.award.cancel({ id: aw.awardId, reason: "The provider cannot start before next month" });
+    expect(await reqStatus(r.id)).toBe("closed");
+    // the cancelled award, its contract, project and audit trail stay
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, aw.awardId)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "award.cancel"), eq(s.auditLogs.entityId, aw.awardId)))).length).toBe(1);
+    // nothing came back by itself
+    expect(await qStatus(q[0])).toBe("rejected");
+    expect(await qStatus(q[3])).toBe("withdrawn");
+
+    const rec = (await bc.award.recovery({ requestId: r.id })) as Rec;
+    expect(rec.deciding).toBe(true);
+    expect(rec.canReopen && rec.canCancel).toBe(true);
+    expect(rec.canCloseRemaining).toBe(false);
+    expect(rec.cancelledAwards[0].reason).toBe("The provider cannot start before next month");
+    expect(rec.cancelledAwards[0].cancelledAt).toBeTruthy();
+    // the cancelled award's own offer and the withdrawn one are not offered
+    expect(rec.restorable.map((o) => o.id).sort()).toEqual([q[0], q[2]].sort());
+    // the buyer sees the evaluation again in the transaction engine; the provider whose award was undone sees it cancelled
+    expect(((await bc.transaction.state({ requestId: r.id, account: "buyer" } as never)) as unknown as { stage: string }).stage).toBe("evaluation");
+
+    // nobody else can decide or see the options
+    await expect(P[0].c.award.restoreOffers({ requestId: r.id, quotationIds: [q[0]], confirm: true })).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    await expect(caller(otherBuyer).award.recovery({ requestId: r.id })).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    // a withdrawn offer, or the cancelled award's own, cannot be brought back
+    await expect(bc.award.restoreOffers({ requestId: r.id, quotationIds: [q[3]], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(bc.award.restoreOffers({ requestId: r.id, quotationIds: [q[1]], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // the buyer brings back one offer and awards it
+    const res = (await bc.award.restoreOffers({ requestId: r.id, quotationIds: [q[0]], confirm: true })) as { restored: number };
+    expect(res.restored).toBe(1);
+    expect(await qStatus(q[0])).toBe("submitted");
+    expect(await qStatus(q[2])).toBe("rejected");
+    const notes = await db().select().from(s.notifications).where(eq(s.notifications.type, "quote.restored"));
+    const mine = notes.filter((n) => n.userId === P[0].u.id);
+    expect(mine.length).toBe(1);
+    expect(notes.some((n) => n.userId === P[2].u.id)).toBe(false);
+    // the provider's notice names no other offer, price or provider
+    expect(`${mine[0].bodyEn} ${mine[0].bodyAr}`).not.toMatch(new RegExp(`${P[1].displayName}|1100|${P[2].displayName}`));
+    const aw2 = (await bc.award.accept({ quotationId: q[0], confirm: true })) as unknown as { projectId: string; requestStatus: string };
+    expect(aw2.requestStatus).toBe("awarded");
+    expect(((await bc.award.recovery({ requestId: r.id })) as Rec).deciding).toBe(false);
+    expect((await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.action, "award.restore_offers"), eq(s.auditLogs.requestId, r.id)))).length).toBe(1);
+  });
+
+  it("a lapsed offer comes back as expired and returns to the comparison through the renewal request", async () => {
+    const r = await publish(bc, reqInput(cat(), { title: "F1 lapsed offer after award cancel" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(P[0].c, r.id, lines(items, "1000"));
+    const qb = await quoteFor(P[1].c, r.id, lines(items, "1200"));
+    const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { awardId: string };
+    await bc.award.cancel({ id: aw.awardId, reason: "The site is not ready for installation yet" });
+    await db().update(s.quotations).set({ validUntil: new Date(Date.now() - day) }).where(eq(s.quotations.id, qb));
+    const rec = (await bc.award.recovery({ requestId: r.id })) as Rec;
+    expect(rec.restorable).toEqual([expect.objectContaining({ id: qb, expired: true })]);
+    await bc.award.restoreOffers({ requestId: r.id, quotationIds: [qb], confirm: true });
+    expect(await qStatus(qb)).toBe("expired");
+    await expect(bc.award.accept({ quotationId: qb, confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await bc.quote.requestExtension({ quotationId: qb });
+    await P[1].c.quote.extendValidity({ quotationId: qb, validUntil: inDays(20) });
+    expect(await qStatus(qb)).toBe("submitted");
+    expect(((await bc.award.accept({ quotationId: qb, confirm: true })) as unknown as { requestStatus: string }).requestStatus).toBe("awarded");
+  });
+
+  it("re-opening with a new deadline brings the eligible participants back and tells them; cancelling records the reason", async () => {
+    const r = await publish(bc, reqInput(cat(), { title: "F1 reopen after award cancel" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(P[0].c, r.id, lines(items, "1000"));
+    const qb = await quoteFor(P[1].c, r.id, lines(items, "1200"));
+    const qc = await quoteFor(P[2].c, r.id, lines(items, "1300"));
+    await P[2].c.quote.withdraw({ quotationId: qc, reason: "Withdrawn before the award" } as never);
+    const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { awardId: string };
+    await bc.award.cancel({ id: aw.awardId, reason: "Scope changed, the buyer wants new prices" });
+    const ext = (await bc.request.extendDeadline({ id: r.id, days: 7 })) as { reopened: boolean };
+    expect(ext.reopened).toBe(true);
+    expect(await reqStatus(r.id)).toBe("published");
+    expect(await qStatus(qb)).toBe("submitted");
+    expect(await qStatus(qc)).toBe("withdrawn");
+    expect((await db().select().from(s.notifications).where(and(eq(s.notifications.userId, P[1].u.id), eq(s.notifications.type, "quote.restored")))).length).toBeGreaterThan(0);
+
+    // a second request: the buyer cancels it for good, with the reason recorded
+    const r2 = await publish(bc, reqInput(cat(), { title: "F1 cancel after award cancel" }));
+    const it2 = await reqItems(r2.id);
+    const qx = await quoteFor(P[0].c, r2.id, lines(it2, "1000"));
+    const aw2 = (await bc.award.accept({ quotationId: qx, confirm: true })) as unknown as { awardId: string };
+    await bc.award.cancel({ id: aw2.awardId, reason: "Project postponed indefinitely" });
+    await bc.request.cancel({ id: r2.id, reason: "The villa is being sold; no work needed" });
+    expect(await reqStatus(r2.id)).toBe("cancelled");
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, r2.id)))[0].cancelledReason).toBe("The villa is being sold; no work needed");
+  });
+
+  it("partial award: cancelling one part leaves the other parts untouched and only its lines go back to the buyer", async () => {
+    const r = await publish(bc, reqInput(cat(), { title: "F1 partial award, one part cancelled", allowPartialAward: true }));
+    const items = await reqItems(r.id);
+    const qx = await quoteFor(P[0].c, r.id, lines(items, "1000"));
+    const qy = await quoteFor(P[1].c, r.id, lines(items, "1100"));
+    const qz = await quoteFor(P[2].c, r.id, lines(items, "1200"));
+    const ax = (await bc.award.accept({ quotationId: qx, itemIds: [items[0].id], confirm: true })) as unknown as { awardId: string; projectId: string; requestStatus: string };
+    expect(ax.requestStatus).toBe("partially_awarded");
+    const ay = (await bc.award.accept({ quotationId: qy, itemIds: [items[1].id], confirm: true })) as unknown as { awardId: string; requestStatus: string };
+    expect(ay.requestStatus).toBe("awarded");
+    expect(await qStatus(qz)).toBe("rejected");
+    const awardY = (await db().select().from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.quotationId, qy))))[0];
+    await bc.award.cancel({ id: awardY.id, reason: "The piping provider cannot meet the schedule" });
+    expect(await reqStatus(r.id)).toBe("partially_awarded");
+    // the other part carries on
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, ax.awardId)))[0].status).toBe("active");
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, ax.projectId)))[0].status).toBe("awaiting_confirmation");
+    const rec = (await bc.award.recovery({ requestId: r.id })) as Rec;
+    expect(rec.deciding).toBe(true);
+    expect(rec.canCancel).toBe(false);
+    expect(rec.canCloseRemaining).toBe(true);
+    expect(rec.restorable.map((o) => o.id)).toEqual([qz]);
+    // cancelling the whole request would take down the live part: refused
+    await expect(bc.request.cancel({ id: r.id, reason: "Trying to cancel everything" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await bc.award.restoreOffers({ requestId: r.id, quotationIds: [qz], confirm: true });
+    const az = (await bc.award.accept({ quotationId: qz, itemIds: [items[1].id], confirm: true })) as unknown as { requestStatus: string };
+    expect(az.requestStatus).toBe("awarded");
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, ax.awardId)))[0].status).toBe("active");
+  });
+
+  it("after a signature the award cannot be cancelled as an award: the contract ends through a dispute", async () => {
+    const r = await publish(bc, reqInput(cat(), { title: "F1 cancel after signing refused" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(P[0].c, r.id, lines(items, "1000"));
+    const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { awardId: string; contractId: string };
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "F1 Buyer" });
+    await expect(bc.award.cancel({ id: aw.awardId, reason: "Changed my mind after signing" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/dispute/) });
+  });
+});

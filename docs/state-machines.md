@@ -40,7 +40,7 @@ Column and services: quotations.status — quotes, auction, requests (award, can
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | — (final) | — |
 | `accepted` | — (final) | — |
-| `rejected` | — (final) | — |
+| `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
 ### CONTRACT_SM
@@ -230,7 +230,7 @@ Column and services: quotations.status of an auction offer — auction (a new bi
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | `revised` | provider |
 | `accepted` | — (final) | — |
-| `rejected` | — (final) | — |
+| `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
 ### BID_SM

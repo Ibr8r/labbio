@@ -9,6 +9,7 @@ import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, 
 import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
+import { awardRecoveryProcedures, LOST_TO_AWARD } from "./awardRecovery";
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -217,7 +218,7 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   // R5: offers through their machine; the request moves once its new part exists (settleRequestStatus, below)
   await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: "accepted", by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { decidedAt: now } });
   if (allDone) {
-    for (const from of OPEN_QUOTE_STATES) await moveAll(tx, { sm: QUOTE_SM, table: s.quotations, where: eq(s.quotations.requestId, r.id), from, to: "rejected", by: "system", set: { decidedAt: now, decisionReason: "Another offer was selected", lossReasons } });
+    for (const from of OPEN_QUOTE_STATES) await moveAll(tx, { sm: QUOTE_SM, table: s.quotations, where: eq(s.quotations.requestId, r.id), from, to: "rejected", by: "system", set: { decidedAt: now, decisionReason: LOST_TO_AWARD, lossReasons } });
   }
   // contract
   const cType = r.requestType === "rental" ? "rental_agreement" : r.requestType === "supply" ? "purchase_order" : "service_contract";
@@ -292,6 +293,7 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
 }
 
 export const awardRouter = router({
+  ...awardRecoveryProcedures,
   /** Buyer accepts a quotation (full or partial). Atomic: award + contract + project + milestones + identity reveal + audit. */
   accept: actorProcedure
     .input(
@@ -384,7 +386,8 @@ export const awardRouter = router({
       const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either", "quote.decide");
       if (x.status !== "active") throw badRequest("Award is not active");
       const c = await first(tx.select().from(s.contracts).where(eq(s.contracts.awardId, x.id)));
-      if (c && (c.buyerSignedAt || c.providerSignedAt)) throw badRequest("A signed contract cannot be cancelled here; open a dispute or support ticket");
+      // once either side signed, the award is a contract: it ends through the contract's dispute and settlement, not here
+      if (c && (c.buyerSignedAt || c.providerSignedAt)) throw badRequest("A signed contract cannot be cancelled as an award; end it through a dispute on the project, where staff settle it");
       const p = await first(tx.select().from(s.projects).where(eq(s.projects.awardId, x.id)));
       if (p && p.status !== "awaiting_confirmation") throw badRequest("Work has started; use the dispute or support flow");
       if (side === "provider") throw forbidden("Only the buyer or staff can cancel an award");
@@ -397,10 +400,14 @@ export const awardRouter = router({
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
       // WF-N6: with other parts still live the request stays partially awarded (the restored lines can be awarded
       // again); with none it is closed, the decision back with the buyer, as before
-      await settleRequestStatus(tx, x.requestId, a.user.id);
-      await notifySides(tx, { buyers: [x.buyerUserId], providers: [x.providerUserId] }, { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo}.` }, { buyer: `/app/requests/${x.requestId}`, provider: `/provider/quotes` });
-      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason });
-      return { ok: true };
+      // E2E-F1: nothing is closed for good. With no live part left the request is closed, awaiting the buyer's decision
+      // (choose another offer, renew lapsed ones, re-open with a new deadline, or cancel with a reason); the other offers
+      // stay where they are until the buyer brings them back (awardRecovery)
+      const requestStatus = await settleRequestStatus(tx, x.requestId, a.user.id);
+      await notify(tx, [x.buyerUserId], { type: "award.cancelled", titleEn: "Award cancelled: your decision is needed", titleAr: "أُلغيت الترسية: القرار لك", bodyEn: `Award ${x.awardNo} was cancelled. Choose another offer, renew lapsed offers, re-open the request or cancel it.`, bodyAr: `أُلغيت الترسية ${x.awardNo}. اختر عرضاً آخر، أو اطلب تجديد العروض المنتهية، أو أعد فتح الطلب، أو ألغِه.`, link: `/app/requests/${x.requestId}`, priority: "high" });
+      await notify(tx, [x.providerUserId], { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled before signing: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo} قبل التوقيع.`, link: `/provider/quotes` });
+      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason, after: { requestStatus, contractId: c?.id ?? null, projectId: p?.id ?? null } });
+      return { ok: true, requestStatus };
     });
   }),
 });

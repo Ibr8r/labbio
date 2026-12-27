@@ -35,7 +35,9 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
   withdrawn: { to: [], by: [] },
   accepted: { to: [], by: [] },
-  rejected: { to: [], by: [] },
+  // E2E-F1: an offer that lost to an award later cancelled before signing comes back only by the buyer's choice
+  // (awardRecovery.restoreOffers / reopen): to the comparison, or as expired when its validity lapsed meanwhile
+  rejected: { to: ["submitted", "revised", "shortlisted", "expired"], by: ["buyer"] },
   // an expired offer comes back only when its provider extends it at the buyer's request (quote.extendValidity)
   expired: { to: ["submitted", "revised", "shortlisted"], by: ["provider"] },
 };

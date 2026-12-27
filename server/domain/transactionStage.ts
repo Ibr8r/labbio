@@ -290,7 +290,9 @@ export function motherStage(f: MotherFacts): MotherState {
   } else {
     const stages = new Set<TxStage>(live.map((p) => p.stage));
     if (remaining) stages.add(remaining);
-    if (!stages.size) stage = "cancelled"; // every part cancelled and nothing left to award
+    // every part cancelled: while the request is back with the buyer (an award undone before signing, E2E-F1) the buyer
+    // sees the evaluation again; otherwise, or for the provider whose award was undone, the part is cancelled
+    if (!stages.size) stage = pre && pre !== "cancelled" && f.viewer === "buyer" ? pre : "cancelled";
     else stage = stages.size === 1 ? [...stages][0] : "multi";
   }
 
