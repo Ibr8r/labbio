@@ -34,7 +34,16 @@ describe("brand: LabiBid / لبيبد", () => {
   });
 
   it("no visible text still says labbio (technical keys such as labbio-theme or x-labbio-account are fine)", () => {
-    const files = execSync("git ls-files client/src client/index.html server shared", { cwd: root, encoding: "utf8" }).split("\n")
+    // the same folders with or without git (the demo image's pre-deploy gate has no git and no .git)
+    const listed = (() => {
+      try { return execSync("git ls-files client/src client/index.html server shared", { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n"); }
+      catch {
+        const walk = (d: string): string[] => fs.readdirSync(path.join(root, d), { withFileTypes: true })
+          .flatMap((e) => (e.name === "node_modules" ? [] : e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+        return [...walk("client/src"), "client/index.html", ...walk("server"), ...walk("shared")];
+      }
+    })();
+    const files = listed
       .filter((f) => /\.(tsx?|html)$/.test(f) && !f.endsWith(".test.ts") && f !== "server/_core/env.ts" && f !== "server/seed.ts");
     const hits: string[] = [];
     for (const f of files) {
