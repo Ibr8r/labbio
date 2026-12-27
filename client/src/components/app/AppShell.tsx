@@ -47,11 +47,11 @@ import {
   Undo2,
   BarChart3,
   type LucideIcon,
-  BellRing, FileSignature, UserPlus, Tags, UsersRound, KeyRound, ShieldAlert, Mail } from "lucide-react";
+  BellRing, ChevronDown, FileSignature, UserPlus, Tags, UsersRound, KeyRound, ShieldAlert, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { MY_SETTINGS, SETTINGS, SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, isSettingsPath, settingsPaths } from "./SettingsTabs";
+import { MY_SETTINGS, SETTINGS, SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, hubTabs, isSettingsPath, settingsPaths } from "./SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Workspace } from "@/lib/me";
@@ -66,67 +66,71 @@ import { QuickSearch, type SearchPage } from "./QuickSearch";
 import { AskLabiBid } from "./AskLabiBid";
 import { TOURS } from "@/lib/tours";
 
-/** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
-type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
+/**
+ * group: the sidebar section an item belongs to (WF-3). The first three items (dashboard, waiting for you, my transactions)
+ * have no group; each functional section below is a heading that can be folded. Every page keeps its own address.
+ */
+type NavGroup = "buy" | "sell" | "ops" | "supply" | "money" | "team";
 type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup; /** shown only when the server says the part is on for the account in use (the server still refuses every call) */ gate?: "market" };
 const GROUP_LABEL: Record<NavGroup, [string, string]> = {
-  work: ["العمل", "Work"], store: ["المتجر", "Store"], team: ["الفريق", "Team"],
-  deals: ["المال والتواصل", "Money & messages"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
+  buy: ["المشتريات والمنافسات", "Purchasing & competitions"], sell: ["المنافسات والعروض", "Competitions & offers"],
+  ops: ["المشاريع والعمليات", "Projects & operations"], supply: ["التوريد والتسليم", "Supply & delivery"],
+  money: ["العقود والمالية", "Contracts & finance"], team: ["الإدارة", "Administration"],
 };
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
-    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/app/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
-    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 3, group: "work" },
-    { to: "/app/projects", labelKey: "nav.projects", icon: Package, mobile: 4, group: "work" },
-    { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
-    { to: "/app/sites", labelKey: "nav.sites", icon: Home, group: "work" },
-    { to: "/app/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "work" },
-    { to: "/app/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
-    { to: "/app/contracts", labelKey: "nav.moneyHub", icon: ScrollText, group: "deals" },
-    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/app/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 3 },
+    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 4, group: "buy" },
+    { to: "/app/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "buy" },
+    { to: "/app/sites", labelKey: "nav.sites", icon: Home, group: "buy" },
+    { to: "/app/market", labelKey: "nav.market", icon: BarChart3, group: "buy", gate: "market" },
+    { to: "/app/projects", labelKey: "nav.projectsMine", icon: Package, group: "ops" },
+    { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "ops" },
+    { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/app/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   provider: [
-    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/provider/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
-    { to: "/provider/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "work" },
-    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, mobile: 4, group: "work" },
-    { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
-    { to: "/provider/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
-    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
-    { to: "/provider/packages", labelKey: "nav.packages", icon: Tags, group: "work" },
-    { to: "/provider/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "work" },
-    { to: "/provider/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
-    { to: "/provider/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
-    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/provider/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 4 },
+    { to: "/provider/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "sell" },
+    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, group: "sell" },
+    { to: "/provider/packages", labelKey: "nav.packages", icon: Tags, group: "sell" },
+    { to: "/provider/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "sell" },
+    { to: "/provider/market", labelKey: "nav.market", icon: BarChart3, group: "sell", gate: "market" },
+    { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "ops" },
+    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "ops" },
+    { to: "/provider/warranties", labelKey: "nav.warrantiesGiven", icon: ShieldCheck, group: "ops" },
+    { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/provider/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   company: [
-    { to: "/company", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/company/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
-    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
-    { to: "/company/tenders", labelKey: "nav.tenders", icon: Landmark, group: "work" },
-    { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
-    { to: "/company/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "work" },
-    { to: "/company/approvals", labelKey: "nav.teamHub", icon: Users, shortKey: "nav.approvals", mobile: 4, group: "work" },
-    { to: "/company/market", labelKey: "nav.market", icon: BarChart3, group: "work", gate: "market" },
-    { to: "/company/contracts", labelKey: "nav.money", icon: CreditCard, group: "deals" },
-    { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/company", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/company/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 3 },
+    { to: "/company/requests", labelKey: "nav.purchasing", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 4, group: "buy" },
+    { to: "/company/market", labelKey: "nav.market", icon: BarChart3, group: "buy", gate: "market" },
+    { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "ops" },
+    { to: "/company/warranties", labelKey: "nav.warrantiesCo", icon: ShieldCheck, group: "ops" },
+    { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: ScrollText, group: "money" },
+    { to: "/company/invoices", labelKey: "nav.finance", icon: CreditCard, group: "money" },
+    { to: "/company/approvals", labelKey: "nav.teamHub", icon: Users, shortKey: "nav.approvals", group: "team" },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/supplier/transactions", labelKey: "nav.transactions", icon: Workflow, group: "work" },
-    { to: "/supplier/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
-    { to: "/supplier/quotes", labelKey: "nav.quotesHub", icon: PenLine, group: "work" },
-    { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", mobile: 4, group: "store" },
-    { to: "/supplier/orders", labelKey: "nav.ordersHub", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "store" },
-    { to: "/supplier/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "store" },
-    { to: "/supplier/market", labelKey: "nav.market", icon: BarChart3, group: "store", gate: "market" },
-    { to: "/supplier/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
-    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/supplier/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 4 },
+    { to: "/supplier/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", group: "sell" },
+    { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine, group: "sell" },
+    { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", group: "sell" },
+    { to: "/supplier/market", labelKey: "nav.market", icon: BarChart3, group: "sell", gate: "market" },
+    { to: "/supplier/orders", labelKey: "nav.ordersHub", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "supply" },
+    { to: "/supplier/projects", labelKey: "nav.supplyProjects", icon: Package, group: "supply" },
+    { to: "/supplier/warranties", labelKey: "nav.warrantiesGiven", icon: ShieldCheck, group: "supply" },
+    { to: "/supplier/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/supplier/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   admin: [
     { to: "/admin", labelKey: "nav.dashboard", icon: Gauge, end: true },
@@ -155,21 +159,25 @@ const NAV: Record<Workspace, NavItem[]> = {
   ],
 };
 
-/** The two items at the foot of every account's menu: all settings in one place, and help (support and disputes). */
+/** The foot of every account's menu: messages, all settings in one place, and help (support and disputes). */
 const FOOT: Record<Exclude<Workspace, "admin">, NavItem[]> = {
   buyer: [
+    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/account/phone", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("buyer") },
     { to: "/app/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   provider: [
+    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/provider/profile", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("provider") },
     { to: "/provider/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   company: [
+    { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/company/settings", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("company") },
     { to: "/company/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   supplier: [
+    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/supplier/company", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("supplier") },
     { to: "/supplier/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
@@ -226,35 +234,77 @@ function useGatedNav(items: NavItem[]): NavItem[] {
   return useMemo(() => items.filter((i) => !i.gate || on), [items, on]);
 }
 
+/** Folded sidebar sections of a workspace, kept on this device (a section with the open page never folds). */
+const foldKey = (ws: Workspace) => `labbio.navFolded.${ws}`;
+function useFolded(ws: Workspace): [Set<string>, (g: string) => void] {
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(foldKey(ws)) ?? "[]") as string[]); } catch { return new Set(); }
+  });
+  useEffect(() => {
+    try { setFolded(new Set(JSON.parse(localStorage.getItem(foldKey(ws)) ?? "[]") as string[])); } catch { setFolded(new Set()); }
+  }, [ws]);
+  const toggle = (g: string) => setFolded((cur) => {
+    const next = new Set(cur);
+    if (next.has(g)) next.delete(g); else next.add(g);
+    try { localStorage.setItem(foldKey(ws), JSON.stringify([...next])); } catch { /* storage off: folding lasts for this page only */ }
+    return next;
+  });
+  return [folded, toggle];
+}
+
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
   const { t, L } = useI18n();
   const pending = usePendingCount(ws);
   const items = useNavItems(ws);
+  const [folded, toggle] = useFolded(ws);
+  // the sections in menu order, each with its items; the items without a section come first
+  const sections = useMemo(() => {
+    const out: Array<{ group?: NavGroup; items: NavItem[] }> = [];
+    for (const item of items) {
+      const last = out[out.length - 1];
+      if (last && last.group === item.group) last.items.push(item); else out.push({ group: item.group, items: [item] });
+    }
+    return out;
+  }, [items]);
+  const link = (item: NavItem) => {
+    const active = isActive(loc, item);
+    const I = item.icon;
+    return (
+      <Link
+        key={item.to}
+        href={item.to}
+        data-nav={item.to}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+          dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "relative bg-accent font-semibold text-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-[3px] before:rounded-full before:bg-[var(--acc)]" : "text-foreground/80 hover:bg-muted",
+        )}
+      >
+        <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
+        <span className="truncate">{t(item.labelKey)}</span>
+        {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
+      </Link>
+    );
+  };
   return (
-    <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")}>
-      {items.map((item, i) => {
-        const active = isActive(loc, item);
-        const I = item.icon;
-        const heading = item.group && item.group !== items[i - 1]?.group ? GROUP_LABEL[item.group] : null;
+    <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")} data-testid="side-nav">
+      {sections.map((sec, i) => {
+        if (!sec.group) return <Fragment key={`top-${i}`}>{sec.items.map(link)}</Fragment>;
+        const g = sec.group;
+        const [ar, en] = GROUP_LABEL[g];
+        const holdsPage = sec.items.some((item) => isActive(loc, item));
+        const open = holdsPage || !folded.has(g);
+        const id = `nav-sec-${ws}-${g}`;
         return (
-          <Fragment key={item.to}>
-          {heading && <p className={cn("px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide", i > 0 && "mt-3", dark ? "text-sidebar-foreground/50" : "text-muted-foreground")}>{L(heading[0], heading[1])}</p>}
-          <Link
-            key={item.to}
-            href={item.to}
-            data-nav={item.to}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "relative bg-accent font-semibold text-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-[3px] before:rounded-full before:bg-[var(--acc)]" : "text-foreground/80 hover:bg-muted",
-            )}
-          >
-            <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
-            <span className="truncate">{t(item.labelKey)}</span>
-            {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
-          </Link>
-          </Fragment>
+          <div key={g} className="mt-3" data-nav-group={g}>
+            <button type="button" onClick={() => { if (!holdsPage) toggle(g); }} aria-expanded={open} aria-controls={id} aria-disabled={holdsPage || undefined}
+              className={cn("flex w-full items-center gap-1 rounded-md px-3 pb-1 pt-0.5 text-start text-[11px] font-semibold uppercase tracking-wide", dark ? "text-sidebar-foreground/50" : "text-muted-foreground", !holdsPage && "hover:text-foreground")}>
+              <span className="flex-1 truncate">{L(ar, en)}</span>
+              <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90 rtl:rotate-90")} aria-hidden />
+            </button>
+            {open && <div id={id} className="flex flex-col gap-0.5">{sec.items.map(link)}</div>}
+          </div>
         );
       })}
     </nav>
@@ -422,7 +472,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (ws === "admin") return [];
     const nav = [...navOfWs, ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
     const settings = [...SETTINGS[ws], ...MY_SETTINGS].map((s) => ({ to: s.to.startsWith("/account") ? accountHref(s.to, ws) : s.to, label: `${L("الإعدادات", "Settings")} · ${L(s.ar, s.en)}`, icon: s.icon ?? Settings }));
-    return [...nav, ...settings];
+    const tabs = hubTabs(ws).map((h) => ({ to: h.to, label: L(h.ar, h.en), icon: FileText }));
+    return [...nav, ...tabs, ...settings];
   }, [ws, t, L, navOfWs]);
   // provider and merchant pages act as their own account's competition profile (sent with every call)
   const accountKey = useAccountKey();

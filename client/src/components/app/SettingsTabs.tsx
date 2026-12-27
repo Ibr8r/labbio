@@ -79,28 +79,32 @@ export function isSettingsPath(ws: Workspace, path: string) {
  */
 const HUBS: Record<Ws, Tab[][]> = {
   buyer: [
-    [{ to: "/app/contracts", ar: "العقود", en: "Contracts" }, { to: "/app/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/app/support", ar: "الدعم", en: "Support" }, { to: "/app/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   provider: [
+    // WF-3: auctions are a way of competing, so they sit with the opportunities, not as a section of their own
     [{ to: "/provider/opportunities", ar: "الفرص", en: "Opportunities" }, { to: "/provider/auctions", ar: "المزادات", en: "Auctions" }],
-    [{ to: "/provider/contracts", ar: "العقود", en: "Contracts" }, { to: "/provider/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/provider/support", ar: "الدعم", en: "Support" }, { to: "/provider/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   company: [
+    // WF-3: tenders are one way of buying: one «purchasing» section with its tabs
+    [{ to: "/company/requests", ar: "طلبات الشراء", en: "Purchase requests" }, { to: "/company/tenders", ar: "المناقصات", en: "Tenders" }],
     [{ to: "/company/approvals", ar: "الموافقات", en: "Approvals" }, { to: "/company/members", ar: "الأعضاء", en: "Members" }],
-    [{ to: "/company/contracts", ar: "العقود وأوامر الشراء", en: "Contracts & LPOs" }, { to: "/company/invoices", ar: "الفواتير", en: "Invoices" }, { to: "/company/reports", ar: "تقرير الإنفاق", en: "Spend report" }],
+    [{ to: "/company/invoices", ar: "الفواتير", en: "Invoices" }, { to: "/company/reports", ar: "تقرير الإنفاق", en: "Spend report" }],
     [{ to: "/company/support", ar: "الدعم", en: "Support" }, { to: "/company/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   supplier: [
     [{ to: "/supplier/opportunities", ar: "الفرص", en: "Opportunities" }, { to: "/supplier/auctions", ar: "المزادات", en: "Auctions" }],
-    [{ to: "/supplier/quotes", ar: "عروضي", en: "My quotes" }, { to: "/supplier/projects", ar: "المشاريع", en: "Projects" }],
     [{ to: "/supplier/catalog", ar: "المنتجات", en: "Products" }, { to: "/supplier/inventory", ar: "المخزون", en: "Inventory" }, { to: "/supplier/reports", ar: "التقارير", en: "Reports" }],
     [{ to: "/supplier/orders", ar: "الطلبات", en: "Orders" }, { to: "/supplier/returns", ar: "المرتجعات", en: "Returns" }],
-    [{ to: "/supplier/contracts", ar: "العقود", en: "Contracts" }, { to: "/supplier/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/supplier/support", ar: "الدعم", en: "Support" }, { to: "/supplier/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
 };
+/** Every page reached only through a section's tabs (for quick search). */
+export function hubTabs(ws: Workspace): Tab[] {
+  if (ws === "admin") return [];
+  return HUBS[ws].flatMap((h) => h.slice(1));
+}
 /** The other pages that a menu item stands for (its hub), so the item stays marked on all of them. */
 export function hubOf(ws: Workspace, to: string): string[] {
   if (ws === "admin") return [];
