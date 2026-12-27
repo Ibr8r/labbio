@@ -22,7 +22,7 @@ const WORD_AR: Record<string, string> = {
   "Deletion request": "طلب الحذف", "Cost center": "مركز التكلفة", Device: "الجهاز", Document: "المستند", Flag: "الإعداد", "Maintenance plan": "خطة الصيانة", Member: "العضو", "Stand-in": "التفويض", Alert: "التنبيه", Message: "الرسالة", Order: "الطلبية",
   Organization: "الشركة", "Outbox event": "حدث الإرسال", Page: "الصفحة", Product: "المنتج", Project: "المشروع", Provider: "المزوّد",
   Question: "السؤال", Quotation: "العرض", Report: "البلاغ", Request: "الطلب", Resource: "العنصر", Return: "المرتجع", Review: "التقييم",
-  Round: "الجولة", "Supplier organization": "الجهة الموردة", Tender: "المناقصة", Ticket: "التذكرة", User: "المستخدم", Visit: "الزيارة",
+  Round: "الجولة", "Supplier organization": "الجهة الموردة", Tender: "المناقصة", Ticket: "التذكرة", Transaction: "المعاملة", User: "المستخدم", Visit: "الزيارة",
   Warehouse: "المستودع", message: "الرسالة", report: "البلاغ", answer: "الإجابة", question: "السؤال", note: "الملاحظة",
   owner: "المالك", admin: "مدير", manager: "مدير", member: "عضو", viewer: "مشاهد", finance: "مالية", approver: "معتمِد", requester: "مقدّم طلبات",
 };

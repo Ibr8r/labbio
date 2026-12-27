@@ -9479,3 +9479,296 @@ suite("R2: post-award state machines (concurrency, invalid moves, audit trail)",
   });
 });
 
+
+/* ------------------------------------------------------------------------------------------ */
+suite("WF-1: transaction stage engine — read only, every account, partial and multi-provider awards, groups, isolation", () => {
+  const cat = () => catIds["hvac-maintenance-cleaning"];
+  type St = Awaited<ReturnType<Caller["transaction"]["state"]>>;
+  const st = (c: Caller, requestId: string, account?: string) => c.transaction.state({ requestId, account } as never) as Promise<St>;
+  let pa: Awaited<ReturnType<typeof newProvider>>, pb: Awaited<ReturnType<typeof newProvider>>, pc: Awaited<ReturnType<typeof newProvider>>;
+  let buyer: User, bc: Caller, outsider: Caller;
+  const two = [
+    { description: "Split AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 },
+    { description: "Drain line flush", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 1 },
+    { description: "Filter replacement", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 2 },
+  ];
+  /** Rows a read must never add or change: counts, and the stored statuses of this transaction's records. */
+  const snapshot = async (requestId: string) => {
+    const count = async (t: Parameters<ReturnType<ReturnType<typeof db>["select"]>["from"]>[0]) => Number((await db().select({ c: sql<number>`COUNT(*)` }).from(t))[0].c);
+    const counts = await Promise.all([s.auditLogs, s.notifications, s.projects, s.contracts, s.invoices, s.payments, s.serviceRequests, s.quotations, s.changeOrders, s.disputes, s.outboxEvents].map(count));
+    const req = await db().select({ status: s.serviceRequests.status, updatedAt: s.serviceRequests.updatedAt }).from(s.serviceRequests).where(eq(s.serviceRequests.id, requestId));
+    const prj = await db().select({ id: s.projects.id, status: s.projects.status, updatedAt: s.projects.updatedAt }).from(s.projects).where(eq(s.projects.requestId, requestId)).orderBy(s.projects.id);
+    const ctr = await db().select({ id: s.contracts.id, status: s.contracts.status }).from(s.contracts).where(eq(s.contracts.requestId, requestId)).orderBy(s.contracts.id);
+    return JSON.stringify({ counts, req, prj, ctr });
+  };
+
+  beforeAll(async () => {
+    if (!ISOLATED) return;
+    pa = await newProvider("WF-A", cat(), ["DXB"]);
+    pb = await newProvider("WF-B", cat(), ["DXB"]);
+    pc = await newProvider("WF-C", cat(), ["DXB"]);
+    buyer = await mkUser("WF buyer", "user", `wf-buyer-${Date.now()}@labbio.test`);
+    bc = caller(buyer);
+    outsider = caller(await mkUser("WF outsider", "user", `wf-out-${Date.now()}@labbio.test`));
+  }, 90_000);
+
+  it("individual buyer and provider: one transaction moves competition → evaluation → contract → preparation → execution → delivery → settlement → aftercare, and reading moves nothing", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(bc, reqInput(cat(), { items: two.slice(0, 2) }))).id;
+    let b = await st(bc, reqId);
+    expect(b).toMatchObject({ viewer: "buyer", stage: "competition", bucket: "active", method: "rfq", variant: "service", competition: { steps: ["receiving"], phase: "receiving" }, parts: [] });
+    // outsiders, and a provider without an offer, get the same answer as for a missing transaction
+    await expect(st(outsider, reqId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(st(pa.c, reqId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(st(outsider, "z".repeat(26))).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const items = await reqItems(reqId);
+    const qa = await quoteFor(pa.c, reqId, [{ description: "Clean two units", quantity: "2", unitPrice: "100", requestItemId: items[0].id }, { description: "Flush drain", quantity: "1", unitPrice: "50", requestItemId: items[1].id }]);
+    await quoteFor(pb.c, reqId, [{ description: "Clean two units", quantity: "2", unitPrice: "120", requestItemId: items[0].id }, { description: "Flush drain", quantity: "1", unitPrice: "60", requestItemId: items[1].id }]);
+    expect(await st(pa.c, reqId)).toMatchObject({ viewer: "provider", stage: "competition", parts: [] });
+    await db().update(s.serviceRequests).set({ quotesDeadline: agoSec(1) }).where(eq(s.serviceRequests.id, reqId));
+    await bc.quote.close({ requestId: reqId });
+    expect((await st(bc, reqId)).stage).toBe("evaluation");
+    const before = await snapshot(reqId);
+    await st(bc, reqId); await st(pa.c, reqId); await st(pb.c, reqId);
+    expect(await snapshot(reqId)).toBe(before);
+
+    const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { contractId: string; projectId: string };
+    b = await st(bc, reqId);
+    expect(b).toMatchObject({ stage: "contract", bucket: "active", waitingOnMe: true });
+    expect(b.parts).toHaveLength(1);
+    expect(b.parts[0]).toMatchObject({ projectId: aw.projectId, contractId: aw.contractId, side: "buyer", stage: "contract", closing: { executionDone: "no", acceptanceDone: "no", finalClosed: "no" } });
+    expect(b.parts[0].actions).toContain("contract.sign");
+    // the losing provider sees «not awarded» and nothing of the winner's part
+    const lost = await st(pb.c, reqId);
+    expect(lost).toMatchObject({ viewer: "provider", stage: "not_awarded", bucket: "done", parts: [] });
+    expect(JSON.stringify(lost)).not.toContain(aw.projectId);
+    // by project id: the same answer for its parties, NOT_FOUND for anyone else
+    expect(((await pa.c.transaction.state({ projectId: aw.projectId } as never)) as St).requestId).toBe(reqId);
+    await expect(pb.c.transaction.state({ projectId: aw.projectId } as never)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(outsider.transaction.state({ projectId: aw.projectId } as never)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF Buyer" });
+    expect((await st(bc, reqId)).parts[0].actions).not.toContain("contract.sign");
+    expect((await st(pa.c, reqId)).parts[0]).toMatchObject({ side: "provider", stage: "contract", waitingOnMe: true });
+    await pa.c.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF Provider" });
+    expect((await st(pa.c, reqId)).parts[0]).toMatchObject({ stage: "preparation", actions: expect.arrayContaining(["project.start"]) });
+    await pa.c.project.start({ id: aw.projectId });
+    expect((await st(bc, reqId)).stage).toBe("execution");
+    // a pending change order runs alongside execution: a flag, not a stage
+    const co = await pa.c.project.proposeChange({ projectId: aw.projectId, description: "Add one more unit to the cleaning", priceDelta: "105", timeDeltaDays: 0 });
+    b = await st(bc, reqId);
+    expect(b).toMatchObject({ stage: "execution", flags: { changeOrderPending: 1 } });
+    expect(b.parts[0].flags.changeOrderPending).toBe(true);
+    expect(b.parts[0].actions).toContain("change.decide");
+    await bc.project.decideChange({ changeOrderId: co.id, approve: true });
+    const ms = ((await pa.c.project.get({ id: aw.projectId })) as unknown as { milestones: Array<{ id: string }> }).milestones;
+    for (const m of ms) {
+      await pa.c.project.completeMilestone({ projectId: aw.projectId, milestoneId: m.id });
+      if (m === ms[0]) expect((await st(bc, reqId)).parts[0]).toMatchObject({ stage: "execution", waitingOnMe: true, actions: expect.arrayContaining(["milestone.accept"]) });
+      await bc.project.decideMilestone({ milestoneId: m.id, accept: true });
+    }
+    await pa.c.project.submitDelivery({ projectId: aw.projectId, type: "service_receipt", notes: "Done" } as never);
+    b = await st(bc, reqId);
+    expect(b.parts[0]).toMatchObject({ stage: "delivery", closing: { executionDone: "yes", acceptanceDone: "no" }, dims: { delivery: "submitted" }, actions: expect.arrayContaining(["delivery.accept"]) });
+    const rc = (await db().select().from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, aw.projectId)))[0];
+    await bc.project.decideDelivery({ receiptId: rc.id, accept: true });
+    // completed but not invoiced: «تسوية», not closed — the request itself says «completed»
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].status).toBe("completed");
+    b = await st(bc, reqId);
+    expect(b).toMatchObject({ stage: "settlement", bucket: "active" });
+    expect(b.parts[0].closing).toEqual({ executionDone: "yes", acceptanceDone: "yes", financialClosed: "no", finalClosed: "no" });
+    expect(b.parts[0].reasons).toContain("not_yet_claimed");
+    // the value is the current one (original + approved change), not the contract total alone
+    const contract = (await db().select().from(s.contracts).where(eq(s.contracts.id, aw.contractId)))[0];
+    expect(money(b.parts[0].finance!.current)).toBe(money(Number(contract.total) + 105));
+    // invoice + a reported payment: still not closed until the provider confirms it
+    const inv = (await pa.c.billing.createInvoice({ projectId: aw.projectId, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
+    const pay = (await bc.billing.reportPayment({ invoiceId: inv.id, amount: money(b.parts[0].finance!.current), method: "bank_transfer", idempotencyKey: `wf-pay-${Date.now()}` })) as { id: string };
+    const pv = await st(pa.c, reqId);
+    expect(pv.parts[0]).toMatchObject({ stage: "settlement", flags: { awaitingConfirmation: true }, waitingOnMe: true, pending: expect.arrayContaining(["confirm_payment"]) });
+    expect(pv.parts[0].reasons).toContain("awaiting_confirmation");
+    await pa.c.billing.confirmPayment({ paymentId: pay.id, accept: true });
+    b = await st(bc, reqId);
+    // the request asked for a 12-month warranty: closed, then aftercare (not reopened)
+    expect(b).toMatchObject({ stage: "aftercare", bucket: "done" });
+    expect(b.parts[0]).toMatchObject({ closing: { financialClosed: "yes", finalClosed: "yes" }, dims: { warranty: "active" } });
+    expect(b.parts[0].steps.at(-1)).toBe("aftercare");
+    // a refund the provider opened reopens nothing but blocks the financial close while pending
+    await pa.c.billing.requestRefund({ paymentId: pay.id, amount: "10", reason: "Goodwill refund for a late visit" });
+    b = await st(bc, reqId);
+    expect(b.parts[0]).toMatchObject({ stage: "settlement", flags: { refundPending: true }, closing: { financialClosed: "no" } });
+    const before2 = await snapshot(reqId);
+    await st(bc, reqId); await st(pa.c, reqId); await st(pb.c, reqId);
+    expect(await snapshot(reqId)).toBe(before2);
+  });
+
+  it("every request type and competition method is named from its stored fields; no stage is invented for it", async () => {
+    if (!ISOLATED) return;
+    const one = [{ description: "One lot", quantity: "1", unit: "lot", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }];
+    const rental = await st(bc, (await publish(bc, reqInput(catIds["scaffolding-rental"], { title: "Rent steel scaffolding for a villa facade", description: "Scaffolding for facade painting of a two-storey villa in Dubai for about two months.", requestType: "rental", items: one }))).id);
+    expect(rental).toMatchObject({ variant: "rental", method: "rfq", stage: "competition" });
+    const rec = await st(bc, (await publish(bc, reqInput(cat(), { title: "Annual maintenance for four split AC units", description: "Quarterly cleaning and checks of four split AC units in our villa for one year.", requestType: "recurring", items: one }))).id);
+    expect(rec).toMatchObject({ variant: "recurring", stage: "competition" });
+    const sealed = await st(bc, (await publish(bc, reqInput(cat(), { competitionMode: "sealed", items: one }))).id);
+    expect(sealed).toMatchObject({ method: "sealed", competition: { steps: ["sealed_receiving", "sealed_opened"], phase: "sealed_receiving" } });
+    const auc = await st(bc, (await publish(bc, reqInput(cat(), { competitionMode: "auction", budget: "6000", quotesDeadline: inSec(300), items: one,
+      auction: { startAt: inSec(120), endAt: inSec(600), decrementType: "amount", decrementValue: "10", minBid: "500", maxBid: "5000", antiSnipeEnabled: false } }))).id);
+    expect(auc).toMatchObject({ method: "auction", competition: { phase: "auction_scheduled" } });
+    expect(auc.competition.auctionNo).toBeTruthy();
+    for (const x of [rental, rec, sealed, auc]) expect(x.parts).toEqual([]);
+  });
+
+  it("partial award to two providers: the buyer sees both parts and the lines still to award; each provider sees its own part only", async () => {
+    if (!ISOLATED) return;
+    const reqId = (await publish(bc, reqInput(cat(), { items: two, allowPartialAward: true }))).id;
+    const items = await reqItems(reqId);
+    const lines = (p: string) => items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: p, requestItemId: it.id }));
+    const qa = await quoteFor(pa.c, reqId, lines("100"));
+    const qb = await quoteFor(pb.c, reqId, lines("90"));
+    const a1 = (await bc.award.accept({ quotationId: qa, itemIds: [items[0].id], confirm: true })) as unknown as { projectId: string; contractId: string };
+    let b = await st(bc, reqId);
+    expect(b).toMatchObject({ stage: "multi", remaining: "evaluation", unawardedItems: 2, summary: { contract: 1 } });
+    const a2 = (await bc.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true })) as unknown as { projectId: string; contractId: string };
+    await bc.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "WF Buyer" });
+    await pa.c.contract.sign({ id: a1.contractId, confirmRead: true, typedName: "WF A" });
+    await pa.c.project.start({ id: a1.projectId });
+    b = await st(bc, reqId);
+    // starting one part moves the request to in_progress (deals.ts), so the third line can no longer be awarded:
+    // it is counted, but not shown as a stage that cannot happen (WF-N6)
+    expect((await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, reqId)))[0].status).toBe("in_progress");
+    expect(b).toMatchObject({ stage: "multi", remaining: null, unawardedItems: 1, summary: { execution: 1, contract: 1 } });
+    expect(b.parts.map((p) => p.projectId).sort()).toEqual([a1.projectId, a2.projectId].sort());
+    const va = await st(pa.c, reqId);
+    expect(va).toMatchObject({ viewer: "provider", stage: "execution", remaining: null, unawardedItems: 0 });
+    expect(va.parts.map((p) => p.projectId)).toEqual([a1.projectId]);
+    expect(JSON.stringify(va)).not.toContain(a2.projectId);
+    expect(JSON.stringify(va)).not.toContain(a2.contractId);
+    const vb = await st(pb.c, reqId);
+    expect(vb).toMatchObject({ stage: "contract" });
+    expect(vb.parts.map((p) => p.projectId)).toEqual([a2.projectId]);
+    expect(JSON.stringify(vb)).not.toContain(a1.projectId);
+    // a third provider with no offer sees nothing
+    await expect(st(pc.c, reqId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // a dispute on one part holds that part only; the mother keeps going and shows the flag
+    await bc.dispute.open({ projectId: a1.projectId, reason: "quality", description: "The first unit still smells after cleaning" } as never);
+    b = await st(bc, reqId);
+    expect(b).toMatchObject({ stage: "multi", bucket: "active", flags: { disputeOnPart: 1 }, summary: { held: 1, contract: 1 } });
+    const held = b.parts.find((p) => p.projectId === a1.projectId)!;
+    expect(held).toMatchObject({ stage: "held", flags: { disputeOpen: true } });
+    expect(held.disputeIds).toHaveLength(1);
+    expect((await st(pb.c, reqId)).flags.disputeOnPart).toBe(0);
+  });
+
+  it("company: roles see the stage within their account; a role without invoice rights gets no money figures; another account gets NOT_FOUND", async () => {
+    if (!ISOLATED) return;
+    const owner = await mkUser("WF co owner", "user", `wf-co-${Date.now()}@labbio.test`);
+    const oc = caller(owner);
+    const orgIdW = await companyFor(oc, { ...biz(), emirateCode: "DXB" });
+    await db().update(s.organizations).set({ verificationStatus: "verified" }).where(eq(s.organizations.id, orgIdW));
+    const emp = await mkUser("WF co employee", "user", `wf-emp-${Date.now()}@labbio.test`);
+    const fin = await mkUser("WF co finance", "user", `wf-fin-${Date.now()}@labbio.test`);
+    await db().insert(s.organizationMembers).values([
+      { id: newId(), orgId: orgIdW, userId: emp.id, orgRole: "employee", status: "active" },
+      { id: newId(), orgId: orgIdW, userId: fin.id, orgRole: "finance", status: "active" },
+    ] as never);
+    const reqId = (await publish(oc, reqInput(cat(), { buyerOrgId: orgIdW, items: two.slice(0, 1) }))).id;
+    const items = await reqItems(reqId);
+    const q = await quoteFor(pa.c, reqId, [{ description: "Clean units", quantity: "2", unitPrice: "100", requestItemId: items[0].id }]);
+    const aw = (await oc.award.accept({ quotationId: q, confirm: true })) as unknown as { projectId: string; contractId: string };
+    const acct = `company:${orgIdW}`;
+    const o = await st(oc, reqId, acct);
+    expect(o).toMatchObject({ viewer: "buyer", stage: "contract" });
+    expect(o.parts[0].finance).not.toBeNull();
+    const e = await st(caller(emp), reqId, acct);
+    expect(e).toMatchObject({ viewer: "buyer", stage: "contract" });
+    expect(e.parts[0].finance).toBeNull();
+    expect(e.parts[0].closing).toEqual(o.parts[0].closing); // the same stage, without the figures
+    expect((await st(caller(fin), reqId, acct)).parts[0].finance).not.toBeNull();
+    // the owner's personal account is not the company: nothing of it there
+    await expect(st(oc, reqId, "buyer")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the provider in its own account sees its part; in the buyer account it has none
+    expect((await st(pa.c, reqId, "provider")).parts.map((p) => p.projectId)).toEqual([aw.projectId]);
+    await expect(st(pa.c, reqId, "buyer")).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("merchant supply order: supply labels, a partial delivery is a flag while dispatch continues", async () => {
+    if (!ISOLATED) return;
+    const mu = await mkUser("WF merchant", "user", `wf-mer-${Date.now()}@labbio.test`);
+    const mc = caller(mu);
+    const mOrg = (await registerMerchant(mc, { ...biz(`WF Supplies ${Date.now()}`), name: `WF Supplies ${Date.now()}`, emirateCode: "DXB", licenseNo: `DED-WF-${Date.now()}`, categoryIds: [catIds["air-conditioning-installation"]], emirateCodes: ["DXB"] })).orgId;
+    const prof = (await db().select().from(s.providerProfiles).where(eq(s.providerProfiles.userId, mu.id)))[0];
+    await approveProvider(prof.id, "ok");
+    invalidateMatchCache();
+    const reqId = (await publish(bc, reqInput(catIds["air-conditioning-installation"], { title: "Supply two inverter split AC units", requestType: "supply" }))).id;
+    const items = await reqItems(reqId);
+    const q = await quoteFor(mc, reqId, items.map((it) => ({ description: it.description, quantity: it.quantity, unitPrice: "500", requestItemId: it.id })), { pricingModel: "unit_price" });
+    const aw = (await bc.award.accept({ quotationId: q, confirm: true })) as unknown as { projectId: string; contractId: string };
+    await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF Buyer" });
+    await mc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "WF Merchant" });
+    let m = await st(mc, reqId, `supplier:${mOrg}`);
+    expect(m).toMatchObject({ variant: "supply", viewer: "provider", stage: "preparation" });
+    expect(m.parts[0].labels).toEqual({ preparation: "prepare_shipment", execution: "dispatch" });
+    await mc.project.start({ id: aw.projectId });
+    await mc.project.submitDelivery({ projectId: aw.projectId, type: "partial_delivery", notes: "1 of 2 units delivered" } as never);
+    const b = await st(bc, reqId);
+    expect(b.parts[0]).toMatchObject({ stage: "execution", flags: { partialDeliveryWaiting: true }, actions: expect.arrayContaining(["delivery.accept"]) });
+    m = await st(mc, reqId, `supplier:${mOrg}`);
+    expect(m.parts[0]).toMatchObject({ stage: "execution", side: "provider" });
+    // the merchant's personal buyer account has nothing of this sale
+    await expect(st(mc, reqId, "buyer")).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("group request: organizer and each member see only their own share; no member's part, contract, invoice, address or contact leaks", async () => {
+    if (!ISOLATED) return;
+    const org = await mkUser("WF group organizer", "user", `wf-gorg-${Date.now()}@labbio.test`);
+    const oc = caller(org);
+    const n1 = await mkUser("WF neighbour one", "user", `wf-n1-${Date.now()}@labbio.test`);
+    const n2 = await mkUser("WF neighbour two", "user", `wf-n2-${Date.now()}@labbio.test`);
+    const one = () => reqInput(cat(), { title: "AC cleaning for our tower", description: "Deep cleaning of split AC units for several flats in the same tower in Dubai Marina.", items: [{ description: "AC unit deep cleaning", quantity: "2", unit: "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0 }] });
+    const draft = (await oc.request.saveDraft(one() as never)) as { id: string };
+    const { code } = await oc.groupRequest.open({ requestId: draft.id, units: 2 });
+    await caller(n1).groupRequest.join({ code, units: 3, addressLine: "Flat 2201, Pearl Tower" });
+    await caller(n2).groupRequest.join({ code, units: 1, addressLine: "Flat 707, Pearl Tower" });
+    // before award a member sees the shared stage, nothing else
+    expect((await st(oc, draft.id)).stage).toBe("draft");
+    expect(await st(caller(n1), draft.id)).toMatchObject({ viewer: "member", stage: "draft", parts: [] });
+    await publish(oc, { ...one(), id: draft.id } as never);
+    expect(await st(caller(n1), draft.id)).toMatchObject({ viewer: "member", stage: "competition", isGroup: true });
+    const items = await reqItems(draft.id);
+    const q = await quoteFor(pa.c, draft.id, [{ description: "AC unit deep cleaning", quantity: "6", unitPrice: "100", requestItemId: items[0].id }]);
+    await oc.award.accept({ quotationId: q, confirm: true });
+    const projects = await db().select().from(s.projects).where(eq(s.projects.requestId, draft.id));
+    const pOf = (u: number) => projects.find((p) => p.buyerUserId === u)!;
+    expect(projects).toHaveLength(3);
+    // a member settles their own share; the others' shares are untouched
+    await caller(n1).contract.sign({ id: pOf(n1.id).contractId, confirmRead: true, typedName: "WF N1" });
+    await pa.c.contract.sign({ id: pOf(n1.id).contractId, confirmRead: true, typedName: "WF A" });
+    await pa.c.project.start({ id: pOf(n1.id).id });
+    const inv = (await pa.c.billing.createInvoice({ projectId: pOf(n1.id).id, type: "invoice", dueInDays: 14 })) as { id: string };
+
+    const so = await st(oc, draft.id);
+    expect(so.viewer).toBe("buyer");
+    expect(so.parts.map((p) => p.projectId)).toEqual([pOf(org.id).id]);
+    const s1 = await st(caller(n1), draft.id);
+    expect(s1).toMatchObject({ viewer: "member", stage: "execution" });
+    expect(s1.parts.map((p) => p.projectId)).toEqual([pOf(n1.id).id]);
+    const s2 = await st(caller(n2), draft.id);
+    expect(s2).toMatchObject({ viewer: "member", stage: "contract" });
+    expect(s2.parts.map((p) => p.projectId)).toEqual([pOf(n2.id).id]);
+    for (const [view, mine] of [[so, org.id], [s1, n1.id], [s2, n2.id]] as const) {
+      const js = JSON.stringify(view);
+      for (const p of projects.filter((x) => x.buyerUserId !== mine)) {
+        expect(js).not.toContain(p.id);
+        expect(js).not.toContain(p.contractId);
+      }
+      if (mine !== n1.id) expect(js).not.toContain(inv.id);
+      for (const leak of ["Pearl Tower", "Al Wasl", "Gate code", "+971", "@labbio.test", "WF neighbour"]) expect(js).not.toContain(leak);
+    }
+    // the provider sees all three shares (it holds all three contracts)
+    expect((await st(pa.c, draft.id)).parts).toHaveLength(3);
+    // a neighbour of another group, or one who never joined, sees nothing
+    await expect(st(outsider, draft.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // the organizer still cannot open a member's project through the engine
+    await expect(oc.transaction.state({ projectId: pOf(n1.id).id } as never)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
