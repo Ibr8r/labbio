@@ -18,7 +18,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, newId, notFound, notify, type DbOrTx } from "./core";
-import { D, round2 } from "../domain/money";
+import { allocate, D, round2 } from "../domain/money";
 import { filterContactInfo } from "../domain/privacy";
 import { partyAccess } from "./deals";
 
@@ -48,13 +48,12 @@ export function visitDates(start: Date, termMonths: number, freq: keyof typeof M
 export function billingSchedule(plan: Pick<Plan, "startDate" | "termMonths" | "billingCycle">, total: string | number) {
   const step = plan.billingCycle === "upfront" ? plan.termMonths : MONTHS[plan.billingCycle];
   const n = Math.max(1, Math.ceil(plan.termMonths / step));
-  const share = D(round2(D(total).div(n)));
+  const amounts = allocate(total, Array.from({ length: n }, () => 1)); // equal shares, the last takes the remainder
   const rows = [];
   for (let i = 0; i < n; i++) {
     const from = addMonths(plan.startDate, i * step);
     const to = addMonths(plan.startDate, Math.min((i + 1) * step, plan.termMonths));
-    const amount = i === n - 1 ? D(total).minus(share.times(n - 1)) : share;
-    rows.push({ period: i + 1, from, to, amount: round2(amount) });
+    rows.push({ period: i + 1, from, to, amount: amounts[i] });
   }
   return rows;
 }

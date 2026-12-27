@@ -7108,6 +7108,10 @@ suite("scenario 72: my sites, urgent requests, group requests, site visits, subc
     expect(money(byBuyer(org.id).total)).toBe("210.00");
     expect(money(byBuyer(n1.id).total)).toBe("315.00");
     expect(money(byBuyer(late.id).total)).toBe("105.00");
+    // R5: each member's line is its own net + tax, and the members' lines add up to the awarded line (one split rule)
+    const memberLines = contracts.map((c) => ((c.snapshot as { items: Array<{ lineNet: string; taxAmount: string; lineTotal: string }> }).items)[0]);
+    for (const l of memberLines) expect(money(Number(l.lineNet) + Number(l.taxAmount))).toBe(money(l.lineTotal));
+    expect(money(memberLines.reduce((a, l) => a + Number(l.lineTotal), 0))).toBe(money(award.amount));
     // after award joining and leaving are closed
     await expect(caller(await mkUser("Too late neighbour")).groupRequest.join({ code, units: 1, addressLine: "Flat 100" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/closed/) });
     await expect(nc.groupRequest.leave({ requestId: draft.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });

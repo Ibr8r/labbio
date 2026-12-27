@@ -32,9 +32,9 @@ export type PaymentPlan = z.infer<typeof paymentPlanInput>;
 
 /** "30.5" → 3050 (hundredths of a percent). */
 export const pctToBp = (pct: string) => Math.round(Number(pct) * 100);
-/** "1234.5" → 123450 fils. */
-export const toFils = (v: string | number) => Math.round(Number(v) * 100);
-export const filsToStr = (f: number) => (f / 100).toFixed(2);
+/** "1234.5" → 123450 fils, and back: the shared money module (exact decimals, no float multiplication). */
+import { filsToStr, toFils } from "./money";
+export { filsToStr, toFils };
 
 /** Problems with a plan, in English (the server turns them into errors; the client shows them through the Arabic map). Empty = valid. */
 export function planProblems(plan: PaymentPlan, ctx: { itemNos?: number[]; total?: string | null; allowAmounts?: boolean; allowMilestones?: boolean; today?: string } = {}): string[] {

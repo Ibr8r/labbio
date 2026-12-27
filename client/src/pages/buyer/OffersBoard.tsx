@@ -1,3 +1,4 @@
+import { sumMoney } from "@shared/money";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { weekSummary } from "@shared/workSchedule";
 import { Award, Ban, Check, ChevronDown, Clock, Columns3, Eye, FileText, LayoutGrid, List, MessageSquare, Paperclip, RotateCcw, ShieldCheck, Star, X } from "lucide-react";
@@ -26,7 +27,7 @@ const MAX_COMPARE = 4;
 
 /** Transport and installation are charged on top of the item lines, so the card shows them on their own line. */
 function offerFees(o: { transportFee?: string | null; installationFee?: string | null }) {
-  return Number(o.transportFee ?? 0) + Number(o.installationFee ?? 0);
+  return Number(sumMoney([o.transportFee || 0, o.installationFee || 0])); // shared/money: exact to the fils
 }
 
 export type OfferActions = {

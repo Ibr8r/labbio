@@ -12,7 +12,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import { audit, isDup, newId, notify, type DbOrTx } from "./core";
 import { nextDocNo } from "../domain/docnum";
-import { D, round2 } from "../domain/money";
+import { D, round2, taxOn } from "../domain/money";
 import { withOwner } from "./projectOwner";
 import { INVOICE_SM } from "../domain/statemachine";
 import { moveStatus } from "./transitions";
@@ -92,9 +92,9 @@ export async function issueReturnCredits(tx: DbOrTx, projectId: string, actorUse
       ? items.map((i) => {
         const net = D(round2(D(i.quantity).times(i.unitPrice ?? 0).times(scale)));
         const rate = D(qLines.find((q) => q.productId && q.productId === i.productId)?.rate ?? fallbackRate(target));
-        return { description: `${r.returnNo}: ${i.description}`, quantity: i.quantity, net, rate, tax: D(round2(net.times(rate).div(100))) };
+        return { description: `${r.returnNo}: ${i.description}`, quantity: i.quantity, net, rate, tax: taxOn(net, rate) };
       })
-      : [{ description: `${r.returnNo}`, quantity: "1", net: D(round2(r.amount)), rate: fallbackRate(target), tax: D(round2(D(r.amount).times(fallbackRate(target)).div(100))) }];
+      : [{ description: `${r.returnNo}`, quantity: "1", net: D(round2(r.amount)), rate: fallbackRate(target), tax: taxOn(round2(r.amount), fallbackRate(target)) }];
     const subtotal = lines.reduce((a, l) => a.plus(l.net), D(0));
     const taxTotal = lines.reduce((a, l) => a.plus(l.tax), D(0));
     const total = subtotal.plus(taxTotal);

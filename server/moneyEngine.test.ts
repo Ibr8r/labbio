@@ -74,3 +74,32 @@ describe("contract tax basis for claims and invoices (F1, F2)", () => {
     }
   });
 });
+
+describe("R5: one rule for splits, tax on a net, discounts and fils", async () => {
+  const { allocate, taxOn, discounted, toFils, filsToStr, D } = await import("../shared/money");
+  it("allocate: shares add up exactly, the last takes the remainder", () => {
+    expect(allocate("100", [1, 1, 1])).toEqual(["33.33", "33.33", "33.34"]);
+    expect(allocate("10.01", [1, 2])).toEqual(["3.34", "6.67"]);
+    expect(allocate("1", [1, 2], 4)).toEqual(["0.3333", "0.6667"]);
+    for (const [t, w] of [["999.99", [3, 5, 7, 11]], ["0.05", [1, 1, 1, 1, 1, 1]], ["1234.56", [1]]] as const) {
+      expect(allocate(t, [...w]).reduce((a, x) => a.plus(x), D(0)).toFixed(2)).toBe(D(t).toFixed(2));
+    }
+  });
+  it("allocate: zero weights split equally; no weights give nothing", () => {
+    expect(allocate("9", [0, 0, 0])).toEqual(["3.00", "3.00", "3.00"]);
+    expect(allocate("9", [])).toEqual([]);
+  });
+  it("taxOn and discounted round HALF_UP to fils", () => {
+    expect(taxOn("10.10", "5").toFixed(2)).toBe("0.51");
+    expect(taxOn("100", null).toFixed(2)).toBe("0.00");
+    expect(discounted("99.99", "15")).toBe("84.99");
+    expect(discounted("100", "")).toBe("100.00");
+  });
+  it("toFils is exact where float multiplication is not", () => {
+    expect(toFils("1.005")).toBe(101); // Math.round(1.005 * 100) gives 100
+    expect(toFils("9999999999999.99")).toBe(999999999999999);
+    expect(toFils("")).toBe(0);
+    expect(Number.isNaN(toFils("abc"))).toBe(true);
+    expect(filsToStr(123450)).toBe("1234.50");
+  });
+});

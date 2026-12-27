@@ -10,6 +10,43 @@ export const round2 = (v: Decimal.Value) => D(v).toDecimalPlaces(2, Decimal.ROUN
 /** Quantities are stored with 4 decimals, HALF_UP. */
 export const round4 = (v: Decimal.Value) => D(v).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
 
+/**
+ * Split an amount by weights: each share is rounded to `dp` places (HALF_UP) and the last share takes what is left,
+ * so the shares always add up to the amount exactly. Used for group shares, billing periods and stage splits.
+ * Zero or empty weights give equal shares.
+ */
+export function allocate(total: Decimal.Value, weights: Array<Decimal.Value>, dp = 2): string[] {
+  if (!weights.length) return [];
+  const w = weights.map((x) => D(x));
+  const sum = w.reduce((a, x) => a.plus(x), ZERO);
+  const ratios = sum.gt(0) ? w.map((x) => x.div(sum)) : w.map(() => D(1).div(w.length));
+  const t = D(total);
+  let used = ZERO;
+  return ratios.map((r, i) => {
+    const share = i === ratios.length - 1 ? t.minus(used) : t.times(r).toDecimalPlaces(dp, Decimal.ROUND_HALF_UP);
+    used = used.plus(share);
+    return share.toFixed(dp);
+  });
+}
+
+/** VAT on a net amount at a percent rate, rounded HALF_UP to fils (credit notes, adjustments). */
+export const taxOn = (net: Decimal.Value, ratePct: Decimal.Value | null | undefined) => r2Dec(D(net).times(pctOf(ratePct)).div(100));
+
+/** A price after a percent discount, rounded HALF_UP to fils. */
+export const discounted = (price: Decimal.Value, discountPct: Decimal.Value | null | undefined) => r2Dec(D(price).times(D(100).minus(pctOf(discountPct))).div(100)).toFixed(2);
+
+/** Integer fils (1/100 AED) from a money string, exact (no float multiplication). */
+export const toFils = (v: Decimal.Value) => {
+  let d: Decimal;
+  try { d = D(typeof v === "string" ? v.trim() || "0" : v); } catch { return Number.NaN; } // a half-typed amount on screen stays "not a number", as before
+  return d.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber();
+};
+/** Fils back to a 2-decimal money string. */
+export const filsToStr = (f: number) => D(f).div(100).toFixed(2);
+
+const pctOf = (v: Decimal.Value | null | undefined) => (v === undefined || v === null || v === "" ? ZERO : D(v));
+const r2Dec = (v: Decimal) => v.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
 export type QuoteLineInput = {
   description: string;
   requestItemId?: string | null;

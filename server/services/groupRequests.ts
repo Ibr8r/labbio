@@ -14,7 +14,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, actorLabel, audit, badRequest, db, forbidden, newId, notFound, notify, optionalActorProcedure, rateLimit, type Actor, type DbOrTx } from "./core";
-import { D, round2, round4 } from "../domain/money";
+import { allocate, D, round2 } from "../domain/money";
 import { assertPersonalRunning } from "./accountStatus";
 import { distanceBucket, distanceKm, inUae, roundCoord, sameCommunity } from "../../shared/nearby";
 import { UAE_EMIRATES } from "../domain/constants";
@@ -83,17 +83,15 @@ export async function groupShares(tx: DbOrTx, requestId: string, amount: string,
   const members = await joinedMembers(tx, requestId);
   if (!members.length) return null;
   members.sort((a, b) => (a.userId === r.buyerUserId ? -1 : b.userId === r.buyerUserId ? 1 : a.joinedAt.getTime() - b.joinedAt.getTime()));
-  const total = members.reduce((acc, m) => acc + m.units, 0);
-  let left = D(amount);
-  return members.map((m, i) => {
-    const ratio = D(m.units).div(total);
-    const share = i === members.length - 1 ? left : D(round2(D(amount).mul(ratio)));
-    left = left.minus(share);
-    return {
-      userId: m.userId, memberId: m.id, units: m.units, amount: round2(share), privateAddress: (m.privateAddress as Addr) ?? null,
-      items: items.map((it) => ({ ...it, quantity: round4(D(it.quantity).mul(ratio)), lineNet: round2(D(it.lineNet).mul(ratio)), taxAmount: round2(D(it.taxAmount).mul(ratio)), lineTotal: round2(D(it.lineTotal).mul(ratio)) })),
-    };
-  });
+  const weights = members.map((m) => m.units);
+  // the award and every line split by units with the same rule (shared/money allocate): each column of the members'
+  // lines adds up to the awarded line exactly, and each member's line total is its own net + tax
+  const shares = allocate(amount, weights);
+  const per = items.map((it) => ({ quantity: allocate(it.quantity, weights, 4), lineNet: allocate(it.lineNet, weights), taxAmount: allocate(it.taxAmount, weights) }));
+  return members.map((m, i) => ({
+    userId: m.userId, memberId: m.id, units: m.units, amount: shares[i], privateAddress: (m.privateAddress as Addr) ?? null,
+    items: items.map((it, n) => ({ ...it, quantity: per[n].quantity[i], lineNet: per[n].lineNet[i], taxAmount: per[n].taxAmount[i], lineTotal: round2(D(per[n].lineNet[i]).plus(per[n].taxAmount[i])) })),
+  }));
 }
 
 const joinInput = z.object({

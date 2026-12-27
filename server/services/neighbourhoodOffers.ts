@@ -15,7 +15,7 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, actorLabel, audit, badRequest, db, forbidden, newId, notFound, notify, rateLimit, requireOrgCap, type Actor, type DbOrTx } from "./core";
-import { D, round2 } from "../domain/money";
+import { D, discounted, round2 } from "../domain/money";
 import { UAE_EMIRATES } from "../domain/constants";
 import { distanceBucket, distanceKm, roundCoord, sameCommunity } from "../../shared/nearby";
 import { point, pointInput } from "./groupRequests";
@@ -35,7 +35,7 @@ function offerOwner(a: Actor) {
 }
 
 /** The discounted unit price: package price less the offer's discount, to the fils. */
-export const offerUnitPrice = (price: string, discountPct: string | number) => round2(D(price).mul(D(100).minus(D(discountPct))).div(100));
+export const offerUnitPrice = (price: string, discountPct: string | number) => discounted(price, discountPct);
 
 /** Bookings that still count (booked or already ordered). */
 async function liveBookings(d: DbOrTx, offerIds: string[]) {

@@ -32,7 +32,7 @@ export function FinalOfferCard({ quotationId }: { quotationId: string }) {
     onError: (e) => toast.error(errMsg(e, t)),
   });
   const data = q.data;
-  const fixed = data ? Number(data.quote.transportFee) + Number(data.quote.installationFee) : 0;
+  const fixed = data ? D(data.quote.transportFee || 0).plus(data.quote.installationFee || 0).toNumber() : 0;
   const estimate = useMemo(() => {
     if (!data) return 0;
     // fees (and their tax) stay as in the current offer: estimate = current total - current lines + new lines
@@ -52,7 +52,7 @@ export function FinalOfferCard({ quotationId }: { quotationId: string }) {
     setNote(""); setConfirm(false); setOpen(true);
   }
   const badLine = Object.values(prices).some((p) => !/^\d{1,14}(\.\d{1,4})?$/.test(p.unitPrice) || !/^\d{1,3}(\.\d{1,4})?$/.test(p.discountPct) || Number(p.discountPct) > 100);
-  const higher = estimate > Number(data.quote.grandTotal) + 0.005;
+  const higher = D(estimate).gt(data.quote.grandTotal); // both are 2-decimal values from the same rule
   const badTimeline = timeline !== "" && !/^\d{1,4}$/.test(timeline);
 
   return <>
