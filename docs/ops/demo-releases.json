@@ -51,5 +51,12 @@
     "status": "stable",
     "evidence": "Gate: disk 81.2% (342.8/422 MB), backup pre_b25c6d6.sql.gz sha256 58cb1352..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8244 rows, every table matched), 586 unit tests. Start backup kept on /data/db-exports/pre_b25c6d6_20261227T163904.sql.gz (sha256 8505b9e1..., 129 tables, 8245 rows, restore-checked). postdeploy-verify PASS (5 accounts). scripts/e2e/live-readonly-check.mjs PASS. Railway verifiers four-accounts-deals-isolation, buyer-signs-in-sees-transactions-page, no-server-errors-after-file-backups: VERIFIED",
     "note": "Workflow phases 3-6 (R5-N1, transaction stages, board/calendar, migration 0067) and backups as files outside the MySQL disk. Disk after migrations 81.2%. Old in-database backups kept. Verifier four-accounts-deals-after-file-backups FAILED on a wrong assumption of the check (the merchant is a real party to the company's supply contract), replaced by four-accounts-deals-isolation."
+  },
+  {
+    "commit": "63e549216015f5d8084ec90700780dc9c36ac028",
+    "deployment": "ae672bb2-052e-4eb4-9021-58e30c79b610",
+    "date": "2026-12-27T20:23Z",
+    "status": "stable",
+    "evidence": "Fixes FX-1..FX-8 of the b25c6d6 review. Gate passed in 83 s: disk 81.2% (342.8/422 MB, warning), backup pre_63e5492.sql.gz sha256 2f4e5ee5..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8328 rows, every table matched), unit tests. Start backup kept on /data/db-exports/pre_63e5492_20261227T202256.sql.gz (sha256 57701680..., restore-checked). Local: predeploy-local PASS (610 unit, 353/353 integration, build). postdeploy-verify PASS (5 accounts). live-readonly-check PASS (6 isolation refusals). Railway verifier fx8-live-63e5492 VERIFIED (commit 63e5492, home reviews are service reviews only). No migration."
   }
 ]
