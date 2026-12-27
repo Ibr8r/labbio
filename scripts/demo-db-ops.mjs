@@ -81,9 +81,9 @@ async function verifyOne(conn, db, n) {
   const sha = await fileSha(file);
   if (sha !== manifest.sha256) throw new Error(`${db}: file sha256 ${sha} does not match the manifest ${manifest.sha256}`);
   const u = await serverUsage(conn);
-  // free space measured by a real write (scripts/lib/disk.mjs): SQL file sizes and the platform metric proved wrong
+  // free space from MySQL's own file list against what it can fill (scripts/lib/disk.mjs); nothing is written
   const need = (u.bySchema[db] ?? 0) * 1.3 + 16 * 1048576;
-  const free = (await measureDisk(conn, live, volumeBytes / 1048576)).freeMB * 1048576;
+  const free = (await measureDisk(conn, live)).freeMB * 1048576;
   const mode = process.env.LABBIO_DB_VERIFY_MODE === "table" ? "table" : free >= need ? "whole" : "table";
   log(`${db}: a whole restore needs about ${mb(need)}; free about ${mb(free)} of ${mb(volumeBytes)} -> ${mode} mode`);
   if (free < 24 * 1048576) throw new Error(`${db}: under 24 MB free; nothing restored`);
@@ -161,8 +161,8 @@ try {
     const list = arg.split("+").map((s) => s.trim()).filter(Boolean);
     try {
       if (name === "usage") {
-        const d = await measureDisk(conn, live, Number(process.env.LABBIO_DB_VOLUME_MB || 500));
-        log(`disk (measured by a real write): ${d.usedMB} of ${d.volumeMB} MB used (${d.pct}%), ${d.freeMB} MB free, level=${d.level}`);
+        const d = await measureDisk(conn, live);
+        log(`disk (MySQL's own files, no write): ${d.usedMB} of ${d.usableMB} MB that MySQL can fill (${d.pct}%), ${d.freeMB} MB free, level=${d.level}`);
         const u = await serverUsage(conn);
         const rows = Object.entries(u.bySchema).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${mb(v)}`);
         log(`usage (${u.source}) total≈${mb(u.total)} tablespaces=${mb(u.tablespaces)} binlogs=${mb(u.binlogs)} (${u.binlogFiles} files) redo=${mb(u.redo)} temp=${mb(u.tmp)}`);

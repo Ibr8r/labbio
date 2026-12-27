@@ -1,7 +1,7 @@
 // Demo deploy gate: Railway runs this as the pre-deploy command (railway.json), in its own container, BEFORE the new
 // version starts. Any failed step exits non-zero, so Railway fails the deployment and the version already live keeps
 // serving. Steps, in order:
-//   1. disk: real free space on the database disk (scripts/lib/disk.mjs); refuse at 90% or when this deploy's backup
+//   1. disk: space on the database disk from MySQL's own file list, writing nothing (scripts/lib/disk.mjs); refuse at 90% or when this deploy's backup
 //      and restore check would cross 90%; report 70% (notice) and 80% (warning)
 //   2. backup: a full copy of the live database (scripts/demo-backup.mjs, label pre_<commit>), row counts checked
 //   3. integrity: the copy has every table of the live database with the counted rows
@@ -20,7 +20,8 @@ import { serverUsage, mb, listTables } from "./lib/db-dump.mjs";
 const log = (...a) => console.log("[deploy-gate]", ...a);
 const fail = (why) => { console.error(`[deploy-gate] STOP: ${why}. The deploy is refused; the live version keeps serving.`); process.exit(1); };
 
-if (process.env.LABBIO_DEMO_DATABASE !== "yes") { log("not the demo database: nothing to check"); process.exit(0); }
+// fails closed: without the demo database marker nothing is checked, so nothing may be deployed
+if (process.env.LABBIO_DEMO_DATABASE !== "yes") fail("LABBIO_DEMO_DATABASE is not yes: this gate only allows demo deploys it can check");
 if (process.env.NODE_ENV === "production" || process.env.APP_ENV === "production") fail("demo gate called in production");
 const url = process.env.DATABASE_URL;
 if (!url) fail("DATABASE_URL missing");
@@ -28,7 +29,6 @@ const live = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
 const sha = (process.env.RAILWAY_GIT_COMMIT_SHA || "").slice(0, 7);
 if (!/^[0-9a-f]{7}$/.test(sha)) fail("the commit of this deploy is unknown (RAILWAY_GIT_COMMIT_SHA)");
 const label = `pre_${sha}`;
-const volumeMB = Number(process.env.LABBIO_DB_VOLUME_MB || 500);
 const run = (cmd, args, env = {}) => spawnSync(cmd, args, { stdio: "inherit", env: { ...process.env, ...env } }).status;
 
 const conn = await mysql.createConnection({ uri: url, connectTimeout: 15000 }).catch((e) => fail(`cannot reach the database: ${e.message}`));
@@ -40,8 +40,9 @@ try {
   log(`deploying ${sha}; last gate passed for ${history.at(-1)?.commit ?? "none recorded"}`);
 
   // 1. disk
-  const disk = await measureDisk(conn, live, volumeMB);
-  log(`disk: ${disk.usedMB} of ${volumeMB} MB used (${disk.pct}%), ${disk.freeMB} MB free: ${disk.en}`);
+  const disk = await measureDisk(conn, live);
+  const volumeMB = disk.usableMB;
+  log(`disk: ${disk.usedMB} of ${volumeMB} MB that MySQL can fill, used (${disk.pct}%), ${disk.freeMB} MB free: ${disk.en}`);
   if (disk.level === "critical") fail(`database disk at ${disk.pct}% (90% or more)`);
   const u = await serverUsage(conn);
   const [[done]] = await conn.query("SELECT value FROM system_settings WHERE `key`='demo_backups'").catch(() => [[undefined]]);
@@ -76,13 +77,12 @@ try {
   log(`restore check passed: ${v.tableCount} tables, ${v.totalRows} rows restored and compared`);
 
   // 5. unit tests of the new version
-  if (process.env.LABBIO_GATE_SKIP_TESTS !== "yes") {
-    if (run("pnpm", ["-s", "test"], { CI: "1" }) !== 0) fail("unit tests failed");
-    log("unit tests passed");
-  } else log("unit tests skipped by LABBIO_GATE_SKIP_TESTS=yes (operator decision, recorded)");
+  // no switch skips them (owner decision, 27 Dec 2026)
+  if (run("pnpm", ["-s", "test"], { CI: "1" }) !== 0) fail("unit tests failed");
+  log("unit tests passed");
 
   // 6. record and allow
-  history.push({ commit: sha, at: new Date().toISOString(), diskPct: disk.pct, freeMB: disk.freeMB, backup: bak, rows: v.totalRows, tests: process.env.LABBIO_GATE_SKIP_TESTS === "yes" ? "skipped" : "passed" });
+  history.push({ commit: sha, at: new Date().toISOString(), diskPct: disk.pct, freeMB: disk.freeMB, backup: bak, rows: v.totalRows, tests: "passed" });
   await conn.query("INSERT INTO system_settings (`key`, value) VALUES ('demo_deploy_gate', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", [JSON.stringify(history.slice(-50))]);
   log(`all checks passed in ${Math.round((Date.now() - t0) / 1000)} s: the deploy may go ahead`);
 } catch (e) {

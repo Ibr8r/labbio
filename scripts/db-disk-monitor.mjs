@@ -1,5 +1,5 @@
 // Demo only: watches the database disk and alerts platform staff. Started in the background by the demo entrypoint.
-// Every LABBIO_DB_DISK_CHECK_MIN minutes (default 60) it measures the real free space (scripts/lib/disk.mjs), logs
+// Every LABBIO_DB_DISK_CHECK_MIN minutes (default 60) it measures the disk from MySQL's own file list, writing nothing (scripts/lib/disk.mjs), logs
 // "[db-disk] ... level=<ok|notice|warning|critical>", keeps the latest reading in system_settings 'db_disk_status', and
 // when the level is 70% (notice), 80% (warning) or 90% (critical: deploys are refused by scripts/predeploy-gate.mjs)
 // sends each admin one notification per level per day. Never touches any other data. `--once` measures one time.
@@ -11,13 +11,13 @@ const log = (...a) => console.log("[db-disk]", ...a);
 const url = process.env.DATABASE_URL;
 if (!url || process.env.LABBIO_DEMO_DATABASE !== "yes" || process.env.NODE_ENV === "production" || process.env.APP_ENV === "production") process.exit(0);
 const live = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
-const volumeMB = Number(process.env.LABBIO_DB_VOLUME_MB || 500);
 const everyMin = Math.max(10, Number(process.env.LABBIO_DB_DISK_CHECK_MIN || 60));
 
 export async function checkOnce() {
   const conn = await mysql.createConnection({ uri: url, connectTimeout: 15000 });
   try {
-    const d = await measureDisk(conn, live, volumeMB);
+    const d = await measureDisk(conn, live);
+    const volumeMB = d.usableMB;
     const line = `${d.usedMB} of ${volumeMB} MB used (${d.pct}%), ${d.freeMB} MB free, level=${d.level}`;
     if (d.level === "critical") console.error("[db-disk] CRITICAL:", line, "- new deploys are refused");
     else if (d.level === "warning") console.warn("[db-disk] WARNING:", line);

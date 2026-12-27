@@ -46,8 +46,10 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 - Never use a remembered commit ID as "last stable"; read it from the live site and the release log.
 - After a deploy: run `node scripts/postdeploy-verify.mjs --expect=<sha7>` and a Railway verifier, then add the release to `docs/ops/demo-releases.json` as `stable`.
 - Database disk alerts (`scripts/db-disk-monitor.mjs`, hourly): 70% notice, 80% warning, 90% critical, at which deploys are refused.
-  - Measure free space with `scripts/lib/disk.mjs`, which uses a real write.
-  - The Railway volume metric and SQL file sizes are wrong for this.
+  - Measure with `scripts/lib/disk.mjs`: MySQL's own file list against what MySQL can fill (`LABBIO_DB_USABLE_MB`, 422 for the 500 MB volume; `LABBIO_DB_UNSEEN_MB` 26 for doublewrite and small files). It writes nothing: no test writes on a full disk.
+  - The Railway volume metric (bytes stored) and the volume size are wrong for this: the filesystem keeps about 78 MB of the 500.
+  - The gate fails closed: no demo marker, no PROCESS privilege, unreadable binary logs or any error means no deploy. No switch skips a step.
+  - A Railway rollback to a deployment older than the gate, a removed pre-deploy command or a commit that weakens `predeploy-gate.mjs` are the remaining ways around it: never use them; review any change to the gate as a security change.
 - Old in-database backups are removed only with the owner's approval, and only after:
   - a gzip SQL export outside the database disk with a sha256 manifest;
   - a successful isolated restore (`verified.json`);
