@@ -16,7 +16,7 @@ import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
 import { fieldsForCategory } from "./categoryFields";
 import { nextDocNo } from "../domain/docnum";
-import { assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, REQUEST_SM, TransitionError, type Actor as SMActor, type RequestStatus } from "../domain/statemachine";
+import { APPROVAL_REQUEST_SM, assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, REQUEST_SM, TransitionError, type Actor as SMActor, type RequestStatus } from "../domain/statemachine";
 import { followRequest, moveAll, moveStatus } from "./transitions";
 import { ownSite, siteInfoFor } from "./sites";
 import { groupItemsAtPublish } from "./groupRequests";
@@ -631,7 +631,8 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     // Providers priced against the announced competition mode; switching it (e.g. sealed → rfq) would also bypass sealed masking.
     if (wasPublished && input.competitionMode !== existing.competitionMode) throw badRequest("The competition mode cannot be changed after publishing. Create a new request instead.");
     // Once sealed bids are open the buyer has seen every price: re-opening the same request would be an unfair second round.
-    if (wasPublished && existing.competitionMode === "sealed" && sealedBidsOpen(existing) && status !== "closed") throw badRequest("Sealed bids are already open; this request cannot be re-opened. Create a new request instead.");
+    // (an edit of a closed request re-opens it: updatePublished passes "closed" and moves it to published after the save)
+    if (wasPublished && existing.competitionMode === "sealed" && sealedBidsOpen(existing)) throw badRequest("Sealed bids are already open; this request cannot be re-opened. Create a new request instead.");
     await tx.update(s.serviceRequests).set({
       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, ...(input.requestKind !== undefined ? { requestKind: input.requestKind } : {}), competitionMode: input.competitionMode,
       currency: input.currency, budget: input.budget ?? null, budgetVisible: input.budgetVisible, emirateCode: input.emirateCode ?? null, city: input.city ?? null, area: input.area ?? null,
@@ -824,9 +825,12 @@ export const requestRouter = router({
         return (before ?? null) !== (after ?? null);
       }) || (input.paymentPlan !== undefined && !samePlan(existing.paymentPlan as PaymentPlan | null, input.paymentPlan ? normalizePlan(input.paymentPlan) : null));
       const prev = existing.version;
-      const saved = await saveInto(tx, a, input, (existing.status === "closed" ? "published" : existing.status) as "published" | "draft", "update");
+      // the save keeps the status; reopening a closed request is the state machine's move below (R5-N1)
+      const saved = await saveInto(tx, a, input, existing.status as "published" | "draft" | "closed", "update");
       const newVersion = prev + 1;
-      await tx.update(s.serviceRequests).set({ version: newVersion, status: existing.status === "closed" ? "published" : existing.status, closedAt: existing.status === "closed" ? null : existing.closedAt }).where(eq(s.serviceRequests.id, input.id));
+      // a request closed for evaluation goes back to receiving offers when edited (REQUEST_SM closed → published)
+      if (existing.status === "closed") await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: input.id, from: "closed", to: "published", by: "buyer", actorUserId: a.user.id, requestId: input.id, set: { version: newVersion, closedAt: null } });
+      else await tx.update(s.serviceRequests).set({ version: newVersion }).where(eq(s.serviceRequests.id, input.id));
       const snap = await snapshotRequest(tx, input.id);
       await tx.insert(s.requestVersions).values({ id: newId(), requestId: input.id, version: newVersion, snapshot: snap, changedByUserId: a.user.id, changeSummary: input.changeSummary, isMaterial: materialChanged });
       if (materialChanged) {
@@ -837,7 +841,7 @@ export const requestRouter = router({
       } else {
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.update", entityType: "service_request", entityId: input.id, reason: input.changeSummary, before: { version: prev }, after: { version: newVersion } });
       }
-      return { ok: true, version: newVersion, materialChanged, status: saved.status };
+      return { ok: true, version: newVersion, materialChanged, status: existing.status === "closed" ? "published" : saved.status };
     });
     return out;
   }),
@@ -876,7 +880,8 @@ export const requestRouter = router({
       const from = Math.max(Date.now(), new Date(r.quotesDeadline).getTime());
       const deadline = new Date(from + input.days * 86400_000);
       const version = r.version + 1;
-      await tx.update(s.serviceRequests).set({ quotesDeadline: deadline, version, ...(reopen ? { status: "published" as const, closedAt: null } : {}) }).where(eq(s.serviceRequests.id, r.id));
+      if (reopen) await moveStatus(tx, { sm: REQUEST_SM, table: s.serviceRequests, entityType: "service_request", id: r.id, from: "closed", to: "published", by: "buyer", actorUserId: a.user.id, requestId: r.id, set: { quotesDeadline: deadline, version, closedAt: null } });
+      else await tx.update(s.serviceRequests).set({ quotesDeadline: deadline, version }).where(eq(s.serviceRequests.id, r.id));
       await tx.insert(s.requestVersions).values({ id: newId(), requestId: r.id, version, snapshot: await snapshotRequest(tx, r.id), changedByUserId: a.user.id, changeSummary: `Offers deadline extended by ${input.days} days`, isMaterial: false });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "request.extend", entityType: "service_request", entityId: r.id, requestId: r.id, before: { quotesDeadline: r.quotesDeadline, status: r.status }, after: { quotesDeadline: deadline, status: reopen ? "published" : r.status } });
       if (reopen || offers === 0) {
@@ -1173,28 +1178,28 @@ export const requestRouter = router({
       if (ar.entityType !== "service_request" && !action) throw badRequest("This kind of approval is not supported");
       if (action) {
         if (input.decision === "rejected") {
-          await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+          await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "rejected", by: "buyer", actorUserId: a.user.id, auditRole: actorLabel(a), set: { decidedAt: new Date() } });
           await action.rejected(tx, ar, input.comment);
           await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.reject", entityType: ar.entityType, entityId: ar.entityId, reason: input.comment, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
           return { status: "rejected" as const };
         }
         const nextStep = ar.currentStep + 1;
         if (nextStep > Math.max(steps.length, 1)) {
-          await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+          await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "approved", by: "buyer", actorUserId: a.user.id, auditRole: actorLabel(a), set: { decidedAt: new Date() } });
           // the record goes ahead now, in the name of the person who asked; if it can no longer go ahead (the offer
           // expired, the request was awarded meanwhile) the whole decision is undone and the reason is shown
           await action.approved(tx, ar);
           await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: ar.entityType, entityId: ar.entityId, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
           return { status: "approved" as const };
         }
-        await tx.update(s.approvalRequests).set({ currentStep: nextStep }).where(eq(s.approvalRequests.id, ar.id));
+        await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "pending", by: "buyer", set: { currentStep: nextStep } });
         const what = await action.describe(tx, ar);
         await notify(tx, await stepNotifyIds(tx, ar.orgId, steps[nextStep - 1]), { type: "approval.needed", titleAr: "بانتظار موافقتك", titleEn: "Awaiting your approval", bodyEn: what.title, bodyAr: what.title, link: `/company/approvals?org=${encodeURIComponent(ar.orgId)}`, scope: `company:${ar.orgId}`, priority: "high", dedupeKey: `approval:${ar.id}:${nextStep}` });
         return { status: "pending" as const, nextStep };
       }
       const req = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, ar.entityId)))[0];
       if (input.decision === "rejected") {
-        await tx.update(s.approvalRequests).set({ status: "rejected", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+        await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "rejected", by: "buyer", actorUserId: a.user.id, auditRole: actorLabel(a), set: { decidedAt: new Date() } });
         if (req) {
           await followRequest(tx, req, "draft", ctx.user.id);
           await notify(tx, [req.buyerUserId], { type: "approval.rejected", titleAr: "رُفض طلبك", titleEn: "Your request was rejected", bodyEn: `Request ${req.requestNo} was rejected internally.${input.comment ? ` Reason: ${input.comment}` : ""}`, bodyAr: `رُفض الطلب ${req.requestNo} داخلياً.${input.comment ? ` السبب: ${input.comment}` : ""}`, link: `/app/requests/${req.id}`, priority: "high" });
@@ -1204,12 +1209,12 @@ export const requestRouter = router({
       }
       const next = ar.currentStep + 1;
       if (next > Math.max(steps.length, 1)) {
-        await tx.update(s.approvalRequests).set({ status: "approved", decidedAt: new Date() }).where(eq(s.approvalRequests.id, ar.id));
+        await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "approved", by: "buyer", actorUserId: a.user.id, auditRole: actorLabel(a), set: { decidedAt: new Date() } });
         if (req) await finalizePublish(tx, { user: { id: req.createdByUserId, name: null } as never, roles: [], memberships: [], provider: null, serviceProvider: null, providers: [], buyerProfile: null, settings: null, staff: false, platformAdmin: false } as Actor, req.id, req.visibility);
         await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "approval.approve", entityType: "service_request", entityId: ar.entityId, after: onBehalfOf ? { onBehalfOfUserId: onBehalfOf } : undefined });
         return { status: "approved" as const };
       }
-      await tx.update(s.approvalRequests).set({ currentStep: next }).where(eq(s.approvalRequests.id, ar.id));
+      await moveStatus(tx, { sm: APPROVAL_REQUEST_SM, table: s.approvalRequests, entityType: "approval_request", id: ar.id, from: "pending", to: "pending", by: "buyer", set: { currentStep: next } });
       const stepNext = steps[next - 1];
       const ids = await stepNotifyIds(tx, ar.orgId, stepNext);
       await notify(tx, ids, { type: "approval.needed", titleAr: "طلب بانتظار موافقتك", titleEn: "Request awaiting your approval", bodyEn: req ? req.title : "", bodyAr: req ? req.title : "", link: `/company/requests?org=${encodeURIComponent(ar.orgId)}`, priority: "high" });

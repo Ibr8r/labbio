@@ -195,6 +195,34 @@ export const PAYMENT_STAGE_SM: SM<PaymentStageStatus> = {
   cancelled: { to: [], by: [] },
 };
 
+/** An auction offer: a provider whose withdrawal was approved may bid again while the auction runs, on the same offer. */
+export const AUCTION_QUOTE_SM: SM<QuoteStatus> = { ...QUOTE_SM, withdrawn: { to: ["revised"], by: ["provider"] } };
+
+export type BidStatus = "active" | "withdrawn" | "invalid";
+/** A bid stops counting when the same provider bids again (invalid) or staff approve its withdrawal (withdrawn). */
+export const BID_SM: SM<BidStatus> = {
+  active: { to: ["invalid", "withdrawn"], by: ["provider", "admin"] },
+  withdrawn: { to: [], by: [] },
+  invalid: { to: [], by: [] },
+};
+
+export type AuctionWithdrawalStatus = "requested" | "approved" | "rejected";
+/** A provider's request to withdraw a bid: decided once, by staff. */
+export const AUCTION_WITHDRAWAL_SM: SM<AuctionWithdrawalStatus> = {
+  requested: { to: ["approved", "rejected"], by: ["admin"] },
+  approved: { to: [], by: [] },
+  rejected: { to: [], by: [] },
+};
+
+export type ApprovalRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+/** A company's internal approval: decided once by its approvers (the buyer side), steps move inside "pending". */
+export const APPROVAL_REQUEST_SM: SM<ApprovalRequestStatus> = {
+  pending: { to: ["approved", "rejected", "cancelled"], by: ["buyer"] },
+  approved: { to: [], by: [] },
+  rejected: { to: [], by: [] },
+  cancelled: { to: [], by: [] },
+};
+
 /** Offers still in the competition: they are closed (rejected) when the request is fully awarded or cancelled. */
 export const OPEN_QUOTE_STATES = ["submitted", "revised", "shortlisted"] as const satisfies readonly QuoteStatus[];
 

@@ -24,6 +24,10 @@ const MACHINES: Array<[string, M.SM<string>, string]> = [
   ["SUPPLIER_RETURN_SM", M.SUPPLIER_RETURN_SM, "supplier_returns.status — supplier"],
   ["MAINTENANCE_PLAN_SM", M.MAINTENANCE_PLAN_SM, "maintenance_plans.status — maintenance"],
   ["MAINTENANCE_VISIT_SM", M.MAINTENANCE_VISIT_SM, "maintenance_visits.status — maintenance"],
+  ["AUCTION_QUOTE_SM", M.AUCTION_QUOTE_SM, "quotations.status of an auction offer — auction (a new bid after an approved withdrawal)"],
+  ["BID_SM", M.BID_SM, "bids.status — auction (new bid, approved withdrawal)"],
+  ["AUCTION_WITHDRAWAL_SM", M.AUCTION_WITHDRAWAL_SM, "auction_withdrawals.status — auction (staff decision)"],
+  ["APPROVAL_REQUEST_SM", M.APPROVAL_REQUEST_SM, "approval_requests.status — requests (internal approvals)"],
 ];
 
 export function renderStateMachinesSection(): string {

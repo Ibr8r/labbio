@@ -218,6 +218,52 @@ Column and services: maintenance_visits.status — maintenance.
 | `confirmed` | — (final) | — |
 | `cancelled` | — (final) | — |
 
+### AUCTION_QUOTE_SM
+
+Column and services: quotations.status of an auction offer — auction (a new bid after an approved withdrawal).
+
+| From | To | By |
+|---|---|---|
+| `draft` | `submitted`, `withdrawn`, `rejected` | provider |
+| `submitted` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
+| `withdrawn` | `revised` | provider |
+| `accepted` | — (final) | — |
+| `rejected` | — (final) | — |
+| `expired` | `submitted`, `revised`, `shortlisted` | provider |
+
+### BID_SM
+
+Column and services: bids.status — auction (new bid, approved withdrawal).
+
+| From | To | By |
+|---|---|---|
+| `active` | `invalid`, `withdrawn` | provider, admin |
+| `withdrawn` | — (final) | — |
+| `invalid` | — (final) | — |
+
+### AUCTION_WITHDRAWAL_SM
+
+Column and services: auction_withdrawals.status — auction (staff decision).
+
+| From | To | By |
+|---|---|---|
+| `requested` | `approved`, `rejected` | admin |
+| `approved` | — (final) | — |
+| `rejected` | — (final) | — |
+
+### APPROVAL_REQUEST_SM
+
+Column and services: approval_requests.status — requests (internal approvals).
+
+| From | To | By |
+|---|---|---|
+| `pending` | `approved`, `rejected`, `cancelled` | buyer |
+| `approved` | — (final) | — |
+| `rejected` | — (final) | — |
+| `cancelled` | — (final) | — |
+
 <!-- generated:state-machines:end -->
 
 ## Request lifecycle

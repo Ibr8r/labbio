@@ -7,6 +7,8 @@ import { checkBid, effectiveStatus, rankBids, type AuctionState } from "../domai
 import { nextDocNo } from "../domain/docnum";
 import { assertCanQuote, assertBuyerAccess, assertSameProfile } from "./quotes";
 import { aliasFor } from "../domain/ids";
+import { AUCTION_QUOTE_SM, AUCTION_WITHDRAWAL_SM, BID_SM, QUOTE_SM, type QuoteStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 
 async function loadAuction(tx: DbOrTx, requestId: string) {
   return (await tx.select().from(s.auctions).where(eq(s.auctions.requestId, requestId)))[0] ?? null;
@@ -104,7 +106,8 @@ export const auctionRouter = router({
       const res = checkBid(stateOf(auLocked), prevActive ? { providerUserId: a.user.id, amount: prevActive.amount } : null, input.amount, now);
       if (!res.ok) throw badRequest(`${res.code}: ${res.message}`);
       const prov = a.provider!;
-      const existingQ = (await tx.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))))[0] ?? null;
+      // a current read: a withdrawal approved while this bid waited for the auction lock has changed the offer (R5-N1)
+      const existingQ = (await tx.select().from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.providerUserId, a.user.id))).for("update"))[0] ?? null;
       assertSameProfile(a, existingQ);
       let quotationId = existingQ?.id;
       const seqRow = (await tx.execute(sql`SELECT seq FROM bids WHERE auctionId = ${auLocked.id} ORDER BY seq DESC LIMIT 1 FOR UPDATE`)) as unknown as [Array<{ seq: number }>];
@@ -120,11 +123,11 @@ export const auctionRouter = router({
         await tx.insert(s.quotationItems).values({ id: newId(), quotationId, description: "Total auction offer", quantity: "1", unit: "lot", unitPrice: input.amount, discountPct: "0", taxRatePct: "0", lineNet: input.amount, taxAmount: "0", lineTotal: input.amount, isAlternative: false, sortOrder: 0 });
         await tx.update(s.providerProfiles).set({ quotesSubmitted: sql`${s.providerProfiles.quotesSubmitted} + 1` }).where(eq(s.providerProfiles.id, prov.id));
       } else {
-        await tx.update(s.quotations).set({ subtotal: input.amount, grandTotal: input.amount, version, status: "revised", forRequestVersion: r.version }).where(eq(s.quotations.id, quotationId));
+        await moveStatus(tx, { sm: AUCTION_QUOTE_SM, table: s.quotations, entityType: "quotation", id: quotationId, from: existingQ!.status as QuoteStatus, to: "revised", by: "provider", actorUserId: a.user.id, requestId: r.id, set: { subtotal: input.amount, grandTotal: input.amount, version, forRequestVersion: r.version } });
         await tx.update(s.quotationItems).set({ unitPrice: input.amount, lineNet: input.amount, lineTotal: input.amount }).where(and(eq(s.quotationItems.quotationId, quotationId), eq(s.quotationItems.sortOrder, 0)));
       }
       const prevRanked = prevActive ? rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, auLocked.id), eq(s.bids.status, "active"))).then((rs) => rs.map((x) => ({ ...x, createdAt: new Date(), id: "" }))))) : [];
-      if (prevActive) await tx.update(s.bids).set({ status: "invalid" }).where(eq(s.bids.id, prevActive.id));
+      if (prevActive) await moveStatus(tx, { sm: BID_SM, table: s.bids, entityType: "bid", id: prevActive.id, from: "active", to: "invalid", by: "provider", actorUserId: a.user.id, requestId: r.id });
       const bidId = newId();
       try {
         await tx.insert(s.bids).values({ id: bidId, auctionId: auLocked.id, requestId: r.id, quotationId, providerUserId: a.user.id, amount: input.amount, seq, status: "active", idempotencyKey: input.idempotencyKey });
@@ -241,7 +244,7 @@ export const auctionRouter = router({
       const staffId = ctx.actor.user.id;
       if (!input.approve) {
         if (!note || note.length < 5) throw badRequest("Write the reason for rejecting the withdrawal");
-        await tx.update(s.auctionWithdrawals).set({ status: "rejected", reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note }).where(eq(s.auctionWithdrawals.id, w.id));
+        await moveStatus(tx, { sm: AUCTION_WITHDRAWAL_SM, table: s.auctionWithdrawals, entityType: "auction_withdrawal", id: w.id, from: "requested", to: "rejected", by: "admin", actorUserId: staffId, auditRole: actorLabel(ctx.actor), requestId: r.id, set: { reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note } });
         await notify(tx, [w.providerUserId], { type: "auction.withdrawal_rejected", titleAr: "رُفض طلب سحب مزايدتك", titleEn: "Your bid withdrawal was rejected", bodyAr: `${r.requestNo}: تبقى مزايدتك سارية في الترتيب. السبب: ${note}`, bodyEn: `${r.requestNo}: your bid stays in the ranking. Reason: ${note}`, link: `/provider/opportunities/${r.id}` });
         await notify(tx, [r.buyerUserId], { type: "auction.withdrawal_decided", titleAr: "قرار على طلب سحب مزايدة", titleEn: "Decision on a bid withdrawal request", bodyAr: `${r.requestNo}: رُفض طلب سحب مزايدة، ويبقى الترتيب كما هو.`, bodyEn: `${r.requestNo}: a bid withdrawal request was rejected; the ranking is unchanged.`, link: `/app/requests/${r.id}` });
         await audit(tx, { actorUserId: staffId, actorRole: actorLabel(ctx.actor), action: "auction.withdrawal.reject", entityType: "auction_withdrawal", entityId: w.id, requestId: r.id, reason: note });
@@ -257,9 +260,12 @@ export const auctionRouter = router({
       const bid = (await tx.select().from(s.bids).where(eq(s.bids.id, w.bidId)).for("update"))[0];
       if (bid.status !== "active") throw badRequest("The provider has placed a newer bid since this request; it no longer applies. Reject it with a note.");
       const before = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active"))).for("update")).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
-      await tx.update(s.bids).set({ status: "withdrawn" }).where(and(eq(s.bids.id, bid.id), eq(s.bids.status, "active")));
-      await tx.update(s.quotations).set({ status: "withdrawn", withdrawnReason: w.reason }).where(eq(s.quotations.id, bid.quotationId));
-      await tx.update(s.auctionWithdrawals).set({ status: "approved", reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note }).where(eq(s.auctionWithdrawals.id, w.id));
+      const staff = { by: "admin" as const, actorUserId: staffId, auditRole: actorLabel(ctx.actor), requestId: r.id };
+      await moveStatus(tx, { sm: BID_SM, table: s.bids, entityType: "bid", id: bid.id, from: "active", to: "withdrawn", ...staff });
+      const q = (await tx.select({ status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.id, bid.quotationId)).for("update"))[0];
+      // the withdrawal is the provider's own (asked by them, granted by staff): QUOTE_SM's provider move, staff in the audit
+      await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: bid.quotationId, from: q.status as QuoteStatus, to: "withdrawn", ...staff, by: "provider", set: { withdrawnReason: w.reason } });
+      await moveStatus(tx, { sm: AUCTION_WITHDRAWAL_SM, table: s.auctionWithdrawals, entityType: "auction_withdrawal", id: w.id, from: "requested", to: "approved", ...staff, set: { reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note } });
       const after = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active"))).for("update")).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
       const alias = (await tx.select({ alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.id, bid.quotationId)))[0]?.alias ?? "?";
       const open = phase === "running";
