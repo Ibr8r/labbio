@@ -2,6 +2,8 @@ import { useAccountKey } from "@/components/app/HeaderMenus";
 import { PartyImage } from "@/components/app/ProfilePhoto";
 import { TRIGGER_LABEL, type PaymentTrigger } from "@shared/paymentPlan";
 import { useEffect, useState, type ReactNode } from "react";
+import { useUrlState } from "@/lib/listContext";
+import { RelatedRecords } from "./RelatedRecords";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { Package, FileText, Plus, Check, X, MessageSquare, Scale, ExternalLink, UserRound, Building2 } from "lucide-react";
@@ -71,9 +73,10 @@ export function ProjectsList({ scope }: { scope: Scope }) {
   const { t, L, locale } = useI18n();
   const base = useScopeBase(scope);
   const [, nav] = useLocation();
-  const { page, pageSize, setPage } = usePageState();
-  const [status, setStatus] = useState("");
-  const [tab, setTab] = useState<ProjectTab | "all">(() => { const v = new URLSearchParams(window.location.search).get("tab") ?? ""; return (PROJECT_TABS as readonly string[]).includes(v) ? (v as ProjectTab) : "all"; });
+  const { pageSize } = usePageState();
+  const [page, setPage] = useUrlState("page", 1);
+  const [status, setStatus] = useUrlState("status", "");
+  const [tab, setTab] = useUrlState<ProjectTab | "all">("tab", () => { const v = new URLSearchParams(window.location.search).get("tab") ?? ""; return (PROJECT_TABS as readonly string[]).includes(v) ? (v as ProjectTab) : "all"; });
   const account = useAccountKey();
   const q = trpc.project.list.useQuery({ page, pageSize, status: status || undefined, tab: tab === "all" ? undefined : tab, side: scope, account }, { retry: 1, enabled: Boolean(account), placeholderData: (prev) => prev });
   const counts = q.data?.tabs;
@@ -360,7 +363,7 @@ export function ProjectDetail({ id, scope }: { id: string; scope: Scope }) {
     canInvoice && !d.paymentStages?.length ? <Button key="inv" size="sm" onClick={() => setInvoiceForm(true)}><Plus className="size-4" />{L("إصدار فاتورة", "Create invoice")}</Button> : null,
   ].filter(Boolean);
   return <div className="space-y-4 pb-16 lg:pb-14 lg:pe-10">
-    <TransactionHeader back={<BackLink href={`${base}/projects`} label={t("nav.projects")} />} title={d.request.title} badge={<StatusBadge kind="project" status={d.status} />}
+    <TransactionHeader back={<div className="space-y-2"><BackLink href={`${base}/projects`} label={t("nav.projects")} /><RelatedRecords projectId={d.id} current="project" currentId={d.id} /></div>} title={d.request.title} badge={<StatusBadge kind="project" status={d.status} />}
       refs={[{ label: L("المشروع", "Project"), value: d.projectNo }, { label: d.contract.type === "purchase_order" || d.contract.type === "lpo" ? L("أمر الشراء", "PO") : L("العقد", "Contract"), value: d.contract.contractNo }]}
       parties={[{ label: L("العميل", "Client"), value: names.client ?? L("العميل المعتمد للطلب", "Client on the awarded request"), icon: d.buyerOrg ? Building2 : UserRound }, { label: L("المزوّد", "Provider"), value: d.provider?.displayName ?? "—", icon: Building2 }]}
       dates={[{ label: L("الطلب", "Request"), value: d.request.requestNo }, ...(d.startDate ? [{ label: L("البدء", "Start"), value: fmtDate(d.startDate, locale) }] : []), ...(d.endDate ? [{ label: L("الانتهاء", "End"), value: fmtDate(d.endDate, locale) }] : [])]} />

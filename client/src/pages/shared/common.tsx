@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Num, SimpleSelect, Spinner } from "@/components/app/ui";
 import { useI18n } from "@/i18n";
+import { listHref, restoreScrollOnNextNavigation } from "@/lib/listContext";
 
 export type Scope = "buyer" | "provider";
 export type Outputs = inferRouterOutputs<AppRouter>;
@@ -55,8 +56,9 @@ export function QueryErrorRetry({ error, retry }: { error: unknown; retry: () =>
   return <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"><p className="text-destructive">{L("تعذر تحديث البيانات: ","Could not refresh data: ")}{String((error as Error)?.message ?? "")}</p><Button size="sm" variant="outline" className="mt-2" onClick={retry}><RefreshCw className="size-3.5" />{t("a.retry")}</Button></div>;
 }
 
+/** Back to a list: with the filters and page it was left with, at the same scroll position (WF-3). */
 export function BackLink({ href, label }: { href: string; label: string }) {
-  return <Link href={href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{label}</Link>;
+  return <Link href={listHref(href)} onClick={restoreScrollOnNextNavigation} data-testid="back-to-list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{label}</Link>;
 }
 
 /** The transaction hub remembers its open section per project (this tab only), so a way back reopens it. */

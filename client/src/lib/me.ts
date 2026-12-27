@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { orgName } from "@/lib/orgName";
 import { useLocation } from "wouter";
+import { settleScroll } from "@/lib/listContext";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
@@ -78,10 +79,11 @@ export function useUserPrefs() {
 }
 
 /** Scroll to top on route change. */
+/** Top of the page on a new page; the saved place when going back (WF-3, lib/listContext). */
 export function useScrollTop() {
   const [loc] = useLocation();
   useEffect(() => {
-    window.scrollTo({ top: 0 });
+    settleScroll();
   }, [loc]);
 }
 

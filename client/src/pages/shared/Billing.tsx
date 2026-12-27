@@ -1,5 +1,7 @@
 import { useAccountKey } from "@/components/app/HeaderMenus";
 import { useRef, useState, type ReactNode } from "react";
+import { useUrlState } from "@/lib/listContext";
+import { RelatedRecords } from "./RelatedRecords";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { ArrowRight, FileText, CreditCard, Check, X, RefreshCw, Plus } from "lucide-react";
@@ -49,14 +51,14 @@ export function InvoicesList({ scope, account: accountProp, embedded }: { scope:
   const base = useScopeBase(scope);
   const [, nav] = useLocation();
   const params = new URLSearchParams(window.location.search);
-  const [tab, setTab] = useState<InvoiceTab>(() => { const v = params.get("tab"); return v && v in INVOICE_GROUPS ? (v as InvoiceGroup) : "all"; });
+  const [tab, setTab] = useUrlState<InvoiceTab>("tab", () => { const v = params.get("tab"); return v && v in INVOICE_GROUPS ? (v as InvoiceGroup) : "all"; });
   // an older dashboard link opens the list on one status (?status=overdue): kept as a removable chip
-  const [status, setStatus] = useState(() => { const v = params.get("status") ?? ""; return INVOICE_STATUSES.includes(v) ? v : ""; });
-  const [search, setSearch] = useState("");
+  const [status, setStatus] = useUrlState("status", () => { const v = params.get("status") ?? ""; return INVOICE_STATUSES.includes(v) ? v : ""; });
+  const [search, setSearch] = useUrlState("q", "");
   const qText = useDebounced(search);
-  const [type, setType] = useState<"" | (typeof INVOICE_TYPES)[number]>("");
-  const [period, setPeriod] = useState<"" | (typeof DEAL_PERIODS)[number]>("");
-  const [page, setPage] = useState(1);
+  const [type, setType] = useUrlState<"" | (typeof INVOICE_TYPES)[number]>("type", "", ["", ...INVOICE_TYPES]);
+  const [period, setPeriod] = useUrlState<"" | (typeof DEAL_PERIODS)[number]>("period", "", ["", ...DEAL_PERIODS]);
+  const [page, setPage] = useUrlState("page", 1);
   const company = Boolean(accountProp);
   const [view, setView] = useBoardView(`labbio-invoices-view-${company ? "company" : scope}`, true, company || scope === "provider" ? "table" : "cards");
   const pageSize = view === "table" ? 25 : 24;
@@ -224,7 +226,7 @@ export function InvoiceDetail({ id, scope }: { id: string; scope: Scope }) {
     { key: "date", header: L("التاريخ","Date"), cell: r => fmtDateTime(r.createdAt, locale), sortValue: r => r.createdAt.getTime() },
     { key: "actions", header: t("a.actions"), cell: r => <div className="flex flex-wrap gap-2">{inv.side === "buyer" && r.status === "pending" && inv.payments.find(p => p.id === r.paymentId)?.status === "confirmed" && <Button size="sm" variant="outline" onClick={e => { e.stopPropagation(); setRefundDecision(r); }}>{L("تأكيد / رفض","Confirm / reject")}</Button>}</div> },
   ];
-  return <div className="space-y-5"><PageHeader back={<BackLinks base={base} list={{ href: `${base}/invoices`, label: t("nav.invoices") }} project={inv.project} />} title={inv.invoiceNo} subtitle={inv.project?.projectNo ?? labels.type(inv.type)} badge={<StatusBadge kind="invoice" status={inv.status} />} actions={<><Button variant="outline" onClick={() => void openPdf(pdfUrl("invoice", id, locale))}><FileText className="size-4" />{t("a.print")}</Button>{inv.side !== "provider" && !isCredit && <Button disabled={!!reportDisabled} title={reportDisabled} onClick={() => setReportOpen(true)}><CreditCard className="size-4" />{L("الإبلاغ عن دفعة","Report a payment")}</Button>}</>} />{qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}{reportDisabled && inv.side === "buyer" && <p className="text-sm text-muted-foreground">{reportDisabled}</p>}{inv.status === "overdue" && <Note tone="warn" title={t("st.invoice.overdue")}>{L("الفاتورة متأخرة وفق حالتها. تنسيق السداد يتم مباشرة بين الطرفين.","The platform marks this invoice overdue. Payment is arranged directly between the parties.")}</Note>}
+  return <div className="space-y-5"><PageHeader back={<div className="space-y-2"><BackLinks base={base} list={{ href: `${base}/invoices`, label: t("nav.invoices") }} project={inv.project} />{inv.project?.id && <RelatedRecords projectId={inv.project.id} current="invoice" />}</div>} title={inv.invoiceNo} subtitle={inv.project?.projectNo ?? labels.type(inv.type)} badge={<StatusBadge kind="invoice" status={inv.status} />} actions={<><Button variant="outline" onClick={() => void openPdf(pdfUrl("invoice", id, locale))}><FileText className="size-4" />{t("a.print")}</Button>{inv.side !== "provider" && !isCredit && <Button disabled={!!reportDisabled} title={reportDisabled} onClick={() => setReportOpen(true)}><CreditCard className="size-4" />{L("الإبلاغ عن دفعة","Report a payment")}</Button>}</>} />{qError && <QueryErrorRetry error={qError} retry={() => void q.refetch()} />}{reportDisabled && inv.side === "buyer" && <p className="text-sm text-muted-foreground">{reportDisabled}</p>}{inv.status === "overdue" && <Note tone="warn" title={t("st.invoice.overdue")}>{L("الفاتورة متأخرة وفق حالتها. تنسيق السداد يتم مباشرة بين الطرفين.","The platform marks this invoice overdue. Payment is arranged directly between the parties.")}</Note>}
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><div className="surface p-4"><p className="text-xs text-muted-foreground">{t("m.subtotal")}</p><p className="mt-2 text-xl font-bold"><Money value={inv.subtotal} currency={inv.currency} /></p></div><div className="surface p-4"><p className="text-xs text-muted-foreground">{t("m.tax")}</p><p className="mt-2 text-xl font-bold"><Money value={inv.taxTotal} currency={inv.currency} /></p></div><div className="surface p-4"><p className="text-xs text-muted-foreground">{t("m.total")}</p><p className="mt-2 text-xl font-bold"><Money value={inv.total} currency={inv.currency} /></p></div><div className="surface p-4"><p className="text-xs text-muted-foreground">{L("المدفوع المؤكد","Confirmed paid")}</p><p className="mt-2 text-xl font-bold"><Money value={inv.amountPaid} currency={inv.currency} /></p></div></div>
     {isCredit && inv.creditFor && <Note tone="info" data-testid="credit-for">{L("إشعار دائن يخفض الفاتورة ","A credit note that reduces invoice ")}<Link className="font-semibold text-teal" href={`${base}/invoices/${inv.creditFor.id}`}><span dir="ltr">{inv.creditFor.invoiceNo}</span></Link>{L(". لا يُدفع؛ الفاتورة الأصلية تبقى كما صدرت ويُخصم منها هذا المبلغ.",". It is not paid; the original invoice stays as issued and this amount is deducted from what is due.")}</Note>}
     {!isCredit && inv.creditNotes.length > 0 && inv.balance && <Section title={L("الإشعارات الدائنة","Credit notes")} description={L("مرتجعات معتمدة تخفض المستحق دون تعديل هذه الفاتورة.","Approved returns that reduce what is due without editing this invoice.")}><div data-testid="invoice-credits" className="space-y-3">

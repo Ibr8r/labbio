@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useUrlState } from "@/lib/listContext";
 import { useActingProvider } from "@/components/app/HeaderMenus";
 import { CHOOSABLE_REQUEST_TYPES } from "@shared/requestTypes";
 import { Link, useLocation } from "wouter";
@@ -23,14 +24,14 @@ export default function Opportunities() {
   const provider = useActingProvider();
   const profileQ = trpc.provider.profile.useQuery(undefined, { enabled: Boolean(provider) });
   const catalog = useProviderCatalog();
-  const [page, setPage] = useState(1);
-  const [mode, setMode] = useState("");
-  const [emirate, setEmirate] = useState("");
-  const [category, setCategory] = useState("");
-  const [requestType, setRequestType] = useState("");
-  const [quoteStatus, setQuoteStatus] = useState("");
+  const [page, setPage] = useUrlState("page", 1);
+  const [mode, setMode] = useUrlState("mode", "");
+  const [emirate, setEmirate] = useUrlState("emirate", "");
+  const [category, setCategory] = useUrlState("cat", "");
+  const [requestType, setRequestType] = useUrlState("type", "");
+  const [quoteStatus, setQuoteStatus] = useUrlState("qs", "");
   // tabs: new for you, I quoted, I won, closing soon (from the pending tab's link ?tab=)
-  const [tab, setTab] = useState<OppTab>(() => { const v = new URLSearchParams(window.location.search).get("tab"); return (OPP_TABS as readonly string[]).includes(v ?? "") ? v as OppTab : "new"; });
+  const [tab, setTab] = useUrlState<OppTab>("tab", () => { const v = new URLSearchParams(window.location.search).get("tab"); return (OPP_TABS as readonly string[]).includes(v ?? "") ? v as OppTab : "new"; });
   const wonQ = trpc.quote.mine.useQuery({ page: 1, pageSize: 50, status: "accepted" }, { enabled: Boolean(provider) });
   const q = trpc.request.opportunities.useQuery({
     page, pageSize: 100,

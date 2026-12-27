@@ -22,6 +22,8 @@ import { DataTable, type Column } from "@/components/app/DataTable";
 import { AuctionRoom } from "@/pages/shared/DealsViews";
 import { AuctionRulesNote, DeadlineCountdown, DynamicValue, ModeBadge, MyQuoteStatus, UnavailableRequest, useProviderCatalog, type ProviderRequest } from "./_shared";
 import { ErrorState, KV, Money, Note, Num, PageHeader, PageSkeleton, PrivacyNote, Section, StatusBadge, Tag } from "@/components/app/ui";
+import { listHref, restoreScrollOnNextNavigation } from "@/lib/listContext";
+import { RelatedRecords } from "../shared/RelatedRecords";
 
 export default function OpportunityDetail() {
   const params = useParams<{ id: string }>();
@@ -73,7 +75,7 @@ export default function OpportunityDetail() {
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities`}>{t("a.back")}</Link></Button>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && <>{offerActions}<ShareLink path={`${providerBase()}/opportunities/${r.id}`} text={`${r.requestNo} — ${r.title}`} label={L("شارك مع فريقك", "Share with your team")} note={L("يفتح الرابط لفريق حسابك فقط، ولا يكشف الفرصة لغيرهم.", "The link opens for your account's team only; nobody else can see the opportunity.")} testId="share-opportunity" /></>} />
+      <PageHeader back={<div className="space-y-2"><Button variant="ghost" size="sm" asChild><Link href={listHref(`${providerBase()}/opportunities`)} onClick={restoreScrollOnNextNavigation} data-testid="back-to-list">{t("a.back")}</Link></Button>{r?.myQuoteStatus && <RelatedRecords requestId={r.id} current="request" />}</div>} title={r?.title ?? t("nav.opportunities")} subtitle={r && <div className="flex flex-wrap items-center gap-2"><Num>{r.requestNo}</Num><ModeBadge mode={r.competitionMode} /><StatusBadge kind="request" status={r.status} /><MyQuoteStatus status={r.myQuoteStatus} invited={r.invited} /></div>} actions={r && <>{offerActions}<ShareLink path={`${providerBase()}/opportunities/${r.id}`} text={`${r.requestNo} — ${r.title}`} label={L("شارك مع فريقك", "Share with your team")} note={L("يفتح الرابط لفريق حسابك فقط، ولا يكشف الفرصة لغيرهم.", "The link opens for your account's team only; nobody else can see the opportunity.")} testId="share-opportunity" /></>} />
       {request.isLoading || !me.data ? <PageSkeleton /> : request.error ? <ErrorState error={request.error} onRetry={() => void request.refetch()} /> : !r ? <UnavailableRequest /> : <>
         {!open && <Note tone="info">{L("هذا الطلب مغلق للعروض الجديدة. ما زال بإمكانك مراجعة العرض الذي قدّمته إذا كان متاحاً.", "This request is closed for new offers. You can still review your submitted offer when available.")}</Note>}
         {!verified && <Note tone="warn" title={t("pv.verifiedOnly")}><Button asChild variant="outline" size="sm"><Link href={`${providerBase()}/verification`}><ShieldCheck className="size-4" aria-hidden />{t("nav.verification")}</Link></Button></Note>}

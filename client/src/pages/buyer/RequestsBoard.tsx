@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useUrlState } from "@/lib/listContext";
 import { Link, useLocation } from "wouter";
 import { ArrowRight, Clock3 } from "lucide-react";
 import { BoardChip, BoardClear, BoardPager, BoardTabs, BoardToolbar, useBoardView } from "@/components/app/ListBoard";
@@ -38,18 +39,18 @@ export function RequestsBoard({ orgId, base, allowTable = false, canRepeat = tru
   const catalog = useBuyerCatalog();
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
   const params = new URLSearchParams(window.location.search);
-  const [tab, setTab] = useState<Tab>(() => { const raw = params.get("tab") ?? ""; const v = LEGACY_REQUEST_TAB[raw] ?? raw; return (REQUEST_GROUPS as readonly string[]).includes(v) ? (v as Group) : "all"; });
+  const [tab, setTab] = useUrlState<Tab>("tab", () => { const raw = params.get("tab") ?? ""; const v = LEGACY_REQUEST_TAB[raw] ?? raw; return (REQUEST_GROUPS as readonly string[]).includes(v) ? (v as Group) : "all"; });
   // an older dashboard link opens the list on one status (?status=published): kept as a removable filter
-  const [status, setStatus] = useState(() => { const v = params.get("status") ?? ""; return STATUSES.includes(v) ? v : ""; });
-  const [search, setSearch] = useState("");
+  const [status, setStatus] = useUrlState("status", () => { const v = params.get("status") ?? ""; return STATUSES.includes(v) ? v : ""; });
+  const [search, setSearch] = useUrlState("q", "");
   const q = useDebounced(search);
-  const [requestType, setRequestType] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [emirateCode, setEmirateCode] = useState("");
-  const [mode, setMode] = useState<"" | "rfq" | "auction" | "sealed">("");
-  const [branchId, setBranchId] = useState("");
-  const [costCenterId, setCostCenterId] = useState("");
-  const [page, setPage] = useState(1);
+  const [requestType, setRequestType] = useUrlState("type", "");
+  const [categoryId, setCategoryId] = useUrlState("cat", "");
+  const [emirateCode, setEmirateCode] = useUrlState("emirate", "");
+  const [mode, setMode] = useUrlState<"" | "rfq" | "auction" | "sealed">("mode", "", ["", "rfq", "auction", "sealed"]);
+  const [branchId, setBranchId] = useUrlState("branch", "");
+  const [costCenterId, setCostCenterId] = useUrlState("cc", "");
+  const [page, setPage] = useUrlState("page", 1);
   const [view, setView] = useBoardView("labbio-requests-view", allowTable);
   const pageSize = view === "table" ? 50 : 24;
   const prevOrg = useRef(orgId);
