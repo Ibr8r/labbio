@@ -251,13 +251,16 @@ export const auctionRouter = router({
       if (phase === "awarded") throw badRequest(AFTER_AWARD);
       if (phase === "cancelled") throw badRequest("The auction was cancelled");
       if (phase === "after_close" && (!note || note.length < 20)) throw badRequest("Approving after the close is an exception: record the justification, having weighed the offer validity and the other parties (at least 20 characters)");
-      const bid = (await tx.select().from(s.bids).where(eq(s.bids.id, w.bidId)))[0];
+      // R5: a current read (FOR UPDATE). The first plain read above fixed this transaction's snapshot before it waited
+      // for the auction lock, so a plain read here could still see the bid as active after the provider replaced it,
+      // and the approval would then withdraw the newer bid too (scenario 68, seen intermittently).
+      const bid = (await tx.select().from(s.bids).where(eq(s.bids.id, w.bidId)).for("update"))[0];
       if (bid.status !== "active") throw badRequest("The provider has placed a newer bid since this request; it no longer applies. Reject it with a note.");
-      const before = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active")))).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
-      await tx.update(s.bids).set({ status: "withdrawn" }).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.providerUserId, w.providerUserId), eq(s.bids.status, "active")));
+      const before = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active"))).for("update")).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
+      await tx.update(s.bids).set({ status: "withdrawn" }).where(and(eq(s.bids.id, bid.id), eq(s.bids.status, "active")));
       await tx.update(s.quotations).set({ status: "withdrawn", withdrawnReason: w.reason }).where(eq(s.quotations.id, bid.quotationId));
       await tx.update(s.auctionWithdrawals).set({ status: "approved", reviewedByUserId: staffId, reviewedAt: new Date(), decisionNote: note }).where(eq(s.auctionWithdrawals.id, w.id));
-      const after = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active")))).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
+      const after = rankBids((await tx.select({ amount: s.bids.amount, providerUserId: s.bids.providerUserId, seq: s.bids.seq }).from(s.bids).where(and(eq(s.bids.auctionId, au.id), eq(s.bids.status, "active"))).for("update")).map((v) => ({ ...v, createdAt: new Date(), id: "" })));
       const alias = (await tx.select({ alias: s.quotations.alias }).from(s.quotations).where(eq(s.quotations.id, bid.quotationId)))[0]?.alias ?? "?";
       const open = phase === "running";
       await notify(tx, [w.providerUserId], { type: "auction.withdrawal_approved", titleAr: "اعتُمد سحب مزايدتك", titleEn: "Your bid withdrawal was approved", bodyAr: `${r.requestNo}: أصبحت خارج الترتيب، ولم تُستعد مزايداتك السابقة.${open ? " يمكنك تقديم مزايدة جديدة ما دام المزاد مفتوحاً." : ""}${note ? ` ملاحظة: ${note}` : ""}`, bodyEn: `${r.requestNo}: you are out of the ranking and your earlier bids were not restored.${open ? " You may place a new bid while the auction is open." : ""}${note ? ` Note: ${note}` : ""}`, link: `/provider/opportunities/${r.id}` });
