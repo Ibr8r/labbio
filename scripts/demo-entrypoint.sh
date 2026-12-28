@@ -55,4 +55,6 @@ echo "[demo] ready: open /dev/demo on this site"
 # NODE_ENV=demo serves the built site (not Vite) while keeping demo sign-in enabled.
 # watch the database disk in the background (alerts at 70/80/90%; scripts/db-disk-monitor.mjs)
 node scripts/db-disk-monitor.mjs &
+# a verified daily backup of the demo database on /data/db-exports, never deleting one (scripts/demo-daily-backup.mjs)
+node scripts/demo-daily-backup.mjs &
 NODE_ENV=demo exec node dist/index.js

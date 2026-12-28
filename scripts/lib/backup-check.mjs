@@ -133,7 +133,7 @@ const readErr = (work) => { try { return fs.readFileSync(path.join(work, "error.
  * Restore check: the backup file restored on an isolated server of the same MySQL version, then every table compared
  * with the manifest (row count and content sha256). The isolated server is removed afterwards, pass or fail.
  */
-export async function restoreCheck({ dir, manifest, work }) {
+export async function restoreCheck({ dir, manifest, work, afterRestore }) {
   const iso = await startIsolatedServer(work);
   try {
     if (iso.version !== manifest.mysqlVersion) throw new Error(`isolated server ${iso.version} differs from the live server ${manifest.mysqlVersion}`);
@@ -159,7 +159,10 @@ export async function restoreCheck({ dir, manifest, work }) {
       for (const t of Object.keys(again.tables)) if (!manifest.tables[t]) bad.push(`${t} (extra)`);
       if (bad.length) throw new Error(`restored copy differs from the manifest in ${bad.length} tables: ${bad.slice(0, 5).join(", ")}`);
       if (again.totalRows !== manifest.totalRows) throw new Error(`restored ${again.totalRows} rows, manifest ${manifest.totalRows}`);
-      return { serverVersion: iso.version, statements, tables: Object.keys(again.tables).length, rows: again.totalRows };
+      // optional extra check on the restored copy while the isolated server still runs (the daily backup runs the
+      // data integrity check here); it throws to fail the whole check
+      const extra = afterRestore ? await afterRestore({ socketPath: iso.opts.socketPath, user: iso.opts.user, db }) : undefined;
+      return { serverVersion: iso.version, statements, tables: Object.keys(again.tables).length, rows: again.totalRows, extra };
     } finally {
       await conn.end().catch(() => undefined);
     }
@@ -169,14 +172,14 @@ export async function restoreCheck({ dir, manifest, work }) {
 }
 
 /** The three steps in order; writes `<name>.verified.json` beside the file only when all pass. */
-export async function backupAndVerify({ url, db, dir, name, commit, work, log = () => undefined }) {
+export async function backupAndVerify({ url, db, dir, name, commit, work, log = () => undefined, afterRestore }) {
   const manifest = await takeBackup({ url, db, dir, name, commit });
   log(`backup: ${manifest.file}, ${manifest.bytes} bytes, ${manifest.tableCount} tables, ${manifest.totalRows} rows, sha256 ${manifest.sha256}, ${manifest.ms} ms`);
   const integ = await checkIntegrity({ url, db, dir, manifest });
   log(`integrity: the file matches its manifest (sha256) and holds all ${integ.tables} live tables`);
-  const rc = await restoreCheck({ dir, manifest, work });
+  const rc = await restoreCheck({ dir, manifest, work, afterRestore });
   log(`restore check: MySQL ${rc.serverVersion} (isolated, same version), ${rc.tables} tables and ${rc.rows} rows restored; every table matches (row count and content sha256)`);
-  const verified = { file: manifest.file, sha256: manifest.sha256, commit, at: new Date().toISOString(), tables: rc.tables, rows: rc.rows, mysqlVersion: rc.serverVersion };
+  const verified = { file: manifest.file, sha256: manifest.sha256, commit, at: new Date().toISOString(), tables: rc.tables, rows: rc.rows, mysqlVersion: rc.serverVersion, ...(rc.extra ? { afterRestore: rc.extra } : {}) };
   fs.writeFileSync(path.join(dir, `${name}.verified.json`), JSON.stringify(verified, null, 1));
   return { manifest, verified };
 }
