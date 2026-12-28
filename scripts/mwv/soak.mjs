@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-const require = createRequire("/home/user/labbio/package.json");
+const require = createRequire(path.join(import.meta.dirname, "../../package.json"));
 
 const arg = (k) => process.argv.find((a) => a.startsWith(`${k}=`))?.split("=").slice(1).join("=");
 const OUT = arg("OUT") || process.env.OUT;

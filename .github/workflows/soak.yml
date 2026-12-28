@@ -1,0 +1,84 @@
+name: Soak (24 h continuous run)
+
+# Phase 4, step 4: the 24-hour continuous-run test of scripts/mwv/soak.mjs, run here because the work container
+# restarts about once an hour. A GitHub job lasts at most 6 hours, so the 24 hours are 5 back-to-back segments of
+# about 4 h 50 min, each on a fresh MySQL 8.0 seeded with the demo data and a freshly built server (one server
+# lifetime per segment). Throwaway database and files on the runner only: no real credentials, no outside services.
+# Runs when this file changes on the branch; the readings of each segment are kept as an artifact.
+on:
+  push:
+    branches: [claude/platform-review]
+    paths: [.github/workflows/soak.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Soak segment ${{ matrix.segment }} of 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        segment: [1, 2, 3, 4, 5]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: labbio_mwv_soak
+          MYSQL_USER: labbio
+          MYSQL_PASSWORD: ci-pass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DATABASE_URL: mysql://labbio:ci-pass@127.0.0.1:3306/labbio_mwv_soak
+      LOCAL_STORAGE_DIR: /tmp/labbio-soak-files
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef
+      LABBIO_APP_ID: labbio-soak
+      OUT: /tmp/soak-out
+      NODE_PATH: /tmp/pw/node_modules
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Browser for recording the API reads of each page
+        run: npm install -q --prefix /tmp/pw playwright@1.63.0 && npx --prefix /tmp/pw playwright install --with-deps chromium
+      - run: mysql -h 127.0.0.1 -uroot -pci-root -e "SET GLOBAL log_bin_trust_function_creators = 1"
+      - run: pnpm db:migrate
+      - run: APP_ENV=development pnpm seed && APP_ENV=development pnpm seed:demo
+      - run: pnpm build
+      - name: Start the built server
+        run: |
+          NODE_ENV=demo APP_ENV=development LABBIO_ENABLE_DEMO_LOGIN=true PORT=3120 EMAIL_TRANSPORT=demo-mailbox \
+          APP_BASE_URL=http://localhost:3120 nohup node dist/index.js > /tmp/soak-server.log 2>&1 &
+          echo $! > /tmp/soak-server.pid
+          for i in $(seq 1 60); do curl -s -m3 http://localhost:3120/api/health | grep -q ok && break; sleep 2; done
+          curl -s http://localhost:3120/api/health
+      - name: Continuous load (about 4 h 50 min)
+        run: BASE=http://localhost:3120 SERVER_PID_FILE=/tmp/soak-server.pid HOURS=4.85 node scripts/mwv/soak.mjs
+      - if: always()
+        run: node scripts/mwv/soak.mjs --report OUT=$OUT | tee $OUT/report.json
+      - if: always()
+        run: cp /tmp/soak-server.log $OUT/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-segment-${{ matrix.segment }}
+          path: /tmp/soak-out
+          if-no-files-found: ignore
