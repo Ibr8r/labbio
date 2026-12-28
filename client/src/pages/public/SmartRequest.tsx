@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Note, Spinner } from "@/components/app/ui";
 import { roleLabel } from "@/pages/company/_shared";
-import { newRequestHref } from "@/lib/requestLinks";
+import { SIGN_IN_TO_CONTINUE_REQUEST, newRequestHref } from "@/lib/requestLinks";
 import { DraftFileList, SmartRequestBox } from "@/components/smart/SmartRequestBox";
 import { QUICK_START_CARDS, RequestTypeCards, START_CARD_EFFECT, StartShortcuts, startCardTitle } from "@/components/smart/RequestTypeCards";
 import { DRAFT_TTL_DAYS, clearDraft, deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type SmartDraft, type SmartKind, type StartCard } from "@/lib/guestDraft";
@@ -337,10 +337,17 @@ export default function SmartRequest() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [understood]);
 
+  // a visitor who wrote the request signs in (or creates an account) before going on; the draft stays on this device
+  const mustSignIn = !me.isLoading && !me.data && !!d && d.step !== "write";
   useEffect(() => {
+    if (mustSignIn) navigate(SIGN_IN_TO_CONTINUE_REQUEST, { replace: true });
+  }, [mustSignIn, navigate]);
+
+  useEffect(() => {
+    if (!me.data) return;
     if (d && d.step !== "write" && !understood && !understand.isPending && d.text.trim().length >= 3) void runUnderstand(d);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d?.step]);
+  }, [d?.step, !!me.data]);
 
   /* ---- server actions (signed in) */
   async function persist(action: "save" | "publish" | "professional" | "tender" | "group") {
@@ -349,7 +356,7 @@ export default function SmartRequest() {
     if (missing.length) { toast.error(missing[0].label); update({ step: "review" }); return; }
     if (!me.data) {
       update({ pendingAction: action, step: "review" });
-      navigate(`/login?next=${encodeURIComponent("/request?resume=1")}`);
+      navigate(SIGN_IN_TO_CONTINUE_REQUEST);
       return;
     }
     if (inflight.current) return;
