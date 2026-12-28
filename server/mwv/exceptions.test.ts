@@ -11,6 +11,7 @@ import { checkInvariants } from "../testkit/invariants";
 import { aed, fils, shares } from "../testkit/oracle";
 import { db, footprint, keepStaffConfirmed, mwvIt, passDeadline, quoteFor, reqInput, reqItems, setupWorld, suite, type World } from "../testkit/harness";
 import { dealTo, together } from "./flow";
+import { lapseAward, sweepSigning } from "../services/signingLapse";
 
 let w: World;
 beforeAll(async () => { if (process.env.LABBIO_INTEGRATION === "1") w = await setupWorld(); }, 300_000);
@@ -158,6 +159,61 @@ suite("MWV exceptions — delivery, changes, invoices, payments", () => {
     actual(`buyer signed, provider did not: within the deadline award cancel and disputes (project and request) refused, nothing written; after the 3-day deadline the provider cannot cancel, the buyer can → contract, project and award cancelled, request ${st} for the buyer's decision`);
   });
 
+  mwvIt("EX-SIGN-LAPSE-PROVIDER", async ({ actual }) => {
+    // MWV-N8 (owner decision): the buyer signed, the provider does not. The provider is reminded twice a day (09:00 and
+    // 18:00 UAE, once per slot); at the 3-day deadline the award lapses by itself and the same request goes back to the
+    // buyer, who can choose another offer or re-open it
+    const d = await dealTo(w, "lapse-prov", "awarded");
+    await d.buyer.c.contract.sign({ id: d.contractId!, confirmRead: true, typedName: "MWV Buyer" });
+    await db().update(s.contracts).set({ issuedAt: new Date(Date.now() - 86_400_000) }).where(eq(s.contracts.id, d.contractId!));
+    const ct = (await db().select().from(s.contracts).where(eq(s.contracts.id, d.contractId!)))[0];
+    const today = new Date();
+    const am = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 6, 0)); // 10:00 UAE
+    const pm = new Date(am.getTime() + 9 * 3_600_000); // 19:00 UAE
+    await sweepSigning(am);
+    await sweepSigning(am);
+    await sweepSigning(pm);
+    const notes = await db().select().from(s.notifications).where(sql`${s.notifications.dedupeKey} LIKE ${`sign-remind:${d.contractId}:%`}`);
+    expect(notes.map((n) => n.userId)).toEqual([ct.providerUserId, ct.providerUserId]);
+    expect(notes.every((n) => n.type === "contract.sign_reminder")).toBe(true);
+    // the deadline passes
+    await db().update(s.contracts).set({ issuedAt: new Date(Date.now() - 4 * 86_400_000) }).where(eq(s.contracts.id, d.contractId!));
+    const sw = await sweepSigning();
+    expect(sw.lapsed).toBeGreaterThanOrEqual(1);
+    expect(await lapseAward(d.contractId!)).toBe(false); // once only
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, d.contractId!)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, d.projectId!)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, d.awardId!)))[0].status).toBe("cancelled");
+    expect(await reqStatus(d.reqId)).toBe("closed");
+    const lapsed = await db().select().from(s.notifications).where(and(eq(s.notifications.type, "award.lapsed"), sql`${s.notifications.userId} IN (${ct.buyerUserId}, ${ct.providerUserId})`));
+    expect(new Set(lapsed.map((n) => n.userId))).toEqual(new Set([ct.buyerUserId, ct.providerUserId]));
+    // the buyer re-opens the same request for new offers
+    const re = (await d.buyer.c.request.extendDeadline({ id: d.reqId, days: 3 })) as { reopened: boolean };
+    expect(re.reopened).toBe(true);
+    expect(await reqStatus(d.reqId)).toBe("published");
+    await clean(d.reqId);
+    actual(`buyer signed, provider did not: provider reminded once per slot (${notes.length} reminders for a morning and an evening, none to the buyer); at the deadline the sweep lapsed the award once → contract, project and award cancelled, request closed for the buyer, both told; the buyer re-opened the same request (published)`);
+  });
+
+  mwvIt("EX-SIGN-LAPSE-BUYER", async ({ actual }) => {
+    // MWV-N8 (owner decision): the buyer does not sign: at the deadline the award lapses and the request is cancelled
+    const d = await dealTo(w, "lapse-buyer", "awarded");
+    await d.provs[0].c.contract.sign({ id: d.contractId!, confirmRead: true, typedName: "MWV Provider" });
+    await db().update(s.contracts).set({ issuedAt: new Date(Date.now() - 4 * 86_400_000) }).where(eq(s.contracts.id, d.contractId!));
+    expect(await lapseAward(d.contractId!)).toBe(true);
+    expect(await lapseAward(d.contractId!)).toBe(false);
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, d.contractId!)))[0].status).toBe("cancelled");
+    expect((await db().select().from(s.awards).where(eq(s.awards.id, d.awardId!)))[0].status).toBe("cancelled");
+    expect(await reqStatus(d.reqId)).toBe("cancelled");
+    const open = await db().select({ st: s.quotations.status }).from(s.quotations).where(eq(s.quotations.requestId, d.reqId));
+    expect(open.every((q) => q.st === "rejected" || q.st === "withdrawn")).toBe(true);
+    const ct = (await db().select().from(s.contracts).where(eq(s.contracts.id, d.contractId!)))[0];
+    const lapsed = await db().select().from(s.notifications).where(and(eq(s.notifications.type, "award.lapsed"), eq(s.notifications.userId, ct.providerUserId)));
+    expect(lapsed.length).toBe(1);
+    await clean(d.reqId);
+    actual(`provider signed, buyer did not: at the deadline the award lapsed once → contract and award cancelled, request cancelled, every offer closed (${open.map((q) => q.st).join(", ")}), the provider told he has no obligation`);
+  });
+
   mwvIt("EX-REJECT-DELIVERY", async ({ actual }) => {
     const d = await dealTo(w, "rejdel", "worked");
     const p = d.provs[0].c;
@@ -254,6 +310,36 @@ suite("MWV exceptions — delivery, changes, invoices, payments", () => {
     expect({ ...(await footprint(d.reqId)), audit: 0 }).toEqual({ ...fp, audit: 0 });
     await clean(d.reqId);
     actual("delivered project: dispute decided for the buyer keeps it completed, no refund opened; a second dispute from either side refused, nothing written");
+  });
+
+  mwvIt("EX-DISPUTE-LATE-PAYMENT", async ({ actual }) => {
+    // MWV-N9 (owner decision): payments reported but not confirmed when the dispute cancelled the project stay open;
+    // confirmed afterwards their refund opens at once, refused afterwards the amount they held is credited
+    const d = await dealTo(w, "dispute-late", "worked");
+    const p = d.provs[0].c;
+    const inv = (await p.billing.createInvoice({ projectId: d.projectId!, type: "invoice", dueInDays: 14 })) as { id: string; total: string };
+    const q = aed(fils(inv.total) / 4n);
+    const pay1 = (await d.buyer.c.billing.reportPayment({ invoiceId: inv.id, amount: q, method: "bank_transfer", reference: "LATE-1", idempotencyKey: `late1-${inv.id}` })) as { id: string };
+    const pay2 = (await d.buyer.c.billing.reportPayment({ invoiceId: inv.id, amount: q, method: "bank_transfer", reference: "LATE-2", idempotencyKey: `late2-${inv.id}` })) as { id: string };
+    const f2 = (x: unknown) => fils(Number(x).toFixed(2));
+    const dsp = (await d.buyer.c.dispute.open({ projectId: d.projectId!, reason: "non_delivery", description: "Nothing was installed and the provider stopped answering" } as never)) as { id: string };
+    await keepStaffConfirmed(w);
+    await w.adminC.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_buyer", resolution: "Nothing delivered: the deal ends and what was paid is returned" });
+    const credits = async () => db().select().from(s.invoices).where(and(eq(s.invoices.creditForInvoiceId, inv.id), eq(s.invoices.type, "credit_note")));
+    // the two reported payments are not credited away
+    expect((await credits()).map((c) => f2(c.total))).toEqual([fils(inv.total) - 2n * fils(q)]);
+    // the provider confirms the first: its refund opens at once
+    await p.billing.confirmPayment({ paymentId: pay1.id, accept: true });
+    const rf = await db().select().from(s.refunds).where(eq(s.refunds.paymentId, pay1.id));
+    expect(rf.map((r) => [r.status, f2(r.amount)])).toEqual([["pending", fils(q)]]);
+    // the provider did not receive the second: what it held is credited, nothing stays due
+    await p.billing.confirmPayment({ paymentId: pay2.id, accept: false });
+    expect((await credits()).map((c) => f2(c.total)).sort()).toEqual([fils(q), fils(inv.total) - 2n * fils(q)].sort());
+    await d.buyer.c.billing.confirmRefund({ refundId: rf[0].id, accept: true });
+    const invEnd = (await db().select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0];
+    expect(f2(invEnd.amountPaid)).toBe(0n);
+    expect(await checkInvariants([d.reqId])).toEqual([]);
+    actual(`invoice ${inv.total} with two reported payments of ${q} when the dispute was decided for the buyer: credit note for the rest only; the payment confirmed afterwards got its refund at once (confirmed by the buyer), the refused one was credited; invoice ${invEnd.status}, nothing paid or due`);
   });
 
   mwvIt("EX-CHANGE-ORDER", async ({ actual }) => {
