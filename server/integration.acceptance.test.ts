@@ -1633,7 +1633,11 @@ suite("scenario 7: privacy in messaging and support/dispute boundaries", () => {
     // the native app asks for the link itself; the access rules are the same
     const asLink = await http(ac[0].u, `/api/files/${attId}?link=1`, { redirect: "manual" });
     expect(asLink.status).toBe(200);
-    expect(String(((await asLink.json()) as { url: string }).url)).toContain("/obj?path=");
+    const { url: signed } = (await asLink.json()) as { url: string };
+    // the link works by itself, without the session
+    const got = await fetch(signed.startsWith("/") ? `${base}${signed}` : signed);
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toContain("image/png");
     expect((await http(ac[1].u, `/api/files/${attId}?link=1`)).status).toBe(403);
     // staff read private message files only with the moderation capability: a support-role agent is refused, a platform admin is allowed
     const agent = await mkUser("Support Agent");
@@ -2247,7 +2251,26 @@ suite("scenario 12: phone sign-in with SMS codes", () => {
     const { sessionAllowed } = await import("./services/auth/sessions");
     const bearer = { headers: { authorization: `Bearer ${app.sessionToken}` } } as never;
     expect((await sessionAllowed(bearer, u)).ok).toBe(true);
+    // a page of the site opened inside the app: the same session as a cookie, for our own pages only
+    const { openSiteForApp } = await import("./services/auth/sessions");
+    const openPage = async (headers: Record<string, string>, to?: unknown) => {
+      const out: { status?: number; cookie?: [string, string, { httpOnly?: boolean }]; to?: string } = {};
+      const res = { setHeader: () => undefined, cookie: (...c: [string, string, object]) => { out.cookie = c; }, status: (n: number) => { out.status = n; return { json: () => undefined }; }, redirect: (n: number, url: string) => { out.status = n; out.to = url; } };
+      await openSiteForApp({ headers, hostname: "localhost", query: { to } } as never, res as never);
+      return out;
+    };
+    const auth = { authorization: `Bearer ${app.sessionToken}` };
+    const page = await openPage(auth, "/app/requests?x=1");
+    expect(page).toMatchObject({ status: 302, to: "/app/requests?x=1" });
+    expect(page.cookie?.[1]).toBe(app.sessionToken);
+    expect(page.cookie?.[2].httpOnly).toBe(true);
+    for (const bad of ["https://evil.example", "//evil.example", "/\\evil.example", "/api/files/x", "/a\r\nb", "javascript:alert(1)", undefined, ["/x"]]) expect((await openPage(auth, bad)).to).toBe("/app");
+    // a cookie alone (what a link from another site would carry) opens nothing, and a stranger's cookie never wins over the header
+    expect(await openPage({ cookie: `webdev_app_session=${app.sessionToken}` }, "/app")).toEqual({ status: 401 });
+    expect(await openPage({ authorization: "Bearer nonsense" }, "/app")).toEqual({ status: 401 });
+    expect((await openPage({ ...auth, cookie: "webdev_app_session=someone-else" }, "/app")).cookie?.[1]).toBe(app.sessionToken);
     await appRouter.createCaller({ user: u, req: bearer, res: { clearCookie: () => undefined } as never }).auth.logout();
+    expect(await openPage(auth, "/app")).toEqual({ status: 401 });
     expect((await sessionAllowed(bearer, u)).ok).toBe(false);
 
     await cool(p.e164);

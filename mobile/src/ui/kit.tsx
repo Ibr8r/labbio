@@ -22,7 +22,7 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
 }
 
 export function Logo({ size = 88 }: { size?: number }) {
-  return <Image source={require("../../assets/images/logo.png")} style={{ width: size, height: size, borderRadius: size / 5 }} accessibilityLabel="labbio" />;
+  return <Image source={require("../../assets/images/icon-rounded.png")} style={{ width: size, height: size }} accessibilityLabel="LabiBid" />;
 }
 
 export function Button({ label, onPress, busy, disabled, kind = "primary", icon }: { label: string; onPress: () => void; busy?: boolean; disabled?: boolean; kind?: "primary" | "outline" | "danger"; icon?: IconName }) {

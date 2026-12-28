@@ -6,6 +6,9 @@ import { trpc } from "@/api/trpc";
 import { useI18n } from "@/i18n";
 import { errorText } from "@/i18n/errors";
 import { formatDate, formatSize, groupDigits } from "@/lib/format";
+import { BASE } from "@/lib/site";
+import { useOpen } from "@/lib/useOpen";
+import { useAccount } from "@/lib/account";
 import { openPrivateFile, pick, uploadRequestFile } from "@/native/files";
 import { Button, Card, Empty, Failed, Icon, Loading, Notice, Row, StatusTag, T } from "@/ui/kit";
 import { useTheme } from "@/ui/theme";
@@ -15,6 +18,8 @@ export default function RequestDetail() {
   const { L, t, locale } = useI18n();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const { account } = useAccount();
+  const open = useOpen();
   const q = trpc.request.get.useQuery({ id });
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
@@ -55,6 +60,8 @@ export default function RequestDetail() {
         </View>
         <T size={20} weight="bold" accessibilityRole="header">{r.title}</T>
         {r.description ? <T>{r.description}</T> : null}
+        <Button icon="git-compare-outline" label={L("العروض والمقارنة والاختيار", "Offers, compare and choose")} onPress={() => open(`${BASE[account.kind]}/requests/${r.id}?tab=offers`)} />
+        <Button kind="outline" icon="open-outline" label={L("صفحة الطلب كاملة", "Full request page")} onPress={() => open(`${BASE[account.kind]}/requests/${r.id}`)} />
       </Card>
       <Card>
         {facts.map(([k, v]) => (

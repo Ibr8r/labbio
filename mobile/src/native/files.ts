@@ -5,6 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { API_URL } from "@/api/config";
 import { fileLink, requestHeaders } from "@/api/session";
+import { safeName, siteFileId, type SavedFile } from "@/lib/site";
 
 export type Picked = { uri: string; mime: string };
 export const MAX_BYTES = 10 * 1024 * 1024; // the server's limit per file
@@ -53,9 +54,32 @@ export async function uploadRequestFile(requestId: string, f: Picked, onProgress
 export async function openPrivateFile(id: string, name: string, mime: string) {
   const dir = new Directory(Paths.cache, "labbio-files");
   dir.create({ intermediates: true, idempotent: true });
-  const target = new File(dir, name.replace(/[/\\:*?"<>|\u0000-\u001f]+/g, "_").slice(-100) || "file");
+  const target = new File(dir, safeName(name));
   const file = await File.downloadFileAsync(await fileLink(id), target, { idempotent: true });
   await Sharing.shareAsync(file.uri, { mimeType: mime });
+}
+
+/** A private file or PDF a page of the site links to. Files go through a short-lived link; PDFs come from our own server. */
+export async function openSiteFile(url: string) {
+  const dir = new Directory(Paths.cache, "labbio-files");
+  dir.create({ intermediates: true, idempotent: true });
+  const id = siteFileId(url);
+  // an address that already carries its own signature is fetched as it is
+  // into the folder, so the server's own file name is kept
+  const file = id
+    ? await File.downloadFileAsync(await fileLink(id), dir, { idempotent: true })
+    : await File.downloadFileAsync(url, dir, { idempotent: true, headers: url.startsWith(`${API_URL}/api/pdf/`) ? requestHeaders() : undefined });
+  await Sharing.shareAsync(file.uri);
+}
+
+/** A file a page made itself (an export). */
+export async function shareData(f: SavedFile) {
+  const dir = new Directory(Paths.cache, "labbio-files");
+  dir.create({ intermediates: true, idempotent: true });
+  const file = new File(dir, safeName(f.name));
+  file.create({ overwrite: true });
+  file.write(f.data, { encoding: "base64" });
+  await Sharing.shareAsync(file.uri, { mimeType: f.mime.split(";")[0] });
 }
 
 /** Files opened in the app do not outlive the session. */

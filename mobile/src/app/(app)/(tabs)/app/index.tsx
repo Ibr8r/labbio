@@ -1,26 +1,25 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Stack, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { useMemo } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { trpc, type Outputs } from "@/api/trpc";
 import { useI18n } from "@/i18n";
 import { useAccount } from "@/lib/account";
 import { formatDate } from "@/lib/format";
+import { BASE, newRequestPath } from "@/lib/site";
+import { useOpen } from "@/lib/useOpen";
 import { AccountSwitcher } from "@/ui/AccountSwitcher";
-import { Card, Empty, Failed, Icon, Loading, Notice, StatusTag, T } from "@/ui/kit";
+import { Button, Card, Empty, Failed, Loading, Notice, StatusTag, T } from "@/ui/kit";
 import { useTheme } from "@/ui/theme";
 
 const PAGE = 20;
 
 export default function Home() {
-  const { L } = useI18n();
-  const router = useRouter();
   const { account, me } = useAccount();
   const buys = account.kind === "buyer" || account.kind === "company";
   return (
     <>
-      <Stack.Screen options={{ headerRight: () => <Pressable hitSlop={12} accessibilityRole="button" accessibilityLabel={L("الإعدادات", "Settings")} onPress={() => router.push("/settings")}><Icon name="settings-outline" /></Pressable> }} />
       {/* a new list per account: no row of the previous one is ever shown */}
       {buys ? <Requests key={account.key} account={account.key} header={<Header terms={me.pendingTerms.length > 0} />} /> : <Work key={account.key} header={<Header terms={me.pendingTerms.length > 0} />} />}
     </>
@@ -29,10 +28,14 @@ export default function Home() {
 
 function Header({ terms }: { terms: boolean }) {
   const { L } = useI18n();
+  const { account } = useAccount();
+  const open = useOpen();
+  const create = newRequestPath(account);
   return (
     <View style={{ gap: 12, paddingBottom: 4 }}>
       <AccountSwitcher />
-      {terms ? <Notice tone="warn">{L("توجد شروط بانتظار موافقتك. راجعها على الموقع؛ ستضاف إلى التطبيق في مرحلة لاحقة.", "There are terms waiting for your consent. Review them on the website; the app gets this in a later phase.")}</Notice> : null}
+      {create ? <Button icon="add-circle-outline" label={L("اطلب خدمة أو توريداً", "New request")} onPress={() => open(create)} /> : null}
+      {terms ? <View style={{ gap: 8 }}><Notice tone="warn">{L("حدّثنا الشروط. راجعها ووافق عليها للمتابعة.", "We updated our terms. Review and accept them to continue.")}</Notice><Button kind="outline" label={L("مراجعة الشروط", "Review the terms")} onPress={() => open(BASE[account.kind])} /></View> : null}
     </View>
   );
 }
@@ -89,7 +92,7 @@ function Requests({ account, header }: { account: string; header: React.ReactEle
       q={q}
       header={header}
       title={L("طلباتي", "My requests")}
-      empty={{ title: L("لا طلبات بعد", "No requests yet"), hint: L("إنشاء الطلبات من التطبيق يأتي في المرحلة التالية.", "Creating requests in the app comes in the next phase.") }}
+      empty={{ title: L("لا طلبات بعد", "No requests yet"), hint: L("اضغط «اطلب خدمة أو توريداً» بالأعلى لتبدأ طلبك الأول.", "Press “New request” above to start your first one.") }}
       meta={(r) => L(`العروض: ${r.offersReceived}`, `Offers: ${r.offersReceived}`)}
       onOpen={(r) => router.push({ pathname: "/app/requests/[id]", params: { id: r.id } })}
     />
@@ -99,6 +102,7 @@ function Requests({ account, header }: { account: string; header: React.ReactEle
 function Work({ header }: { header: React.ReactElement }) {
   const { L, locale } = useI18n();
   const { account } = useAccount();
+  const open = useOpen();
   const { client } = trpc.useUtils();
   const q = usePaged<Outputs["request"]["opportunities"]["items"][number]>(["opportunities", account.key], (page) => client.request.opportunities.query({ page, pageSize: PAGE }));
   return (
@@ -108,6 +112,7 @@ function Work({ header }: { header: React.ReactElement }) {
       title={L("الفرص", "Opportunities")}
       empty={{ title: L("لا فرص مفتوحة الآن", "No open opportunities now"), hint: L("تظهر هنا الطلبات المطابقة لخدماتك.", "Requests that match your services show here.") }}
       meta={(r) => (r.quotesDeadline ? L(`آخر موعد للعروض: ${formatDate(r.quotesDeadline, locale)}`, `Offers close: ${formatDate(r.quotesDeadline, locale)}`) : "")}
+      onOpen={(r) => open(`${BASE[account.kind]}/opportunities/${r.id}`)}
     />
   );
 }

@@ -601,6 +601,15 @@ function registerPdfRoutes(app: Express) {
     }
   });
 
+  /** The phone app opens a page of the site with its own session (services/auth/sessions). */
+  app.get("/api/app/open", async (req, res, next) => {
+    try {
+      await (await import("../services/auth/sessions")).openSiteForApp(req, res);
+    } catch (e) {
+      next(e);
+    }
+  });
+
   app.get("/api/pdf/quotation/:id", async (req, res) => {
     try {
       const actor = await reqActor(req);

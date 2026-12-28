@@ -11,6 +11,7 @@ const config = getDefaultConfig(root);
  */
 const SHARED = {
   "@labbio/dict": "client/src/i18n/dict.ts",
+  "@labbio/pending-text": "shared/pendingText.ts",
   "@labbio/server-errors": "shared/serverErrors.ts",
   "@labbio/constants": "server/domain/constants.ts",
   "@labbio/permissions": "server/domain/permissions.ts",

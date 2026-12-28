@@ -48,7 +48,7 @@ export default function Settings() {
       </Card>
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <Button kind="danger" icon="log-out-outline" label={L("تسجيل الخروج", "Log out")} busy={busy} onPress={() => { setBusy(true); setError(""); signOut().catch((e) => { setError(errorText(e, locale)); setBusy(false); }); }} />
-      <T size={12} tone="muted" center>{`labbio ${Constants.expoConfig?.version ?? ""}`}</T>
+      <T size={12} tone="muted" center>{`LabiBid ${Constants.expoConfig?.version ?? ""}`}</T>
     </ScrollView>
   );
 }

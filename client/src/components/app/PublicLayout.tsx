@@ -119,7 +119,7 @@ function Footer() {
   const legal = (pages.data ?? []).filter((p) => p.kind === "legal" || p.kind === "policy");
   const help = (pages.data ?? []).filter((p) => p.kind === "help");
   return (
-    <footer className="mt-20 border-t border-border bg-navy text-slate-200 dark:bg-navy-900">
+    <footer data-site-chrome className="mt-20 border-t border-border bg-navy text-slate-200 dark:bg-navy-900">
       <div className="container grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-3">
           <Wordmark inverted />
@@ -252,7 +252,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         {locale === "ar" ? "تخطَّ إلى المحتوى" : "Skip to content"}
       </a>
       <AnnouncementBanner />
-      <header className={cn("sticky top-0 z-40 border-b bg-white/95 backdrop-blur transition-shadow dark:bg-card/95", scrolled ? "border-border shadow-[0_6px_24px_-16px_rgba(11,30,53,0.35)]" : "border-transparent")}>
+      <header data-site-chrome className={cn("sticky top-0 z-40 border-b bg-white/95 backdrop-blur transition-shadow dark:bg-card/95", scrolled ? "border-border shadow-[0_6px_24px_-16px_rgba(11,30,53,0.35)]" : "border-transparent")}>
         <div className="container flex h-16 items-center gap-2 sm:gap-3">
           <Button variant="ghost" size="icon" className="xl:hidden" onClick={() => setSheet(true)} aria-label={locale === "ar" ? "القائمة" : "Menu"}>
             <Menu className="size-5" />

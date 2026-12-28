@@ -19,7 +19,10 @@ export default function AppLayout() {
           contentStyle: { backgroundColor: c.bg },
         }}
       >
-        <Stack.Screen name="app/index" options={{ title: "labbio" }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: L("لبيبد", "LabiBid") }} />
+        <Stack.Screen name="site" options={{ title: "" }} />
+        <Stack.Screen name="messages/[id]" options={{ title: L("محادثة", "Conversation") }} />
+        <Stack.Screen name="notifications" options={{ title: L("الإشعارات", "Notifications") }} />
         <Stack.Screen name="app/requests/[id]" options={{ title: L("تفاصيل الطلب", "Request details") }} />
         <Stack.Screen name="settings" options={{ title: L("الإعدادات", "Settings") }} />
       </Stack>

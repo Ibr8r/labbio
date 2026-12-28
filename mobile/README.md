@@ -20,6 +20,20 @@
 
 **Face ID** والإشعارات على Android لا تعمل داخل Expo Go؛ تحتاج نسخة تطوير: `eas build --profile development` (حساب Expo، وحساب Apple Developer للآيفون).
 
+## كيف يعمل التطبيق
+- **شاشات أصلية:** الدخول، الطلبات والفرص، تفاصيل الطلب ومرفقاته، «بانتظارك»، الرسائل، الإشعارات، تبديل الحساب، الإعدادات وقفل البصمة.
+- **بقية الأقسام** (إنشاء الطلب، تقديم العرض، المقارنة والترسية، العقود، المشاريع، الفواتير…) تُفتح من الموقع داخل التطبيق (`src/native/SitePage.tsx`) بالحساب واللغة والمظهر نفسها. كل تحديث للموقع يظهر فيها دون تحديث التطبيق.
+- **الجلسة:** `/api/app/open` على الخادم يحوّل رمز التطبيق إلى Cookie للصفحة نفسها. الخروج من أي منهما ينهي الاثنين.
+- لا يُعرض داخل التطبيق إلا موقعنا؛ أي عنوان آخر يُفتح في متصفح الهاتف (`src/lib/site.ts`).
+
+## بناء ملف APK للتجربة
+يحتاج Android SDK وJava 21:
+```bash
+APP_VARIANT=preview npx expo prebuild --platform android --no-install
+cd android && APP_VARIANT=preview EXPO_PUBLIC_DEMO=1 EXPO_PUBLIC_API_URL=https://labbio-demo.up.railway.app ./gradlew assembleRelease
+```
+الناتج `android/app/build/outputs/apk/release/`، موقّع بمفتاح تجريبي: للتجربة فقط، ولا يصلح لمتجر Google Play. مجلد `android/` مولّد ولا يُرفع.
+
 ## الفحوص
 `pnpm check` · `pnpm test` · `pnpm bundle:check` · `pnpm run doctor`
 

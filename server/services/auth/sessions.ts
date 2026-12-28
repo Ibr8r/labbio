@@ -195,3 +195,26 @@ export const sessionsRouter = router({
     return { ok: true as const, count: others.length };
   }),
 });
+
+/** A page of this site to go to: a plain path, never another host ("//x", "/\\x") or an API address. */
+export function sitePath(v: unknown): string {
+  const to = typeof v === "string" ? v : "";
+  return /^\/(?![/\\])[^\\\u0000-\u0020\u007f]*$/.test(to) && !/^\/api(\/|$|\?)/i.test(to) && to.length <= 600 ? to : "/app";
+}
+
+/**
+ * The phone app opens a page of the site inside itself. It sends its session token in the Authorization header
+ * (a link or another site cannot do that) and the page gets the same session as an httpOnly cookie:
+ * one device row, so signing out in the app or from another device ends both.
+ */
+export async function openSiteForApp(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  // the header is read on its own: a cookie left by someone who used the phone before must not win
+  const only = { headers: { authorization: req.headers.authorization } } as Pick<Request, "headers">;
+  const t = requestToken(only);
+  const user = t ? await sdk.authenticateRequest({ ...only, header: () => undefined } as unknown as Request).catch(() => null) : null;
+  const check = user ? await sessionAllowed(only, user) : null;
+  if (!t || !user || user.status !== "active" || !check?.ok || !check.sid) return res.status(401).json({ error: "Authentication required" });
+  res.cookie(COOKIE_NAME, t.token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+  return res.redirect(302, sitePath(req.query.to));
+}
