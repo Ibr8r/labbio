@@ -39,7 +39,7 @@ Column and services: quotations.status — quotes, auction, requests (award, can
 | `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | — (final) | — |
-| `accepted` | — (final) | — |
+| `accepted` | `rejected` | buyer, admin |
 | `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
@@ -81,7 +81,7 @@ Column and services: milestones.status — deals.
 | `pending` | `in_progress`, `completed` | provider |
 | `in_progress` | `completed` | provider |
 | `completed` | `accepted`, `in_progress` | buyer |
-| `accepted` | — (final) | — |
+| `accepted` | `rejected` | buyer, admin |
 | `rejected` | — (final) | — |
 
 ### CHANGE_ORDER_SM
@@ -105,7 +105,7 @@ Column and services: delivery_receipts.status — deals.
 |---|---|---|
 | `draft` | `submitted` | provider |
 | `submitted` | `accepted`, `rejected` | buyer |
-| `accepted` | — (final) | — |
+| `accepted` | `rejected` | buyer, admin |
 | `rejected` | — (final) | — |
 
 ### PAYMENT_STAGE_SM
@@ -229,7 +229,7 @@ Column and services: quotations.status of an auction offer — auction (a new bi
 | `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | `revised` | provider |
-| `accepted` | — (final) | — |
+| `accepted` | `rejected` | buyer, admin |
 | `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
