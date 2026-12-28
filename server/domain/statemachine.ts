@@ -238,10 +238,14 @@ export class TransitionError extends Error {
   code = "INVALID_TRANSITION" as const;
 }
 
+/** MWV: set only in test runs (server/_core/testObserver.ts) to count which moves the tests exercised. */
+export const smObserver: { fn: null | ((sm: SM<string>, from: string, to: string, by: Actor, ok: boolean) => void) } = { fn: null };
+
 export function canTransition<S extends string>(sm: SM<S>, from: S, to: S, by: Actor): boolean {
   const rule = sm[from];
-  if (!rule) return false;
-  return rule.to.includes(to) && (rule.by.includes(by) || by === "system");
+  const ok = !!rule && rule.to.includes(to) && (rule.by.includes(by) || by === "system");
+  if (smObserver.fn) smObserver.fn(sm as SM<string>, from, to, by, ok);
+  return ok;
 }
 
 export function assertTransition<S extends string>(sm: SM<S>, from: S, to: S, by: Actor): void {

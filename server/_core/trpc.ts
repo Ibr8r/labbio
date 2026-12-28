@@ -4,6 +4,7 @@ import superjson from "superjson";
 import type { TrpcContext } from "./context";
 import { safeErrorShape } from "./errorShape";
 import { bumpDataEpoch } from "./dataEpoch";
+import { observing, recordProcedure } from "./testObserver";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -25,7 +26,14 @@ const readOnlyGuard = t.middleware(async ({ ctx, type, path, next }) => {
   }
   return next();
 });
-const base = t.procedure.use(readOnlyGuard);
+/** MWV: in test runs only, record each call and its outcome for the coverage matrix (testObserver.ts). */
+const observe = t.middleware(async ({ ctx, type, path, next }) => {
+  if (!observing) return next();
+  const r = await next();
+  recordProcedure(path, type, r.ok, r.ok ? undefined : (r as { error: TRPCError }).error.code, !!ctx.user, ctx.user?.role === "admin");
+  return r;
+});
+const base = t.procedure.use(observe).use(readOnlyGuard);
 
 export const publicProcedure = base;
 
