@@ -2,72 +2,76 @@
   "N": 1000,
   "C": 16,
   "cycles": 112,
+  "capped": false,
+  "reached": true,
+  "maxS": null,
   "buyers": 20,
-  "providers": 6,
+  "providers": 60,
   "ops": 1008,
-  "wallS": 10.3,
-  "opsPerS": 97,
+  "wallS": 11.2,
+  "opsPerS": 90,
   "errorRatePct": 0,
   "errors": {},
+  "errorSamples": [],
   "failedCycles": 0,
   "latencyMs": {
     "request.publish": {
       "n": 112,
-      "p50": 126.8,
-      "p95": 647.7,
-      "p99": 993.3,
-      "max": 1065.2
+      "p50": 499.6,
+      "p95": 935.2,
+      "p99": 1003.9,
+      "max": 1033.5
     },
     "quote.saveDraft+submit": {
       "n": 224,
-      "p50": 117.1,
-      "p95": 218.1,
-      "p99": 239.7,
-      "max": 311.8
+      "p50": 150.9,
+      "p95": 231,
+      "p99": 284.8,
+      "max": 287.3
     },
     "request.get": {
       "n": 112,
-      "p50": 51.4,
-      "p95": 97.3,
-      "p99": 120.9,
-      "max": 124.8
+      "p50": 60.6,
+      "p95": 100.5,
+      "p99": 135.7,
+      "max": 172.4
     },
     "award.accept": {
       "n": 112,
-      "p50": 470.1,
-      "p95": 572.2,
-      "p99": 662.6,
-      "max": 767.9
+      "p50": 168.6,
+      "p95": 270.2,
+      "p99": 302.5,
+      "max": 321.7
     },
     "transaction.list": {
       "n": 112,
-      "p50": 411.3,
-      "p95": 503.8,
-      "p99": 513.8,
-      "max": 517.8
+      "p50": 434.4,
+      "p95": 635.6,
+      "p99": 746.7,
+      "max": 784.2
     },
     "notification.list": {
       "n": 112,
-      "p50": 60.5,
-      "p95": 85.4,
-      "p99": 103.9,
-      "max": 106.8
+      "p50": 58.1,
+      "p95": 117.2,
+      "p99": 138.3,
+      "max": 150.8
     }
   },
   "node": {
-    "rssPeakMB": 504,
-    "heapPeakMB": 377,
-    "cpuUserS": 10.9,
-    "cpuSysS": 1.2,
-    "cpuPctOfOneCore": 118
+    "rssPeakMB": 531,
+    "heapPeakMB": 401,
+    "cpuUserS": 12,
+    "cpuSysS": 1.4,
+    "cpuPctOfOneCore": 120
   },
   "mysql": {
-    "cpuS": 0,
-    "cpuPctOfOneCore": 0
+    "cpuS": 14.7,
+    "cpuPctOfOneCore": 131
   },
   "buyerListMs": {
-    "start": 61,
-    "end": 44
+    "start": 64,
+    "end": 40
   },
   "volumeAfter": {
     "req": 112,
@@ -75,12 +79,12 @@
     "aw": 112,
     "ct": 112,
     "pj": 112,
-    "nt": 1238,
-    "al": 1020
+    "nt": 7340,
+    "al": 1128
   },
   "invariants": {
     "breaches": 0,
-    "ms": 31,
+    "ms": 29,
     "sample": []
   }
 }

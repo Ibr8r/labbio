@@ -2,95 +2,89 @@
   "N": 100000,
   "C": 16,
   "cycles": 11112,
-  "capped": true,
-  "reached": false,
+  "capped": false,
+  "reached": true,
   "maxS": 3600,
   "buyers": 618,
   "providers": 60,
-  "ops": 25483,
-  "wallS": 3602.8,
-  "opsPerS": 7,
-  "errorRatePct": 0.76,
-  "errors": {
-    "request.publish:INTERNAL_SERVER_ERROR": 193
-  },
-  "errorSamples": [
-    "request.publish:INTERNAL_SERVER_ERROR: Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026 | Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026",
-    "request.publish:INTERNAL_SERVER_ERROR: Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026 | Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026",
-    "request.publish:INTERNAL_SERVER_ERROR: Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026 | Failed query: INSERT INTO document_counters (`key`, `value`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `value` = `value`\nparams: LAB-REQ:2026"
-  ],
-  "failedCycles": 193,
+  "ops": 100008,
+  "wallS": 1249.3,
+  "opsPerS": 80,
+  "errorRatePct": 0,
+  "errors": {},
+  "errorSamples": [],
+  "failedCycles": 0,
   "latencyMs": {
     "request.publish": {
-      "n": 3003,
-      "p50": 2970.6,
-      "p95": 50682.2,
-      "p99": 51098.8,
-      "max": 51926.6
+      "n": 11112,
+      "p50": 489.6,
+      "p95": 620.6,
+      "p99": 686.3,
+      "max": 1097.9
     },
     "quote.saveDraft+submit": {
-      "n": 5620,
-      "p50": 147.3,
-      "p95": 452.8,
-      "p99": 48106.5,
-      "max": 49650.7
+      "n": 22224,
+      "p50": 139.8,
+      "p95": 200,
+      "p99": 239.4,
+      "max": 441.1
     },
     "request.get": {
-      "n": 2810,
-      "p50": 93.4,
-      "p95": 328.8,
-      "p99": 613.6,
-      "max": 49173
+      "n": 11112,
+      "p50": 57.8,
+      "p95": 91.2,
+      "p99": 116.5,
+      "max": 319.9
     },
     "award.accept": {
-      "n": 2810,
-      "p50": 92,
-      "p95": 291.7,
-      "p99": 607.8,
-      "max": 49218
+      "n": 11112,
+      "p50": 162.1,
+      "p95": 223.6,
+      "p99": 264.3,
+      "max": 483.9
     },
     "transaction.list": {
-      "n": 2810,
-      "p50": 1110.8,
-      "p95": 49215.4,
-      "p99": 50104.6,
-      "max": 50779.9
+      "n": 11112,
+      "p50": 666.4,
+      "p95": 970.6,
+      "p99": 1095.1,
+      "max": 1324.7
     },
     "notification.list": {
-      "n": 2810,
-      "p50": 119.2,
-      "p95": 364.3,
-      "p99": 47998.3,
-      "max": 49240.2
+      "n": 11112,
+      "p50": 82.3,
+      "p95": 134,
+      "p99": 164.4,
+      "max": 264.4
     }
   },
   "node": {
-    "rssPeakMB": 581,
-    "heapPeakMB": 461,
-    "cpuUserS": 636.4,
-    "cpuSysS": 102.8,
-    "cpuPctOfOneCore": 21
+    "rssPeakMB": 735,
+    "heapPeakMB": 586,
+    "cpuUserS": 1284.2,
+    "cpuSysS": 123.5,
+    "cpuPctOfOneCore": 113
   },
   "mysql": {
-    "cpuS": 695.8,
-    "cpuPctOfOneCore": 19
+    "cpuS": 2256.9,
+    "cpuPctOfOneCore": 181
   },
   "buyerListMs": {
-    "start": 66,
-    "end": 70
+    "start": 60,
+    "end": 176
   },
   "volumeAfter": {
-    "req": 4925,
-    "q": 9146,
-    "aw": 4571,
-    "ct": 4571,
-    "pj": 4571,
-    "nt": 701730,
-    "al": 41875
+    "req": 11112,
+    "q": 22224,
+    "aw": 11112,
+    "ct": 11112,
+    "pj": 11112,
+    "nt": 722340,
+    "al": 100128
   },
   "invariants": {
     "breaches": 0,
-    "ms": 348,
+    "ms": 864,
     "sample": []
   }
 }
