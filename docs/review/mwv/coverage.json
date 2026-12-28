@@ -1,6 +1,6 @@
 {
- "runs": 2,
- "events": 17715,
+ "runs": 1,
+ "events": 17818,
  "procedures": {
   "total": 486,
   "called": 475,
@@ -699,11 +699,11 @@
     "table": "contracts",
     "states": 8,
     "statesReached": 8,
-    "allowed": 16,
-    "allowedCovered": 16,
+    "allowed": 15,
+    "allowedCovered": 15,
     "allowedPct": 100,
-    "forbidden": 40,
-    "forbiddenTried": 40,
+    "forbidden": 41,
+    "forbiddenTried": 41,
     "forbiddenPct": 100,
     "missingAllowed": []
    },
@@ -829,11 +829,11 @@
     "table": "quotations",
     "states": 8,
     "statesReached": 8,
-    "allowed": 27,
-    "allowedCovered": 27,
+    "allowed": 28,
+    "allowedCovered": 28,
     "allowedPct": 100,
-    "forbidden": 29,
-    "forbiddenTried": 29,
+    "forbidden": 28,
+    "forbiddenTried": 28,
     "forbiddenPct": 100,
     "missingAllowed": []
    },
@@ -895,8 +895,8 @@
    "statesReached": 86,
    "statesPct": 74.8,
    "allowed": 240,
-   "allowedCovered": 101,
-   "allowedPct": 42.1,
+   "allowedCovered": 105,
+   "allowedPct": 43.8,
    "forbidden": 424,
    "forbiddenTried": 6,
    "forbiddenPct": 1.4,
@@ -1009,20 +1009,19 @@
      "name": "CONTRACT_SM",
      "table": "contracts",
      "states": 8,
-     "statesReached": 7,
-     "allowed": 16,
+     "statesReached": 6,
+     "allowed": 15,
      "allowedCovered": 10,
-     "allowedPct": 62.5,
-     "forbidden": 40,
+     "allowedPct": 66.7,
+     "forbidden": 41,
      "forbiddenTried": 2,
-     "forbiddenPct": 5,
+     "forbiddenPct": 4.9,
      "missingAllowed": [
       "draft→issued",
       "draft→cancelled",
-      "issued→disputed",
-      "signed_buyer→disputed",
-      "signed_provider→disputed",
-      "disputed→completed"
+      "issued→signed_provider",
+      "signed_provider→active",
+      "signed_provider→cancelled"
      ]
     },
     {
@@ -1045,17 +1044,16 @@
      "name": "DISPUTE_SM",
      "table": "disputes",
      "states": 8,
-     "statesReached": 5,
+     "statesReached": 6,
      "allowed": 24,
-     "allowedCovered": 5,
-     "allowedPct": 20.8,
+     "allowedCovered": 6,
+     "allowedPct": 25,
      "forbidden": 32,
      "forbiddenTried": 1,
      "forbiddenPct": 3.1,
      "missingAllowed": [
       "open→awaiting_response",
       "open→escalated",
-      "open→resolved_buyer",
       "open→resolved_split",
       "under_review→awaiting_response",
       "under_review→escalated",
@@ -1195,16 +1193,15 @@
      "states": 7,
      "statesReached": 7,
      "allowed": 14,
-     "allowedCovered": 10,
-     "allowedPct": 71.4,
+     "allowedCovered": 11,
+     "allowedPct": 78.6,
      "forbidden": 28,
      "forbiddenTried": 0,
      "forbiddenPct": 0,
      "missingAllowed": [
       "scheduled→cancelled",
       "in_progress→cancelled",
-      "awaiting_acceptance→disputed",
-      "disputed→completed"
+      "awaiting_acceptance→disputed"
      ]
     },
     {
@@ -1212,10 +1209,10 @@
      "table": "quotations",
      "states": 8,
      "statesReached": 8,
-     "allowed": 27,
-     "allowedCovered": 14,
-     "allowedPct": 51.9,
-     "forbidden": 29,
+     "allowed": 28,
+     "allowedCovered": 15,
+     "allowedPct": 53.6,
+     "forbidden": 28,
      "forbiddenTried": 0,
      "forbiddenPct": 0,
      "missingAllowed": [
@@ -1253,8 +1250,8 @@
      "states": 12,
      "statesReached": 10,
      "allowed": 47,
-     "allowedCovered": 22,
-     "allowedPct": 46.8,
+     "allowedCovered": 23,
+     "allowedPct": 48.9,
      "forbidden": 85,
      "forbiddenTried": 0,
      "forbiddenPct": 0,
@@ -1282,8 +1279,7 @@
       "expired→no_award",
       "expired→cancelled",
       "disputed→awarded",
-      "disputed→partially_awarded",
-      "disputed→completed"
+      "disputed→partially_awarded"
      ]
     },
     {
@@ -2249,18 +2245,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 213,
+   "calls": 217,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 102
+   "testCount": 104
   },
   {
    "path": "admin.runMaintenance",
@@ -4158,18 +4154,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 260,
+   "calls": 262,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 125
+   "testCount": 127
   },
   {
    "path": "award.cancel",
@@ -4184,12 +4180,12 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 93,
+   "calls": 95,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
     "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing",
     "security.test.ts > MWV security sweeps > SEC-COMPANY company isolation and role limits: another company sees nothing; a reader changes nothing",
@@ -4326,18 +4322,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 124,
+   "calls": 125,
    "tests": [
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-SEALED service request by sealed: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
     "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-RFQ supply request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-AUCTION supply request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-SEALED supply request by sealed: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-AUCTION supply request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
    ],
-   "testCount": 32
+   "testCount": 33
   },
   {
    "path": "billing.confirmRefund",
@@ -4352,18 +4348,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 75,
+   "calls": 77,
    "tests": [
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
     "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing",
     "security.test.ts > MWV security sweeps > SEC-COMPANY company isolation and role limits: another company sees nothing; a reader changes nothing",
     "transitions.test.ts > MWV SM-SERVICE: forbidden transitions through the services > SM-SERVICE no service performs a move its state machine forbids: every state-changing deal procedure, by every party, in every stage, through the real API",
     "integration.acceptance.test.ts > scenario 2: company approval, rental request, partial award, contract, milestones, invoice, payments > refunds: provider requests, buyer confirms; payment/invoice change only on confirmation (labbio holds no funds)",
-    "integration.acceptance.test.ts > scenario 13: merchant & supplier account — catalog, stock ledger, product-linked offer, dispatch, returns, staff, admin > B8: a return after the invoice is paid leaves a credit owed to the client, refunded once and only once",
-    "integration.acceptance.test.ts > R2: post-award state machines (concurrency, invalid moves, audit trail) > availableActions match the procedures per company role; one review per side (H1); a colleague cannot confirm a payment; one open dispute; a reported payment leaves «pay» (M2)"
+    "integration.acceptance.test.ts > scenario 13: merchant & supplier account — catalog, stock ledger, product-linked offer, dispatch, returns, staff, admin > B8: a return after the invoice is paid leaves a credit owed to the client, refunded once and only once"
    ],
-   "testCount": 8
+   "testCount": 9
   },
   {
    "path": "billing.createInvoice",
@@ -4379,18 +4375,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 159,
+   "calls": 161,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
-    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind"
    ],
-   "testCount": 54
+   "testCount": 56
   },
   {
    "path": "billing.get",
@@ -4454,18 +4450,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 150,
+   "calls": 151,
    "tests": [
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-SEALED service request by sealed: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-RFQ supply request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-AUCTION supply request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "workflows.test.ts > MWV workflows — supply > WF-SUPPLY-RFQ supply request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
    ],
-   "testCount": 34
+   "testCount": 35
   },
   {
    "path": "billing.requestRefund",
@@ -5338,18 +5334,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 242,
+   "calls": 246,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-CHANGE-ORDER change orders: approve adds to the contract value, reject adds nothing, concurrent opposite decisions keep one",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund"
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-CHANGE-ORDER change orders: approve adds to the contract value, reject adds nothing, concurrent opposite decisions keep one"
    ],
-   "testCount": 73
+   "testCount": 75
   },
   {
    "path": "delegation.cancel",
@@ -5473,18 +5469,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": false,
    "anonRefused": true,
-   "calls": 85,
+   "calls": 91,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
-    "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing",
-    "transitions.test.ts > MWV SM-SERVICE: forbidden transitions through the services > SM-SERVICE no service performs a move its state machine forbids: every state-changing deal procedure, by every party, in every stage, through the real API",
-    "integration.acceptance.test.ts > scenario 7: privacy in messaging and support/dispute boundaries > support tickets and disputes are scoped to their participants and staff"
+    "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing"
    ],
-   "testCount": 15
+   "testCount": 17
   },
   {
    "path": "dispute.resolve",
@@ -5499,18 +5495,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 75,
+   "calls": 77,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
     "security.test.ts > MWV security sweeps > SEC-STAFF every staff procedure refuses a signed-in customer",
     "transitions.test.ts > MWV SM-SERVICE: forbidden transitions through the services > SM-SERVICE no service performs a move its state machine forbids: every state-changing deal procedure, by every party, in every stage, through the real API",
-    "integration.acceptance.test.ts > phase 4: eight company roles, isolation, reconciled money and live counters > exceptions: an award cancelled before signing undoes contract, stages and project and reopens nothing twice; a dispute freezes a live deal until staff resolve it",
-    "integration.acceptance.test.ts > WF-N6: the request's competition is apart from its parts — one status rule, lines ended without award, no reopening, no double award > a dispute holds its part only; the open line stays awardable and the resolution does not rewrite the request from one part",
-    "integration.acceptance.test.ts > WF-N6: the request's competition is apart from its parts — one status rule, lines ended without award, no reopening, no double award > a single-part request keeps its old dispute behaviour: held while disputed, cancelled with its only part"
+    "integration.acceptance.test.ts > phase 4: eight company roles, isolation, reconciled money and live counters > exceptions: an award cancelled before signing undoes contract, stages and project and reopens nothing twice; a dispute freezes a live deal until staff resolve it"
    ],
-   "testCount": 8
+   "testCount": 10
   },
   {
    "path": "dispute.respond",
@@ -8161,18 +8157,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 171,
+   "calls": 175,
    "tests": [
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
-    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind"
    ],
-   "testCount": 55
+   "testCount": 57
   },
   {
    "path": "project.decideChange",
@@ -8213,18 +8209,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 126,
+   "calls": 127,
    "tests": [
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-SEALED service request by sealed: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
    ],
-   "testCount": 43
+   "testCount": 44
   },
   {
    "path": "project.decideMilestone",
@@ -8239,18 +8235,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 172,
+   "calls": 176,
    "tests": [
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
-    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind"
    ],
-   "testCount": 54
+   "testCount": 56
   },
   {
    "path": "project.finance",
@@ -8291,18 +8287,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": false,
    "anonRefused": true,
-   "calls": 189,
+   "calls": 191,
    "tests": [
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
-    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind"
    ],
-   "testCount": 62
+   "testCount": 64
   },
   {
    "path": "project.list",
@@ -8367,18 +8363,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 174,
+   "calls": 176,
    "tests": [
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-BEFORE-DELIVERY dispute decided for the buyer before any delivery: deal cancelled, unpaid part credited, paid part refunded",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-CHANGE-ORDER change orders: approve adds to the contract value, reject adds nothing, concurrent opposite decisions keep one",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
-    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-DOUBLE-CLICK the same action sent many times at once (publish, submit, award, sign, invoice, pay)"
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-INVOICE-DUP duplicate and not-yet-due invoices are refused"
    ],
-   "testCount": 68
+   "testCount": 70
   },
   {
    "path": "project.submitDelivery",
@@ -8393,18 +8389,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 121,
+   "calls": 122,
    "tests": [
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-DECIDED-ONCE a decided dispute closes the matter: the project is not disputed again",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-PAY-UNDER-OVER underpayment, overpayment, rejected payment, refund",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-RETRY-AFTER-DROP connection lost after sending: the retry does not duplicate",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-ATOMIC a failure half-way through award, invoice or payment confirmation leaves nothing behind",
     "workflows.test.ts > MWV workflows — service > WF-SERVICE-RFQ service request by rfq: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews",
-    "workflows.test.ts > MWV workflows — service > WF-SERVICE-SEALED service request by sealed: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
+    "workflows.test.ts > MWV workflows — service > WF-SERVICE-AUCTION service request by auction: publish → offers → award → contract → project → delivery → invoice → payment → reviews"
    ],
-   "testCount": 45
+   "testCount": 46
   },
   {
    "path": "projectOwner.options",
@@ -8541,18 +8537,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 233,
+   "calls": 237,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 107
+   "testCount": 109
   },
   {
    "path": "provider.saveSpecialties",
@@ -8982,18 +8978,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 342,
+   "calls": 347,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 142
+   "testCount": 144
   },
   {
    "path": "quote.shortlist",
@@ -9030,18 +9026,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": false,
    "anonRefused": true,
-   "calls": 325,
+   "calls": 330,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 135
+   "testCount": 137
   },
   {
    "path": "quote.submitRevision",
@@ -9078,9 +9074,9 @@
    "crossAccountRefused": true,
    "nonStaffRefused": false,
    "anonRefused": true,
-   "calls": 73,
+   "calls": 74,
    "tests": [
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
     "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing",
     "transitions.test.ts > MWV SM-SERVICE: forbidden transitions through the services > SM-SERVICE no service performs a move its state machine forbids: every state-changing deal procedure, by every party, in every stage, through the real API",
@@ -9125,18 +9121,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": false,
    "anonRefused": true,
-   "calls": 75,
+   "calls": 76,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
+    "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-DOUBLE-PUBLISH the same account cannot publish the identical request while it is still running (at once or later); after it ends it can",
     "exceptions.test.ts > MWV exceptions — concurrency and retries > EX-TWO-ACCOUNTS two company members award different offers at the same time; buyer cancels while a provider submits",
     "security.test.ts > MWV security sweeps > SEC-ANON every signed-in procedure refuses an anonymous caller",
     "security.test.ts > MWV security sweeps > SEC-IDOR every id-taking procedure, called by an outsider and by a competitor with the victim's ids, leaks and changes nothing",
     "finance.test.ts > MWV finance > DB-COUNTERS list tabs, «waiting for you» and unread counts equal a recount from the engine and the rows",
     "transitions.test.ts > MWV SM-SERVICE: forbidden transitions through the services > SM-SERVICE no service performs a move its state machine forbids: every state-changing deal procedure, by every party, in every stage, through the real API",
-    "integration.acceptance.test.ts > scenario 4: sealed bidding — hidden from buyer until the official close > the buyer cannot reveal sealed offers early: no early close, no cancel-to-peek, no switch to RFQ",
-    "integration.acceptance.test.ts > E2E-F1: after an award is cancelled before signing, the buyer decides > re-opening with a new deadline brings the eligible participants back and tells them; cancelling records the reason"
+    "integration.acceptance.test.ts > scenario 4: sealed bidding — hidden from buyer until the official close > the buyer cannot reveal sealed offers early: no early close, no cancel-to-peek, no switch to RFQ"
    ],
-   "testCount": 9
+   "testCount": 10
   },
   {
    "path": "request.decideApproval",
@@ -9399,18 +9395,18 @@
    "crossAccountRefused": true,
    "nonStaffRefused": true,
    "anonRefused": true,
-   "calls": 366,
+   "calls": 372,
    "tests": [
     "exceptions.test.ts > MWV exceptions — requests and offers > EX-CANCEL-REOPEN cancel a request with offers; a cancelled request never reopens; an expired one reopens by extension",
-    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again",
+    "exceptions.test.ts > MWV exceptions — requests and offers > EX-WITHDRAW withdraw an offer: it cannot be awarded; the provider may submit again during the offer period only",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-BEFORE-SIGN cancel an award before signing: contract and project cancelled, offers back to the buyer's decision",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-AWARD-CANCEL-AFTER-SIGN an award signed by both cannot be cancelled; the approved path is a dispute",
     "exceptions.test.ts > MWV exceptions — awards and contracts > EX-REFUSE-SIGN the provider refuses to sign: nothing starts, the buyer can recover the award",
-    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal — KNOWN BUG MWV-B2",
+    "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-UNSIGNED-EXIT the buyer signed and the provider never signs: the buyer has a way to end the deal",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-REJECT-DELIVERY delivery rejected, then submitted again and accepted",
     "exceptions.test.ts > MWV exceptions — delivery, changes, invoices, payments > EX-DISPUTE-RETURN dispute on a delivered project; supplier return accepted and credited"
    ],
-   "testCount": 184
+   "testCount": 186
   },
   {
    "path": "request.saveDraft",
