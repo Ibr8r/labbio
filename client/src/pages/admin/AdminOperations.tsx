@@ -166,6 +166,7 @@ function OperationsContent() {
       <PlatformFunnel />
       <SupplyDemand />
       <Satisfaction />
+      <MissingFiles />
 
       <Section
         id="gaps"
@@ -247,6 +248,41 @@ function OperationsContent() {
         )}
       </Section>
     </div>
+  );
+}
+
+/** AUD-1: stored images whose file is gone. Read-only: owners see the image as missing in their checklist and upload it again. */
+function MissingFiles() {
+  const { L } = useI18n();
+  const q = trpc.admin.missingFiles.useQuery();
+  const kind = (k: "org_logo" | "provider_logo" | "user_photo") =>
+    k === "org_logo" ? L("شعار شركة", "Company logo") : k === "provider_logo" ? L("شعار مزود", "Provider logo") : L("صورة شخصية", "Personal photo");
+  if (q.isLoading) return null;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <Section
+      id="missing-files"
+      title={L("صور مفقودة الملف", "Images with a missing file")}
+      description={L(
+        "سجلات تشير إلى صورة لم يعد ملفها موجوداً. لا يُحذف شيء: يرى صاحب الحساب الصورة ناقصة في قائمة «أكمل حسابك» ويرفعها من جديد.",
+        "Records that point at an image whose file is gone. Nothing is deleted: the owner sees the image as missing in the account checklist and uploads it again.",
+      )}
+    >
+      {d.missing.length === 0 ? (
+        <Note tone="info">{L(`كل الصور موجودة (فُحصت ${d.checked}).`, `All images are present (${d.checked} checked).`)}</Note>
+      ) : (
+        <ul className="divide-y divide-border text-sm" data-testid="missing-files">
+          {d.missing.map((m) => (
+            <li key={`${m.kind}:${m.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 truncate font-medium">{m.name || "—"}</span>
+              <Tag tone="amber">{kind(m.kind)}</Tag>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 

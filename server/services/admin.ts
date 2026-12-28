@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
+import { storageHas } from "../storage";
 import { assertRecentlyConfirmed } from "./auth/reauth";
 import { resetTotpFor, totpEnabledUserIds } from "./auth/totp";
 import { dayToStored } from "../../shared/dateOnly";
@@ -1457,6 +1458,27 @@ export const adminRouter = router({
   funnel: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(0)]).default(30) })).query(async ({ input }) => {
     const { platformFunnel } = await import("./funnel");
     return platformFunnel(db(), input.days);
+  }),
+
+  /**
+   * AUD-1: stored images whose file is gone (uploaded before the demo had a volume). Read-only: the records are kept, and
+   * the owners see the image as missing in their account checklist so they can upload it again.
+   */
+  missingFiles: staffProcedure("reports.view").query(async () => {
+    const d = db();
+    const [orgs, provs, users] = await Promise.all([
+      d.select({ id: s.organizations.id, name: s.organizations.name, key: s.organizations.logoKey }).from(s.organizations).where(isNotNull(s.organizations.logoKey)),
+      d.select({ id: s.providerProfiles.id, name: s.providerProfiles.displayName, key: s.providerProfiles.logoKey }).from(s.providerProfiles).where(isNotNull(s.providerProfiles.logoKey)),
+      d.select({ id: s.users.id, name: s.users.name, key: s.users.avatarKey }).from(s.users).where(isNotNull(s.users.avatarKey)),
+    ]);
+    const rows = [
+      ...orgs.map((o) => ({ kind: "org_logo" as const, id: String(o.id), name: o.name ?? "", key: o.key })),
+      ...provs.map((p) => ({ kind: "provider_logo" as const, id: String(p.id), name: p.name ?? "", key: p.key })),
+      ...users.map((u) => ({ kind: "user_photo" as const, id: String(u.id), name: u.name ?? "", key: u.key })),
+    ];
+    const missing: Array<{ kind: "org_logo" | "provider_logo" | "user_photo"; id: string; name: string }> = [];
+    for (const r of rows) if (r.key && !(await storageHas(r.key))) missing.push({ kind: r.kind, id: r.id, name: r.name });
+    return { checked: rows.length, missing };
   }),
 
   operationsOverview: staffProcedure("reports.view").query(async () => {

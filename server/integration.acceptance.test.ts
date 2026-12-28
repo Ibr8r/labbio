@@ -11170,3 +11170,20 @@ suite("RQ: request-cycle audit fixes (28 Dec 2026)", () => {
     await rqBuyer.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true });
   });
 });
+
+suite("AUD-1: a stored image whose file is lost", () => {
+  it("is reported as missing (header, admin list) and the record is kept", async () => {
+    const owner = await mkUser("Lost logo owner");
+    const oc = caller(owner);
+    const org = await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الشعار", nameEn: "Lost Logo Co" } as never);
+    const key = `private/org-logos/${org.id}/lost-${Date.now()}.png`;
+    await db().update(s.organizations).set({ logoKey: key }).where(eq(s.organizations.id, org.id));
+    const mine = (await oc.me.bootstrap()) as { memberships: Array<{ orgId: string; hasLogo: boolean }> };
+    expect(mine.memberships.find((m) => m.orgId === org.id)?.hasLogo).toBe(false);
+    const report = await adminC.admin.missingFiles();
+    expect(report.missing).toContainEqual({ kind: "org_logo", id: String(org.id), name: expect.any(String) });
+    // read-only: the record still points where it did
+    expect((await db().select({ k: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, org.id)))[0].k).toBe(key);
+    await expect(caller(await mkUser("Not staff")).admin.missingFiles()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});

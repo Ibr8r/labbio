@@ -22,6 +22,7 @@ import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFiel
 import { providerDocsWhere, recentReviewHours, syncDerivedVerification, verificationSourceOf } from "./verification";
 import { VERIF_LATE_HOURS, typicalReviewHours } from "../../shared/verificationWait";
 import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
+import { storageHas } from "../storage";
 
 const localeInput = z.enum(["ar", "en"]);
 const emirate = z.string().max(8);
@@ -35,7 +36,7 @@ export const meRouter = router({
   bootstrap: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     const d = db();
-    const members = a.memberships.map((m) => ({
+    const members = await Promise.all(a.memberships.map(async (m) => ({
       orgId: m.orgId,
       orgNo: m.org.orgNo ?? null,
       role: m.role,
@@ -47,13 +48,13 @@ export const meRouter = router({
       status: m.org.status,
       pausedAt: m.org.pausedAt,
       verificationStatus: m.org.verificationStatus,
-      hasLogo: Boolean(m.org.logoKey),
+      hasLogo: await storageHas(m.org.logoKey),
       countryCode: m.org.countryCode,
       emirateCode: m.org.emirateCode,
-    }));
+    })));
     const pendingInvites = await d.select({ id: s.organizationMembers.id, orgId: s.organizationMembers.orgId, orgRole: s.organizationMembers.orgRole }).from(s.organizationMembers).where(and(eq(s.organizationMembers.userId, a.user.id), eq(s.organizationMembers.status, "invited")));
     return {
-      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status, hasAvatar: Boolean(a.user.avatarKey) },
+      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status, hasAvatar: await storageHas(a.user.avatarKey) },
       roles: a.roles,
       staff: a.staff,
       platformAdmin: a.platformAdmin,
