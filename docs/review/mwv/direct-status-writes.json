@@ -21,7 +21,5 @@
     "supplierReturns",
     "warrantyClaims"
   ],
-  "known": [
-    "server/services/workers.ts:invoices:await d.update(s.invoices).set({ status: \"overdue\" }).where(and(eq(s.invoices.id"
-  ]
+  "known": []
 }

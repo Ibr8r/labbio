@@ -1131,7 +1131,6 @@
      "from": "accepted",
      "to": "rejected",
      "by": [
-      "buyer",
       "admin"
      ]
     }
@@ -1222,8 +1221,6 @@
      "from": "open",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1231,8 +1228,6 @@
      "from": "open",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1240,8 +1235,6 @@
      "from": "open",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1249,8 +1242,6 @@
      "from": "open",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1276,8 +1267,6 @@
      "from": "under_review",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1285,8 +1274,6 @@
      "from": "under_review",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1294,8 +1281,6 @@
      "from": "under_review",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1303,8 +1288,6 @@
      "from": "under_review",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1330,8 +1313,6 @@
      "from": "awaiting_response",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1339,8 +1320,6 @@
      "from": "awaiting_response",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1348,8 +1327,6 @@
      "from": "awaiting_response",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1357,8 +1334,6 @@
      "from": "awaiting_response",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1375,8 +1350,6 @@
      "from": "escalated",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1384,8 +1357,6 @@
      "from": "escalated",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1393,8 +1364,6 @@
      "from": "escalated",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1402,8 +1371,6 @@
      "from": "escalated",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     }
@@ -1757,14 +1724,6 @@
     },
     {
      "from": "paid",
-     "to": "overdue",
-     "by": [
-      "buyer",
-      "provider"
-     ]
-    },
-    {
-     "from": "paid",
      "to": "refunded",
      "by": [
       "buyer",
@@ -1880,6 +1839,10 @@
     {
      "from": "paid",
      "to": "pending"
+    },
+    {
+     "from": "paid",
+     "to": "overdue"
     },
     {
      "from": "paid",
@@ -2257,7 +2220,6 @@
      "from": "accepted",
      "to": "rejected",
      "by": [
-      "buyer",
       "admin"
      ]
     }
@@ -8981,8 +8943,8 @@
  "totals": {
   "machines": 20,
   "states": 115,
-  "allowedMoves": 240,
-  "forbiddenMoves": 424,
+  "allowedMoves": 239,
+  "forbiddenMoves": 425,
   "procedures": 486,
   "mutations": 262,
   "idTaking": 295,

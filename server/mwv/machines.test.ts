@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as SMS from "../domain/statemachine";
-import { assertTransition, canTransition, TransitionError, type Actor, type SM } from "../domain/statemachine";
+import { actorsFor, assertTransition, canTransition, NOT_ENTERED, TransitionError, type Actor, type SM } from "../domain/statemachine";
 import { moveStatus } from "../services/transitions";
 import { directStatusWrites } from "../testkit/directWrites";
 
@@ -28,7 +28,7 @@ describe("SM-GUARD every move a machine forbids, and every allowed move by the w
         const listed = sm[from].to.includes(to);
         for (const by of ACTORS) {
           const ok = canTransition(sm, from, to, by);
-          const should = listed && (sm[from].by.includes(by) || by === "system");
+          const should = listed && (actorsFor(sm, from, to).includes(by) || by === "system");
           if (ok !== should) leaks.push(`${name} ${from}→${to} as ${by}: ${ok}`);
           if (!should) {
             expect(() => assertTransition(sm, from, to, by)).toThrow(TransitionError);
@@ -70,8 +70,8 @@ describe("SM-CAS a move from a state the row has left fails with CONFLICT", () =
 });
 
 /**
- * Business rules, written from what the platform promises its users (not from the machines). `known` marks a rule the
- * machines break today: it is a documented bug (MWV-B4) and the second test expects it to fail until it is fixed.
+ * Business rules, written from what the platform promises its users (not from the machines). `known` would mark a rule the
+ * machines break (a documented bug); MWV-B4 fixed the last ones, and the second test keeps the list empty.
  */
 type Rule = { id: string; text: string; check: () => string[]; known?: string };
 const m = SMS as unknown as Record<string, SM<string>>;
@@ -86,19 +86,20 @@ const RULES: Rule[] = [
   { id: "R02", text: "a completed request only goes to a dispute", check: onlyTo("REQUEST_SM", "completed", ["disputed"]) },
   // MWV-N5 (owner decision, 28 Dec 2026): a withdrawn offer may come back only as its provider's new draft
   { id: "R03", text: "a withdrawn offer comes back only as its provider's new draft", check: () => [...onlyTo("QUOTE_SM", "withdrawn", ["draft"])(), ...onlyBy("QUOTE_SM", "withdrawn", "draft", ["provider"])()] },
-  { id: "R04", text: "a withdrawn auction offer never comes back (same promise as other offers)", check: terminal("AUCTION_QUOTE_SM", "withdrawn"), known: "MWV-B4" },
+  // MWV-N5 applies to auctions too: a provider who withdrew may bid again while the auction runs (its offer is revised)
+  { id: "R04", text: "a withdrawn auction offer comes back only as its provider's new bid", check: () => [...onlyTo("AUCTION_QUOTE_SM", "withdrawn", ["revised"])(), ...onlyBy("AUCTION_QUOTE_SM", "withdrawn", "revised", ["provider"])()] },
   { id: "R05", text: "an active contract never goes back to unsigned", check: never("CONTRACT_SM", "active", ["draft", "issued", "signed_buyer", "signed_provider"]) },
   { id: "R06", text: "a cancelled contract, project, invoice or award stage stays cancelled", check: () => [...terminal("CONTRACT_SM", "cancelled")(), ...terminal("PROJECT_SM", "cancelled")(), ...terminal("INVOICE_SM", "cancelled")(), ...terminal("PAYMENT_STAGE_SM", "cancelled")()] },
   { id: "R07", text: "a completed project only goes to a dispute", check: onlyTo("PROJECT_SM", "completed", ["disputed"]) },
   { id: "R08", text: "work does not start before both signatures (no awaiting_confirmation → in_progress)", check: never("PROJECT_SM", "awaiting_confirmation", ["in_progress", "awaiting_acceptance", "completed"]) },
   { id: "R09", text: "a confirmed payment is only ever refunded", check: onlyTo("PAYMENT_SM", "confirmed", ["refunded"]) },
   { id: "R10", text: "a decided dispute stays decided", check: () => ["resolved_buyer", "resolved_provider", "resolved_split", "cancelled"].flatMap((st) => terminal("DISPUTE_SM", st)()) },
-  { id: "R11", text: "only staff decide a dispute", check: () => ["open", "under_review", "awaiting_response", "escalated"].flatMap((f) => ["resolved_buyer", "resolved_provider", "resolved_split"].flatMap((t) => onlyBy("DISPUTE_SM", f, t, ["admin"])())), known: "MWV-B4" },
+  { id: "R11", text: "only staff decide a dispute", check: () => ["open", "under_review", "awaiting_response", "escalated"].flatMap((f) => ["resolved_buyer", "resolved_provider", "resolved_split"].flatMap((t) => onlyBy("DISPUTE_SM", f, t, ["admin"])())) },
   { id: "R12", text: "a decided change order stays decided", check: () => ["approved", "rejected", "cancelled"].flatMap((st) => terminal("CHANGE_ORDER_SM", st)()) },
   { id: "R13", text: "a paid invoice never goes back to draft", check: never("INVOICE_SM", "paid", ["draft", "pending"]) },
-  { id: "R14", text: "a paid invoice does not become overdue (overdue is about money not yet paid)", check: never("INVOICE_SM", "paid", ["overdue"]), known: "MWV-B4" },
-  { id: "R15", text: "an accepted delivery is undone only by staff (a dispute), not by the buyer alone", check: onlyBy("DELIVERY_RECEIPT_SM", "accepted", "rejected", ["admin"]), known: "MWV-B4" },
-  { id: "R16", text: "an accepted milestone is undone only by staff, not by the buyer alone", check: onlyBy("MILESTONE_SM", "accepted", "rejected", ["admin"]), known: "MWV-B4" },
+  { id: "R14", text: "a paid invoice does not become overdue (overdue is about money not yet paid)", check: never("INVOICE_SM", "paid", ["overdue"]) },
+  { id: "R15", text: "an accepted delivery is undone only by staff (a dispute), not by the buyer alone", check: onlyBy("DELIVERY_RECEIPT_SM", "accepted", "rejected", ["admin"]) },
+  { id: "R16", text: "an accepted milestone is undone only by staff, not by the buyer alone", check: onlyBy("MILESTONE_SM", "accepted", "rejected", ["admin"]) },
   { id: "R17", text: "a decided approval stays decided", check: () => ["approved", "rejected", "cancelled"].flatMap((st) => terminal("APPROVAL_REQUEST_SM", st)()) },
   { id: "R18", text: "a processed or rejected refund stays so", check: () => ["processed", "rejected"].flatMap((st) => terminal("REFUND_SM", st)()) },
   { id: "R19", text: "a withdrawn or invalid bid stays so", check: () => ["withdrawn", "invalid"].flatMap((st) => terminal("BID_SM", st)()) },
@@ -106,8 +107,8 @@ const RULES: Rule[] = [
   { id: "R21", text: "every state can be reached from the first state, and every dead end is a declared end", check: () => machines.flatMap(([name, sm]) => {
     const st = states(sm); const seen = new Set([st[0]]); const q = [st[0]];
     while (q.length) for (const t of sm[q.shift()!].to) if (!seen.has(t)) { seen.add(t); q.push(t); }
-    return st.filter((x) => !seen.has(x) && x !== "pending" && x !== "pending_confirmation").map((x) => `${name} ${x} unreachable`);
-  }), known: "MWV-B4" },
+    return st.filter((x) => !seen.has(x) && !(NOT_ENTERED[name] ?? []).includes(x)).map((x) => `${name} ${x} unreachable`);
+  }) },
   { id: "R22", text: "a deal one side signed can still end (the signed_buyer/signed_provider contract has a way to cancelled)", check: () => ["signed_buyer", "signed_provider"].flatMap((f) => {
     const sm = m.CONTRACT_SM; const seen = new Set([f]); const q = [f];
     while (q.length) for (const t of sm[q.shift()!].to) if (!seen.has(t)) { seen.add(t); q.push(t); }
@@ -120,9 +121,8 @@ describe("SM-RULES business rules written independently of the machines", () => 
     const broken = RULES.filter((r) => !r.known).map((r) => ({ id: r.id, text: r.text, breaks: r.check() })).filter((r) => r.breaks.length);
     expect(broken).toEqual([]);
   });
-  it.fails("SM-RULES the rules broken today (MWV-B4) hold — KNOWN BUG MWV-B4", () => {
-    const broken = RULES.filter((r) => r.known).map((r) => ({ id: r.id, breaks: r.check() })).filter((r) => r.breaks.length);
-    expect(broken).toEqual([]);
+  it("SM-RULES no rule is left marked as a known break (MWV-B4 fixed)", () => {
+    expect(RULES.filter((r) => r.known).map((r) => r.id)).toEqual([]);
   });
 });
 

@@ -81,7 +81,7 @@ Column and services: milestones.status — deals.
 | `pending` | `in_progress`, `completed` | provider |
 | `in_progress` | `completed` | provider |
 | `completed` | `accepted`, `in_progress` | buyer |
-| `accepted` | `rejected` | buyer, admin |
+| `accepted` | `rejected` | admin |
 | `rejected` | — (final) | — |
 
 ### CHANGE_ORDER_SM
@@ -105,7 +105,7 @@ Column and services: delivery_receipts.status — deals.
 |---|---|---|
 | `draft` | `submitted` | provider |
 | `submitted` | `accepted`, `rejected` | buyer |
-| `accepted` | `rejected` | buyer, admin |
+| `accepted` | `rejected` | admin |
 | `rejected` | — (final) | — |
 
 ### PAYMENT_STAGE_SM
@@ -128,7 +128,7 @@ Column and services: invoices.status — billing.
 | `pending` | `issued`, `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider, system |
 | `partially_paid` | `issued`, `paid`, `overdue`, `refunded` | buyer, provider, system |
 | `overdue` | `issued`, `partially_paid`, `paid`, `refunded` | buyer, provider |
-| `paid` | `issued`, `partially_paid`, `overdue`, `refunded` | buyer, provider |
+| `paid` | `issued`, `partially_paid`, `refunded` | buyer, provider |
 | `refunded` | `issued`, `partially_paid`, `paid` | buyer, provider |
 | `failed` | — (final) | — |
 | `cancelled` | — (final) | — |
