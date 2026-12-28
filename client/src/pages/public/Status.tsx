@@ -28,7 +28,7 @@ export default function Status() {
   const d = q.data;
   const overall = !d ? null : d.overall === "operational" ? L("كل الخدمات تعمل", "All services are operational") : d.overall === "degraded" ? L("بعض الخدمات تعمل ببطء أو جزئياً", "Some services are degraded") : L("هناك خدمات متوقفة", "Some services are down");
   return (
-    <main className="container max-w-3xl py-12" data-testid="status-page">
+    <div className="container max-w-3xl py-12" data-testid="status-page">
       <h1 className="text-2xl font-bold">{L("حالة المنصة", "Platform status")}</h1>
       <p className="mt-2 text-muted-foreground">{L("فحص مباشر لخدمات لبيبد الأساسية، يتجدد كل دقيقة.", "A live check of LabiBid's main services, refreshed every minute.")}</p>
       {q.error || !d ? (
@@ -58,6 +58,6 @@ export default function Status() {
           </div>
         </>
       )}
-    </main>
+    </div>
   );
 }
