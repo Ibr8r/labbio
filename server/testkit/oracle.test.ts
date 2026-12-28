@@ -80,9 +80,9 @@ describe("FIN-ORACLE the independent calculator matches hand-worked examples, an
     displayed = display;
   });
 
-  // MWV-B3: the discount is rounded on its own (gross − afterDiscount), so "gross − discount" on the offer, contract and
-  // PDF can differ from the line's net by one fil. The amounts themselves are right (above); what is shown must add up.
-  it.fails("FIN-DISPLAY shown gross − shown discount = the line's net on every random offer — KNOWN BUG MWV-B3", () => {
+  // MWV-B3 (fixed): the discount shown is the rounded gross minus the rounded line amount, so "gross − discount" on the
+  // offer, contract and PDF equals the line's net (or its total when prices include VAT) to the fil.
+  it("FIN-DISPLAY shown gross − shown discount = the line's net on every random offer (MWV-B3)", () => {
     expect(displayed.length).toBe(0);
   });
 
