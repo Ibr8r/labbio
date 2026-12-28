@@ -418,7 +418,8 @@ async function summariesFor(ctx: Ctx, input: TxListInput, signal: AbortSignal): 
     }
   };
   await Promise.all([worker(), worker()]);
-  return results.flat();
+  // kept in list order, so each page read of the cached summaries sorts an already sorted array (linear)
+  return results.flat().sort(byActivity);
 }
 
 /**
@@ -439,29 +440,68 @@ async function filteredSummaries(a: Actor, input: Omit<TxListInput, "page" | "pa
   const full = { ...input, tab: "all", page: 1, pageSize: 20 } as TxListInput;
   const key = JSON.stringify([a.user.id, a.user.role, input.account, input.q ?? "", input.variant ?? "", input.method ?? "", input.period ?? ""]);
   const views = own ? await summariesFor(ctx, full, opts.signal ?? new AbortController().signal) : await summaryGuard.read(key, (signal) => summariesFor(ctx, full, signal), opts.signal);
-  const base = views.filter((v) => (!input.condition || conditionOf[input.condition](v)) && (!input.action || v.pending.includes(input.action as never)));
+  const base = derived(views, `base|${input.condition ?? ""}|${input.action ?? ""}`, () =>
+    views.filter((v) => (!input.condition || conditionOf[input.condition](v)) && (!input.action || v.pending.includes(input.action as never))));
   return { ctx, d, now, views, base };
 }
+
+/**
+ * What a page read derives from one account's cached summaries (the filtered list, tab and phase counts, the tab in
+ * order), kept with that summaries array: the next page or tab of the same list reads it instead of going over every
+ * summary again (MWV-P2: 100 ms of CPU per page read for a 100k-transaction account). A fresh computation (new array)
+ * starts afresh; 16 views per array at most (each holds references, not copies).
+ */
+const derivedMemo = new WeakMap<TxSummary[], Map<string, unknown>>();
+function derived<T>(views: TxSummary[], key: string, make: () => T): T {
+  let m = derivedMemo.get(views);
+  if (!m) { m = new Map(); derivedMemo.set(views, m); }
+  if (m.has(key)) return m.get(key) as T;
+  if (m.size >= 16) m.clear();
+  const v = make();
+  m.set(key, v);
+  return v;
+}
 const byActivity = (x: TxSummary, y: TxSummary) => y.lastActivity - x.lastActivity || y.requestNo.localeCompare(x.requestNo);
+
+// a phase matches the transaction in it, and a mixed one with a part in it
+const inPhase = (v: TxSummary, ph: TxPhase | "multi") => ph === "multi" ? v.stage === "multi"
+  : phaseOf(v.stage) === ph || (v.stage === "multi" && (TX_PHASES[ph] as readonly string[]).some((st) => (v.summary[st as keyof typeof v.summary] ?? 0) > 0));
+const PHASE_KEYS = [...TX_PHASE_KEYS, "multi" as const];
+/** The phases a summary counts in, worked out once per cached summary (MWV-P2: recomputed on every page read before). */
+const phasesMemo = new WeakMap<TxSummary, ReadonlySet<TxPhase | "multi">>();
+const phasesOfSummary = (v: TxSummary) => {
+  let set = phasesMemo.get(v);
+  if (!set) { set = new Set(PHASE_KEYS.filter((ph) => inPhase(v, ph))); phasesMemo.set(v, set); }
+  return set;
+};
 
 export async function transactionList(a: Actor, input: TxListInput, opts: { now?: Date; d?: DbOrTx; signal?: AbortSignal } = {}) {
   const { ctx, d, views, base } = await filteredSummaries(a, input, opts);
   const scope = ctx.scope!;
-  // a phase matches the transaction in it, and a mixed one with a part in it
-  const inPhase = (v: TxSummary, ph: TxPhase | "multi") => ph === "multi" ? v.stage === "multi"
-    : phaseOf(v.stage) === ph || (v.stage === "multi" && (TX_PHASES[ph] as readonly string[]).some((st) => (v.summary[st as keyof typeof v.summary] ?? 0) > 0));
-  const filtered = base.filter((v) => !input.phase || inPhase(v, input.phase));
-  // counts follow every other filter: the tabs ignore the tab picked, the phases ignore the phase picked
-  const tabs = Object.fromEntries(TX_LIST_TABS.map((t) => [t, filtered.filter(inTab[t]).length])) as Record<TxListTab, number>;
-  const inTabNow = base.filter(inTab[input.tab]);
-  const phases = Object.fromEntries([...TX_PHASE_KEYS, "multi" as const].map((ph) => [ph, inTabNow.filter((v) => inPhase(v, ph)).length])) as Record<TxPhase | "multi", number>;
-  const inThisTab = filtered.filter(inTab[input.tab]).sort(byActivity);
+  // one pass over the account: counts follow every other filter (the tabs ignore the tab picked, the phases ignore the
+  // phase picked), and the summaries are already in list order, so the tab keeps it without a sort
+  const { tabs, phases, inThisTab, actionKinds } = derived(views, `list|${input.condition ?? ""}|${input.action ?? ""}|${input.phase ?? ""}|${input.tab}`, () => {
+    const tabs = Object.fromEntries(TX_LIST_TABS.map((t) => [t, 0])) as Record<TxListTab, number>;
+    const phases = Object.fromEntries(PHASE_KEYS.map((ph) => [ph, 0])) as Record<TxPhase | "multi", number>;
+    const inThisTab: TxSummary[] = [];
+    const tabTest = inTab[input.tab];
+    for (const v of base) {
+      const ph = phasesOfSummary(v);
+      const here = tabTest(v);
+      if (here) for (const p of ph) phases[p]++;
+      if (input.phase && !ph.has(input.phase)) continue;
+      for (const t of TX_LIST_TABS) if (inTab[t](v)) tabs[t]++;
+      if (here) inThisTab.push(v);
+    }
+    // the actions waiting in this account, for the «الإجراء المطلوب» filter (kinds only, from «بانتظارك»)
+    const kinds = new Set<string>();
+    for (const v of views) for (const k of v.pending) kinds.add(k);
+    return { tabs, phases, inThisTab, actionKinds: [...kinds] as Array<TxSummary["pending"][number]> };
+  });
   const start = (input.page - 1) * input.pageSize;
   const pageIds = inThisTab.slice(start, start + input.pageSize).map((v) => v.requestId);
   const items = await fullViews(ctx, d, pageIds);
-  // the actions waiting in this account, for the «الإجراء المطلوب» filter (kinds only, from «بانتظارك»)
-  const actionKinds = [...new Set(views.flatMap((v) => v.pending))];
-  return { items, total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs, phases, actionKinds, viewerSide: sideOf(scope) };
+  return { items, total: inThisTab.length, page: input.page, pageSize: input.pageSize, tabs: { ...tabs }, phases: { ...phases }, actionKinds: [...actionKinds], viewerSide: sideOf(scope) };
 }
 
 const sideOf = (scope: AccountScope) => (scope.kind === "buyer" || scope.kind === "company" ? ("buyer" as const) : ("provider" as const));
