@@ -124,9 +124,9 @@ Column and services: invoices.status — billing.
 | From | To | By |
 |---|---|---|
 | `draft` | `issued`, `cancelled` | provider |
-| `issued` | `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider |
-| `pending` | `issued`, `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider |
-| `partially_paid` | `issued`, `paid`, `overdue`, `refunded` | buyer, provider |
+| `issued` | `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider, system |
+| `pending` | `issued`, `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider, system |
+| `partially_paid` | `issued`, `paid`, `overdue`, `refunded` | buyer, provider, system |
 | `overdue` | `issued`, `partially_paid`, `paid`, `refunded` | buyer, provider |
 | `paid` | `issued`, `partially_paid`, `overdue`, `refunded` | buyer, provider |
 | `refunded` | `issued`, `partially_paid`, `paid` | buyer, provider |

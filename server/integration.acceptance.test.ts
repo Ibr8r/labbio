@@ -6437,6 +6437,10 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     await sweepInvoiceDue(new Date(due.getTime() + 10 * dayMs));
     expect(await status()).toBe("overdue");
     expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(2);
+    // MWV-N3: each overdue move went through the invoice machine and left its audit entry, by the system
+    const moves = (await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, inv.id), eq(s.auditLogs.action, "invoice.status"))))
+      .map((m) => `${statusOf(m.before)}>${statusOf(m.after)}:${m.actorRole}`);
+    expect(moves.filter((m) => m.endsWith(">overdue:system"))).toEqual(["issued>overdue:system", "partially_paid>overdue:system"]);
   });
 });
 

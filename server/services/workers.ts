@@ -26,6 +26,9 @@ import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 import { sweepPaymentStages } from "./paymentStages";
 import { sweepGroupAutoPublish } from "./groupAutoPublish";
 import { sweepSigning } from "./signingLapse";
+import { moveStatus } from "./transitions";
+import { INVOICE_SM, type InvoiceStatus } from "../domain/statemachine";
+import { TRPCError } from "@trpc/server";
 
 /**
  * In-process worker: outbox dispatcher + deadline sweeper.
@@ -625,8 +628,14 @@ export async function sweepInvoiceDue(now = new Date()): Promise<number> {
       continue;
     }
     if (inv.status !== "overdue") {
-      await d.update(s.invoices).set({ status: "overdue" }).where(and(eq(s.invoices.id, inv.id), inArray(s.invoices.status, ["issued", "pending", "partially_paid"])));
-      await audit(d, { actorUserId: null, actorRole: "system", action: "invoice.overdue", entityType: "invoice", entityId: inv.id, before: { status: inv.status }, after: { status: "overdue", balance } });
+      // through the invoice machine, with its audit entry (MWV-N3); a row that changed meanwhile (paid, cancelled) is left alone
+      if (!(["issued", "pending", "partially_paid"] as string[]).includes(inv.status)) continue;
+      try {
+        await moveStatus(d, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status as InvoiceStatus, to: "overdue", by: "system", requestId: inv.requestId ?? null, reason: `past due date; balance ${inv.currency} ${balance}` });
+      } catch (e) {
+        if (e instanceof TRPCError && e.code === "CONFLICT") continue;
+        throw e;
+      }
     }
     await notify(d, buyers, { type: "invoice.overdue", titleAr: "فاتورة متأخرة السداد", titleEn: "Invoice overdue", bodyAr: `${what}. تجاوزت تاريخ الاستحقاق. إن دفعتها فسجّل الدفعة ليؤكدها المزود.`, bodyEn: `${what}. It is past its due date. If you have paid, record the payment for the provider to confirm.`, link, priority: "high", dedupeKey: `inv-overdue:${inv.id}` });
     await notify(d, providers, { type: "invoice.overdue", titleAr: "فاتورتك تجاوزت تاريخ الاستحقاق", titleEn: "Your invoice is past due", bodyAr: `${what}. أرسلنا تذكيراً للعميل. إن استلمت المبلغ فأكّد الدفعة أو سجّلها.`, bodyEn: `${what}. We reminded the client. If you have received it, confirm or record the payment.`, link, dedupeKey: `inv-overdue:${inv.id}` });

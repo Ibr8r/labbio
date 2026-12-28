@@ -81,10 +81,11 @@ export const CONTRACT_SM: SM<ContractStatus> = {
 export type InvoiceStatus = "draft" | "issued" | "pending" | "partially_paid" | "paid" | "overdue" | "failed" | "refunded" | "cancelled";
 /** An invoice's payment state is derived from confirmed payments, refunds and credits (credits.settledStatus). */
 export const INVOICE_SM: SM<InvoiceStatus> = {
+  // "system": the due-date worker marks an open invoice overdue (MWV-N3)
   draft: { to: ["issued", "cancelled"], by: ["provider"] },
-  issued: { to: ["partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider"] },
-  pending: { to: ["issued", "partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider"] },
-  partially_paid: { to: ["issued", "paid", "overdue", "refunded"], by: ["buyer", "provider"] },
+  issued: { to: ["partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider", "system"] },
+  pending: { to: ["issued", "partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider", "system"] },
+  partially_paid: { to: ["issued", "paid", "overdue", "refunded"], by: ["buyer", "provider", "system"] },
   overdue: { to: ["issued", "partially_paid", "paid", "refunded"], by: ["buyer", "provider"] },
   paid: { to: ["issued", "partially_paid", "overdue", "refunded"], by: ["buyer", "provider"] },
   refunded: { to: ["issued", "partially_paid", "paid"], by: ["buyer", "provider"] },
