@@ -190,6 +190,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "The provider has placed a newer bid since this request; it no longer applies. Reject it with a note.": "قدّم المزوّد مزايدة أحدث بعد هذا الطلب فلم يعد ينطبق. ارفضه مع ملاحظة.",
   "The auction was cancelled": "أُلغي المزاد",
   "Already cancelled": "ملغى بالفعل",
+  "This payment key was already used for a different payment; reload the invoice and report the payment again": "رمز منع التكرار هذا استُخدم لدفعة أخرى؛ أعد تحميل الفاتورة ثم أبلِغ عن الدفعة من جديد",
   "A payment already reported on this invoice is awaiting confirmation; only what it does not cover can be reported": "توجد دفعة مبلَّغ عنها على هذه الفاتورة بانتظار التأكيد. يمكن الإبلاغ فقط عمّا لا تغطيه",
   "Confirming this payment would exceed what is due on the invoice; mark it as not received if it was reported twice": "تأكيد هذه الدفعة يتجاوز المستحق على الفاتورة. إن كانت مكررة فاختر «لم أستلم هذه الدفعة»",
   "Start the project before reporting a milestone": "ابدأ المشروع قبل الإبلاغ عن اكتمال مرحلة",
