@@ -467,6 +467,36 @@ export function providerView(r: typeof s.serviceRequests.$inferSelect, revealed 
   };
 }
 
+/**
+ * MWV-B1 (owner decision, 28 Dec 2026): an account cannot publish the same request again while its identical request
+ * is still running (until it is completed, cancelled, expired or closed without award). "The same" = same account
+ * (the company, or the person's own requests), same service, same title and the same items and quantities.
+ * clientRef stays the silent answer to double clicks of one publish; this is the rule for a second, separate publish.
+ */
+const RUNNING_REQUEST: RequestStatus[] = ["pending_approval", "published", "closed", "partially_awarded", "awarded", "in_progress", "disputed"];
+const norm = (x: string | null | undefined) => (x ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+const itemKey = (rows: Array<{ description: string; quantity: string | number }>) => rows.map((r) => `${norm(r.description)}|${Number(r.quantity)}`).sort().join("\n");
+
+/** Serializes publishes of one account (the company row, or the person's own row) until the transaction ends. */
+async function lockPublisher(tx: DbOrTx, actor: Actor, buyerOrgId: string | null | undefined) {
+  if (buyerOrgId) await tx.execute(sql`SELECT ${s.organizations.id} FROM ${s.organizations} WHERE ${s.organizations.id} = ${buyerOrgId} FOR UPDATE`);
+  else await tx.execute(sql`SELECT ${s.users.id} FROM ${s.users} WHERE ${s.users.id} = ${actor.user.id} FOR UPDATE`);
+}
+
+/** Refuses the publish when the same account already has the identical request running. */
+async function assertNoRunningTwin(tx: DbOrTx, rid: string) {
+  const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
+  const owner = r.buyerOrgId ? eq(s.serviceRequests.buyerOrgId, r.buyerOrgId) : and(eq(s.serviceRequests.buyerUserId, r.buyerUserId), isNull(s.serviceRequests.buyerOrgId));
+  const candidates = (await tx.select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo, title: s.serviceRequests.title }).from(s.serviceRequests)
+    .where(and(owner, r.categoryId ? eq(s.serviceRequests.categoryId, r.categoryId) : isNull(s.serviceRequests.categoryId), inArray(s.serviceRequests.status, RUNNING_REQUEST), sql`${s.serviceRequests.id} <> ${rid}`)))
+    .filter((c) => norm(c.title) === norm(r.title));
+  if (!candidates.length) return;
+  const items = await tx.select({ requestId: s.requestItems.requestId, description: s.requestItems.description, quantity: s.requestItems.quantity }).from(s.requestItems).where(inArray(s.requestItems.requestId, [rid, ...candidates.map((c) => c.id)]));
+  const mine = itemKey(items.filter((i) => i.requestId === rid));
+  const twin = candidates.find((c) => itemKey(items.filter((i) => i.requestId === c.id)) === mine);
+  if (twin) throw new TRPCError({ code: "CONFLICT", message: `You already have this same request running (${twin.requestNo}). Follow it, or change the request; the same request can be published again once that one is completed, cancelled or closed.` });
+}
+
 /** The request this buyer already created under the same clientRef (smart request box), if any. */
 async function byClientRef(actor: Actor, input: { id?: string; clientRef?: string }) {
   if (!input.clientRef || input.id) return null;
@@ -778,6 +808,8 @@ export const requestRouter = router({
     if (prior) input = { ...input, id: prior.id };
     const d = db();
     const result = await d.transaction(async (tx) => {
+      // first statement of the transaction: publishes of one account run one after another (MWV-B1)
+      await lockPublisher(tx, a, input.buyerOrgId);
       const settled = prior ? await clientRefSettled(tx, prior.id, ref.clientRef) : null;
       if (settled) return { id: settled.id, status: settled.status, needsApproval: settled.status === "pending_approval", duplicate: true };
       // decide approval requirement first (draft is saved as pending_approval if needed)
@@ -785,6 +817,7 @@ export const requestRouter = router({
       const targetStatus = needsApproval ? "pending_approval" : "published";
       const saved = await saveInto(tx, a, input, targetStatus, input.id ? "update" : "create");
       const rid = saved.id;
+      await assertNoRunningTwin(tx, rid);
       const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
       // snapshot version
       const full = await snapshotRequest(tx, rid);

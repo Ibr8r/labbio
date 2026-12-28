@@ -120,9 +120,12 @@ async function newProvider(label: string, catId: string, emirates = ["DXB", "AUH
 }
 
 /** Base request input; callers override fields. */
+// MWV-B1 (owner decision, 28 Dec 2026): an account cannot publish the identical request twice while one is running,
+// so each fixture request is its own request (numbered title); a test that repeats one says so with its own title
+let reqSeq = 0;
 function reqInput(catId: string, over: Record<string, unknown> = {}) {
   return {
-    title: "Supply and install split AC units in a villa",
+    title: `Supply and install split AC units in a villa #${++reqSeq}`,
     description: "We need three split AC units supplied and installed at our villa in Jumeirah. Existing units are old and noisy.",
     categoryId: catId,
     requestType: "service" as const,
