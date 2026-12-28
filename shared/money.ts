@@ -115,7 +115,9 @@ export function lineAmounts(x: { quantity: string | number; unitPrice: string | 
     tax = r2(net.times(r));
     total = net.plus(tax);
   }
-  return { gross: r2(gross), discount: r2(gross.minus(afterDiscount)), net, tax, total };
+  // the discount shown is the rounded gross minus the rounded discounted amount, so gross − discount adds up to the fil (MWV-B3)
+  const g = r2(gross);
+  return { gross: g, discount: g.minus(x.inclusive ? total : net), net, tax, total };
 }
 
 /** A transport/installation fee: as entered (with or without VAT, like the offer's lines) → net, tax, total, each once. */

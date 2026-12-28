@@ -29,6 +29,7 @@ export const NOTIFICATION_TYPES = [
   // award
   "award.cancelled",
   "award.created",
+  "award.lapsed",
   "award.won",
   // building
   "building.joined",
@@ -40,6 +41,7 @@ export const NOTIFICATION_TYPES = [
   "change.proposed",
   // contract
   "contract.active",
+  "contract.sign_reminder",
   // delivery
   "delivery.dispatched",
   "delivery.partial_accepted",

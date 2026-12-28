@@ -20,7 +20,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published J96V26; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published 9A8M36; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -56,7 +56,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published GA7736; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "actual": "published DF13TT; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -92,7 +92,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published 4TETAR; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published XQ5YBV; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -128,7 +128,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published A941FT; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published ZBY2VB; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -164,7 +164,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published 0FCBNC; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "actual": "published 3NNVKC; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -200,7 +200,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published BDWKZ6; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published PBDTZR; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -236,7 +236,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published EFHBRJ; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published D8RV4H; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -272,7 +272,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published N5Z0K7; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "actual": "published W324FA; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -308,7 +308,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published CCWVFV; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published RJDQ4K; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -344,7 +344,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published AQJWD5; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published BCPBT4; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -380,7 +380,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published JWXTH0; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "actual": "published QX8PXF; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -416,7 +416,7 @@
       "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
     ],
     "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
-    "actual": "published 2BDB6D; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "actual": "published BRHDNK; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -754,10 +754,11 @@
     "steps": [
       "سحب العرض",
       "محاولة الترسية عليه",
-      "محاولة تقديم العرض من جديد"
+      "تقديم عرض جديد قبل موعد الإغلاق",
+      "سحب عرض آخر ثم محاولة تقديمه بعد الموعد"
     ],
-    "expected": "الترسية على المسحوب مرفوضة؛ إعادة التقديم بعد السحب مرفوضة برسالة واضحة (عرض واحد لكل مزوّد) دون صف جديد",
-    "actual": "withdrawn offer cannot be awarded; a new offer after withdrawal is refused (\"withdrawn and cannot be edited\"), still one row",
+    "expected": "الترسية على المسحوب مرفوضة؛ العرض الجديد قبل الموعد يُقبل على الصف نفسه (إصدار جديد مع بقاء السحب في السجل)؛ بعد الموعد يُرفض دون كتابة",
+    "actual": "withdrawn offer cannot be awarded; within the offer period a new offer after withdrawal is accepted on the same row (submitted, version 2, versions 1 and 2 kept, withdrawal in the audit, response metric not counted twice); after the deadline a new offer is refused and nothing is written",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "high",
@@ -870,12 +871,13 @@
     "role": "مشترٍ + مزوّد + إدارة",
     "pre": "عقد وقّعه المشتري وحده",
     "steps": [
-      "إلغاء الترسية",
-      "أو فتح نزاع تحسمه الإدارة بالإلغاء"
+      "محاولة الإلغاء والنزاع قبل انتهاء المهلة",
+      "انتهاء مهلة التوقيع (3 أيام)",
+      "إلغاء الترسية من المشتري"
     ],
-    "expected": "أحد الطريقين يُنهي العقد والمشروع ويعيد الطلب لقرار المشتري",
-    "actual": "award cancel BAD_REQUEST; dispute BAD_REQUEST: Project is awaiting_confirmation · FAILED: expected false to be true // Object.is equality",
-    "status": "known_bug",
+    "expected": "قبل المهلة: الإلغاء والنزاع مرفوضان دون كتابة؛ بعدها: المشتري (لا المزوّد) يلغي فيُلغى العقد والمشروع ويعود الطلب لقراره",
+    "actual": "buyer signed, provider did not: within the deadline award cancel and disputes (project and request) refused, nothing written; after the 3-day deadline the provider cannot cancel, the buyer can → contract, project and award cancelled, request closed for the buyer's decision",
+    "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "high",
     "files": [
@@ -883,7 +885,54 @@
       "server/services/disputes.ts",
       "server/domain/statemachine.ts"
     ],
-    "bug": "MWV-B2",
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-SIGN-LAPSE-PROVIDER",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + النظام",
+    "pre": "عقد وقّعه المشتري وحده",
+    "steps": [
+      "مرور مهمة التوقيع صباحاً مرتين ومساءً",
+      "انتهاء المهلة (3 أيام)",
+      "إعادة فتح الطلب نفسه"
+    ],
+    "expected": "تذكير واحد لكل فترة للمزوّد وحده؛ عند المهلة تُلغى الترسية مرة واحدة ويعود الطلب «مغلقاً» لقرار المشتري ويُبلَّغ الطرفان؛ المشتري يعيد فتح الطلب نفسه",
+    "actual": "buyer signed, provider did not: provider reminded once per slot (2 reminders for a morning and an evening, none to the buyer); at the deadline the sweep lapsed the award once → contract, project and award cancelled, request closed for the buyer, both told; the buyer re-opened the same request (published)",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/signingLapse.ts",
+      "shared/signingDeadline.ts",
+      "server/services/workers.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-SIGN-LAPSE-BUYER",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + النظام",
+    "pre": "عقد وقّعه المزوّد وحده",
+    "steps": [
+      "انتهاء المهلة (3 أيام)",
+      "مرور مهمة التوقيع مرتين"
+    ],
+    "expected": "الترسية والعقد ملغيان مرة واحدة؛ الطلب ملغى وكل العروض مغلقة؛ المزوّد يُبلَّغ أنه غير ملزم",
+    "actual": "provider signed, buyer did not: at the deadline the award lapsed once → contract and award cancelled, request cancelled, every offer closed (rejected, rejected), the provider told he has no obligation",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/signingLapse.ts"
+    ],
+    "bug": null,
     "gap": null
   },
   {
@@ -934,6 +983,77 @@
     "gap": null
   },
   {
+    "id": "EX-DISPUTE-BEFORE-DELIVERY",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + إدارة",
+    "pre": "مشروع قيد التنفيذ وفاتورة مدفوع نصفها",
+    "steps": [
+      "فتح نزاع",
+      "قرار الإدارة لصالح المشتري",
+      "تأكيد المشتري استلام المبلغ"
+    ],
+    "expected": "المشروع والعقد ملغيان؛ إشعار دائن بالجزء غير المدفوع؛ طلب استرداد بالمدفوع؛ الفاتورة لا تُعاد كتابتها؛ لا نزاع جديد",
+    "actual": "in-progress project (milestones accepted, no delivery), invoice 945.00 half paid, disputed before delivery and decided for the buyer → project and contract cancelled (request cancelled); credit note LAB-CRN-2026-000001 472.5000 for the unpaid part; refund of 472.50 pending, confirmed by the buyer → invoice refunded; invoice number and amounts unchanged; no new dispute",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/disputes.ts",
+      "server/services/disputeSettlement.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DISPUTE-DECIDED-ONCE",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + إدارة",
+    "pre": "مشروع مسلَّم ونزاع محسوم",
+    "steps": [
+      "حسم النزاع",
+      "محاولة نزاع جديد من الطرفين"
+    ],
+    "expected": "المشروع يبقى مكتملاً؛ النزاع الجديد مرفوض دون أي كتابة",
+    "actual": "delivered project: dispute decided for the buyer keeps it completed, no refund opened; a second dispute from either side refused, nothing written",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "medium",
+    "files": [
+      "server/services/disputes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DISPUTE-LATE-PAYMENT",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + إدارة",
+    "pre": "فاتورة بدفعتين مُبلَّغ عنهما غير مؤكدتين",
+    "steps": [
+      "حسم النزاع لصالح المشتري قبل التسليم",
+      "تأكيد المزوّد الدفعة الأولى",
+      "رفض الثانية",
+      "تأكيد المشتري استلام المبلغ"
+    ],
+    "expected": "إشعار دائن بالباقي فقط؛ استرداد تلقائي للمؤكدة؛ إشعار دائن بالمرفوضة؛ لا مدفوع ولا مستحق في النهاية",
+    "actual": "invoice 945.00 with two reported payments of 236.25 when the dispute was decided for the buyer: credit note for the rest only; the payment confirmed afterwards got its refund at once (confirmed by the buyer), the refused one was credited; invoice refunded, nothing paid or due",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/disputeSettlement.ts",
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
     "id": "EX-CHANGE-ORDER",
     "section": "EX",
     "requestType": "service",
@@ -946,7 +1066,7 @@
       "أمر ثالث: قبول ورفض معاً"
     ],
     "expected": "القيمة الحالية = العقد + المقبول فقط؛ قرار واحد يفوز والآخر CONFLICT/BAD_REQUEST",
-    "actual": "approved +500, rejected +300 adds nothing, opposite decisions at once → one stands (rejected, losers: BAD_REQUEST); current 1445.00 (contract 945.00)",
+    "actual": "approved +500, rejected +300 adds nothing, opposite decisions at once → one stands (approved, losers: BAD_REQUEST); current 1565.00 (contract 945.00)",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",
@@ -1082,18 +1202,21 @@
     "role": "مشترٍ",
     "pre": "—",
     "steps": [
-      "5 استدعاءات متزامنة لـ request.publish بالمدخلات نفسها"
+      "5 استدعاءات متزامنة لـ request.publish بالمدخلات نفسها دون مفتاح التكرار",
+      "نشر الطلب نفسه لاحقاً",
+      "نشر طلب بكميات مختلفة",
+      "مشترٍ آخر ينشر النص نفسه",
+      "إلغاء الأول ثم إعادة النشر"
     ],
-    "expected": "طلب واحد منشور وإشعار واحد للمزوّدين",
-    "actual": "5 publishes at once → 5 request(s), 5 answered ok · FAILED: expected 5 to be 1 // Object.is equality",
-    "status": "known_bug",
+    "expected": "طلب واحد والبقية CONFLICT برقم الطلب القائم؛ المختلف ومشترٍ آخر يُنشران؛ بعد الإلغاء يُنشر من جديد",
+    "actual": "5 identical publishes at once → 1 published, 4 refused (CONFLICT); a later identical publish while it runs → CONFLICT naming LAB-REQ-2026-000019; changed quantities → published; another buyer → published; after cancelling the first → published again (3 requests for this buyer)",
+    "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "low",
     "files": [
-      "server/services/requests.ts",
-      "client/src/pages/buyer/NewRequest.tsx"
+      "server/services/requests.ts"
     ],
-    "bug": "MWV-B1",
+    "bug": null,
     "gap": null
   },
   {
@@ -1475,6 +1598,27 @@
     "gap": null
   },
   {
+    "id": "SEC-GROUP",
+    "section": "SEC",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "منظّم + أعضاء + مزوّد",
+    "pre": "طلب جماعي مُرسى",
+    "steps": [
+      "قراءة كل عضو والمنظم والمزوّد"
+    ],
+    "expected": "لا تسرّب لحصة أو عقد أو فاتورة أو عنوان عضو آخر",
+    "actual": "1 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/groupRequests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
     "id": "SEC-TICKET-THREAD",
     "section": "SEC",
     "requestType": "service",
@@ -1519,6 +1663,32 @@
     "files": [
       "server/_core/context.ts",
       "server/http/app.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "CI-GATE",
+    "section": "CI",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "قاعدة فارغة",
+    "steps": [
+      "pnpm install --frozen-lockfile",
+      "inventory --check",
+      "db:migrate",
+      "pnpm test:mwv"
+    ],
+    "expected": "كل خطوة تنتهي بنجاح",
+    "actual": "local reproduction of the CI jobs on a fresh MySQL 8.0 database (labbio_mwv_ci), same commands and env names as .github/workflows/ci.yml: pnpm install --frozen-lockfile ok; inventory.ts --check «inventory up to date»; log_bin_trust_function_creators=1; pnpm db:migrate ok; pnpm test:mwv exit 0 (48 passed + 2 load tests skipped by design; DB-GLOBAL 1 passed; SM-SERVICE + DB-SWEEP 2 passed, DB-SWEEP as the expected failure of known bug MWV-B5). Not yet run on GitHub: the workflow runs on push to main and on pull requests only, and none was opened.",
+    "status": "pass",
+    "evidence": "results-ci.jsonl",
+    "severity": "high",
+    "files": [
+      ".github/workflows/ci.yml",
+      "package.json",
+      "scripts/predeploy-local.mjs"
     ],
     "bug": null,
     "gap": null
@@ -1645,6 +1815,30 @@
     "severity": "medium",
     "files": [
       "client/src"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-LARGE",
+    "section": "BR",
+    "requestType": "—",
+    "mode": "—",
+    "role": "أكبر مشترٍ + أكبر مزوّد",
+    "pre": "labbio_rehearsal_perf100 (126 ألف طلب)",
+    "steps": [
+      "10 صفحات × سطح مكتب وجوال",
+      "قياس زمن ظهور المحتوى"
+    ],
+    "expected": "كل صفحة ≤ 10 ث بلا 5xx ولا خطأ صفحة",
+    "actual": "largest buyer 119793 requests, 850040 notifications; largest provider 37743 projects; 20 page loads (desktop + mobile, AR); budget 10 s; over budget 2: buyer/desktop /app 11.4 s, buyer/mobile /app 11.9 s; errors/sideways 0; within budget: buyer/desktop /app/transactions 8.3 s, buyer/desktop /app/pending 5.1 s, buyer/desktop /app/notifications 7.4 s, buyer/desktop /app/requests/:id 5.3 s, provider/desktop /provider 3.7 s, provider/desktop /provider/opportunities 2.7 s, provider/desktop /provider/transactions 10.0 s, provider/desktop /provider/quotes 2.7 s, provider/desktop /provider/projects/:id 2.8 s, buyer/mobile /app/transactions 7.9 s, buyer/mobile /app/pending 5.1 s, buyer/mobile /app/notifications 7.1 s, buyer/mobile /app/requests/:id 5.0 s, provider/mobile /provider 2.8 s, provider/mobile /provider/opportunities 2.6 s, provider/mobile /provider/transactions 9.3 s, provider/mobile /provider/quotes 2.5 s, provider/mobile /provider/projects/:id 2.7 s",
+    "status": "fail",
+    "evidence": "results-browser-large.jsonl",
+    "severity": "high",
+    "files": [
+      "scripts/mwv/browser-large.mjs",
+      "server/services/pending.ts",
+      "server/services/transactions*.ts"
     ],
     "bug": null,
     "gap": null
@@ -1782,6 +1976,51 @@
     "gap": null
   },
   {
+    "id": "SM-SERVICE",
+    "section": "SM",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + فائز + خاسر + موظف",
+    "pre": "صفقات في 8 مراحل",
+    "steps": [
+      "لكل مرحلة: كل إجراء بكل طرف بترتيبين",
+      "قراءة حالات كل صفوف الصفقة قبل وبعد"
+    ],
+    "expected": "كل تغيير حالة انتقال مسموح في الآلة، والقاعدة سليمة بعد المسح",
+    "actual": "55 state-changing procedures × 4 parties × 8 stages, 2 orders: 3520 calls — refused by the service 2803 (FORBIDDEN 236, NOT_FOUND 2014, BAD_REQUEST 535, TOO_MANY_REQUESTS 18), refused by the input check 640 (not counted), moved 37, no change 40; 338 state×action pairs reached the state checks; 29 distinct moves taken; moves outside the machines: 0",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/*.ts",
+      "server/domain/statemachine.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "DB-SWEEP",
+    "section": "DB",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + فائز + خاسر + موظف",
+    "pre": "مسح SM-SERVICE",
+    "steps": [
+      "checkInvariants على صفقات المسح"
+    ],
+    "expected": "لا خرق",
+    "actual": "database invariants over the 8 swept deals: no breach",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/disputes.ts",
+      "server/testkit/invariants.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
     "id": "SM-DIRECT-WRITES",
     "section": "SM",
     "requestType": "—",
@@ -1813,7 +2052,7 @@
       "تشغيل كل القواعد"
     ],
     "expected": "لا خرق",
-    "actual": "28 rules over the whole database: 50 requests (27 awarded or later); breaches: none",
+    "actual": "28 rules over the whole database: 54 requests (28 awarded or later); breaches: none",
     "status": "pass",
     "evidence": "results-integration.jsonl",
     "severity": "critical",

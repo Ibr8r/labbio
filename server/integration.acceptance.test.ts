@@ -120,9 +120,12 @@ async function newProvider(label: string, catId: string, emirates = ["DXB", "AUH
 }
 
 /** Base request input; callers override fields. */
+// MWV-B1 (owner decision, 28 Dec 2026): an account cannot publish the identical request twice while one is running,
+// so each fixture request is its own request (numbered title); a test that repeats one says so with its own title
+let reqSeq = 0;
 function reqInput(catId: string, over: Record<string, unknown> = {}) {
   return {
-    title: "Supply and install split AC units in a villa",
+    title: `Supply and install split AC units in a villa #${++reqSeq}`,
     description: "We need three split AC units supplied and installed at our villa in Jumeirah. Existing units are old and noisy.",
     categoryId: catId,
     requestType: "service" as const,
@@ -6486,6 +6489,10 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     await sweepInvoiceDue(new Date(due.getTime() + 10 * dayMs));
     expect(await status()).toBe("overdue");
     expect(await invNotes(owner.id, "invoice.overdue")).toHaveLength(2);
+    // MWV-N3: each overdue move went through the invoice machine and left its audit entry, by the system
+    const moves = (await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityId, inv.id), eq(s.auditLogs.action, "invoice.status"))))
+      .map((m) => `${statusOf(m.before)}>${statusOf(m.after)}:${m.actorRole}`);
+    expect(moves.filter((m) => m.endsWith(">overdue:system"))).toEqual(["issued>overdue:system", "partially_paid>overdue:system"]);
   });
 });
 
@@ -10898,13 +10905,15 @@ suite("E2E-F1: after an award is cancelled before signing, the buyer decides", (
     expect((await db().select().from(s.awards).where(eq(s.awards.id, ax.awardId)))[0].status).toBe("active");
   });
 
-  it("after a signature the award cannot be cancelled as an award: the contract ends through a dispute", async () => {
+  // MWV-B2 (owner decision, 28 Dec 2026): after one signature the award stands until the 3-day signing deadline (no
+  // dispute before both signatures); the exit after the deadline is covered by MWV EX-UNSIGNED-EXIT
+  it("after a signature the award cannot be cancelled as an award before the signing deadline", async () => {
     const r = await publish(bc, reqInput(cat(), { title: "F1 cancel after signing refused" }));
     const items = await reqItems(r.id);
     const qa = await quoteFor(P[0].c, r.id, lines(items, "1000"));
     const aw = (await bc.award.accept({ quotationId: qa, confirm: true })) as unknown as { awardId: string; contractId: string };
     await bc.contract.sign({ id: aw.contractId, confirmRead: true, typedName: "F1 Buyer" });
-    await expect(bc.award.cancel({ id: aw.awardId, reason: "Changed my mind after signing" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/dispute/) });
+    await expect(bc.award.cancel({ id: aw.awardId, reason: "Changed my mind after signing" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/has until .* to sign/) });
   });
 });
 

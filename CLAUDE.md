@@ -26,6 +26,11 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
 - Test each new feature on the four accounts (individual buyer, company, provider, merchant) and check it does not conflict with existing flows.
 - Every new problem goes into `docs/review/hub-final-review-ar.md` for the final fix round. Deploy to the demo only.
 
+## Launch plan (owner decision, 28 Dec 2026)
+- Work follows `docs/roadmap/launch-phases-ar.md` phase by phase (1 fixes, 2 performance, 3 full check, 4 readiness, 5 pilot with 50 users, run by the owner). Do not start a phase before the previous one passes its checks.
+- Its «أين وصلنا» section is updated after every step; read it first when a session resumes, and tell the owner where things stand.
+- Ask the owner only about business decisions of the current phase.
+
 ## Saved for later
 - Ideas the owner asked to keep and run together later: `docs/backlog-ar.md`. Read it when the owner says to implement them.
 

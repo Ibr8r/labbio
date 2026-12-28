@@ -13,6 +13,7 @@ import { AWARD_CANCELLED, awardRecoveryProcedures, LOST_TO_AWARD } from "./award
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { signingDeadline, signingOverdue } from "../../shared/signingDeadline";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import {
@@ -397,35 +398,49 @@ export const awardRouter = router({
       const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either", "quote.decide");
       if (x.status !== "active") throw badRequest("Award is not active");
       const c = await first(tx.select().from(s.contracts).where(eq(s.contracts.awardId, x.id)));
-      // once either side signed, the award is a contract: it ends through the contract's dispute and settlement, not here
-      if (c && (c.buyerSignedAt || c.providerSignedAt)) throw badRequest("A signed contract cannot be cancelled as an award; end it through a dispute on the project, where staff settle it");
+      // MWV-B2 (owner decision): once either side signed, the award stands until the signing deadline; after it, with the
+      // contract still not signed by both, the buyer may end it here (no dispute is possible before signing)
+      if (c && c.buyerSignedAt && c.providerSignedAt) throw badRequest("A contract signed by both parties cannot be cancelled as an award; end it through a dispute on the project, where staff settle it");
+      if (c && (c.buyerSignedAt || c.providerSignedAt) && !signingOverdue(c)) throw badRequest(`One party already signed: the other has until ${signingDeadline(c.issuedAt).toISOString().slice(0, 16).replace("T", " ")} UTC to sign; after that you can cancel the award`);
       const p = await first(tx.select().from(s.projects).where(eq(s.projects.awardId, x.id)));
       if (p && p.status !== "awaiting_confirmation") throw badRequest("Work has started; use the dispute or support flow");
       if (side === "provider") throw forbidden("Only the buyer or staff can cancel an award");
-      await tx.update(s.awards).set({ status: "cancelled", reason: input.reason }).where(eq(s.awards.id, x.id));
-      if (c) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.reason });
-      if (c) await cancelStages(tx, c.id);
-      if (p) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: p.requestId });
-      // RQ-2: the offer stops counting as accepted (provider's «عروضي», won counter) unless it still holds another live award
-      const stillLive = await first(tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.quotationId, x.quotationId), eq(s.awards.status, "active"))));
-      const q = await first(tx.select({ status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.id, x.quotationId)));
-      if (!stillLive && q?.status === "accepted") await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: x.quotationId, from: "accepted", to: "rejected", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, set: { decisionReason: AWARD_CANCELLED } });
-      // restore items
-      const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
-      for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
-      // WF-N6: with other parts still live the request stays partially awarded (the restored lines can be awarded
-      // again); with none it is closed, the decision back with the buyer, as before
-      // E2E-F1: nothing is closed for good. With no live part left the request is closed, awaiting the buyer's decision
-      // (choose another offer, renew lapsed ones, re-open with a new deadline, or cancel with a reason); the other offers
-      // stay where they are until the buyer brings them back (awardRecovery)
-      const requestStatus = await settleRequestStatus(tx, x.requestId, a.user.id);
-      await notify(tx, [x.buyerUserId], { type: "award.cancelled", titleEn: "Award cancelled: your decision is needed", titleAr: "أُلغيت الترسية: القرار لك", bodyEn: `Award ${x.awardNo} was cancelled. Choose another offer, renew lapsed offers, re-open the request or cancel it.`, bodyAr: `أُلغيت الترسية ${x.awardNo}. اختر عرضاً آخر، أو اطلب تجديد العروض المنتهية، أو أعد فتح الطلب، أو ألغِه.`, link: `/app/requests/${x.requestId}`, priority: "high" });
-      await notify(tx, [x.providerUserId], { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled before signing: ${input.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo} قبل التوقيع.`, link: `/provider/quotes` });
-      await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: input.reason, after: { requestStatus, contractId: c?.id ?? null, projectId: p?.id ?? null } });
+      const requestStatus = await cancelAwardTx(tx, x, c ?? null, p ?? null, { by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, auditRole: actorLabel(a), reason: input.reason });
       return { ok: true, requestStatus };
     });
   }),
 });
+
+/**
+ * Undo an award that was not signed by both parties (FX-1), used by award.cancel and, after the 3-day signing
+ * deadline, by the signing sweep (MWV-N8). The caller has locked the award row and checked the rules.
+ * Returns the request status after it (closed: the decision is back with the buyer).
+ */
+export async function cancelAwardTx(tx: DbOrTx, x: typeof s.awards.$inferSelect, c: typeof s.contracts.$inferSelect | null, p: typeof s.projects.$inferSelect | null,
+  o: { by: "buyer" | "admin" | "system"; actorUserId: number | null; auditRole: string; reason: string; quiet?: boolean }) {
+  await tx.update(s.awards).set({ status: "cancelled", reason: o.reason }).where(eq(s.awards.id, x.id));
+  if (c) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "cancelled", by: o.by, actorUserId: o.actorUserId, requestId: x.requestId, reason: o.reason });
+  if (c) await cancelStages(tx, c.id);
+  if (p) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: "cancelled", by: o.by, actorUserId: o.actorUserId, requestId: p.requestId });
+  // RQ-2: the offer stops counting as accepted (provider's «عروضي», won counter) unless it still holds another live award
+  const stillLive = await first(tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.quotationId, x.quotationId), eq(s.awards.status, "active"))));
+  const q = await first(tx.select({ status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.id, x.quotationId)));
+  if (!stillLive && q?.status === "accepted") await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: x.quotationId, from: "accepted", to: "rejected", by: o.by, actorUserId: o.actorUserId, requestId: x.requestId, set: { decisionReason: AWARD_CANCELLED } });
+  // restore items
+  const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
+  for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));
+  // WF-N6: with other parts still live the request stays partially awarded (the restored lines can be awarded
+  // again); with none it is closed, the decision back with the buyer, as before
+  // E2E-F1: nothing is closed for good. With no live part left the request is closed, awaiting the buyer's decision
+  // (choose another offer, renew lapsed ones, re-open with a new deadline, or cancel with a reason); the other offers
+  // stay where they are until the buyer brings them back (awardRecovery)
+  const requestStatus = await settleRequestStatus(tx, x.requestId, o.actorUserId);
+  // the signing sweep sends its own notices (they say why the award lapsed)
+  if (!o.quiet) await notify(tx, [x.buyerUserId], { type: "award.cancelled", titleEn: "Award cancelled: your decision is needed", titleAr: "أُلغيت الترسية: القرار لك", bodyEn: `Award ${x.awardNo} was cancelled. Choose another offer, renew lapsed offers, re-open the request or cancel it.`, bodyAr: `أُلغيت الترسية ${x.awardNo}. اختر عرضاً آخر، أو اطلب تجديد العروض المنتهية، أو أعد فتح الطلب، أو ألغِه.`, link: `/app/requests/${x.requestId}`, priority: "high" });
+  if (!o.quiet) await notify(tx, [x.providerUserId], { type: "award.cancelled", titleEn: "Award cancelled", titleAr: "أُلغيت الترسية", bodyEn: `Award ${x.awardNo} was cancelled before signing: ${o.reason.slice(0, 160)}`, bodyAr: `أُلغيت الترسية ${x.awardNo} قبل التوقيع.`, link: `/provider/quotes` });
+  await audit(tx, { actorUserId: o.actorUserId, actorRole: o.auditRole, action: "award.cancel", entityType: "award", entityId: x.id, requestId: x.requestId, reason: o.reason, after: { requestStatus, contractId: c?.id ?? null, projectId: p?.id ?? null } });
+  return requestStatus;
+}
 
 /* -------------------------------------------------------------- contracts */
 

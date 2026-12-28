@@ -25,6 +25,10 @@ import { QUOTE_REMIND_BEFORE_MS, hoursLeft, quoteReminderWindow, viewerIsDue } f
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
 import { sweepPaymentStages } from "./paymentStages";
 import { sweepGroupAutoPublish } from "./groupAutoPublish";
+import { sweepSigning } from "./signingLapse";
+import { moveStatus } from "./transitions";
+import { INVOICE_SM, type InvoiceStatus } from "../domain/statemachine";
+import { TRPCError } from "@trpc/server";
 
 /**
  * In-process worker: outbox dispatcher + deadline sweeper.
@@ -85,7 +89,7 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; siteVisitReminders: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number; paymentStagesDue: number; groupsPublished: number; broadcastsSent?: number; ticketsLate?: number; digestsSent?: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; siteVisitReminders: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number; paymentStagesDue: number; groupsPublished: number; broadcastsSent?: number; ticketsLate?: number; digestsSent?: number; signReminders?: number; awardsLapsed?: number };
 
 const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, siteVisitReminders: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0, paymentStagesDue: 0, groupsPublished: 0 };
 
@@ -305,6 +309,11 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
 
   // 5c. invoices: a reminder before the due date, overdue once it passes (both sides hear), later reminders to the buyer
   out.invoicesDue = await sweepInvoiceDue(now);
+
+  // 5c2. MWV-N8: contracts not signed by both: reminders twice a day, and the award lapses at the 3-day deadline
+  const sg = await sweepSigning(now);
+  out.signReminders = sg.reminders;
+  out.awardsLapsed = sg.lapsed;
 
   // 5d. agreed payment stages whose date (or moment) has come: both sides hear once
   out.paymentStagesDue = await sweepPaymentStages(d, now);
@@ -619,8 +628,14 @@ export async function sweepInvoiceDue(now = new Date()): Promise<number> {
       continue;
     }
     if (inv.status !== "overdue") {
-      await d.update(s.invoices).set({ status: "overdue" }).where(and(eq(s.invoices.id, inv.id), inArray(s.invoices.status, ["issued", "pending", "partially_paid"])));
-      await audit(d, { actorUserId: null, actorRole: "system", action: "invoice.overdue", entityType: "invoice", entityId: inv.id, before: { status: inv.status }, after: { status: "overdue", balance } });
+      // through the invoice machine, with its audit entry (MWV-N3); a row that changed meanwhile (paid, cancelled) is left alone
+      if (!(["issued", "pending", "partially_paid"] as string[]).includes(inv.status)) continue;
+      try {
+        await moveStatus(d, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status as InvoiceStatus, to: "overdue", by: "system", requestId: inv.requestId ?? null, reason: `past due date; balance ${inv.currency} ${balance}` });
+      } catch (e) {
+        if (e instanceof TRPCError && e.code === "CONFLICT") continue;
+        throw e;
+      }
     }
     await notify(d, buyers, { type: "invoice.overdue", titleAr: "فاتورة متأخرة السداد", titleEn: "Invoice overdue", bodyAr: `${what}. تجاوزت تاريخ الاستحقاق. إن دفعتها فسجّل الدفعة ليؤكدها المزود.`, bodyEn: `${what}. It is past its due date. If you have paid, record the payment for the provider to confirm.`, link, priority: "high", dedupeKey: `inv-overdue:${inv.id}` });
     await notify(d, providers, { type: "invoice.overdue", titleAr: "فاتورتك تجاوزت تاريخ الاستحقاق", titleEn: "Your invoice is past due", bodyAr: `${what}. أرسلنا تذكيراً للعميل. إن استلمت المبلغ فأكّد الدفعة أو سجّلها.`, bodyEn: `${what}. We reminded the client. If you have received it, confirm or record the payment.`, link, dedupeKey: `inv-overdue:${inv.id}` });

@@ -114,8 +114,9 @@ async function computeAndValidate(input: QuoteDraftInput, tx: DbOrTx) {
   const tax = await standardTaxRate(tx);
   const defRate = input.defaultTaxRatePct ?? tax.rate;
   const lines: QuoteLineInput[] = input.items.map((i) => ({ ...i, taxRatePct: i.taxRatePct ?? defRate }));
+  // a fee rate not sent takes the offer's default rate, like its lines: the API and the screen price the same offer alike (MWV-N1)
   try {
-    const totals = computeQuote({ items: lines, transportFee: input.transportFee, installationFee: input.installationFee, taxInclusive: input.taxInclusive, transportTaxRatePct: input.transportTaxRatePct, installationTaxRatePct: input.installationTaxRatePct });
+    const totals = computeQuote({ items: lines, transportFee: input.transportFee, installationFee: input.installationFee, taxInclusive: input.taxInclusive, transportTaxRatePct: input.transportTaxRatePct ?? defRate, installationTaxRatePct: input.installationTaxRatePct ?? defRate });
     if (D(totals.grandTotal).lte(0)) throw badRequest("Total must be greater than zero");
     return { totals, tax, defRate };
   } catch (e) {
@@ -158,8 +159,16 @@ async function findQuote(tx: DbOrTx, requestId: string, providerUserId: number) 
 
 async function writeQuote(tx: DbOrTx, a: Actor, input: QuoteDraftInput, revision: boolean) {
   const r = await assertCanQuote(tx, a, input.requestId);
-  const existing = await findQuote(tx, r.id, a.user.id);
+  let existing = await findQuote(tx, r.id, a.user.id);
   assertSameProfile(a, existing);
+  // MWV-N5 (owner decision): after a withdrawal the provider may make a new offer while the request takes offers
+  // (assertCanQuote above refused a closed request or a passed deadline). The same row becomes a draft again: its
+  // versions and the withdrawal stay in the history; auction offers come back through the auction room
+  if (existing && existing.status === "withdrawn" && !revision) {
+    if (r.competitionMode === "auction") throw badRequest("In an auction a withdrawn offer comes back through the auction room");
+    await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: existing.id, from: "withdrawn", to: "draft", by: "provider", actorUserId: a.user.id, requestId: r.id, reason: "new offer after withdrawal" });
+    existing = { ...existing, status: "draft" };
+  }
   const editable = revision ? ["submitted", "revised", "shortlisted"] : ["draft"];
   if (existing && !editable.includes(existing.status)) {
     throw badRequest(existing.status === "draft" || !["submitted", "revised", "shortlisted"].includes(existing.status) ? `Quotation is ${existing.status} and cannot be edited` : "This offer was already submitted; send a revision instead");
@@ -237,18 +246,20 @@ async function submitQuote(tx: DbOrTx, a: Actor, quotationId: string) {
   await assertCanQuote(tx, a, r.id);
   await assertTenderMayQuote(tx, a, r, true);
   const isRevision = q.status !== "draft";
+  // a new offer after a withdrawal (MWV-N5): a draft that was submitted before keeps counting its versions
+  const reoffer = q.status === "draft" && Boolean(q.submittedAt);
   // a request with visit times: the first offer comes after a booked (or done) site visit
   if (!isRevision) await (await import("./siteVisits")).assertVisitBeforeOffer(tx, r, a.user.id);
   const newStatus = isRevision ? "revised" : "submitted";
   if (isRevision) assertTransition(QUOTE_SM, q.status as never, newStatus, "provider");
   const now = new Date();
-  const version = q.status === "draft" ? 1 : q.version + 1;
+  const version = q.status === "draft" && !reoffer ? 1 : q.version + 1;
   const items = await tx.select().from(s.quotationItems).where(eq(s.quotationItems.quotationId, q.id)).orderBy(asc(s.quotationItems.sortOrder));
   const snapshot = { quotation: { ...q, status: newStatus, version, submittedAt: now, validUntil: q.validUntil }, items };
   await tx.insert(s.quotationVersions).values({ id: newId(), quotationId: q.id, version, snapshot: snapshot as object });
   await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: q.status as QuoteStatus, to: newStatus, by: "provider", actorUserId: a.user.id, requestId: r.id, set: { version, submittedAt: now, needsReconfirmation: false, forRequestVersion: r.version, validUntil: q.validUntil ?? new Date(now.getTime() + 30 * 86400_000), currentVersionId: null } });
   // provider response-time metric: first submission only, so revisions do not inflate the count
-  if (!isRevision) {
+  if (!isRevision && !reoffer) {
     const minutes = Math.max(0, Math.round((now.getTime() - r.publishedAt!.getTime()) / 60_000));
     await tx.update(s.providerProfiles).set({ quotesSubmitted: sql`${s.providerProfiles.quotesSubmitted} + 1`, responseMinutesSum: sql`${s.providerProfiles.responseMinutesSum} + ${minutes}`, responseCount: sql`${s.providerProfiles.responseCount} + 1` }).where(eq(s.providerProfiles.id, a.provider!.id));
   }

@@ -58,7 +58,7 @@ export function buildInventory() {
     const forbidden: Array<{ from: string; to: string }> = [];
     for (const from of states) for (const to of states) {
       if (from === to) continue;
-      if (m[from].to.includes(to)) allowed.push({ from, to, by: [...m[from].by] });
+      if (m[from].to.includes(to)) allowed.push({ from, to, by: [...M.actorsFor(m, from, to)] });
       else forbidden.push({ from, to });
     }
     const terminal = states.filter((x) => m[x].to.length === 0);

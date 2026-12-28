@@ -23,7 +23,7 @@
     "demo:purge": "tsx server/purgeDemo.ts",
     "db:backup": "node scripts/db-backup.mjs",
     "integrity:check": "node scripts/integrity-check.mjs",
-    "test:mwv": "LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv --exclude server/mwv/global.test.ts --no-file-parallelism && LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv/global.test.ts",
+    "test:mwv": "LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv --exclude server/mwv/global.test.ts --exclude server/mwv/transitions.test.ts --no-file-parallelism && LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv/global.test.ts && LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv/transitions.test.ts",
     "mwv:inventory": "tsx scripts/mwv/inventory.ts"
   },
   "dependencies": {

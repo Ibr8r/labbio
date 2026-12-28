@@ -1,0 +1,817 @@
+{
+ "summary": {
+  "procedures": 55,
+  "calls": 3520,
+  "refused": 2789,
+  "inputRefused": 640,
+  "moved": 52,
+  "noChange": 39,
+  "statesTimesActions": 334,
+  "distinctMovesTaken": 26,
+  "breaches": 0,
+  "invariantBreaches": 1
+ },
+ "taken": [
+  "CONTRACT_SM active→disputed",
+  "CONTRACT_SM completed→disputed",
+  "CONTRACT_SM disputed→completed",
+  "CONTRACT_SM issued→cancelled",
+  "DISPUTE_SM open→under_review",
+  "DISPUTE_SM under_review→resolved_buyer",
+  "MAINTENANCE_PLAN_SM proposed→active",
+  "MAINTENANCE_VISIT_SM scheduled→done",
+  "MILESTONE_SM pending→in_progress",
+  "PROJECT_SM awaiting_confirmation→cancelled",
+  "PROJECT_SM completed→disputed",
+  "PROJECT_SM disputed→completed",
+  "PROJECT_SM in_progress→disputed",
+  "PROJECT_SM scheduled→in_progress",
+  "QUOTE_SM accepted→rejected",
+  "QUOTE_SM rejected→submitted",
+  "QUOTE_SM shortlisted→rejected",
+  "QUOTE_SM submitted→rejected",
+  "QUOTE_SM submitted→shortlisted",
+  "REQUEST_SM awarded→closed",
+  "REQUEST_SM awarded→in_progress",
+  "REQUEST_SM closed→cancelled",
+  "REQUEST_SM completed→disputed",
+  "REQUEST_SM disputed→completed",
+  "REQUEST_SM in_progress→disputed",
+  "REQUEST_SM published→closed"
+ ],
+ "breaches": [],
+ "invariants": [
+  {
+   "group": "chain",
+   "name": "a completed project without an accepted delivery",
+   "ids": [
+    "01MAYJQ77SG3312P0P8QV6Q7X8",
+    "01MAYJQD9WNCFH8ASA5W8NM7WB",
+    "01MAYJQM61Q8S9BDHCFPGXQW1V"
+   ]
+  }
+ ],
+ "movedCalls": [
+  {
+   "stage": "offers",
+   "who": "buyer",
+   "path": "quote.close",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM published→closed"
+   ]
+  },
+  {
+   "stage": "offers",
+   "who": "buyer",
+   "path": "quote.shortlist",
+   "outcome": "moved",
+   "moves": [
+    "QUOTE_SM submitted→shortlisted"
+   ]
+  },
+  {
+   "stage": "offers",
+   "who": "buyer",
+   "path": "request.cancel",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM closed→cancelled",
+    "QUOTE_SM submitted→rejected",
+    "QUOTE_SM shortlisted→rejected"
+   ]
+  },
+  {
+   "stage": "awarded",
+   "who": "buyer",
+   "path": "award.cancel",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM awarded→closed",
+    "QUOTE_SM accepted→rejected",
+    "CONTRACT_SM issued→cancelled",
+    "PROJECT_SM awaiting_confirmation→cancelled"
+   ]
+  },
+  {
+   "stage": "awarded",
+   "who": "buyer",
+   "path": "award.restoreOffers",
+   "outcome": "moved",
+   "moves": [
+    "QUOTE_SM rejected→submitted"
+   ]
+  },
+  {
+   "stage": "awarded",
+   "who": "buyer",
+   "path": "request.cancel",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM closed→cancelled",
+    "QUOTE_SM submitted→rejected"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "winner",
+   "path": "project.start",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM awarded→in_progress",
+    "PROJECT_SM scheduled→in_progress",
+    "MILESTONE_SM pending→in_progress",
+    "MILESTONE_SM pending→in_progress"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM in_progress→disputed",
+    "CONTRACT_SM active→disputed",
+    "PROJECT_SM in_progress→disputed"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "signed",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM in_progress→disputed",
+    "CONTRACT_SM active→disputed",
+    "PROJECT_SM in_progress→disputed"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "buyer",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "started",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM in_progress→disputed",
+    "CONTRACT_SM active→disputed",
+    "PROJECT_SM in_progress→disputed"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "buyer",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "worked",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "buyer",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "delivered",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "buyer",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "invoiced",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "buyer",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "buyer",
+   "path": "maintenance.respond",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_PLAN_SM proposed→active"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "buyer",
+   "path": "dispute.open",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM completed→disputed",
+    "CONTRACT_SM completed→disputed",
+    "PROJECT_SM completed→disputed"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "winner",
+   "path": "maintenance.completeVisit",
+   "outcome": "moved",
+   "moves": [
+    "MAINTENANCE_VISIT_SM scheduled→done"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "winner",
+   "path": "dispute.respond",
+   "outcome": "moved",
+   "moves": [
+    "DISPUTE_SM open→under_review"
+   ]
+  },
+  {
+   "stage": "paid",
+   "who": "staff",
+   "path": "dispute.resolve",
+   "outcome": "moved",
+   "moves": [
+    "REQUEST_SM disputed→completed",
+    "CONTRACT_SM disputed→completed",
+    "DISPUTE_SM under_review→resolved_buyer",
+    "PROJECT_SM disputed→completed"
+   ]
+  }
+ ],
+ "perProcedure": {
+  "auction.bid": {
+   "input_refused": 64
+  },
+  "auction.decideWithdrawal": {
+   "refused:FORBIDDEN": 48,
+   "refused:NOT_FOUND": 16
+  },
+  "auction.requestWithdrawal": {
+   "refused:NOT_FOUND": 64
+  },
+  "award.accept": {
+   "refused:BAD_REQUEST": 16,
+   "refused:NOT_FOUND": 42,
+   "refused:TOO_MANY_REQUESTS": 6
+  },
+  "award.cancel": {
+   "refused:NOT_FOUND": 36,
+   "moved": 1,
+   "refused:BAD_REQUEST": 27
+  },
+  "award.closeRemaining": {
+   "refused:BAD_REQUEST": 16,
+   "refused:NOT_FOUND": 42,
+   "refused:TOO_MANY_REQUESTS": 6
+  },
+  "award.restoreOffers": {
+   "refused:BAD_REQUEST": 15,
+   "refused:NOT_FOUND": 42,
+   "moved": 1,
+   "refused:TOO_MANY_REQUESTS": 6
+  },
+  "billing.confirmPayment": {
+   "refused:NOT_FOUND": 60,
+   "refused:BAD_REQUEST": 4
+  },
+  "billing.confirmRefund": {
+   "refused:NOT_FOUND": 64
+  },
+  "billing.createInvoice": {
+   "refused:NOT_FOUND": 36,
+   "refused:FORBIDDEN": 14,
+   "refused:BAD_REQUEST": 14
+  },
+  "billing.reportPayment": {
+   "input_refused": 64
+  },
+  "billing.requestRefund": {
+   "input_refused": 64
+  },
+  "contract.sign": {
+   "refused:NOT_FOUND": 36,
+   "refused:BAD_REQUEST": 28
+  },
+  "dispute.open": {
+   "refused:NOT_FOUND": 36,
+   "refused:BAD_REQUEST": 17,
+   "moved": 11
+  },
+  "dispute.resolve": {
+   "refused:FORBIDDEN": 48,
+   "refused:NOT_FOUND": 5,
+   "moved": 11
+  },
+  "dispute.respond": {
+   "refused:NOT_FOUND": 43,
+   "moved": 11,
+   "no_change": 5,
+   "refused:BAD_REQUEST": 5
+  },
+  "finalOffer.cancel": {
+   "refused:NOT_FOUND": 64
+  },
+  "finalOffer.open": {
+   "refused:BAD_REQUEST": 64
+  },
+  "finalOffer.submit": {
+   "input_refused": 64
+  },
+  "maintenance.completeVisit": {
+   "refused:NOT_FOUND": 52,
+   "refused:FORBIDDEN": 6,
+   "moved": 6
+  },
+  "maintenance.confirmVisit": {
+   "refused:NOT_FOUND": 52,
+   "refused:BAD_REQUEST": 6,
+   "refused:FORBIDDEN": 6
+  },
+  "maintenance.propose": {
+   "refused:NOT_FOUND": 36,
+   "refused:FORBIDDEN": 14,
+   "refused:BAD_REQUEST": 8,
+   "no_change": 6
+  },
+  "maintenance.requestCallout": {
+   "refused:NOT_FOUND": 46,
+   "refused:FORBIDDEN": 12,
+   "no_change": 6
+  },
+  "maintenance.respond": {
+   "refused:NOT_FOUND": 46,
+   "refused:FORBIDDEN": 12,
+   "moved": 6
+  },
+  "project.completeMilestone": {
+   "refused:NOT_FOUND": 36,
+   "refused:FORBIDDEN": 14,
+   "refused:BAD_REQUEST": 14
+  },
+  "project.decideChange": {
+   "refused:NOT_FOUND": 64
+  },
+  "project.decideDelivery": {
+   "refused:NOT_FOUND": 52,
+   "refused:BAD_REQUEST": 6,
+   "refused:FORBIDDEN": 6
+  },
+  "project.decideMilestone": {
+   "refused:NOT_FOUND": 36,
+   "refused:BAD_REQUEST": 14,
+   "refused:FORBIDDEN": 14
+  },
+  "project.proposeChange": {
+   "input_refused": 64
+  },
+  "project.start": {
+   "refused:NOT_FOUND": 36,
+   "refused:FORBIDDEN": 14,
+   "refused:BAD_REQUEST": 13,
+   "moved": 1
+  },
+  "project.submitDelivery": {
+   "refused:NOT_FOUND": 36,
+   "refused:FORBIDDEN": 14,
+   "refused:BAD_REQUEST": 14
+  },
+  "quote.close": {
+   "moved": 1,
+   "refused:NOT_FOUND": 48,
+   "refused:BAD_REQUEST": 15
+  },
+  "quote.exclude": {
+   "refused:BAD_REQUEST": 16,
+   "refused:NOT_FOUND": 48
+  },
+  "quote.extendValidity": {
+   "refused:NOT_FOUND": 32,
+   "refused:BAD_REQUEST": 32
+  },
+  "quote.requestExtension": {
+   "refused:BAD_REQUEST": 16,
+   "refused:NOT_FOUND": 48
+  },
+  "quote.requestRevision": {
+   "no_change": 1,
+   "refused:NOT_FOUND": 48,
+   "refused:BAD_REQUEST": 15
+  },
+  "quote.saveDraft": {
+   "input_refused": 64
+  },
+  "quote.shortlist": {
+   "moved": 1,
+   "refused:NOT_FOUND": 48,
+   "refused:BAD_REQUEST": 15
+  },
+  "quote.submit": {
+   "refused:NOT_FOUND": 32,
+   "refused:BAD_REQUEST": 32
+  },
+  "quote.submitRevision": {
+   "input_refused": 64
+  },
+  "quote.withdraw": {
+   "refused:NOT_FOUND": 32,
+   "refused:BAD_REQUEST": 32
+  },
+  "request.cancel": {
+   "moved": 2,
+   "refused:NOT_FOUND": 48,
+   "refused:BAD_REQUEST": 14
+  },
+  "request.decideApproval": {
+   "refused:NOT_FOUND": 64
+  },
+  "request.duplicate": {
+   "no_change": 16,
+   "refused:NOT_FOUND": 48
+  },
+  "request.extendDeadline": {
+   "refused:BAD_REQUEST": 16,
+   "refused:NOT_FOUND": 48
+  },
+  "request.publish": {
+   "input_refused": 64
+  },
+  "request.saveDraft": {
+   "input_refused": 64
+  },
+  "request.updatePublished": {
+   "input_refused": 64
+  },
+  "review.create": {
+   "refused:NOT_FOUND": 36,
+   "refused:BAD_REQUEST": 23,
+   "no_change": 5
+  },
+  "review.reply": {
+   "refused:NOT_FOUND": 64
+  },
+  "review.report": {
+   "refused:NOT_FOUND": 64
+  },
+  "warranty.confirm": {
+   "refused:NOT_FOUND": 64
+  },
+  "warranty.markFixed": {
+   "refused:NOT_FOUND": 64
+  },
+  "warranty.open": {
+   "refused:NOT_FOUND": 36,
+   "refused:BAD_REQUEST": 14,
+   "refused:FORBIDDEN": 14
+  },
+  "warranty.respond": {
+   "refused:NOT_FOUND": 64
+  }
+ }
+}

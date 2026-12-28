@@ -85,7 +85,9 @@ export default function QuoteEditor() {
   const open = request?.status === "published" && new Date(request.quotesDeadline).getTime() > Date.now();
   const [revising, setRevising] = useState(() => new URLSearchParams(window.location.search).get("revise") === "1");
   const revisable = Boolean(detail && request?.competitionMode !== "auction" && ["submitted", "revised", "shortlisted"].includes(detail.status));
-  const editable = (!quoteId || detail?.status === "draft" || (revising && revisable));
+  // MWV-N5: after a withdrawal a new offer may be made while the request takes offers (not in an auction)
+  const reoffer = Boolean(detail && detail.status === "withdrawn" && request?.competitionMode !== "auction");
+  const editable = (!quoteId || detail?.status === "draft" || reoffer || (revising && revisable));
   const canEdit = Boolean(editable && open && verified && provider?.status === "active" && !quoteQ.error);
   const pendingTax = !detail && taxRules.isLoading;
   const taxReady = Boolean(selectedTax || snapshot?.defaultRatePct || snapshot?.rate);
@@ -129,7 +131,8 @@ export default function QuoteEditor() {
   useEffect(() => {
     if (!request || quoteQ.isLoading || quoteQ.error || taxRules.isLoading) return;
     const saved = quoteQ.data;
-    if (saved && saved.status !== "draft" && !revising) return;
+    // a withdrawn offer (MWV-N5) starts the new offer from its own prices and terms
+    if (saved && saved.status !== "draft" && saved.status !== "withdrawn" && !revising) return;
     const key = `${saved?.id ?? request.id}:${revising}`;
     if (initialized.current === key) return;
     initialized.current = key;
@@ -253,7 +256,7 @@ export default function QuoteEditor() {
 
   return (
     <div className="space-y-6">
-      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={revising ? L("تعديل عرضك المُقدَّم", "Revise your submitted offer") : detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
+      <PageHeader back={<Button variant="ghost" size="sm" asChild><Link href={`${providerBase()}/opportunities/${requestId}`}>{t("a.back")}</Link></Button>} title={revising ? L("تعديل عرضك المُقدَّم", "Revise your submitted offer") : reoffer ? L("قدّم عرضاً جديداً بعد السحب", "Make a new offer after withdrawing") : detail?.status === "draft" ? L("متابعة المسودة", "Continue draft") : auction && !quoteId ? L("عرضك الأولي للمزاد", "Your initial auction offer") : L("قدّم عرضك", "Submit your offer")} subtitle={<div className="flex flex-wrap items-center gap-2"><span>{request.title}</span><ModeBadge mode={request.competitionMode} />{detail && <StatusBadge kind="quote" status={detail.status} />}</div>} />
       <Section title={L("نطاق الطلب", "Request scope")}><KV items={[
         { k: L("رقم الطلب", "Request no."), v: <Num>{request.requestNo}</Num> },
         { k: L("آخر موعد للعروض", "Offer deadline"), v: <DeadlineCountdown to={request.quotesDeadline} active={request.status === "published"} /> },
@@ -266,6 +269,7 @@ export default function QuoteEditor() {
       {taxRules.error && <ErrorState error={taxRules.error} onRetry={() => void taxRules.refetch()} />}
       {catalog.error && <ErrorState error={catalog.error} onRetry={catalog.retry} />}
 
+      {reoffer && open && <Note>{L("سحبت عرضك السابق. يمكنك تقديم عرض جديد حتى موعد إغلاق العروض، ويبقى السحب في سجل العرض.", "You withdrew your previous offer. You can make a new one until the offers deadline; the withdrawal stays in the offer's history.")}</Note>}
       {!canEdit ? <>
         {blockedReason && <Note tone="warn">{blockedReason}</Note>}
         {detail ? <Section title={L("العرض المحفوظ", "Saved offer")} description={L("هذه الواجهة لا تعدّل عرضاً مُقدَّماً مباشرة. تُعرض الأسعار والشروط التي سجّلتها المنصة.", "This view does not directly edit a submitted offer. Prices and terms recorded by the platform are shown here.")}>

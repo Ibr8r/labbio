@@ -7,7 +7,24 @@ export type { QuoteStatus, RequestStatus, ProjectStatus };
  */
 export type Actor = "buyer" | "provider" | "admin" | "system";
 
-export type SM<S extends string> = Record<S, { to: S[]; by: Actor[] }>;
+/**
+ * `by` lists who may leave a state; `only` narrows that for some targets (MWV-B4: e.g. only staff decide a dispute).
+ * The system (workers, follow-on moves) may make any listed move.
+ */
+export type SM<S extends string> = Record<S, { to: S[]; by: Actor[]; only?: Partial<Record<S, Actor[]>> }>;
+
+/**
+ * States kept in the database enums for older rows that no service enters any more (MWV-B4). They are declared here
+ * so "every state is reachable" checks know them; none is written by new code (no schema change: the values stay).
+ */
+export const NOT_ENTERED: Readonly<Record<string, readonly string[]>> = { INVOICE_SM: ["pending", "failed"], PAYMENT_SM: ["pending_confirmation"] };
+
+/** Who may make the move from → to (the system aside); empty when the move is not listed. */
+export function actorsFor<S extends string>(sm: SM<S>, from: S, to: S): Actor[] {
+  const rule = sm[from];
+  if (!rule || !rule.to.includes(to)) return [];
+  return rule.only?.[to] ?? rule.by;
+}
 
 export const REQUEST_SM: SM<RequestStatus> = {
   draft: { to: ["pending_approval", "published", "cancelled"], by: ["buyer"] },
@@ -33,10 +50,12 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   submitted: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   revised: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
-  withdrawn: { to: [], by: [] },
+  // MWV-N5 (owner decision, 28 Dec 2026): while the request takes offers, the provider may start a new offer after
+  // withdrawing; it comes back only as its own draft (the deadline is checked by the service), never straight to the buyer
+  withdrawn: { to: ["draft"], by: ["provider"] },
   // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
   // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
-  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
+  accepted: { to: ["rejected"], by: ["buyer", "admin", "system"] },
   // E2E-F1: an offer that lost to an award later cancelled before signing comes back only by the buyer's choice
   // (awardRecovery.restoreOffers / reopen): to the comparison, or as expired when its validity lapsed meanwhile
   rejected: { to: ["submitted", "revised", "shortlisted", "expired"], by: ["buyer"] },
@@ -46,7 +65,7 @@ export const QUOTE_SM: SM<QuoteStatus> = {
 
 export const PROJECT_SM: SM<ProjectStatus> = {
   // staff can cancel an award before work starts (award.cancel); "scheduled" follows the second signature (system)
-  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer", "admin"] },
+  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer", "admin", "system"] },
   scheduled: { to: ["in_progress", "cancelled"], by: ["provider", "buyer"] },
   in_progress: { to: ["awaiting_acceptance", "disputed", "cancelled"], by: ["provider", "buyer"] },
   awaiting_acceptance: { to: ["completed", "in_progress", "disputed"], by: ["buyer"] },
@@ -64,10 +83,12 @@ export const PROJECT_SM: SM<ProjectStatus> = {
 export type ContractStatus = "draft" | "issued" | "signed_buyer" | "signed_provider" | "active" | "completed" | "cancelled" | "disputed";
 export const CONTRACT_SM: SM<ContractStatus> = {
   draft: { to: ["issued", "cancelled"], by: ["system"] },
-  // cancelled only while nobody signed (award.cancel); a dispute can be opened at any live stage
-  issued: { to: ["signed_buyer", "signed_provider", "cancelled", "disputed"], by: ["buyer", "provider", "admin"] },
-  signed_buyer: { to: ["active", "disputed"], by: ["buyer", "provider", "admin"] },
-  signed_provider: { to: ["active", "disputed"], by: ["buyer", "provider", "admin"] },
+  // MWV-B2 (owner decision): no dispute before both signatures. The buyer (or staff) cancels the award while nobody
+  // signed, or after the signing deadline when only one side signed (award.cancel); MWV-N8: at the deadline the
+  // signing sweep (system) ends an award not signed by both
+  issued: { to: ["signed_buyer", "signed_provider", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
+  signed_buyer: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
+  signed_provider: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
   active: { to: ["completed", "disputed"], by: ["buyer", "provider", "admin"] },
   completed: { to: ["disputed"], by: ["buyer", "provider"] },
   disputed: { to: ["active", "completed", "cancelled"], by: ["admin"] },
@@ -77,12 +98,14 @@ export const CONTRACT_SM: SM<ContractStatus> = {
 export type InvoiceStatus = "draft" | "issued" | "pending" | "partially_paid" | "paid" | "overdue" | "failed" | "refunded" | "cancelled";
 /** An invoice's payment state is derived from confirmed payments, refunds and credits (credits.settledStatus). */
 export const INVOICE_SM: SM<InvoiceStatus> = {
+  // "system": the due-date worker marks an open invoice overdue (MWV-N3)
   draft: { to: ["issued", "cancelled"], by: ["provider"] },
-  issued: { to: ["partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider"] },
-  pending: { to: ["issued", "partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider"] },
-  partially_paid: { to: ["issued", "paid", "overdue", "refunded"], by: ["buyer", "provider"] },
+  issued: { to: ["partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider", "system"] },
+  pending: { to: ["issued", "partially_paid", "paid", "overdue", "refunded", "cancelled"], by: ["buyer", "provider", "system"] },
+  partially_paid: { to: ["issued", "paid", "overdue", "refunded"], by: ["buyer", "provider", "system"] },
   overdue: { to: ["issued", "partially_paid", "paid", "refunded"], by: ["buyer", "provider"] },
-  paid: { to: ["issued", "partially_paid", "overdue", "refunded"], by: ["buyer", "provider"] },
+  // a paid invoice owes nothing, so it is never overdue; a payment undone or a credit re-derives issued/partly paid (MWV-B4)
+  paid: { to: ["issued", "partially_paid", "refunded"], by: ["buyer", "provider"] },
   refunded: { to: ["issued", "partially_paid", "paid"], by: ["buyer", "provider"] },
   failed: { to: [], by: [] },
   cancelled: { to: [], by: [] },
@@ -109,11 +132,13 @@ export const CHANGE_ORDER_SM: SM<ChangeOrderStatus> = {
 
 export type DisputeStatus = "open" | "under_review" | "awaiting_response" | "resolved_buyer" | "resolved_provider" | "resolved_split" | "cancelled" | "escalated";
 const DISPUTE_OUTCOMES: DisputeStatus[] = ["resolved_buyer", "resolved_provider", "resolved_split", "cancelled"];
+// a party moves its dispute along (e.g. under review); only staff decide it or close it (MWV-B4)
+const STAFF_DECIDE: Partial<Record<DisputeStatus, Actor[]>> = Object.fromEntries(DISPUTE_OUTCOMES.map((o) => [o, ["admin"]]));
 export const DISPUTE_SM: SM<DisputeStatus> = {
-  open: { to: ["under_review", "awaiting_response", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"] },
-  under_review: { to: ["awaiting_response", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"] },
-  awaiting_response: { to: ["under_review", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"] },
-  escalated: { to: ["under_review", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"] },
+  open: { to: ["under_review", "awaiting_response", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"], only: STAFF_DECIDE },
+  under_review: { to: ["awaiting_response", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"], only: STAFF_DECIDE },
+  awaiting_response: { to: ["under_review", "escalated", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"], only: STAFF_DECIDE },
+  escalated: { to: ["under_review", ...DISPUTE_OUTCOMES], by: ["buyer", "provider", "admin"], only: STAFF_DECIDE },
   resolved_buyer: { to: [], by: [] },
   resolved_provider: { to: [], by: [] },
   resolved_split: { to: [], by: [] },
@@ -141,9 +166,8 @@ export const MILESTONE_SM: SM<MilestoneStatus> = {
   in_progress: { to: ["completed"], by: ["provider"] },
   // the buyer accepts it, or sends it back with a comment
   completed: { to: ["accepted", "in_progress"], by: ["buyer"] },
-  // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
-  // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
-  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
+  // an accepted milestone or delivery is undone only by staff (a dispute), never by the buyer alone (MWV-B4)
+  accepted: { to: ["rejected"], by: ["admin"] },
   rejected: { to: [], by: [] },
 };
 
@@ -151,9 +175,8 @@ export type DeliveryReceiptStatus = "draft" | "submitted" | "accepted" | "reject
 export const DELIVERY_RECEIPT_SM: SM<DeliveryReceiptStatus> = {
   draft: { to: ["submitted"], by: ["provider"] },
   submitted: { to: ["accepted", "rejected"], by: ["buyer"] },
-  // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
-  // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
-  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
+  // an accepted milestone or delivery is undone only by staff (a dispute), never by the buyer alone (MWV-B4)
+  accepted: { to: ["rejected"], by: ["admin"] },
   rejected: { to: [], by: [] },
 };
 
@@ -243,7 +266,7 @@ export const smObserver: { fn: null | ((sm: SM<string>, from: string, to: string
 
 export function canTransition<S extends string>(sm: SM<S>, from: S, to: S, by: Actor): boolean {
   const rule = sm[from];
-  const ok = !!rule && rule.to.includes(to) && (rule.by.includes(by) || by === "system");
+  const ok = !!rule && rule.to.includes(to) && (actorsFor(sm, from, to).includes(by) || by === "system");
   if (smObserver.fn) smObserver.fn(sm as SM<string>, from, to, by, ok);
   return ok;
 }

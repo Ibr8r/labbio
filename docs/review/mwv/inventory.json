@@ -327,7 +327,8 @@
      "to": "rejected",
      "by": [
       "buyer",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -813,7 +814,8 @@
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -822,16 +824,8 @@
      "by": [
       "buyer",
       "provider",
-      "admin"
-     ]
-    },
-    {
-     "from": "issued",
-     "to": "disputed",
-     "by": [
-      "buyer",
-      "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -840,7 +834,8 @@
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -849,16 +844,18 @@
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
      "from": "signed_buyer",
-     "to": "disputed",
+     "to": "cancelled",
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -867,16 +864,18 @@
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
      "from": "signed_provider",
-     "to": "disputed",
+     "to": "cancelled",
      "by": [
       "buyer",
       "provider",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -961,6 +960,10 @@
      "to": "completed"
     },
     {
+     "from": "issued",
+     "to": "disputed"
+    },
+    {
      "from": "signed_buyer",
      "to": "draft"
     },
@@ -978,7 +981,7 @@
     },
     {
      "from": "signed_buyer",
-     "to": "cancelled"
+     "to": "disputed"
     },
     {
      "from": "signed_provider",
@@ -998,7 +1001,7 @@
     },
     {
      "from": "signed_provider",
-     "to": "cancelled"
+     "to": "disputed"
     },
     {
      "from": "active",
@@ -1128,7 +1131,6 @@
      "from": "accepted",
      "to": "rejected",
      "by": [
-      "buyer",
       "admin"
      ]
     }
@@ -1219,8 +1221,6 @@
      "from": "open",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1228,8 +1228,6 @@
      "from": "open",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1237,8 +1235,6 @@
      "from": "open",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1246,8 +1242,6 @@
      "from": "open",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1273,8 +1267,6 @@
      "from": "under_review",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1282,8 +1274,6 @@
      "from": "under_review",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1291,8 +1281,6 @@
      "from": "under_review",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1300,8 +1288,6 @@
      "from": "under_review",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1327,8 +1313,6 @@
      "from": "awaiting_response",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1336,8 +1320,6 @@
      "from": "awaiting_response",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1345,8 +1327,6 @@
      "from": "awaiting_response",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1354,8 +1334,6 @@
      "from": "awaiting_response",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1372,8 +1350,6 @@
      "from": "escalated",
      "to": "resolved_buyer",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1381,8 +1357,6 @@
      "from": "escalated",
      "to": "resolved_provider",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1390,8 +1364,6 @@
      "from": "escalated",
      "to": "resolved_split",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     },
@@ -1399,8 +1371,6 @@
      "from": "escalated",
      "to": "cancelled",
      "by": [
-      "buyer",
-      "provider",
       "admin"
      ]
     }
@@ -1574,7 +1544,8 @@
      "to": "partially_paid",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1582,7 +1553,8 @@
      "to": "overdue",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1590,7 +1562,8 @@
      "to": "paid",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1598,7 +1571,8 @@
      "to": "refunded",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1606,7 +1580,8 @@
      "to": "cancelled",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1614,7 +1589,8 @@
      "to": "issued",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1622,7 +1598,8 @@
      "to": "partially_paid",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1630,7 +1607,8 @@
      "to": "overdue",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1638,7 +1616,8 @@
      "to": "paid",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1646,7 +1625,8 @@
      "to": "refunded",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1654,7 +1634,8 @@
      "to": "cancelled",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1662,7 +1643,8 @@
      "to": "issued",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1670,7 +1652,8 @@
      "to": "overdue",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1678,7 +1661,8 @@
      "to": "paid",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1686,7 +1670,8 @@
      "to": "refunded",
      "by": [
       "buyer",
-      "provider"
+      "provider",
+      "system"
      ]
     },
     {
@@ -1732,14 +1717,6 @@
     {
      "from": "paid",
      "to": "partially_paid",
-     "by": [
-      "buyer",
-      "provider"
-     ]
-    },
-    {
-     "from": "paid",
-     "to": "overdue",
      "by": [
       "buyer",
       "provider"
@@ -1862,6 +1839,10 @@
     {
      "from": "paid",
      "to": "pending"
+    },
+    {
+     "from": "paid",
+     "to": "overdue"
     },
     {
      "from": "paid",
@@ -2239,7 +2220,6 @@
      "from": "accepted",
      "to": "rejected",
      "by": [
-      "buyer",
       "admin"
      ]
     }
@@ -2469,7 +2449,8 @@
      "by": [
       "provider",
       "buyer",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -2478,7 +2459,8 @@
      "by": [
       "provider",
       "buyer",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -2703,9 +2685,7 @@
     "rejected",
     "expired"
    ],
-   "terminal": [
-    "withdrawn"
-   ],
+   "terminal": [],
    "allowed": [
     {
      "from": "draft",
@@ -2873,11 +2853,19 @@
      ]
     },
     {
+     "from": "withdrawn",
+     "to": "draft",
+     "by": [
+      "provider"
+     ]
+    },
+    {
      "from": "accepted",
      "to": "rejected",
      "by": [
       "buyer",
-      "admin"
+      "admin",
+      "system"
      ]
     },
     {
@@ -2966,10 +2954,6 @@
     {
      "from": "shortlisted",
      "to": "submitted"
-    },
-    {
-     "from": "withdrawn",
-     "to": "draft"
     },
     {
      "from": "withdrawn",
@@ -8959,8 +8943,8 @@
  "totals": {
   "machines": 20,
   "states": 115,
-  "allowedMoves": 240,
-  "forbiddenMoves": 424,
+  "allowedMoves": 239,
+  "forbiddenMoves": 425,
   "procedures": 486,
   "mutations": 262,
   "idTaking": 295,

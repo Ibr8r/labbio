@@ -1,0 +1,47 @@
+[
+ {
+  "step": "contract before deadline (ar)",
+  "deadlineShown": true,
+  "cancelButton": false,
+  "errs": []
+ },
+ {
+  "step": "contract before deadline (en)",
+  "deadlineShown": true,
+  "cancelButton": false,
+  "errs": []
+ },
+ {
+  "step": "contract after deadline (ar)",
+  "overdueShown": true,
+  "cancelButton": true,
+  "errs": []
+ },
+ {
+  "step": "contract after deadline (en)",
+  "overdueShown": true,
+  "cancelButton": true,
+  "errs": []
+ },
+ {
+  "step": "contract after deadline (ar, mobile)",
+  "errs": [],
+  "sideways": false
+ },
+ {
+  "step": "quote editor after withdrawal (ar)",
+  "title": true,
+  "prefilled": false,
+  "note": true,
+  "submitEnabled": true,
+  "errs": []
+ },
+ {
+  "step": "quote editor after withdrawal (en)",
+  "title": true,
+  "prefilled": false,
+  "note": true,
+  "submitEnabled": true,
+  "errs": []
+ }
+]
