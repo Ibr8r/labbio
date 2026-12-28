@@ -22,7 +22,9 @@
     "worker:sweep": "tsx -e \"import(\\\"./server/services/workers\\\").then(async m=>{console.log(await m.sweepDeadlines());process.exit(0)})\"",
     "demo:purge": "tsx server/purgeDemo.ts",
     "db:backup": "node scripts/db-backup.mjs",
-    "integrity:check": "node scripts/integrity-check.mjs"
+    "integrity:check": "node scripts/integrity-check.mjs",
+    "test:mwv": "LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv --exclude server/mwv/global.test.ts --no-file-parallelism && LABBIO_INTEGRATION=1 APP_ENV=test DISABLE_WORKERS=1 vitest run server/mwv/global.test.ts",
+    "mwv:inventory": "tsx scripts/mwv/inventory.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

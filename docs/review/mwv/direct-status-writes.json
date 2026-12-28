@@ -1,0 +1,27 @@
+{
+  "note": "Direct status writes on state-machine tables found when MWV started; each is a review item (hub-final-review MWV-N3). The list may only shrink.",
+  "tables": [
+    "approvalRequests",
+    "auctionWithdrawals",
+    "bids",
+    "changeOrders",
+    "contracts",
+    "deliveryReceipts",
+    "disputes",
+    "invoices",
+    "maintenancePlans",
+    "maintenanceVisits",
+    "milestones",
+    "paymentStages",
+    "payments",
+    "projects",
+    "quotations",
+    "refunds",
+    "serviceRequests",
+    "supplierReturns",
+    "warrantyClaims"
+  ],
+  "known": [
+    "server/services/workers.ts:invoices:await d.update(s.invoices).set({ status: \"overdue\" }).where(and(eq(s.invoices.id"
+  ]
+}

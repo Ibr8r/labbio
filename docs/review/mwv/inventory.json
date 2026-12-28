@@ -1,0 +1,8969 @@
+{
+ "requestTypes": {
+  "all": [
+   "service",
+   "recurring",
+   "supply",
+   "rental",
+   "multiphase",
+   "tender",
+   "rfi",
+   "rfq",
+   "rfp"
+  ],
+  "choosable": [
+   "service",
+   "recurring",
+   "supply",
+   "rental"
+  ],
+  "legacy": [
+   "multiphase",
+   "tender",
+   "rfi",
+   "rfq",
+   "rfp"
+  ]
+ },
+ "competitionModes": [
+  "rfq",
+  "auction",
+  "sealed"
+ ],
+ "roles": {
+  "app": [
+   "buyer_individual",
+   "company_employee",
+   "provider_individual",
+   "provider_company",
+   "supplier",
+   "support",
+   "supervisor",
+   "super_admin"
+  ],
+  "org": [
+   "owner",
+   "manager",
+   "procurement",
+   "project_manager",
+   "finance",
+   "approver",
+   "employee",
+   "reader"
+  ],
+  "actors": [
+   "buyer",
+   "provider",
+   "admin",
+   "system"
+  ]
+ },
+ "stateMachines": [
+  {
+   "name": "APPROVAL_REQUEST_SM",
+   "table": "approval_requests",
+   "states": [
+    "pending",
+    "approved",
+    "rejected",
+    "cancelled"
+   ],
+   "terminal": [
+    "approved",
+    "rejected",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "pending",
+     "to": "approved",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "rejected",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "cancelled",
+     "by": [
+      "buyer"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "approved",
+     "to": "pending"
+    },
+    {
+     "from": "approved",
+     "to": "rejected"
+    },
+    {
+     "from": "approved",
+     "to": "cancelled"
+    },
+    {
+     "from": "rejected",
+     "to": "pending"
+    },
+    {
+     "from": "rejected",
+     "to": "approved"
+    },
+    {
+     "from": "rejected",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "pending"
+    },
+    {
+     "from": "cancelled",
+     "to": "approved"
+    },
+    {
+     "from": "cancelled",
+     "to": "rejected"
+    }
+   ]
+  },
+  {
+   "name": "AUCTION_QUOTE_SM",
+   "table": "quotations",
+   "states": [
+    "draft",
+    "submitted",
+    "revised",
+    "shortlisted",
+    "withdrawn",
+    "accepted",
+    "rejected",
+    "expired"
+   ],
+   "terminal": [],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "submitted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "withdrawn",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "rejected",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "revised",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "shortlisted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "shortlisted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "revised",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "withdrawn",
+     "to": "revised",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "accepted",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "admin"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "submitted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "revised",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "shortlisted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "expired",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "submitted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "revised",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "shortlisted",
+     "by": [
+      "provider"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "revised"
+    },
+    {
+     "from": "draft",
+     "to": "shortlisted"
+    },
+    {
+     "from": "draft",
+     "to": "accepted"
+    },
+    {
+     "from": "draft",
+     "to": "expired"
+    },
+    {
+     "from": "submitted",
+     "to": "draft"
+    },
+    {
+     "from": "revised",
+     "to": "draft"
+    },
+    {
+     "from": "revised",
+     "to": "submitted"
+    },
+    {
+     "from": "shortlisted",
+     "to": "draft"
+    },
+    {
+     "from": "shortlisted",
+     "to": "submitted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "draft"
+    },
+    {
+     "from": "withdrawn",
+     "to": "submitted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "shortlisted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "accepted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "rejected"
+    },
+    {
+     "from": "withdrawn",
+     "to": "expired"
+    },
+    {
+     "from": "accepted",
+     "to": "draft"
+    },
+    {
+     "from": "accepted",
+     "to": "submitted"
+    },
+    {
+     "from": "accepted",
+     "to": "revised"
+    },
+    {
+     "from": "accepted",
+     "to": "shortlisted"
+    },
+    {
+     "from": "accepted",
+     "to": "withdrawn"
+    },
+    {
+     "from": "accepted",
+     "to": "expired"
+    },
+    {
+     "from": "rejected",
+     "to": "draft"
+    },
+    {
+     "from": "rejected",
+     "to": "withdrawn"
+    },
+    {
+     "from": "rejected",
+     "to": "accepted"
+    },
+    {
+     "from": "expired",
+     "to": "draft"
+    },
+    {
+     "from": "expired",
+     "to": "withdrawn"
+    },
+    {
+     "from": "expired",
+     "to": "accepted"
+    },
+    {
+     "from": "expired",
+     "to": "rejected"
+    }
+   ]
+  },
+  {
+   "name": "AUCTION_WITHDRAWAL_SM",
+   "table": "auction_withdrawals",
+   "states": [
+    "requested",
+    "approved",
+    "rejected"
+   ],
+   "terminal": [
+    "approved",
+    "rejected"
+   ],
+   "allowed": [
+    {
+     "from": "requested",
+     "to": "approved",
+     "by": [
+      "admin"
+     ]
+    },
+    {
+     "from": "requested",
+     "to": "rejected",
+     "by": [
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "approved",
+     "to": "requested"
+    },
+    {
+     "from": "approved",
+     "to": "rejected"
+    },
+    {
+     "from": "rejected",
+     "to": "requested"
+    },
+    {
+     "from": "rejected",
+     "to": "approved"
+    }
+   ]
+  },
+  {
+   "name": "BID_SM",
+   "table": "bids",
+   "states": [
+    "active",
+    "withdrawn",
+    "invalid"
+   ],
+   "terminal": [
+    "withdrawn",
+    "invalid"
+   ],
+   "allowed": [
+    {
+     "from": "active",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "active",
+     "to": "invalid",
+     "by": [
+      "provider",
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "withdrawn",
+     "to": "active"
+    },
+    {
+     "from": "withdrawn",
+     "to": "invalid"
+    },
+    {
+     "from": "invalid",
+     "to": "active"
+    },
+    {
+     "from": "invalid",
+     "to": "withdrawn"
+    }
+   ]
+  },
+  {
+   "name": "CHANGE_ORDER_SM",
+   "table": "change_orders",
+   "states": [
+    "pending",
+    "buyer_approved",
+    "provider_approved",
+    "approved",
+    "rejected",
+    "cancelled"
+   ],
+   "terminal": [
+    "approved",
+    "rejected",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "pending",
+     "to": "buyer_approved",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "provider_approved",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "approved",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "buyer_approved",
+     "to": "approved",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "buyer_approved",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "buyer_approved",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "provider_approved",
+     "to": "approved",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "provider_approved",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "provider_approved",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "buyer_approved",
+     "to": "pending"
+    },
+    {
+     "from": "buyer_approved",
+     "to": "provider_approved"
+    },
+    {
+     "from": "provider_approved",
+     "to": "pending"
+    },
+    {
+     "from": "provider_approved",
+     "to": "buyer_approved"
+    },
+    {
+     "from": "approved",
+     "to": "pending"
+    },
+    {
+     "from": "approved",
+     "to": "buyer_approved"
+    },
+    {
+     "from": "approved",
+     "to": "provider_approved"
+    },
+    {
+     "from": "approved",
+     "to": "rejected"
+    },
+    {
+     "from": "approved",
+     "to": "cancelled"
+    },
+    {
+     "from": "rejected",
+     "to": "pending"
+    },
+    {
+     "from": "rejected",
+     "to": "buyer_approved"
+    },
+    {
+     "from": "rejected",
+     "to": "provider_approved"
+    },
+    {
+     "from": "rejected",
+     "to": "approved"
+    },
+    {
+     "from": "rejected",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "pending"
+    },
+    {
+     "from": "cancelled",
+     "to": "buyer_approved"
+    },
+    {
+     "from": "cancelled",
+     "to": "provider_approved"
+    },
+    {
+     "from": "cancelled",
+     "to": "approved"
+    },
+    {
+     "from": "cancelled",
+     "to": "rejected"
+    }
+   ]
+  },
+  {
+   "name": "CONTRACT_SM",
+   "table": "contracts",
+   "states": [
+    "draft",
+    "issued",
+    "signed_buyer",
+    "signed_provider",
+    "active",
+    "completed",
+    "disputed",
+    "cancelled"
+   ],
+   "terminal": [
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "issued",
+     "by": [
+      "system"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "cancelled",
+     "by": [
+      "system"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "signed_buyer",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "signed_provider",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "signed_buyer",
+     "to": "active",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "signed_buyer",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "signed_provider",
+     "to": "active",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "signed_provider",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "active",
+     "to": "completed",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "active",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "completed",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "active",
+     "by": [
+      "admin"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "completed",
+     "by": [
+      "admin"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "cancelled",
+     "by": [
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "draft",
+     "to": "signed_provider"
+    },
+    {
+     "from": "draft",
+     "to": "active"
+    },
+    {
+     "from": "draft",
+     "to": "completed"
+    },
+    {
+     "from": "draft",
+     "to": "disputed"
+    },
+    {
+     "from": "issued",
+     "to": "draft"
+    },
+    {
+     "from": "issued",
+     "to": "active"
+    },
+    {
+     "from": "issued",
+     "to": "completed"
+    },
+    {
+     "from": "signed_buyer",
+     "to": "draft"
+    },
+    {
+     "from": "signed_buyer",
+     "to": "issued"
+    },
+    {
+     "from": "signed_buyer",
+     "to": "signed_provider"
+    },
+    {
+     "from": "signed_buyer",
+     "to": "completed"
+    },
+    {
+     "from": "signed_buyer",
+     "to": "cancelled"
+    },
+    {
+     "from": "signed_provider",
+     "to": "draft"
+    },
+    {
+     "from": "signed_provider",
+     "to": "issued"
+    },
+    {
+     "from": "signed_provider",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "signed_provider",
+     "to": "completed"
+    },
+    {
+     "from": "signed_provider",
+     "to": "cancelled"
+    },
+    {
+     "from": "active",
+     "to": "draft"
+    },
+    {
+     "from": "active",
+     "to": "issued"
+    },
+    {
+     "from": "active",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "active",
+     "to": "signed_provider"
+    },
+    {
+     "from": "active",
+     "to": "cancelled"
+    },
+    {
+     "from": "completed",
+     "to": "draft"
+    },
+    {
+     "from": "completed",
+     "to": "issued"
+    },
+    {
+     "from": "completed",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "completed",
+     "to": "signed_provider"
+    },
+    {
+     "from": "completed",
+     "to": "active"
+    },
+    {
+     "from": "completed",
+     "to": "cancelled"
+    },
+    {
+     "from": "disputed",
+     "to": "draft"
+    },
+    {
+     "from": "disputed",
+     "to": "issued"
+    },
+    {
+     "from": "disputed",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "disputed",
+     "to": "signed_provider"
+    },
+    {
+     "from": "cancelled",
+     "to": "draft"
+    },
+    {
+     "from": "cancelled",
+     "to": "issued"
+    },
+    {
+     "from": "cancelled",
+     "to": "signed_buyer"
+    },
+    {
+     "from": "cancelled",
+     "to": "signed_provider"
+    },
+    {
+     "from": "cancelled",
+     "to": "active"
+    },
+    {
+     "from": "cancelled",
+     "to": "completed"
+    },
+    {
+     "from": "cancelled",
+     "to": "disputed"
+    }
+   ]
+  },
+  {
+   "name": "DELIVERY_RECEIPT_SM",
+   "table": "delivery_receipts",
+   "states": [
+    "draft",
+    "submitted",
+    "accepted",
+    "rejected"
+   ],
+   "terminal": [
+    "rejected"
+   ],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "submitted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "accepted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "rejected",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "accepted",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "accepted"
+    },
+    {
+     "from": "draft",
+     "to": "rejected"
+    },
+    {
+     "from": "submitted",
+     "to": "draft"
+    },
+    {
+     "from": "accepted",
+     "to": "draft"
+    },
+    {
+     "from": "accepted",
+     "to": "submitted"
+    },
+    {
+     "from": "rejected",
+     "to": "draft"
+    },
+    {
+     "from": "rejected",
+     "to": "submitted"
+    },
+    {
+     "from": "rejected",
+     "to": "accepted"
+    }
+   ]
+  },
+  {
+   "name": "DISPUTE_SM",
+   "table": "disputes",
+   "states": [
+    "open",
+    "under_review",
+    "awaiting_response",
+    "escalated",
+    "resolved_buyer",
+    "resolved_provider",
+    "resolved_split",
+    "cancelled"
+   ],
+   "terminal": [
+    "resolved_buyer",
+    "resolved_provider",
+    "resolved_split",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "open",
+     "to": "under_review",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "awaiting_response",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "escalated",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "resolved_buyer",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "resolved_provider",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "resolved_split",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "awaiting_response",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "escalated",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "resolved_buyer",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "resolved_provider",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "resolved_split",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "under_review",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "under_review",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "escalated",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "resolved_buyer",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "resolved_provider",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "resolved_split",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_response",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "escalated",
+     "to": "under_review",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "escalated",
+     "to": "resolved_buyer",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "escalated",
+     "to": "resolved_provider",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "escalated",
+     "to": "resolved_split",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    },
+    {
+     "from": "escalated",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider",
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "under_review",
+     "to": "open"
+    },
+    {
+     "from": "awaiting_response",
+     "to": "open"
+    },
+    {
+     "from": "escalated",
+     "to": "open"
+    },
+    {
+     "from": "escalated",
+     "to": "awaiting_response"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "open"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "under_review"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "awaiting_response"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "escalated"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "resolved_provider"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "resolved_split"
+    },
+    {
+     "from": "resolved_buyer",
+     "to": "cancelled"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "open"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "under_review"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "awaiting_response"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "escalated"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "resolved_buyer"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "resolved_split"
+    },
+    {
+     "from": "resolved_provider",
+     "to": "cancelled"
+    },
+    {
+     "from": "resolved_split",
+     "to": "open"
+    },
+    {
+     "from": "resolved_split",
+     "to": "under_review"
+    },
+    {
+     "from": "resolved_split",
+     "to": "awaiting_response"
+    },
+    {
+     "from": "resolved_split",
+     "to": "escalated"
+    },
+    {
+     "from": "resolved_split",
+     "to": "resolved_buyer"
+    },
+    {
+     "from": "resolved_split",
+     "to": "resolved_provider"
+    },
+    {
+     "from": "resolved_split",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "open"
+    },
+    {
+     "from": "cancelled",
+     "to": "under_review"
+    },
+    {
+     "from": "cancelled",
+     "to": "awaiting_response"
+    },
+    {
+     "from": "cancelled",
+     "to": "escalated"
+    },
+    {
+     "from": "cancelled",
+     "to": "resolved_buyer"
+    },
+    {
+     "from": "cancelled",
+     "to": "resolved_provider"
+    },
+    {
+     "from": "cancelled",
+     "to": "resolved_split"
+    }
+   ]
+  },
+  {
+   "name": "INVOICE_SM",
+   "table": "invoices",
+   "states": [
+    "draft",
+    "issued",
+    "pending",
+    "partially_paid",
+    "overdue",
+    "paid",
+    "refunded",
+    "failed",
+    "cancelled"
+   ],
+   "terminal": [
+    "failed",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "issued",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "cancelled",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "partially_paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "overdue",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "refunded",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "issued",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "issued",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "partially_paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "overdue",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "refunded",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "partially_paid",
+     "to": "issued",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "partially_paid",
+     "to": "overdue",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "partially_paid",
+     "to": "paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "partially_paid",
+     "to": "refunded",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "overdue",
+     "to": "issued",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "overdue",
+     "to": "partially_paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "overdue",
+     "to": "paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "overdue",
+     "to": "refunded",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "paid",
+     "to": "issued",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "paid",
+     "to": "partially_paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "paid",
+     "to": "overdue",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "paid",
+     "to": "refunded",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "refunded",
+     "to": "issued",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "refunded",
+     "to": "partially_paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "refunded",
+     "to": "paid",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "pending"
+    },
+    {
+     "from": "draft",
+     "to": "partially_paid"
+    },
+    {
+     "from": "draft",
+     "to": "overdue"
+    },
+    {
+     "from": "draft",
+     "to": "paid"
+    },
+    {
+     "from": "draft",
+     "to": "refunded"
+    },
+    {
+     "from": "draft",
+     "to": "failed"
+    },
+    {
+     "from": "issued",
+     "to": "draft"
+    },
+    {
+     "from": "issued",
+     "to": "pending"
+    },
+    {
+     "from": "issued",
+     "to": "failed"
+    },
+    {
+     "from": "pending",
+     "to": "draft"
+    },
+    {
+     "from": "pending",
+     "to": "failed"
+    },
+    {
+     "from": "partially_paid",
+     "to": "draft"
+    },
+    {
+     "from": "partially_paid",
+     "to": "pending"
+    },
+    {
+     "from": "partially_paid",
+     "to": "failed"
+    },
+    {
+     "from": "partially_paid",
+     "to": "cancelled"
+    },
+    {
+     "from": "overdue",
+     "to": "draft"
+    },
+    {
+     "from": "overdue",
+     "to": "pending"
+    },
+    {
+     "from": "overdue",
+     "to": "failed"
+    },
+    {
+     "from": "overdue",
+     "to": "cancelled"
+    },
+    {
+     "from": "paid",
+     "to": "draft"
+    },
+    {
+     "from": "paid",
+     "to": "pending"
+    },
+    {
+     "from": "paid",
+     "to": "failed"
+    },
+    {
+     "from": "paid",
+     "to": "cancelled"
+    },
+    {
+     "from": "refunded",
+     "to": "draft"
+    },
+    {
+     "from": "refunded",
+     "to": "pending"
+    },
+    {
+     "from": "refunded",
+     "to": "overdue"
+    },
+    {
+     "from": "refunded",
+     "to": "failed"
+    },
+    {
+     "from": "refunded",
+     "to": "cancelled"
+    },
+    {
+     "from": "failed",
+     "to": "draft"
+    },
+    {
+     "from": "failed",
+     "to": "issued"
+    },
+    {
+     "from": "failed",
+     "to": "pending"
+    },
+    {
+     "from": "failed",
+     "to": "partially_paid"
+    },
+    {
+     "from": "failed",
+     "to": "overdue"
+    },
+    {
+     "from": "failed",
+     "to": "paid"
+    },
+    {
+     "from": "failed",
+     "to": "refunded"
+    },
+    {
+     "from": "failed",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "draft"
+    },
+    {
+     "from": "cancelled",
+     "to": "issued"
+    },
+    {
+     "from": "cancelled",
+     "to": "pending"
+    },
+    {
+     "from": "cancelled",
+     "to": "partially_paid"
+    },
+    {
+     "from": "cancelled",
+     "to": "overdue"
+    },
+    {
+     "from": "cancelled",
+     "to": "paid"
+    },
+    {
+     "from": "cancelled",
+     "to": "refunded"
+    },
+    {
+     "from": "cancelled",
+     "to": "failed"
+    }
+   ]
+  },
+  {
+   "name": "MAINTENANCE_PLAN_SM",
+   "table": "maintenance_plans",
+   "states": [
+    "proposed",
+    "active",
+    "declined",
+    "ended",
+    "cancelled"
+   ],
+   "terminal": [
+    "declined",
+    "ended",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "proposed",
+     "to": "active",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "proposed",
+     "to": "declined",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "active",
+     "to": "ended",
+     "by": [
+      "system"
+     ]
+    },
+    {
+     "from": "active",
+     "to": "cancelled",
+     "by": [
+      "system"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "proposed",
+     "to": "ended"
+    },
+    {
+     "from": "proposed",
+     "to": "cancelled"
+    },
+    {
+     "from": "active",
+     "to": "proposed"
+    },
+    {
+     "from": "active",
+     "to": "declined"
+    },
+    {
+     "from": "declined",
+     "to": "proposed"
+    },
+    {
+     "from": "declined",
+     "to": "active"
+    },
+    {
+     "from": "declined",
+     "to": "ended"
+    },
+    {
+     "from": "declined",
+     "to": "cancelled"
+    },
+    {
+     "from": "ended",
+     "to": "proposed"
+    },
+    {
+     "from": "ended",
+     "to": "active"
+    },
+    {
+     "from": "ended",
+     "to": "declined"
+    },
+    {
+     "from": "ended",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "proposed"
+    },
+    {
+     "from": "cancelled",
+     "to": "active"
+    },
+    {
+     "from": "cancelled",
+     "to": "declined"
+    },
+    {
+     "from": "cancelled",
+     "to": "ended"
+    }
+   ]
+  },
+  {
+   "name": "MAINTENANCE_VISIT_SM",
+   "table": "maintenance_visits",
+   "states": [
+    "scheduled",
+    "missed",
+    "done",
+    "confirmed",
+    "cancelled"
+   ],
+   "terminal": [
+    "confirmed",
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "scheduled",
+     "to": "missed",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "scheduled",
+     "to": "done",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "scheduled",
+     "to": "cancelled",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "missed",
+     "to": "done",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "done",
+     "to": "scheduled",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "done",
+     "to": "confirmed",
+     "by": [
+      "buyer"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "scheduled",
+     "to": "confirmed"
+    },
+    {
+     "from": "missed",
+     "to": "scheduled"
+    },
+    {
+     "from": "missed",
+     "to": "confirmed"
+    },
+    {
+     "from": "missed",
+     "to": "cancelled"
+    },
+    {
+     "from": "done",
+     "to": "missed"
+    },
+    {
+     "from": "done",
+     "to": "cancelled"
+    },
+    {
+     "from": "confirmed",
+     "to": "scheduled"
+    },
+    {
+     "from": "confirmed",
+     "to": "missed"
+    },
+    {
+     "from": "confirmed",
+     "to": "done"
+    },
+    {
+     "from": "confirmed",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "scheduled"
+    },
+    {
+     "from": "cancelled",
+     "to": "missed"
+    },
+    {
+     "from": "cancelled",
+     "to": "done"
+    },
+    {
+     "from": "cancelled",
+     "to": "confirmed"
+    }
+   ]
+  },
+  {
+   "name": "MILESTONE_SM",
+   "table": "milestones",
+   "states": [
+    "pending",
+    "in_progress",
+    "completed",
+    "accepted",
+    "rejected"
+   ],
+   "terminal": [
+    "rejected"
+   ],
+   "allowed": [
+    {
+     "from": "pending",
+     "to": "in_progress",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "completed",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "completed",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "completed",
+     "to": "in_progress",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "completed",
+     "to": "accepted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "accepted",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "admin"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "pending",
+     "to": "accepted"
+    },
+    {
+     "from": "pending",
+     "to": "rejected"
+    },
+    {
+     "from": "in_progress",
+     "to": "pending"
+    },
+    {
+     "from": "in_progress",
+     "to": "accepted"
+    },
+    {
+     "from": "in_progress",
+     "to": "rejected"
+    },
+    {
+     "from": "completed",
+     "to": "pending"
+    },
+    {
+     "from": "completed",
+     "to": "rejected"
+    },
+    {
+     "from": "accepted",
+     "to": "pending"
+    },
+    {
+     "from": "accepted",
+     "to": "in_progress"
+    },
+    {
+     "from": "accepted",
+     "to": "completed"
+    },
+    {
+     "from": "rejected",
+     "to": "pending"
+    },
+    {
+     "from": "rejected",
+     "to": "in_progress"
+    },
+    {
+     "from": "rejected",
+     "to": "completed"
+    },
+    {
+     "from": "rejected",
+     "to": "accepted"
+    }
+   ]
+  },
+  {
+   "name": "PAYMENT_SM",
+   "table": "payments",
+   "states": [
+    "reported",
+    "pending_confirmation",
+    "confirmed",
+    "failed",
+    "refunded"
+   ],
+   "terminal": [
+    "failed",
+    "refunded"
+   ],
+   "allowed": [
+    {
+     "from": "reported",
+     "to": "confirmed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "reported",
+     "to": "failed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending_confirmation",
+     "to": "confirmed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "pending_confirmation",
+     "to": "failed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "confirmed",
+     "to": "refunded",
+     "by": [
+      "buyer"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "reported",
+     "to": "pending_confirmation"
+    },
+    {
+     "from": "reported",
+     "to": "refunded"
+    },
+    {
+     "from": "pending_confirmation",
+     "to": "reported"
+    },
+    {
+     "from": "pending_confirmation",
+     "to": "refunded"
+    },
+    {
+     "from": "confirmed",
+     "to": "reported"
+    },
+    {
+     "from": "confirmed",
+     "to": "pending_confirmation"
+    },
+    {
+     "from": "confirmed",
+     "to": "failed"
+    },
+    {
+     "from": "failed",
+     "to": "reported"
+    },
+    {
+     "from": "failed",
+     "to": "pending_confirmation"
+    },
+    {
+     "from": "failed",
+     "to": "confirmed"
+    },
+    {
+     "from": "failed",
+     "to": "refunded"
+    },
+    {
+     "from": "refunded",
+     "to": "reported"
+    },
+    {
+     "from": "refunded",
+     "to": "pending_confirmation"
+    },
+    {
+     "from": "refunded",
+     "to": "confirmed"
+    },
+    {
+     "from": "refunded",
+     "to": "failed"
+    }
+   ]
+  },
+  {
+   "name": "PAYMENT_STAGE_SM",
+   "table": "payment_stages",
+   "states": [
+    "active",
+    "cancelled"
+   ],
+   "terminal": [
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "active",
+     "to": "cancelled",
+     "by": [
+      "system"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "cancelled",
+     "to": "active"
+    }
+   ]
+  },
+  {
+   "name": "PROJECT_SM",
+   "table": "projects",
+   "states": [
+    "awaiting_confirmation",
+    "scheduled",
+    "in_progress",
+    "awaiting_acceptance",
+    "completed",
+    "cancelled",
+    "disputed"
+   ],
+   "terminal": [
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "awaiting_confirmation",
+     "to": "scheduled",
+     "by": [
+      "provider",
+      "buyer",
+      "admin"
+     ]
+    },
+    {
+     "from": "awaiting_confirmation",
+     "to": "cancelled",
+     "by": [
+      "provider",
+      "buyer",
+      "admin"
+     ]
+    },
+    {
+     "from": "scheduled",
+     "to": "in_progress",
+     "by": [
+      "provider",
+      "buyer"
+     ]
+    },
+    {
+     "from": "scheduled",
+     "to": "cancelled",
+     "by": [
+      "provider",
+      "buyer"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "awaiting_acceptance",
+     "by": [
+      "provider",
+      "buyer"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "cancelled",
+     "by": [
+      "provider",
+      "buyer"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "disputed",
+     "by": [
+      "provider",
+      "buyer"
+     ]
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "in_progress",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "completed",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "disputed",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "completed",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "in_progress",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "completed",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "cancelled",
+     "by": [
+      "admin",
+      "system"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "awaiting_confirmation",
+     "to": "in_progress"
+    },
+    {
+     "from": "awaiting_confirmation",
+     "to": "awaiting_acceptance"
+    },
+    {
+     "from": "awaiting_confirmation",
+     "to": "completed"
+    },
+    {
+     "from": "awaiting_confirmation",
+     "to": "disputed"
+    },
+    {
+     "from": "scheduled",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "scheduled",
+     "to": "awaiting_acceptance"
+    },
+    {
+     "from": "scheduled",
+     "to": "completed"
+    },
+    {
+     "from": "scheduled",
+     "to": "disputed"
+    },
+    {
+     "from": "in_progress",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "in_progress",
+     "to": "scheduled"
+    },
+    {
+     "from": "in_progress",
+     "to": "completed"
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "scheduled"
+    },
+    {
+     "from": "awaiting_acceptance",
+     "to": "cancelled"
+    },
+    {
+     "from": "completed",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "completed",
+     "to": "scheduled"
+    },
+    {
+     "from": "completed",
+     "to": "in_progress"
+    },
+    {
+     "from": "completed",
+     "to": "awaiting_acceptance"
+    },
+    {
+     "from": "completed",
+     "to": "cancelled"
+    },
+    {
+     "from": "cancelled",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "cancelled",
+     "to": "scheduled"
+    },
+    {
+     "from": "cancelled",
+     "to": "in_progress"
+    },
+    {
+     "from": "cancelled",
+     "to": "awaiting_acceptance"
+    },
+    {
+     "from": "cancelled",
+     "to": "completed"
+    },
+    {
+     "from": "cancelled",
+     "to": "disputed"
+    },
+    {
+     "from": "disputed",
+     "to": "awaiting_confirmation"
+    },
+    {
+     "from": "disputed",
+     "to": "scheduled"
+    },
+    {
+     "from": "disputed",
+     "to": "awaiting_acceptance"
+    }
+   ]
+  },
+  {
+   "name": "QUOTE_SM",
+   "table": "quotations",
+   "states": [
+    "draft",
+    "submitted",
+    "revised",
+    "shortlisted",
+    "withdrawn",
+    "accepted",
+    "rejected",
+    "expired"
+   ],
+   "terminal": [
+    "withdrawn"
+   ],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "submitted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "withdrawn",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "rejected",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "revised",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "shortlisted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "submitted",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "shortlisted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "revised",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "revised",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "withdrawn",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "accepted",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "rejected",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "shortlisted",
+     "to": "expired",
+     "by": [
+      "provider",
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "accepted",
+     "to": "rejected",
+     "by": [
+      "buyer",
+      "admin"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "submitted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "revised",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "shortlisted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "rejected",
+     "to": "expired",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "submitted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "revised",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "shortlisted",
+     "by": [
+      "provider"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "revised"
+    },
+    {
+     "from": "draft",
+     "to": "shortlisted"
+    },
+    {
+     "from": "draft",
+     "to": "accepted"
+    },
+    {
+     "from": "draft",
+     "to": "expired"
+    },
+    {
+     "from": "submitted",
+     "to": "draft"
+    },
+    {
+     "from": "revised",
+     "to": "draft"
+    },
+    {
+     "from": "revised",
+     "to": "submitted"
+    },
+    {
+     "from": "shortlisted",
+     "to": "draft"
+    },
+    {
+     "from": "shortlisted",
+     "to": "submitted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "draft"
+    },
+    {
+     "from": "withdrawn",
+     "to": "submitted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "revised"
+    },
+    {
+     "from": "withdrawn",
+     "to": "shortlisted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "accepted"
+    },
+    {
+     "from": "withdrawn",
+     "to": "rejected"
+    },
+    {
+     "from": "withdrawn",
+     "to": "expired"
+    },
+    {
+     "from": "accepted",
+     "to": "draft"
+    },
+    {
+     "from": "accepted",
+     "to": "submitted"
+    },
+    {
+     "from": "accepted",
+     "to": "revised"
+    },
+    {
+     "from": "accepted",
+     "to": "shortlisted"
+    },
+    {
+     "from": "accepted",
+     "to": "withdrawn"
+    },
+    {
+     "from": "accepted",
+     "to": "expired"
+    },
+    {
+     "from": "rejected",
+     "to": "draft"
+    },
+    {
+     "from": "rejected",
+     "to": "withdrawn"
+    },
+    {
+     "from": "rejected",
+     "to": "accepted"
+    },
+    {
+     "from": "expired",
+     "to": "draft"
+    },
+    {
+     "from": "expired",
+     "to": "withdrawn"
+    },
+    {
+     "from": "expired",
+     "to": "accepted"
+    },
+    {
+     "from": "expired",
+     "to": "rejected"
+    }
+   ]
+  },
+  {
+   "name": "REFUND_SM",
+   "table": "refunds",
+   "states": [
+    "pending",
+    "processed",
+    "rejected"
+   ],
+   "terminal": [
+    "processed",
+    "rejected"
+   ],
+   "allowed": [
+    {
+     "from": "pending",
+     "to": "processed",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "pending",
+     "to": "rejected",
+     "by": [
+      "buyer"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "processed",
+     "to": "pending"
+    },
+    {
+     "from": "processed",
+     "to": "rejected"
+    },
+    {
+     "from": "rejected",
+     "to": "pending"
+    },
+    {
+     "from": "rejected",
+     "to": "processed"
+    }
+   ]
+  },
+  {
+   "name": "REQUEST_SM",
+   "table": "service_requests",
+   "states": [
+    "draft",
+    "pending_approval",
+    "published",
+    "closed",
+    "awarded",
+    "partially_awarded",
+    "no_award",
+    "in_progress",
+    "completed",
+    "cancelled",
+    "expired",
+    "disputed"
+   ],
+   "terminal": [
+    "cancelled"
+   ],
+   "allowed": [
+    {
+     "from": "draft",
+     "to": "pending_approval",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "published",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "draft",
+     "to": "cancelled",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "pending_approval",
+     "to": "draft",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "pending_approval",
+     "to": "published",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "pending_approval",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "closed",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "awarded",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "partially_awarded",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "no_award",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "expired",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "published",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "system",
+      "admin"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "published",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "awarded",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "partially_awarded",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "no_award",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "closed",
+     "to": "expired",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "closed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "partially_awarded",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "in_progress",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "completed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "awarded",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "closed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "awarded",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "in_progress",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "completed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "partially_awarded",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "no_award",
+     "to": "published",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "no_award",
+     "to": "closed",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "no_award",
+     "to": "cancelled",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "partially_awarded",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "completed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "in_progress",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "completed",
+     "to": "disputed",
+     "by": [
+      "buyer",
+      "provider",
+      "system"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "published",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "no_award",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "expired",
+     "to": "cancelled",
+     "by": [
+      "buyer",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "awarded",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "partially_awarded",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "in_progress",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "completed",
+     "by": [
+      "admin",
+      "system"
+     ]
+    },
+    {
+     "from": "disputed",
+     "to": "cancelled",
+     "by": [
+      "admin",
+      "system"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "draft",
+     "to": "closed"
+    },
+    {
+     "from": "draft",
+     "to": "awarded"
+    },
+    {
+     "from": "draft",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "draft",
+     "to": "no_award"
+    },
+    {
+     "from": "draft",
+     "to": "in_progress"
+    },
+    {
+     "from": "draft",
+     "to": "completed"
+    },
+    {
+     "from": "draft",
+     "to": "expired"
+    },
+    {
+     "from": "draft",
+     "to": "disputed"
+    },
+    {
+     "from": "pending_approval",
+     "to": "closed"
+    },
+    {
+     "from": "pending_approval",
+     "to": "awarded"
+    },
+    {
+     "from": "pending_approval",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "pending_approval",
+     "to": "no_award"
+    },
+    {
+     "from": "pending_approval",
+     "to": "in_progress"
+    },
+    {
+     "from": "pending_approval",
+     "to": "completed"
+    },
+    {
+     "from": "pending_approval",
+     "to": "expired"
+    },
+    {
+     "from": "pending_approval",
+     "to": "disputed"
+    },
+    {
+     "from": "published",
+     "to": "draft"
+    },
+    {
+     "from": "published",
+     "to": "pending_approval"
+    },
+    {
+     "from": "published",
+     "to": "in_progress"
+    },
+    {
+     "from": "published",
+     "to": "completed"
+    },
+    {
+     "from": "closed",
+     "to": "draft"
+    },
+    {
+     "from": "closed",
+     "to": "pending_approval"
+    },
+    {
+     "from": "closed",
+     "to": "in_progress"
+    },
+    {
+     "from": "closed",
+     "to": "completed"
+    },
+    {
+     "from": "closed",
+     "to": "disputed"
+    },
+    {
+     "from": "awarded",
+     "to": "draft"
+    },
+    {
+     "from": "awarded",
+     "to": "pending_approval"
+    },
+    {
+     "from": "awarded",
+     "to": "published"
+    },
+    {
+     "from": "awarded",
+     "to": "no_award"
+    },
+    {
+     "from": "awarded",
+     "to": "expired"
+    },
+    {
+     "from": "partially_awarded",
+     "to": "draft"
+    },
+    {
+     "from": "partially_awarded",
+     "to": "pending_approval"
+    },
+    {
+     "from": "partially_awarded",
+     "to": "published"
+    },
+    {
+     "from": "partially_awarded",
+     "to": "no_award"
+    },
+    {
+     "from": "partially_awarded",
+     "to": "expired"
+    },
+    {
+     "from": "no_award",
+     "to": "draft"
+    },
+    {
+     "from": "no_award",
+     "to": "pending_approval"
+    },
+    {
+     "from": "no_award",
+     "to": "awarded"
+    },
+    {
+     "from": "no_award",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "no_award",
+     "to": "in_progress"
+    },
+    {
+     "from": "no_award",
+     "to": "completed"
+    },
+    {
+     "from": "no_award",
+     "to": "expired"
+    },
+    {
+     "from": "no_award",
+     "to": "disputed"
+    },
+    {
+     "from": "in_progress",
+     "to": "draft"
+    },
+    {
+     "from": "in_progress",
+     "to": "pending_approval"
+    },
+    {
+     "from": "in_progress",
+     "to": "published"
+    },
+    {
+     "from": "in_progress",
+     "to": "closed"
+    },
+    {
+     "from": "in_progress",
+     "to": "awarded"
+    },
+    {
+     "from": "in_progress",
+     "to": "no_award"
+    },
+    {
+     "from": "in_progress",
+     "to": "expired"
+    },
+    {
+     "from": "completed",
+     "to": "draft"
+    },
+    {
+     "from": "completed",
+     "to": "pending_approval"
+    },
+    {
+     "from": "completed",
+     "to": "published"
+    },
+    {
+     "from": "completed",
+     "to": "closed"
+    },
+    {
+     "from": "completed",
+     "to": "awarded"
+    },
+    {
+     "from": "completed",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "completed",
+     "to": "no_award"
+    },
+    {
+     "from": "completed",
+     "to": "in_progress"
+    },
+    {
+     "from": "completed",
+     "to": "cancelled"
+    },
+    {
+     "from": "completed",
+     "to": "expired"
+    },
+    {
+     "from": "cancelled",
+     "to": "draft"
+    },
+    {
+     "from": "cancelled",
+     "to": "pending_approval"
+    },
+    {
+     "from": "cancelled",
+     "to": "published"
+    },
+    {
+     "from": "cancelled",
+     "to": "closed"
+    },
+    {
+     "from": "cancelled",
+     "to": "awarded"
+    },
+    {
+     "from": "cancelled",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "cancelled",
+     "to": "no_award"
+    },
+    {
+     "from": "cancelled",
+     "to": "in_progress"
+    },
+    {
+     "from": "cancelled",
+     "to": "completed"
+    },
+    {
+     "from": "cancelled",
+     "to": "expired"
+    },
+    {
+     "from": "cancelled",
+     "to": "disputed"
+    },
+    {
+     "from": "expired",
+     "to": "draft"
+    },
+    {
+     "from": "expired",
+     "to": "pending_approval"
+    },
+    {
+     "from": "expired",
+     "to": "closed"
+    },
+    {
+     "from": "expired",
+     "to": "awarded"
+    },
+    {
+     "from": "expired",
+     "to": "partially_awarded"
+    },
+    {
+     "from": "expired",
+     "to": "in_progress"
+    },
+    {
+     "from": "expired",
+     "to": "completed"
+    },
+    {
+     "from": "expired",
+     "to": "disputed"
+    },
+    {
+     "from": "disputed",
+     "to": "draft"
+    },
+    {
+     "from": "disputed",
+     "to": "pending_approval"
+    },
+    {
+     "from": "disputed",
+     "to": "published"
+    },
+    {
+     "from": "disputed",
+     "to": "closed"
+    },
+    {
+     "from": "disputed",
+     "to": "no_award"
+    },
+    {
+     "from": "disputed",
+     "to": "expired"
+    }
+   ]
+  },
+  {
+   "name": "SUPPLIER_RETURN_SM",
+   "table": "supplier_returns",
+   "states": [
+    "requested",
+    "approved",
+    "received",
+    "rejected",
+    "closed"
+   ],
+   "terminal": [
+    "rejected",
+    "closed"
+   ],
+   "allowed": [
+    {
+     "from": "requested",
+     "to": "approved",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "requested",
+     "to": "rejected",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "approved",
+     "to": "received",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "received",
+     "to": "closed",
+     "by": [
+      "provider"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "requested",
+     "to": "received"
+    },
+    {
+     "from": "requested",
+     "to": "closed"
+    },
+    {
+     "from": "approved",
+     "to": "requested"
+    },
+    {
+     "from": "approved",
+     "to": "rejected"
+    },
+    {
+     "from": "approved",
+     "to": "closed"
+    },
+    {
+     "from": "received",
+     "to": "requested"
+    },
+    {
+     "from": "received",
+     "to": "approved"
+    },
+    {
+     "from": "received",
+     "to": "rejected"
+    },
+    {
+     "from": "rejected",
+     "to": "requested"
+    },
+    {
+     "from": "rejected",
+     "to": "approved"
+    },
+    {
+     "from": "rejected",
+     "to": "received"
+    },
+    {
+     "from": "rejected",
+     "to": "closed"
+    },
+    {
+     "from": "closed",
+     "to": "requested"
+    },
+    {
+     "from": "closed",
+     "to": "approved"
+    },
+    {
+     "from": "closed",
+     "to": "received"
+    },
+    {
+     "from": "closed",
+     "to": "rejected"
+    }
+   ]
+  },
+  {
+   "name": "WARRANTY_CLAIM_SM",
+   "table": "warranty_claims",
+   "states": [
+    "open",
+    "accepted",
+    "fixed",
+    "declined",
+    "closed"
+   ],
+   "terminal": [
+    "declined",
+    "closed"
+   ],
+   "allowed": [
+    {
+     "from": "open",
+     "to": "accepted",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "fixed",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "open",
+     "to": "declined",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "accepted",
+     "to": "fixed",
+     "by": [
+      "provider"
+     ]
+    },
+    {
+     "from": "fixed",
+     "to": "accepted",
+     "by": [
+      "buyer"
+     ]
+    },
+    {
+     "from": "fixed",
+     "to": "closed",
+     "by": [
+      "buyer"
+     ]
+    }
+   ],
+   "forbidden": [
+    {
+     "from": "open",
+     "to": "closed"
+    },
+    {
+     "from": "accepted",
+     "to": "open"
+    },
+    {
+     "from": "accepted",
+     "to": "declined"
+    },
+    {
+     "from": "accepted",
+     "to": "closed"
+    },
+    {
+     "from": "fixed",
+     "to": "open"
+    },
+    {
+     "from": "fixed",
+     "to": "declined"
+    },
+    {
+     "from": "declined",
+     "to": "open"
+    },
+    {
+     "from": "declined",
+     "to": "accepted"
+    },
+    {
+     "from": "declined",
+     "to": "fixed"
+    },
+    {
+     "from": "declined",
+     "to": "closed"
+    },
+    {
+     "from": "closed",
+     "to": "open"
+    },
+    {
+     "from": "closed",
+     "to": "accepted"
+    },
+    {
+     "from": "closed",
+     "to": "fixed"
+    },
+    {
+     "from": "closed",
+     "to": "declined"
+    }
+   ]
+  }
+ ],
+ "smVsDb": [
+  {
+   "sm": "APPROVAL_REQUEST_SM",
+   "table": "approval_requests",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "AUCTION_QUOTE_SM",
+   "table": "quotations",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "AUCTION_WITHDRAWAL_SM",
+   "table": "auction_withdrawals",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "BID_SM",
+   "table": "bids",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "CHANGE_ORDER_SM",
+   "table": "change_orders",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "CONTRACT_SM",
+   "table": "contracts",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "DELIVERY_RECEIPT_SM",
+   "table": "delivery_receipts",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "DISPUTE_SM",
+   "table": "disputes",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "INVOICE_SM",
+   "table": "invoices",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "MAINTENANCE_PLAN_SM",
+   "table": "maintenance_plans",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "MAINTENANCE_VISIT_SM",
+   "table": "maintenance_visits",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "MILESTONE_SM",
+   "table": "milestones",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "PAYMENT_SM",
+   "table": "payments",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "PAYMENT_STAGE_SM",
+   "table": "payment_stages",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "PROJECT_SM",
+   "table": "projects",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "QUOTE_SM",
+   "table": "quotations",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "REFUND_SM",
+   "table": "refunds",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "REQUEST_SM",
+   "table": "service_requests",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "SUPPLIER_RETURN_SM",
+   "table": "supplier_returns",
+   "dbOnly": [],
+   "smOnly": []
+  },
+  {
+   "sm": "WARRANTY_CLAIM_SM",
+   "table": "warranty_claims",
+   "dbOnly": [],
+   "smOnly": []
+  }
+ ],
+ "unguardedStatusTables": [
+  {
+   "table": "ai_conversations",
+   "values": [
+    "active",
+    "archived"
+   ]
+  },
+  {
+   "table": "auctions",
+   "values": [
+    "scheduled",
+    "running",
+    "closed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "awards",
+   "values": [
+    "active",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "building_members",
+   "values": [
+    "active",
+    "left",
+    "removed"
+   ]
+  },
+  {
+   "table": "buildings",
+   "values": [
+    "active",
+    "closed"
+   ]
+  },
+  {
+   "table": "buyer_profiles",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "category_suggestions",
+   "values": [
+    "pending",
+    "accepted",
+    "added",
+    "rejected"
+   ]
+  },
+  {
+   "table": "error_events",
+   "values": [
+    "open",
+    "resolved",
+    "ignored"
+   ]
+  },
+  {
+   "table": "final_offer_rounds",
+   "values": [
+    "open",
+    "closed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "hood_answers",
+   "values": [
+    "shown",
+    "removed"
+   ]
+  },
+  {
+   "table": "hood_listings",
+   "values": [
+    "active",
+    "reserved",
+    "done",
+    "removed"
+   ]
+  },
+  {
+   "table": "hood_questions",
+   "values": [
+    "open",
+    "closed",
+    "removed"
+   ]
+  },
+  {
+   "table": "market_index_builds",
+   "values": [
+    "running",
+    "ok",
+    "failed"
+   ]
+  },
+  {
+   "table": "moderation_reports",
+   "values": [
+    "open",
+    "investigating",
+    "actioned",
+    "dismissed"
+   ]
+  },
+  {
+   "table": "neighbourhood_offer_bookings",
+   "values": [
+    "booked",
+    "cancelled",
+    "ordered"
+   ]
+  },
+  {
+   "table": "neighbourhood_offers",
+   "values": [
+    "open",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "org_webhooks",
+   "values": [
+    "active",
+    "paused"
+   ]
+  },
+  {
+   "table": "organization_members",
+   "values": [
+    "invited",
+    "active",
+    "removed"
+   ]
+  },
+  {
+   "table": "organizations",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "outbox_events",
+   "values": [
+    "pending",
+    "processing",
+    "done",
+    "failed"
+   ]
+  },
+  {
+   "table": "portfolio_items",
+   "values": [
+    "pending",
+    "approved",
+    "rejected"
+   ]
+  },
+  {
+   "table": "provider_profiles",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "request_group_members",
+   "values": [
+    "joined",
+    "left"
+   ]
+  },
+  {
+   "table": "request_invitations",
+   "values": [
+    "sent",
+    "accepted",
+    "declined"
+   ]
+  },
+  {
+   "table": "request_questions",
+   "values": [
+    "open",
+    "answered",
+    "hidden"
+   ]
+  },
+  {
+   "table": "reviews",
+   "values": [
+    "published",
+    "hidden",
+    "flagged",
+    "removed"
+   ]
+  },
+  {
+   "table": "service_packages",
+   "values": [
+    "active",
+    "paused",
+    "archived"
+   ]
+  },
+  {
+   "table": "site_visit_slots",
+   "values": [
+    "open",
+    "booked",
+    "visited",
+    "missed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "site_visits",
+   "values": [
+    "requested",
+    "approved",
+    "declined",
+    "completed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "subscriptions",
+   "values": [
+    "trialing",
+    "active",
+    "past_due",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "supplier_products",
+   "values": [
+    "draft",
+    "active",
+    "archived"
+   ]
+  },
+  {
+   "table": "support_tickets",
+   "values": [
+    "open",
+    "in_progress",
+    "pending_user",
+    "resolved",
+    "closed"
+   ]
+  },
+  {
+   "table": "tender_applications",
+   "values": [
+    "submitted",
+    "approved",
+    "rejected",
+    "withdrawn"
+   ]
+  },
+  {
+   "table": "tender_bid_bonds",
+   "values": [
+    "submitted",
+    "accepted",
+    "rejected",
+    "released"
+   ]
+  },
+  {
+   "table": "user_roles",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "users",
+   "values": [
+    "active",
+    "suspended",
+    "closed"
+   ]
+  },
+  {
+   "table": "verification_documents",
+   "values": [
+    "pending",
+    "approved",
+    "rejected",
+    "expired",
+    "quarantined"
+   ]
+  }
+ ],
+ "enums": [
+  {
+   "table": "ai_conversations",
+   "column": "mode",
+   "values": [
+    "buyer",
+    "provider",
+    "company",
+    "admin"
+   ]
+  },
+  {
+   "table": "ai_conversations",
+   "column": "status",
+   "values": [
+    "active",
+    "archived"
+   ]
+  },
+  {
+   "table": "ai_messages",
+   "column": "role",
+   "values": [
+    "user",
+    "assistant"
+   ]
+  },
+  {
+   "table": "approval_requests",
+   "column": "status",
+   "values": [
+    "pending",
+    "approved",
+    "rejected",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "attachments",
+   "column": "visibility",
+   "values": [
+    "participants",
+    "buyer_only",
+    "owner_only",
+    "support"
+   ]
+  },
+  {
+   "table": "auction_withdrawals",
+   "column": "status",
+   "values": [
+    "requested",
+    "approved",
+    "rejected"
+   ]
+  },
+  {
+   "table": "auctions",
+   "column": "status",
+   "values": [
+    "scheduled",
+    "running",
+    "closed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "awards",
+   "column": "status",
+   "values": [
+    "active",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "bids",
+   "column": "status",
+   "values": [
+    "active",
+    "withdrawn",
+    "invalid"
+   ]
+  },
+  {
+   "table": "building_members",
+   "column": "role",
+   "values": [
+    "manager",
+    "resident"
+   ]
+  },
+  {
+   "table": "building_members",
+   "column": "status",
+   "values": [
+    "active",
+    "left",
+    "removed"
+   ]
+  },
+  {
+   "table": "buildings",
+   "column": "status",
+   "values": [
+    "active",
+    "closed"
+   ]
+  },
+  {
+   "table": "buyer_profiles",
+   "column": "status",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "category_fields",
+   "column": "type",
+   "values": [
+    "text",
+    "number",
+    "unit",
+    "date",
+    "select",
+    "multiselect",
+    "file",
+    "location",
+    "boolean"
+   ]
+  },
+  {
+   "table": "category_suggestions",
+   "column": "status",
+   "values": [
+    "pending",
+    "accepted",
+    "added",
+    "rejected"
+   ]
+  },
+  {
+   "table": "change_orders",
+   "column": "status",
+   "values": [
+    "pending",
+    "buyer_approved",
+    "provider_approved",
+    "approved",
+    "rejected",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "cms_pages",
+   "column": "kind",
+   "values": [
+    "legal",
+    "help",
+    "faq",
+    "page",
+    "policy"
+   ]
+  },
+  {
+   "table": "contracts",
+   "column": "type",
+   "values": [
+    "service_contract",
+    "purchase_order",
+    "lpo",
+    "rental_agreement"
+   ]
+  },
+  {
+   "table": "contracts",
+   "column": "status",
+   "values": [
+    "draft",
+    "issued",
+    "signed_buyer",
+    "signed_provider",
+    "active",
+    "completed",
+    "cancelled",
+    "disputed"
+   ]
+  },
+  {
+   "table": "conversation_members",
+   "column": "role",
+   "values": [
+    "buyer",
+    "provider",
+    "support"
+   ]
+  },
+  {
+   "table": "conversations",
+   "column": "type",
+   "values": [
+    "request",
+    "project",
+    "support",
+    "dispute"
+   ]
+  },
+  {
+   "table": "delivery_receipts",
+   "column": "type",
+   "values": [
+    "service_receipt",
+    "delivery_note",
+    "partial_delivery"
+   ]
+  },
+  {
+   "table": "delivery_receipts",
+   "column": "status",
+   "values": [
+    "draft",
+    "submitted",
+    "accepted",
+    "rejected"
+   ]
+  },
+  {
+   "table": "disputes",
+   "column": "status",
+   "values": [
+    "open",
+    "under_review",
+    "awaiting_response",
+    "resolved_buyer",
+    "resolved_provider",
+    "resolved_split",
+    "cancelled",
+    "escalated"
+   ]
+  },
+  {
+   "table": "error_events",
+   "column": "status",
+   "values": [
+    "open",
+    "resolved",
+    "ignored"
+   ]
+  },
+  {
+   "table": "final_offer_rounds",
+   "column": "status",
+   "values": [
+    "open",
+    "closed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "hood_answers",
+   "column": "status",
+   "values": [
+    "shown",
+    "removed"
+   ]
+  },
+  {
+   "table": "hood_listings",
+   "column": "kind",
+   "values": [
+    "sell",
+    "gift"
+   ]
+  },
+  {
+   "table": "hood_listings",
+   "column": "status",
+   "values": [
+    "active",
+    "reserved",
+    "done",
+    "removed"
+   ]
+  },
+  {
+   "table": "hood_questions",
+   "column": "status",
+   "values": [
+    "open",
+    "closed",
+    "removed"
+   ]
+  },
+  {
+   "table": "invoices",
+   "column": "type",
+   "values": [
+    "invoice",
+    "payment_claim",
+    "receipt",
+    "credit_note"
+   ]
+  },
+  {
+   "table": "invoices",
+   "column": "status",
+   "values": [
+    "draft",
+    "issued",
+    "pending",
+    "partially_paid",
+    "paid",
+    "overdue",
+    "failed",
+    "refunded",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "maintenance_plans",
+   "column": "status",
+   "values": [
+    "proposed",
+    "active",
+    "declined",
+    "ended",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "maintenance_visits",
+   "column": "kind",
+   "values": [
+    "planned",
+    "callout"
+   ]
+  },
+  {
+   "table": "maintenance_visits",
+   "column": "status",
+   "values": [
+    "scheduled",
+    "done",
+    "confirmed",
+    "missed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "market_index_builds",
+   "column": "status",
+   "values": [
+    "running",
+    "ok",
+    "failed"
+   ]
+  },
+  {
+   "table": "market_index_cells",
+   "column": "kind",
+   "values": [
+    "service",
+    "supply",
+    "rental",
+    "maintenance"
+   ]
+  },
+  {
+   "table": "milestones",
+   "column": "status",
+   "values": [
+    "pending",
+    "in_progress",
+    "completed",
+    "accepted",
+    "rejected"
+   ]
+  },
+  {
+   "table": "moderation_reports",
+   "column": "status",
+   "values": [
+    "open",
+    "investigating",
+    "actioned",
+    "dismissed"
+   ]
+  },
+  {
+   "table": "neighbourhood_offer_bookings",
+   "column": "status",
+   "values": [
+    "booked",
+    "cancelled",
+    "ordered"
+   ]
+  },
+  {
+   "table": "neighbourhood_offers",
+   "column": "status",
+   "values": [
+    "open",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "org_webhooks",
+   "column": "status",
+   "values": [
+    "active",
+    "paused"
+   ]
+  },
+  {
+   "table": "organization_members",
+   "column": "orgRole",
+   "values": [
+    "owner",
+    "manager",
+    "procurement",
+    "project_manager",
+    "finance",
+    "approver",
+    "employee",
+    "reader"
+   ]
+  },
+  {
+   "table": "organization_members",
+   "column": "status",
+   "values": [
+    "invited",
+    "active",
+    "removed"
+   ]
+  },
+  {
+   "table": "organizations",
+   "column": "type",
+   "values": [
+    "buyer_company",
+    "provider_company",
+    "supplier"
+   ]
+  },
+  {
+   "table": "organizations",
+   "column": "status",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "outbox_events",
+   "column": "status",
+   "values": [
+    "pending",
+    "processing",
+    "done",
+    "failed"
+   ]
+  },
+  {
+   "table": "payment_stages",
+   "column": "status",
+   "values": [
+    "active",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "payments",
+   "column": "status",
+   "values": [
+    "reported",
+    "pending_confirmation",
+    "confirmed",
+    "failed",
+    "refunded"
+   ]
+  },
+  {
+   "table": "portfolio_items",
+   "column": "status",
+   "values": [
+    "pending",
+    "approved",
+    "rejected"
+   ]
+  },
+  {
+   "table": "projects",
+   "column": "status",
+   "values": [
+    "awaiting_confirmation",
+    "scheduled",
+    "in_progress",
+    "awaiting_acceptance",
+    "completed",
+    "cancelled",
+    "disputed"
+   ]
+  },
+  {
+   "table": "provider_profiles",
+   "column": "status",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "quotations",
+   "column": "status",
+   "values": [
+    "draft",
+    "submitted",
+    "revised",
+    "withdrawn",
+    "shortlisted",
+    "accepted",
+    "rejected",
+    "expired"
+   ]
+  },
+  {
+   "table": "quotations",
+   "column": "pricingModel",
+   "values": [
+    "fixed",
+    "hourly",
+    "daily",
+    "monthly",
+    "unit_price",
+    "unit_rental"
+   ]
+  },
+  {
+   "table": "refunds",
+   "column": "status",
+   "values": [
+    "pending",
+    "processed",
+    "rejected"
+   ]
+  },
+  {
+   "table": "regions",
+   "column": "kind",
+   "values": [
+    "emirate",
+    "city",
+    "area"
+   ]
+  },
+  {
+   "table": "request_group_members",
+   "column": "status",
+   "values": [
+    "joined",
+    "left"
+   ]
+  },
+  {
+   "table": "request_invitations",
+   "column": "status",
+   "values": [
+    "sent",
+    "accepted",
+    "declined"
+   ]
+  },
+  {
+   "table": "request_questions",
+   "column": "status",
+   "values": [
+    "open",
+    "answered",
+    "hidden"
+   ]
+  },
+  {
+   "table": "reviews",
+   "column": "status",
+   "values": [
+    "published",
+    "hidden",
+    "flagged",
+    "removed"
+   ]
+  },
+  {
+   "table": "service_packages",
+   "column": "status",
+   "values": [
+    "active",
+    "paused",
+    "archived"
+   ]
+  },
+  {
+   "table": "service_requests",
+   "column": "requestType",
+   "values": [
+    "service",
+    "recurring",
+    "supply",
+    "rental",
+    "multiphase",
+    "tender",
+    "rfi",
+    "rfq",
+    "rfp"
+   ]
+  },
+  {
+   "table": "service_requests",
+   "column": "competitionMode",
+   "values": [
+    "rfq",
+    "auction",
+    "sealed"
+   ]
+  },
+  {
+   "table": "service_requests",
+   "column": "status",
+   "values": [
+    "draft",
+    "pending_approval",
+    "published",
+    "closed",
+    "awarded",
+    "partially_awarded",
+    "no_award",
+    "in_progress",
+    "completed",
+    "cancelled",
+    "expired",
+    "disputed"
+   ]
+  },
+  {
+   "table": "service_requests",
+   "column": "visibility",
+   "values": [
+    "public",
+    "invited",
+    "approved_suppliers"
+   ]
+  },
+  {
+   "table": "site_visit_slots",
+   "column": "status",
+   "values": [
+    "open",
+    "booked",
+    "visited",
+    "missed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "site_visits",
+   "column": "status",
+   "values": [
+    "requested",
+    "approved",
+    "declined",
+    "completed",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "subscriptions",
+   "column": "status",
+   "values": [
+    "trialing",
+    "active",
+    "past_due",
+    "cancelled"
+   ]
+  },
+  {
+   "table": "supplier_products",
+   "column": "kind",
+   "values": [
+    "product",
+    "service"
+   ]
+  },
+  {
+   "table": "supplier_products",
+   "column": "status",
+   "values": [
+    "draft",
+    "active",
+    "archived"
+   ]
+  },
+  {
+   "table": "supplier_returns",
+   "column": "status",
+   "values": [
+    "requested",
+    "approved",
+    "rejected",
+    "received",
+    "closed"
+   ]
+  },
+  {
+   "table": "supplier_stock_movements",
+   "column": "type",
+   "values": [
+    "receipt",
+    "adjustment",
+    "transfer_in",
+    "transfer_out",
+    "reservation",
+    "release",
+    "shipment",
+    "return"
+   ]
+  },
+  {
+   "table": "support_tickets",
+   "column": "status",
+   "values": [
+    "open",
+    "in_progress",
+    "pending_user",
+    "resolved",
+    "closed"
+   ]
+  },
+  {
+   "table": "tender_applications",
+   "column": "status",
+   "values": [
+    "submitted",
+    "approved",
+    "rejected",
+    "withdrawn"
+   ]
+  },
+  {
+   "table": "tender_bid_bonds",
+   "column": "status",
+   "values": [
+    "submitted",
+    "accepted",
+    "rejected",
+    "released"
+   ]
+  },
+  {
+   "table": "tender_committee",
+   "column": "role",
+   "values": [
+    "chair",
+    "member",
+    "observer"
+   ]
+  },
+  {
+   "table": "user_roles",
+   "column": "role",
+   "values": [
+    "buyer_individual",
+    "company_employee",
+    "provider_individual",
+    "provider_company",
+    "supplier",
+    "support",
+    "supervisor",
+    "super_admin"
+   ]
+  },
+  {
+   "table": "user_roles",
+   "column": "status",
+   "values": [
+    "active",
+    "suspended"
+   ]
+  },
+  {
+   "table": "users",
+   "column": "role",
+   "values": [
+    "user",
+    "admin"
+   ]
+  },
+  {
+   "table": "users",
+   "column": "status",
+   "values": [
+    "active",
+    "suspended",
+    "closed"
+   ]
+  },
+  {
+   "table": "verification_documents",
+   "column": "type",
+   "values": [
+    "trade_license",
+    "identity",
+    "insurance",
+    "certification",
+    "other"
+   ]
+  },
+  {
+   "table": "verification_documents",
+   "column": "status",
+   "values": [
+    "pending",
+    "approved",
+    "rejected",
+    "expired",
+    "quarantined"
+   ]
+  },
+  {
+   "table": "warranty_claims",
+   "column": "status",
+   "values": [
+    "open",
+    "accepted",
+    "fixed",
+    "closed",
+    "declined"
+   ]
+  }
+ ],
+ "procedures": [
+  {
+   "path": "admin.accountsBoard",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.accountTypeStats",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.aiStatus",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.archiveCategory",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.archiveSupplierProduct",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "productId"
+   ]
+  },
+  {
+   "path": "admin.audit",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "actorUserId",
+    "entityId"
+   ]
+  },
+  {
+   "path": "admin.auditExport",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "actorUserId",
+    "entityId"
+   ]
+  },
+  {
+   "path": "admin.broadcastHistory",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.broadcastPreview",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.catalog",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "parentId"
+   ]
+  },
+  {
+   "path": "admin.categoryGroups",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.categorySuggestions",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.cmsPages",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.dashboard",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.deleteFaq",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.deletionCheck",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "ticketId"
+   ]
+  },
+  {
+   "path": "admin.executeDeletion",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "ticketId"
+   ]
+  },
+  {
+   "path": "admin.expiringVerifications",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.faq",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.findByNumber",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.flags",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.funnel",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.getAnnouncement",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.getReadOnly",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.grantStaffRole",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.logView",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "entityId"
+   ]
+  },
+  {
+   "path": "admin.matchingRules",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.mergeCategory",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "fromId",
+    "intoId"
+   ]
+  },
+  {
+   "path": "admin.missingFiles",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.moderateRequest",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "admin.moderation",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.operationsOverview",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.organizationDocuments",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "admin.organizations",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.orgVerificationDetail",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "admin.outboxList",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.recategorizeRequest",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId",
+    "requestId"
+   ]
+  },
+  {
+   "path": "admin.remindAccount",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.reorderCategory",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.repairStaleAcceptedQuotes",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.requests",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.resetStaffTotp",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.resolveCategorySuggestion",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId",
+    "id"
+   ]
+  },
+  {
+   "path": "admin.resolveModeration",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "reportId"
+   ]
+  },
+  {
+   "path": "admin.retryOutbox",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "eventId"
+   ]
+  },
+  {
+   "path": "admin.reviewDocument",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "documentId"
+   ]
+  },
+  {
+   "path": "admin.reviewVerification",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "providerId"
+   ]
+  },
+  {
+   "path": "admin.runMaintenance",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.saveAnnouncement",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.saveCategory",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "canonicalId",
+    "groupId",
+    "id",
+    "parentId"
+   ]
+  },
+  {
+   "path": "admin.saveCategoryGroup",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.saveCmsPage",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.saveFaq",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.saveMatchingRules",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.saveSettings",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.sendBroadcast",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.sendRenewalReminder",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "providerId"
+   ]
+  },
+  {
+   "path": "admin.setAccountLimits",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.setAccountStatus",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.setCategoryActive",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "admin.setFlag",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.setOrganizationStatus",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "admin.setReadOnly",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.setSectionGroup",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId",
+    "groupId"
+   ]
+  },
+  {
+   "path": "admin.setStaffTotpRequired",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.settings",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.setUserStatus",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.staffSecurity",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.staleAcceptedQuotes",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.supplierProducts",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "admin.supplyDemand",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.tickets",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.updateTicket",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "assignedToUserId",
+    "ticketId"
+   ]
+  },
+  {
+   "path": "admin.userAccounts",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.users",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.userTimeline",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "admin.verificationDetail",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "providerId"
+   ]
+  },
+  {
+   "path": "admin.verificationQueue",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "admin.verificationWait",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.addNote",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "entityId"
+   ]
+  },
+  {
+   "path": "adminTools.cancelScheduledBroadcast",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "adminTools.cannedReplies",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.digestSettings",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.emailTemplates",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.inviteCandidates",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "adminTools.inviteProviders",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "providerUserIds",
+    "requestId"
+   ]
+  },
+  {
+   "path": "adminTools.notes",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "entityId"
+   ]
+  },
+  {
+   "path": "adminTools.previewEmail",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.remindStuckAtDocuments",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.removeNote",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "adminTools.saveCannedReply",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "adminTools.saveEmailTemplate",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.scheduleBroadcast",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.scheduledBroadcasts",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.setDigest",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.setNotePinned",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "adminTools.startViewAs",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "userId"
+   ]
+  },
+  {
+   "path": "adminTools.suspicious",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "adminTools.trends",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "ai.priceGuidance",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "ai.rewriteQuotationText",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ai.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ai.suggestCategory",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ask.clear",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ask.feedback",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "messageId"
+   ]
+  },
+  {
+   "path": "ask.history",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ask.resolve",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "messageId"
+   ]
+  },
+  {
+   "path": "ask.review",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "ask.send",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "ask.stats",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "ask.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auction.bid",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "auction.decideWithdrawal",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "auction.requestWithdrawal",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "bidId"
+   ]
+  },
+  {
+   "path": "auction.state",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "auction.withdrawals",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "auth.email.available",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.email.start",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.email.verify",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": [
+    "challengeId"
+   ]
+  },
+  {
+   "path": "auth.logout",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.me",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.available",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.setName",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.start",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.startLink",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.phone.verify",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": [
+    "challengeId"
+   ]
+  },
+  {
+   "path": "auth.phone.verifyLink",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "challengeId"
+   ]
+  },
+  {
+   "path": "auth.reauth.confirmDemo",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.reauth.start",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.reauth.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.reauth.verify",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "challengeId"
+   ]
+  },
+  {
+   "path": "auth.sessions.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.sessions.revoke",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "auth.sessions.revokeOthers",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.totp.confirmSetup",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.totp.disable",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.totp.startSetup",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.totp.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "auth.totp.verify",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "award.accept",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "itemIds",
+    "quotationId"
+   ]
+  },
+  {
+   "path": "award.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "award.closeRemaining",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "itemIds",
+    "requestId"
+   ]
+  },
+  {
+   "path": "award.forRequest",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "award.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "award.recovery",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "award.restoreOffers",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationIds",
+    "requestId"
+   ]
+  },
+  {
+   "path": "billing.confirmPayment",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "paymentId"
+   ]
+  },
+  {
+   "path": "billing.confirmRefund",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "refundId"
+   ]
+  },
+  {
+   "path": "billing.createInvoice",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "paymentStageId",
+    "projectId"
+   ]
+  },
+  {
+   "path": "billing.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "billing.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "billing.reportPayment",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "invoiceId"
+   ]
+  },
+  {
+   "path": "billing.requestRefund",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "paymentId"
+   ]
+  },
+  {
+   "path": "building.addNote",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "requestId"
+   ]
+  },
+  {
+   "path": "building.byCode",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "building.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "building.handOver",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "memberId"
+   ]
+  },
+  {
+   "path": "building.join",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "building.leave",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "building.members",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "building.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "building.newCode",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "building.notes",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "requestId"
+   ]
+  },
+  {
+   "path": "building.removeMember",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "memberId"
+   ]
+  },
+  {
+   "path": "building.requests",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "building.share",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "requestId"
+   ]
+  },
+  {
+   "path": "building.shareable",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "building.update",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "buyer.completeOnboarding",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "campaign.active",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "campaign.list",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "campaign.save",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId",
+    "id"
+   ]
+  },
+  {
+   "path": "catalog.children",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "parentId"
+   ]
+  },
+  {
+   "path": "catalog.classify",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.countries",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.flat",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.get",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "slugOrId"
+   ]
+  },
+  {
+   "path": "catalog.groups",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.publicInfo",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.regions",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.search",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.suggest",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.taxRules",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "catalog.tree",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "cms.faq",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "cms.page",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "cms.pages",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "cms.recentReviews",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "companyApi.createKey",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "companyApi.createWebhook",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "companyApi.overview",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "companyApi.revokeKey",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "companyApi.setWebhook",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "companyApi.testWebhook",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "contract.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "contract.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "contract.sign",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "delegation.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "delegation.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "delegation.set",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "fromUserId",
+    "orgId",
+    "toUserId"
+   ]
+  },
+  {
+   "path": "dispute.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "dispute.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "dispute.open",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId",
+    "requestId"
+   ]
+  },
+  {
+   "path": "dispute.resolve",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "disputeId"
+   ]
+  },
+  {
+   "path": "dispute.respond",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "disputeId"
+   ]
+  },
+  {
+   "path": "favorites.add",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "contractId"
+   ]
+  },
+  {
+   "path": "favorites.isFavorite",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "providerUserId"
+   ]
+  },
+  {
+   "path": "favorites.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "favorites.remove",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "providerUserId"
+   ]
+  },
+  {
+   "path": "favorites.savings",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "finalOffer.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "roundId"
+   ]
+  },
+  {
+   "path": "finalOffer.forMyQuote",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "finalOffer.forRequest",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "finalOffer.open",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationIds",
+    "requestId"
+   ]
+  },
+  {
+   "path": "finalOffer.submit",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "groupRequest.close",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "groupRequest.join",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "groupRequest.joined",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "groupRequest.leave",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "groupRequest.members",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "groupRequest.nearby",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "groupRequest.open",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "groupRequest.preview",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "groupRequest.setListing",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "hoodAsk.answer",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "questionId"
+   ]
+  },
+  {
+   "path": "hoodAsk.ask",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "hoodAsk.close",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodAsk.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodAsk.nearby",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodAsk.report",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodMarket.contact",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodMarket.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodMarket.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodMarket.moderate",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodMarket.nearby",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodMarket.report",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodMarket.setStatus",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodOffer.book",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "offerId"
+   ]
+  },
+  {
+   "path": "hoodOffer.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hoodOffer.cancelBooking",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "offerId"
+   ]
+  },
+  {
+   "path": "hoodOffer.confirm",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "offerId"
+   ]
+  },
+  {
+   "path": "hoodOffer.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodOffer.myBookings",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodOffer.nearby",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "hoodOffer.save",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "packageId"
+   ]
+  },
+  {
+   "path": "hub.documents",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "hub.timeline",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "intake.capabilities",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "intake.understand",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "invite.claim",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "invite.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "invite.preview",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "legal.accept",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "legal.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "maintenance.completeVisit",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "visitId"
+   ]
+  },
+  {
+   "path": "maintenance.confirmVisit",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "visitId"
+   ]
+  },
+  {
+   "path": "maintenance.forProject",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "maintenance.propose",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "maintenance.requestCallout",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "planId"
+   ]
+  },
+  {
+   "path": "maintenance.respond",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "planId"
+   ]
+  },
+  {
+   "path": "market.builds",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.cells",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "market.detail",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "market.exclusions",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.monitoring",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.overview",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.publishRelease",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.rebuild",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.saveSettings",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "market.setExcluded",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "marketView.detail",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "marketView.offerContext",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "marketView.overview",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "marketView.priceCard",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "marketView.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "me.bootstrap",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "me.markTourSeen",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "me.saveSettings",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "me.setupChecklist",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "me.switchWorkspace",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "me.verificationWait",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "messaging.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "messaging.messages",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "conversationId"
+   ]
+  },
+  {
+   "path": "messaging.open",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "disputeId",
+    "projectId",
+    "quotationId",
+    "requestId",
+    "ticketId"
+   ]
+  },
+  {
+   "path": "messaging.reportMessage",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "messageId"
+   ]
+  },
+  {
+   "path": "messaging.send",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "conversationId"
+   ]
+  },
+  {
+   "path": "messaging.setBlocked",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "conversationId"
+   ]
+  },
+  {
+   "path": "monitor.get",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "monitor.list",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "monitor.report",
+   "type": "mutation",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "monitor.setStatus",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "monitor.setStatusMany",
+   "type": "mutation",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "notification.emailPrefs",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.markAllRead",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.markRead",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.setEmailPref",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.setTextChannel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.textPrefs",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.unreadByAccount",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "notification.unreadCount",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "opportunityAlerts.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "opportunityAlerts.remove",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "opportunityAlerts.save",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryIds",
+    "id"
+   ]
+  },
+  {
+   "path": "opportunityAlerts.setAlertsOnly",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "org.acceptInvite",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "org.approvalPolicies",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.branches",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.costCenters",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "fromOrgId"
+   ]
+  },
+  {
+   "path": "org.documents",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.invite",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.inviteInfo",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "org.members",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.myApprovals",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.revokeInvite",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "memberId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.saveApprovalPolicy",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.saveBranch",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.saveCostCenter",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "branchId",
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.setPaused",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.update",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "org.updateRole",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "memberId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "pending.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "privacy.cancelDeletion",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "privacy.exportData",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "privacy.requestDeletion",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "privacy.status",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "project.board",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "project.completeMilestone",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "milestoneId",
+    "projectId"
+   ]
+  },
+  {
+   "path": "project.decideChange",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "changeOrderId"
+   ]
+  },
+  {
+   "path": "project.decideDelivery",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "receiptId"
+   ]
+  },
+  {
+   "path": "project.decideMilestone",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "milestoneId"
+   ]
+  },
+  {
+   "path": "project.finance",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "project.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "project.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "project.proposeChange",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "project.start",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "project.submitDelivery",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "projectOwner.options",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "projectOwner.set",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId",
+    "userId"
+   ]
+  },
+  {
+   "path": "provider.dashboard",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.docs",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.profile",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.publicStats",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.saveProfile",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryIds",
+    "fromOrgId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "provider.saveSpecialties",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.setBusy",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.setEmergencyAlerts",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.setPublicProfile",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.setWorkSchedule",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "provider.specialties",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "providerExclusion.add",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "projectId"
+   ]
+  },
+  {
+   "path": "providerExclusion.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "providerExclusion.remove",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "providerPage.get",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "quote.close",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "quote.compare",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "quote.detail",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.exclude",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.extendValidity",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.forBuyer",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "quote.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "quote.requestExtension",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.requestRevision",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.saveDraft",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "quote.shortlist",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.submit",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "quote.submitRevision",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "quote.withdraw",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "request.approvalPreview",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "request.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.decideApproval",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "approvalRequestId"
+   ]
+  },
+  {
+   "path": "request.duplicate",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.extendDeadline",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.matchingCount",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId",
+    "id"
+   ]
+  },
+  {
+   "path": "request.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "branchId",
+    "categoryId",
+    "costCenterId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "request.opportunities",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId",
+    "savedSearchId"
+   ]
+  },
+  {
+   "path": "request.parseBoq",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "request.providerView",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.publicPreview",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "request.publish",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "branchId",
+    "buyerOrgId",
+    "categoryId",
+    "costCenterId",
+    "id",
+    "invitedUserIds",
+    "siteId",
+    "sourceTemplateId",
+    "sourcingProjectId"
+   ]
+  },
+  {
+   "path": "request.saveDraft",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "branchId",
+    "buyerOrgId",
+    "categoryId",
+    "costCenterId",
+    "id",
+    "invitedUserIds",
+    "siteId",
+    "sourceTemplateId",
+    "sourcingProjectId"
+   ]
+  },
+  {
+   "path": "request.updatePublished",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "branchId",
+    "buyerOrgId",
+    "categoryId",
+    "costCenterId",
+    "id",
+    "invitedUserIds",
+    "siteId",
+    "sourceTemplateId",
+    "sourcingProjectId"
+   ]
+  },
+  {
+   "path": "requestQa.answer",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "questionId"
+   ]
+  },
+  {
+   "path": "requestQa.ask",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "requestQa.hide",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "questionId"
+   ]
+  },
+  {
+   "path": "requestQa.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "requestTemplate.archive",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "templateId"
+   ]
+  },
+  {
+   "path": "requestTemplate.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "requestTemplate.rename",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "templateId"
+   ]
+  },
+  {
+   "path": "requestTemplate.saveFromRequest",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "requestTemplate.use",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "templateId"
+   ]
+  },
+  {
+   "path": "review.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "review.forProvider",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "providerUserId"
+   ]
+  },
+  {
+   "path": "review.reply",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "reviewId"
+   ]
+  },
+  {
+   "path": "review.report",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "reviewId"
+   ]
+  },
+  {
+   "path": "satisfaction.answer",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "satisfaction.board",
+   "type": "query",
+   "gate": "staff",
+   "idKeys": []
+  },
+  {
+   "path": "satisfaction.due",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "satisfaction.later",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "search.quick",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "servicePackage.browse",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "categoryId"
+   ]
+  },
+  {
+   "path": "servicePackage.get",
+   "type": "query",
+   "gate": "public",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "servicePackage.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "servicePackage.options",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "servicePackage.order",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "branchId",
+    "buyerOrgId",
+    "costCenterId",
+    "packageId",
+    "siteId"
+   ]
+  },
+  {
+   "path": "servicePackage.save",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId",
+    "id"
+   ]
+  },
+  {
+   "path": "servicePackage.setStatus",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "site.branchHistory",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "branchId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "site.history",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "site.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "site.save",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "site.setActive",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "siteVisit.addSlots",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "siteVisit.book",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "slotId"
+   ]
+  },
+  {
+   "path": "siteVisit.cancelBooking",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "slotId"
+   ]
+  },
+  {
+   "path": "siteVisit.cancelSlot",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "slotId"
+   ]
+  },
+  {
+   "path": "siteVisit.forProvider",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "siteVisit.forRequest",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "siteVisit.markOutcome",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "slotId"
+   ]
+  },
+  {
+   "path": "sourcing.forProject",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "sourcing.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "sourcing.projects",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "spend.monthly",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "status.get",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "supplier.buyerOrderInfo",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "supplier.catalogForQuote",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "supplier.closeReturn",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.dashboard",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.decideReturn",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.dispatch",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "projectId",
+    "warehouseId"
+   ]
+  },
+  {
+   "path": "supplier.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.movements",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "productId",
+    "warehouseId"
+   ]
+  },
+  {
+   "path": "supplier.moveStock",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "productId",
+    "warehouseId"
+   ]
+  },
+  {
+   "path": "supplier.myOrgs",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "supplier.orders",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.receiveReturn",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId",
+    "restockWarehouseId"
+   ]
+  },
+  {
+   "path": "supplier.register",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryIds",
+    "fromOrgId"
+   ]
+  },
+  {
+   "path": "supplier.reports",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.requestReturn",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId"
+   ]
+  },
+  {
+   "path": "supplier.returns",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "projectId"
+   ]
+  },
+  {
+   "path": "supplier.saveWarehouse",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "branchId",
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.setInventory",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "productId",
+    "warehouseId"
+   ]
+  },
+  {
+   "path": "supplier.setPriceTiers",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId",
+    "productId"
+   ]
+  },
+  {
+   "path": "supplier.setStatus",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.transferStock",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "fromWarehouseId",
+    "orgId",
+    "productId",
+    "toWarehouseId"
+   ]
+  },
+  {
+   "path": "supplier.update",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "categoryId",
+    "id",
+    "orgId"
+   ]
+  },
+  {
+   "path": "supplier.warehouses",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "support.create",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "support.get",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "id"
+   ]
+  },
+  {
+   "path": "support.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "system.health",
+   "type": "query",
+   "gate": "public",
+   "idKeys": []
+  },
+  {
+   "path": "tender.ackAddendum",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "addendumId"
+   ]
+  },
+  {
+   "path": "tender.addenda",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.applications",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.applyFor",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.board",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.cancel",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.closeTechnical",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.configure",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.decideApplication",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "applicationId"
+   ]
+  },
+  {
+   "path": "tender.declareCoi",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.forProvider",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.forRequest",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.issueAddendum",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.memberOptions",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "orgId"
+   ]
+  },
+  {
+   "path": "tender.retender",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.reviewBond",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId",
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.score",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "quotationId"
+   ]
+  },
+  {
+   "path": "tender.setMember",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId",
+    "userId"
+   ]
+  },
+  {
+   "path": "tender.submitBond",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentId",
+    "requestId"
+   ]
+  },
+  {
+   "path": "tender.withdrawApplication",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "requestId"
+   ]
+  },
+  {
+   "path": "transaction.board",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "transaction.calendar",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "transaction.list",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "transaction.state",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": [
+    "projectId",
+    "requestId"
+   ]
+  },
+  {
+   "path": "warranty.confirm",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "claimId"
+   ]
+  },
+  {
+   "path": "warranty.markFixed",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "claimId"
+   ]
+  },
+  {
+   "path": "warranty.mine",
+   "type": "query",
+   "gate": "signed_in",
+   "idKeys": []
+  },
+  {
+   "path": "warranty.open",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "attachmentIds",
+    "projectId"
+   ]
+  },
+  {
+   "path": "warranty.respond",
+   "type": "mutation",
+   "gate": "signed_in",
+   "idKeys": [
+    "claimId"
+   ]
+  }
+ ],
+ "totals": {
+  "machines": 20,
+  "states": 115,
+  "allowedMoves": 240,
+  "forbiddenMoves": 424,
+  "procedures": 486,
+  "mutations": 262,
+  "idTaking": 295,
+  "publicMutations": 8
+ }
+}
