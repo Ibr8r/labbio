@@ -107,5 +107,12 @@
     "date": "2026-12-28T20:23Z",
     "status": "stable",
     "evidence": "Phase 2 performance: capped notification counts, fewer queries in waiting-for-you, transaction list memo + background refresh, migration 0068 (28 link-column indexes, owner approved). predeploy-local passed (typecheck, 627 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 51aad5ee VERIFIED (buyer and provider lists load with counts)."
+  },
+  {
+    "commit": "8ca77051eae7fade95835f6e74074f77eb58bb2d",
+    "deployment": "ac8d25f8-f4aa-4c80-826d-ffc2118c3c52",
+    "date": "2026-12-28T21:02Z",
+    "status": "stable",
+    "evidence": "Phase 3: security fix P3-EX1 (a suspended provider can no longer be awarded or sign a new contract), WF-KINDS and EX-SUSPENDED-PROVIDER tests, browser harness picks existing spare demo accounts. predeploy-local passed (typecheck, 627 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier ef74b750 VERIFIED (commit 8ca7705 live)."
   }
 ]
