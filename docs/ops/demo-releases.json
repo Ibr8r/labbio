@@ -114,5 +114,12 @@
     "date": "2026-12-28T21:02Z",
     "status": "stable",
     "evidence": "Phase 3: security fix P3-EX1 (a suspended provider can no longer be awarded or sign a new contract), WF-KINDS and EX-SUSPENDED-PROVIDER tests, browser harness picks existing spare demo accounts. predeploy-local passed (typecheck, 627 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier ef74b750 VERIFIED (commit 8ca7705 live)."
+  },
+  {
+    "commit": "13c302d491516e22eecfc3b05e54c23f42306018",
+    "deployment": "be1a41b0-a8e3-4f70-af4d-faab1762cab6",
+    "date": "2026-12-28T22:07Z",
+    "status": "stable",
+    "evidence": "Phase 4: per-account per-minute limit, verified daily backup with integrity check on the restored copy, CI on the branch required by predeploy-local. predeploy-local passed (typecheck, 635 unit, build, integration, MWV suites, inventory) and GitHub CI passed on 13c302d (4 jobs). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifiers a81337fe (commit 13c302d live) and f56ad24f (21st visitor change in a minute refused with 429 and the message) VERIFIED. About 30 s without answers during the switch."
   }
 ]
