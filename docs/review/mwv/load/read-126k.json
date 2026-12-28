@@ -1,0 +1,97 @@
+{
+  "mode": "read",
+  "N": 9000,
+  "C": 16,
+  "ops": 2269,
+  "capped": true,
+  "reached": false,
+  "maxS": 900,
+  "wallS": 914,
+  "opsPerS": 2,
+  "errorRatePct": 0,
+  "errors": {},
+  "errorSamples": [],
+  "accounts": {
+    "buyerRequests": 119793,
+    "providerProjects": 37743
+  },
+  "volume": {
+    "req": 126357,
+    "q": 257637,
+    "pj": 41025,
+    "inv": 16410,
+    "nt": 2223555
+  },
+  "latencyMs": {
+    "buyer request.get": {
+      "n": 252,
+      "p50": 170.8,
+      "p95": 665.7,
+      "p99": 912,
+      "max": 1525.1
+    },
+    "provider project.get": {
+      "n": 252,
+      "p50": 1072.3,
+      "p95": 2853.9,
+      "p99": 4027.3,
+      "max": 5614.1
+    },
+    "buyer pending.list": {
+      "n": 252,
+      "p50": 8818.6,
+      "p95": 19991.4,
+      "p99": 22983.7,
+      "max": 25435.1
+    },
+    "provider pending.list": {
+      "n": 252,
+      "p50": 8120.2,
+      "p95": 17067.5,
+      "p99": 23886.1,
+      "max": 25547.7
+    },
+    "buyer transaction.list active p3": {
+      "n": 252,
+      "p50": 1081.2,
+      "p95": 14469.4,
+      "p99": 19991.9,
+      "max": 21918.6
+    },
+    "buyer transaction.list closed p1": {
+      "n": 252,
+      "p50": 1249.2,
+      "p95": 15549.7,
+      "p99": 19630.5,
+      "max": 22033.5
+    },
+    "buyer transaction.list all p1": {
+      "n": 253,
+      "p50": 1258.1,
+      "p95": 14897.9,
+      "p99": 20565.7,
+      "max": 22111.2
+    },
+    "buyer notification.list": {
+      "n": 252,
+      "p50": 20892,
+      "p95": 23742.2,
+      "p99": 24756.2,
+      "max": 26200.6
+    },
+    "provider transaction.list all p1": {
+      "n": 252,
+      "p50": 1469.6,
+      "p95": 23534.3,
+      "p99": 27670.8,
+      "max": 29263.2
+    }
+  },
+  "node": {
+    "rssPeakMB": 1429,
+    "cpuPctOfOneCore": 41
+  },
+  "mysql": {
+    "cpuPctOfOneCore": 348
+  }
+}
