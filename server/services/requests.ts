@@ -535,7 +535,23 @@ export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$i
   };
 }
 
-export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update"): Promise<{ id: string; status: string }> {
+/** Temporary request number held until `assignRequestNo` runs at the end of the same transaction; never seen outside it. */
+const tempRequestNo = (id: string) => `TMP-${id}`;
+
+/**
+ * Gives a request created with `deferNo` its real, gap-free LAB-REQ number, and puts it in the snapshot taken meanwhile.
+ * Call it as the LAST step of the transaction: the counter row is shared by every account, and its lock is held until
+ * commit, so taking the number last keeps that wait to the commit itself (PERF-LOAD: publishes from different accounts
+ * queued behind one another's matching and notifications, up to the 50 s lock timeout).
+ */
+export async function assignRequestNo(tx: DbOrTx, requestId: string): Promise<string> {
+  const requestNo = await nextDocNo(tx, "LAB-REQ");
+  await tx.update(s.serviceRequests).set({ requestNo }).where(and(eq(s.serviceRequests.id, requestId), eq(s.serviceRequests.requestNo, tempRequestNo(requestId))));
+  await tx.execute(sql`UPDATE request_versions SET snapshot = JSON_SET(snapshot, '$.request.requestNo', ${requestNo}) WHERE requestId = ${requestId} AND JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.request.requestNo')) = ${tempRequestNo(requestId)}`);
+  return requestNo;
+}
+
+export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput, status: "draft" | "pending_approval" | "published" | "closed", mode: "create" | "update", opts: { deferNo?: boolean } = {}): Promise<{ id: string; status: string }> {
   // the kind decides the engine type (purchase with installation runs as a supply, an integrated project as a service…)
   if (input.requestKind) input = { ...input, requestType: typeForKind(input.requestKind) };
   // a service listed under two parents (catalog link) is stored on its canonical service, so matching and reports see one service
@@ -614,7 +630,8 @@ export async function saveInto(tx: DbOrTx, actor: Actor, input: SaveRequestInput
     if (id) throw badRequest("Unknown request id");
     if (!requestTypeAllowed(input.requestType)) throw badRequest("Choose a request type: service, recurring service, supply or rental");
     id = newId();
-    const requestNo = await nextDocNo(tx, "LAB-REQ");
+    // deferNo: the caller takes the real number with assignRequestNo as its last step
+    const requestNo = opts.deferNo ? tempRequestNo(id) : await nextDocNo(tx, "LAB-REQ");
     await tx.insert(s.serviceRequests).values({
       id, requestNo, buyerUserId: actor.user.id, buyerOrgId: input.buyerOrgId ?? null, ...placement,
       title: titleHit.clean, description: descHit.clean, categoryId: input.categoryId, requestType: input.requestType, requestKind: input.requestKind ?? null, competitionMode: input.competitionMode,
@@ -815,7 +832,8 @@ export const requestRouter = router({
       // decide approval requirement first (draft is saved as pending_approval if needed)
       const needsApproval = input.buyerOrgId ? await findApprovalPolicy(tx, input.buyerOrgId, input.budget ?? null) : null;
       const targetStatus = needsApproval ? "pending_approval" : "published";
-      const saved = await saveInto(tx, a, input, targetStatus, input.id ? "update" : "create");
+      const creating = !input.id;
+      const saved = await saveInto(tx, a, input, targetStatus, creating ? "create" : "update", { deferNo: creating });
       const rid = saved.id;
       await assertNoRunningTwin(tx, rid);
       const existing = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, rid)))[0];
@@ -832,6 +850,8 @@ export const requestRouter = router({
       } else {
         await finalizePublish(tx, a, rid, existing.visibility === "public" ? "public" : existing.visibility);
       }
+      // last step: the shared number counter is locked only from here to the commit
+      if (creating) await assignRequestNo(tx, rid);
       return { id: rid, status: targetStatus, needsApproval: Boolean(needsApproval) };
     }).catch(async (e) => {
       const raced = isDuplicateKey(e) ? await byClientRef(a, ref) : null; // two clicks raced: the other one created it

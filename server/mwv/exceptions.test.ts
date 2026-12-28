@@ -4,7 +4,7 @@
  * retries after a dropped connection, reads during a write, two accounts at once, and failures half-way through a write.
  * Each case checks that refused actions write nothing (footprint) and that the scenario keeps every invariant.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { beforeAll, expect } from "vitest";
 import * as s from "../../drizzle/schema";
 import { checkInvariants } from "../testkit/invariants";
@@ -453,6 +453,32 @@ suite("MWV exceptions — concurrency and retries", () => {
     expect(again.id).not.toBe(first.id);
     const rows = await mine();
     actual(`5 identical publishes at once → ${pubs.ok.length} published, ${pubs.codes.length} refused (${[...new Set(pubs.codes)].join(",")}); a later identical publish while it runs → CONFLICT naming ${first.requestNo}; changed quantities → published; another buyer → published; after cancelling the first → published again (${rows.length} requests for this buyer)`);
+  });
+
+  mwvIt("EX-PUBLISH-NUMBERS", async ({ actual }) => {
+    // PERF-LOAD: the LAB-REQ counter is shared by every account, so publish takes the number as its last step;
+    // numbers must stay real, distinct and gap-free, and nothing may keep the temporary one
+    const buyers = await Promise.all(Array.from({ length: 8 }, (_, k) => w.buyer(`pubno${k}`)));
+    const tag = Date.now();
+    const pubs = await together(buyers.map((b, k) => () => b.c.request.publish(reqInput(w.cat.ac, { title: `Numbering ${tag} ${k}` })) as Promise<{ id: string }>));
+    expect(pubs.codes).toEqual([]);
+    const ids = pubs.ok.map((p) => p.id);
+    const rows = await db().select({ id: s.serviceRequests.id, requestNo: s.serviceRequests.requestNo }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, ids));
+    const nos = rows.map((r) => r.requestNo);
+    expect(nos.every((n) => /^LAB-REQ-\d{4}-\d{6}$/.test(n))).toBe(true);
+    expect(new Set(nos).size).toBe(8);
+    // gap-free: a publish refused after the request was saved (the same request again, MWV-B1) uses no number
+    const counter = async () => Number(((await db().execute(sql`SELECT \`value\` AS v FROM document_counters WHERE \`key\` = ${`LAB-REQ:${new Date().getUTCFullYear()}`}`)) as unknown as [[{ v: number }]])[0][0].v);
+    const before = await counter();
+    await expect(buyers[0].c.request.publish(reqInput(w.cat.ac, { title: `Numbering ${tag} 0` }))).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await counter()).toBe(before);
+    const versions = await db().select({ requestId: s.requestVersions.requestId, snapshot: s.requestVersions.snapshot }).from(s.requestVersions).where(inArray(s.requestVersions.requestId, ids));
+    const snapNo = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v as { request: { requestNo: string } }).request.requestNo;
+    expect(versions.length).toBe(8);
+    for (const v of versions) expect(snapNo(v.snapshot)).toBe(rows.find((r) => r.id === v.requestId)!.requestNo);
+    const [[left]] = (await db().execute(sql`SELECT COUNT(*) AS n FROM service_requests WHERE requestNo LIKE 'TMP-%'`)) as unknown as [[{ n: number }]];
+    expect(Number(left.n)).toBe(0);
+    actual(`8 publishes from 8 accounts at once → ${pubs.ok.length} published, 8 distinct LAB-REQ numbers, version snapshots carry the same numbers, a refused publish used no number (counter ${before} → ${await counter()}), temporary numbers left: ${left.n}`);
   });
 
   mwvIt("EX-DOUBLE-PUBLISH-KEY", async ({ actual }) => {
