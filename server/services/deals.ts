@@ -9,7 +9,7 @@ import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, 
 import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, lossReasonsFor, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
-import { awardRecoveryProcedures, LOST_TO_AWARD } from "./awardRecovery";
+import { AWARD_CANCELLED, awardRecoveryProcedures, LOST_TO_AWARD } from "./awardRecovery";
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -128,6 +128,11 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   const isPartial = rl.status === "partially_awarded" || Boolean(input.itemIds && input.itemIds.length && input.itemIds.length < reqItems.length);
   if (isPartial && !r.allowPartialAward) throw badRequest("Partial award is not enabled on this request");
   const chosen = new Set(input.itemIds ?? (rl.status === "partially_awarded" ? remainingReqItems.map((i) => i.id) : reqItems.map((i) => i.id)));
+  // RQ-3: lines named by the buyer that are already fully awarded get their own message, not «amount must be > 0»
+  if (input.itemIds?.length) {
+    const taken = reqItems.filter((i) => chosen.has(i.id) && D(i.quantity).minus(D(i.awardedQuantity)).lte(0));
+    if (taken.length === chosen.size) throw badRequest(taken.length === 1 ? "This line was already awarded" : "These lines were already awarded");
+  }
 
   // amount calculation — every line, fee and tax through shared/money (P3, P17, F2, F3)
   let amount = "0.00";
@@ -401,6 +406,10 @@ export const awardRouter = router({
       if (c) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.reason });
       if (c) await cancelStages(tx, c.id);
       if (p) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: "cancelled", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: p.requestId });
+      // RQ-2: the offer stops counting as accepted (provider's «عروضي», won counter) unless it still holds another live award
+      const stillLive = await first(tx.select({ id: s.awards.id }).from(s.awards).where(and(eq(s.awards.quotationId, x.quotationId), eq(s.awards.status, "active"))));
+      const q = await first(tx.select({ status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.id, x.quotationId)));
+      if (!stillLive && q?.status === "accepted") await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: x.quotationId, from: "accepted", to: "rejected", by: side === "buyer" ? "buyer" : "admin", actorUserId: a.user.id, requestId: x.requestId, set: { decisionReason: AWARD_CANCELLED } });
       // restore items
       const lis = await tx.select().from(s.awardItems).where(eq(s.awardItems.awardId, x.id));
       for (const li of lis) await tx.update(s.requestItems).set({ awardedQuantity: sql`GREATEST(0, ${s.requestItems.awardedQuantity} - ${li.quantity})` }).where(eq(s.requestItems.id, li.requestItemId));

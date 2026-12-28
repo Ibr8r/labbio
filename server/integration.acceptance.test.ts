@@ -11104,3 +11104,69 @@ suite("FX-7 (N1): buyer and provider review each other once after completion, an
     expect((await profileOf(both.u.id)).reviewCount).toBe(0);
   });
 });
+
+suite("RQ: request-cycle audit fixes (28 Dec 2026)", () => {
+  // a buyer of its own: the shared one has used up its hourly publish limit by now
+  let rqBuyer: Caller;
+  beforeAll(async () => { rqBuyer = caller(await mkUser("RQ buyer")); });
+  const notesOf = async (userId: number) => (await db().select({ type: s.notifications.type, link: s.notifications.link }).from(s.notifications).where(eq(s.notifications.userId, userId)));
+
+  it("RQ-1: closing an RFQ early tells the providers whose offers are live; their offers stay for the buyer to decide", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-1 early close tells the quoting providers" }));
+    const items = await reqItems(r.id);
+    const q0 = await quoteFor(ac[0].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "1000", requestItemId: i.id })));
+    await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "1100", requestItemId: i.id })));
+    // a provider who withdrew is not told
+    await ac[1].c.quote.withdraw({ quotationId: (await q1(r.id, ac[1].u.id)).id, reason: "Busy this month, sorry" });
+    const before0 = (await notesOf(ac[0].u.id)).filter((n) => n.type === "request.closed").length;
+    const before1 = (await notesOf(ac[1].u.id)).filter((n) => n.type === "request.closed").length;
+    await rqBuyer.quote.close({ requestId: r.id });
+    expect((await notesOf(ac[0].u.id)).filter((n) => n.type === "request.closed").length).toBe(before0 + 1);
+    expect((await notesOf(ac[1].u.id)).filter((n) => n.type === "request.closed").length).toBe(before1);
+    expect((await db().select().from(s.quotations).where(eq(s.quotations.id, q0)))[0].status).toBe("submitted");
+  });
+
+  it("RQ-2: cancelling an award before signing takes the offer out of «accepted» (won counter) and leaves other providers' parts as they are", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const wonOf = async (c: Caller) => ((await c.provider.dashboard()) as { won: number }).won;
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 award cancelled before signing" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[2].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "900", requestItemId: i.id })));
+    const won0 = await wonOf(ac[2].c);
+    const aw = (await rqBuyer.award.accept({ quotationId: qa, confirm: true })) as { awardId: string };
+    expect(await wonOf(ac[2].c)).toBe(won0 + 1);
+    await rqBuyer.award.cancel({ id: aw.awardId, reason: "Provider could not start in time" });
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, qa)))[0];
+    expect(q.status).toBe("rejected");
+    expect(q.decisionReason).toMatch(/cancelled before signing/);
+    expect(await wonOf(ac[2].c)).toBe(won0);
+    // the cancelled offer is not offered back automatically (the buyer chooses among the others)
+    expect((await rqBuyer.award.recovery({ requestId: r.id })).restorable.map((o) => o.id)).not.toContain(qa);
+
+    // partial: cancelling one provider's part leaves the other provider's accepted offer as it is
+    const r2 = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 partial award keeps the other line", allowPartialAward: true }));
+    const it2 = await reqItems(r2.id);
+    const qp = await quoteFor(ac[2].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "800", requestItemId: i.id })));
+    const qo = await quoteFor(ac[0].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "820", requestItemId: i.id })));
+    const a1 = (await rqBuyer.award.accept({ quotationId: qp, itemIds: [it2[0].id], confirm: true })) as { awardId: string };
+    await rqBuyer.award.accept({ quotationId: qo, itemIds: [it2[1].id], confirm: true });
+    await rqBuyer.award.cancel({ id: a1.awardId, reason: "First line is no longer needed" });
+    const st = await db().select({ id: s.quotations.id, status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.requestId, r2.id));
+    expect(st.find((x) => x.id === qp)?.status).toBe("rejected");
+    expect(st.find((x) => x.id === qo)?.status).toBe("accepted");
+    expect(st.filter((x) => x.status === "accepted")).toHaveLength(1);
+  });
+
+  it("RQ-3: awarding a line that is already awarded says so", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-3 line already awarded message", allowPartialAward: true }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[0].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "700", requestItemId: i.id })));
+    const qb = await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "750", requestItemId: i.id })));
+    await rqBuyer.award.accept({ quotationId: qa, itemIds: [items[0].id], confirm: true });
+    await expect(rqBuyer.award.accept({ quotationId: qb, itemIds: [items[0].id], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "This line was already awarded" });
+    // the other line can still be awarded to the second offer
+    await rqBuyer.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true });
+  });
+});

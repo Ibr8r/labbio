@@ -209,6 +209,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Auction start is invalid": "وقت بدء المزاد غير صحيح",
   "Auctions already are a price race; a final-offer round is not available": "المزاد منافسة على السعر أصلاً؛ جولة العروض النهائية غير متاحة",
   "Award amount must be greater than zero": "يجب أن يكون مبلغ الترسية أكبر من صفر",
+  "This line was already awarded": "هذا البند رُسِّي مسبقاً",
+  "These lines were already awarded": "هذه البنود رُسِّيت مسبقاً",
   "Award is not active": "الترسية غير نشطة",
   "Bid is not active": "المزايدة غير نشطة",
   "Both parties must sign the contract before work starts": "يجب أن يوقّع الطرفان العقد قبل بدء العمل",

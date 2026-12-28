@@ -18,6 +18,8 @@ import { assertNoLiveRound } from "./finalOffer";
 
 /** The decision reason written on the other offers when an award took the whole request (deals.acceptAwardTx). */
 export const LOST_TO_AWARD = "Another offer was selected";
+/** RQ-2: the reason kept on an offer whose award the buyer (or staff) cancelled before signing. */
+export const AWARD_CANCELLED = "The award was cancelled before signing";
 
 /** States in which the buyer still decides what happens to the request's open lines. */
 const DECIDING = ["closed", "partially_awarded"] as const;
