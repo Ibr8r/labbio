@@ -146,7 +146,7 @@ async function person(a, i) {
 /* one reading a minute */
 const pidFile = process.env.SERVER_PID_FILE;
 const serverPid = () => Number(process.env.SERVER_PID || (pidFile && fs.existsSync(pidFile) ? fs.readFileSync(pidFile, "utf8").trim() : 0));
-let lastCpu = null, lastPid = serverPid();
+let lastCpu = null, lastPid = plan.serverPid ?? serverPid();
 function procStats(pid) {
   try {
     const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
@@ -165,7 +165,9 @@ async function reading() {
   const t = w.times.sort((a, b) => a - b);
   const q = (p) => (t.length ? Math.round(t[Math.min(t.length - 1, Math.floor(p * t.length))]) : null);
   const pid = serverPid();
-  if (pid && pid !== lastPid) { plan.serverRestarts = (plan.serverRestarts ?? 0) + 1; fs.writeFileSync(PLAN, JSON.stringify(plan, null, 1)); lastPid = pid; }
+  if (pid && pid !== lastPid) { plan.serverRestarts = (plan.serverRestarts ?? 0) + 1; lastPid = pid; }
+  // remembered on disk, so a server restart is counted even when this run restarted with it
+  if (pid && plan.serverPid !== pid) { plan.serverPid = pid; fs.writeFileSync(PLAN, JSON.stringify(plan, null, 1)); }
   const ps = pid ? procStats(pid) : { rssMB: null, cpuPct: null };
   let dbConn = null, health = null;
   try { dbConn = Number((await sql.query("SHOW STATUS LIKE 'Threads_connected'"))[0][0].Value); } catch { /* recorded as null */ }
