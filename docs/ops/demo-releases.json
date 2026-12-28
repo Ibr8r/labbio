@@ -100,5 +100,12 @@
     "date": "2026-12-28T17:29Z",
     "status": "stable",
     "evidence": "Mobile app server additions (app session, /api/app/open) and the MWV fixes (B1-B5, N1-N9). predeploy-local passed (typecheck, 625 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 0ff22eda VERIFIED (app sign-in on four account types). Owner approved this deploy in chat."
+  },
+  {
+    "commit": "59d507c6590fd4e4c3e81cb5919b97c86575992b",
+    "deployment": "28dcfc79-a1de-46c7-95cc-bc5a4bc7ae6c",
+    "date": "2026-12-28T20:23Z",
+    "status": "stable",
+    "evidence": "Phase 2 performance: capped notification counts, fewer queries in waiting-for-you, transaction list memo + background refresh, migration 0068 (28 link-column indexes, owner approved). predeploy-local passed (typecheck, 627 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 51aad5ee VERIFIED (buyer and provider lists load with counts)."
   }
 ]

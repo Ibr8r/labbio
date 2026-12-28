@@ -67,5 +67,5 @@ Bilingual (AR/EN) reverse-tender marketplace for UAE services. The owner writes 
   - When the demo MySQL version changes, change the image tag: the check refuses another version.
   - Self-test: `scripts/backup-check-selftest.mjs`.
 - All in-database backups are gone (the last two, `railway_bak_mi3_before_2cc6d05` and `railway_bak_pre_refactor_3f48a59`, were removed with the owner's approval on 27 Dec 2026 after export and isolated restore). Their gzip exports and manifests stay on `/data/db-exports`.
-- Stable demo release: `c6fde09` (deployment a7c3e590, 28 Dec 2026, server additions for the mobile app; MWV fixes). Previous stable: `1f48fd4` (deployment de483819, visitor signs in right after writing a request). New feature work (rental, installation, other extensions) is paused by the owner until they review the demo.
+- Stable demo release: `59d507c` (deployment 28dcfc79, 28 Dec 2026, phase 2 performance + migration 0068 link-column indexes). Previous stable: `c6fde09` (deployment a7c3e590, server additions for the mobile app; MWV fixes). New feature work (rental, installation, other extensions) is paused by the owner until they review the demo.
 - Read-only live check after a deploy: `node scripts/e2e/live-readonly-check.mjs`.
