@@ -9386,7 +9386,8 @@ suite("scenario VAT: tax is counted once — offer, award, contract, invoice, pa
     expect(money(q.taxTotal)).toBe("10.00");
     expect(money(aws[0].amount)).toBe("210.00");
     expect((ctrs[0].snapshot as { money?: unknown }).money).toEqual({ net: "200.00", tax: "10.00", total: "210.00", taxBasis: "lines" });
-    expect((q.taxSnapshot as { feeRates?: unknown }).feeRates).toEqual({ transport: "5.0000", installation: "0.0000" });
+    // MWV-N1: a fee rate left out takes the offer's own rate (5% here), as the lines do; the installation fee is 0, so no amount changes
+    expect((q.taxSnapshot as { feeRates?: unknown }).feeRates).toEqual({ transport: "5.0000", installation: "5.0000" });
   });
 });
 
