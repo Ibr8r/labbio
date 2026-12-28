@@ -394,9 +394,10 @@ const SUMMARY_CHUNK = 2_000;
 /**
  * The summaries of one account's candidates (SQL filters applied), shared by every tab, phase, condition and page of
  * the list: one computation per account and filters at a time, cached until any data changes (or 20 s, for jobs that
- * change data outside a request), at most two at once in the process.
+ * change data outside a request; after that the old result is answered for up to 40 s more while a fresh one is
+ * computed in the background), at most two at once in the process.
  */
-const summaryGuard = heavyReadGuard<TxSummary[]>({ ttlMs: 20_000, maxConcurrent: 2, maxEntries: 50, maxTotalSize: 150_000, sizeOf: (v) => v.length + 1 });
+const summaryGuard = heavyReadGuard<TxSummary[]>({ ttlMs: 20_000, staleMs: 40_000, maxConcurrent: 2, maxEntries: 50, maxTotalSize: 150_000, sizeOf: (v) => v.length + 1 });
 export const txListGuardStats = () => ({ ...summaryGuard.stats, running: summaryGuard.running, queued: summaryGuard.queued });
 
 async function summariesFor(ctx: Ctx, input: TxListInput, signal: AbortSignal): Promise<TxSummary[]> {

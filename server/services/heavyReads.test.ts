@@ -35,6 +35,28 @@ describe("heavy read guard (WF-N7)", () => {
     await g.read("k", f); await later(0, 25);
     expect(await g.read("k", f)).toBe(2);
   });
+  it("with staleMs, a result old only by age is answered at once and refreshed in the background", async () => {
+    const g = mk({ ttlMs: 30, staleMs: 200 }); let runs = 0;
+    const f = async () => { runs++; return later(runs, 40); };
+    expect(await g.read("k", f)).toBe(1);
+    await later(0, 50); // past ttlMs, within staleMs
+    const t0 = Date.now();
+    expect(await g.read("k", f)).toBe(1); // no wait for the recomputation
+    expect(Date.now() - t0).toBeLessThan(30);
+    expect(await g.read("k", f)).toBe(1); // one background refresh, not one per caller
+    await later(0, 60);
+    expect(runs).toBe(2);
+    expect(await g.read("k", f)).toBe(2); // the refreshed result
+  });
+  it("with staleMs, a data change is still waited for, and a result past ttlMs + staleMs is recomputed", async () => {
+    const g = mk({ ttlMs: 30, staleMs: 50 }); let runs = 0;
+    const f = async () => { runs++; return later(runs, 10); };
+    expect(await g.read("k", f)).toBe(1);
+    bumpDataEpoch();
+    expect(await g.read("k", f)).toBe(2);
+    await later(0, 100);
+    expect(await g.read("k", f)).toBe(3);
+  });
   it("never runs more than maxConcurrent computations at once", async () => {
     const g = mk({ maxConcurrent: 2 }); let now = 0, peak = 0;
     const f = async () => { now++; peak = Math.max(peak, now); await later(0, 15); now--; return 1; };
