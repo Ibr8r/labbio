@@ -499,16 +499,17 @@ suite("MWV exceptions — concurrency and retries", () => {
     for (const x of again.ok) expect(x.id).toBe(a1.id);
     const rows = await db().select().from(s.payments).where(eq(s.payments.invoiceId, d.invoiceId!));
     expect(rows.length).toBe(1);
-    // the same key with a different amount: the platform returns the first payment and writes nothing (noted MWV-N2)
-    const other = (await b.billing.reportPayment({ invoiceId: d.invoiceId!, amount: "200.00", method: "bank_transfer", idempotencyKey: key })) as { id: string };
-    expect(other.id).toBe(a1.id);
+    // the same key with a different amount is a different payment: refused with CONFLICT, nothing written (MWV-N2)
+    await expect(b.billing.reportPayment({ invoiceId: d.invoiceId!, amount: "200.00", method: "bank_transfer", idempotencyKey: key })).rejects.toMatchObject({ code: "CONFLICT" });
+    // the other party cannot take over the buyer's key either
+    await expect(d.provs[0].c.billing.reportPayment({ invoiceId: d.invoiceId!, amount: "100.00", method: "bank_transfer", idempotencyKey: key })).rejects.toMatchObject({ code: "CONFLICT" });
     expect((await db().select().from(s.payments).where(eq(s.payments.invoiceId, d.invoiceId!))).map((x) => Number(x.amount).toFixed(2))).toEqual(["100.00"]);
     // replays of decisions that already happened
     await expect(b.contract.sign({ id: d.contractId!, confirmRead: true, typedName: "MWV Buyer" })).rejects.toBeTruthy();
     await expect(b.award.accept({ quotationId: d.qIds[0], confirm: true })).rejects.toBeTruthy();
     expect((await footprint(d.reqId)).awards).toBe(1);
     await clean(d.reqId);
-    actual(`payment retried 4× with the same key → same payment (${again.ok.length} returned it, ${again.codes.length} refused), one row; same key with another amount returns the first payment, nothing written; replayed sign/award refused`);
+    actual(`payment retried 4× with the same key → same payment (${again.ok.length} returned it, ${again.codes.length} refused), one row; same key with another amount or by the other party refused (CONFLICT), nothing written; replayed sign/award refused`);
   });
 
   mwvIt("EX-REFRESH-DURING", async ({ actual }) => {

@@ -197,8 +197,15 @@ export const billingRouter = router({
   reportPayment: actorProcedure.input(z.object({ invoiceId: z.string().max(26), amount: dec, method: z.enum(["bank_transfer", "cash", "cheque", "online_provider"]).default("bank_transfer"), reference: z.string().max(120).optional(), note: z.string().max(400).optional(), idempotencyKey: z.string().min(8).max(80) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
-    const dup = await first(d.select({ id: s.payments.id }).from(s.payments).where(eq(s.payments.idempotencyKey, input.idempotencyKey)));
-    if (dup) return { id: dup.id, duplicate: true };
+    // a replay returns the first payment; the same key with another invoice, amount or reporter is a different request, refused (MWV-N2)
+    const sameAsFirst = (p: { invoiceId: string; amount: string; reportedByUserId: number | null }) => p.invoiceId === input.invoiceId && D(p.amount).eq(D(round2(input.amount))) && p.reportedByUserId === a.user.id;
+    const keyReused = () => new TRPCError({ code: "CONFLICT", message: "This payment key was already used for a different payment; reload the invoice and report the payment again" });
+    const dupOf = async (q: Pick<typeof d, "select">) => first(q.select({ id: s.payments.id, invoiceId: s.payments.invoiceId, amount: s.payments.amount, reportedByUserId: s.payments.reportedByUserId }).from(s.payments).where(eq(s.payments.idempotencyKey, input.idempotencyKey)));
+    const dup = await dupOf(d);
+    if (dup) {
+      if (!sameAsFirst(dup)) throw keyReused();
+      return { id: dup.id, duplicate: true };
+    }
     return d.transaction(async (tx) => {
       const invoice = must((await selectForUpdate<typeof s.invoices.$inferSelect>(tx, sql`SELECT * FROM invoices WHERE id = ${input.invoiceId} FOR UPDATE`))[0], "Invoice");
       const side = partyAccess(a, { buyerUserId: invoice.buyerUserId, buyerOrgId: invoice.buyerOrgId, providerUserId: invoice.providerUserId }, "either", "payment.confirm");
@@ -216,7 +223,11 @@ export const billingRouter = router({
       try {
         await tx.insert(s.payments).values({ id, paymentNo, invoiceId: invoice.id, amount: round2(amount), currency: invoice.currency, method: input.method, status: "reported", reportedByUserId: a.user.id, reference: input.reference ?? null, note: input.note ?? null, idempotencyKey: input.idempotencyKey, paidAt: new Date() });
       } catch (e) {
-        if (isDup(e)) return { id: "", duplicate: true };
+        if (isDup(e)) {
+          const won = await dupOf(db());
+          if (won && !sameAsFirst(won)) throw keyReused();
+          return { id: won?.id ?? "", duplicate: true };
+        }
         throw e;
       }
       await notify(tx, [side === "buyer" ? invoice.providerUserId : invoice.buyerUserId], { type: "payment.reported", titleEn: "Payment reported — please confirm", titleAr: "أُبلغ عن دفعة — يُرجى التأكيد", bodyEn: `${side === "buyer" ? "The buyer" : "The provider"} reported ${invoice.currency} ${round2(amount)} on ${invoice.invoiceNo}.`, bodyAr: `أُبلغ عن دفعة على ${invoice.invoiceNo}.`, link: side === "buyer" ? `/provider/invoices?invoice=${invoice.id}` : `/app/invoices/${invoice.id}` });
