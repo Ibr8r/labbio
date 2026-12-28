@@ -1,0 +1,26 @@
+[
+ {
+  "step": "change order amount label (ar)",
+  "projectTable": true,
+  "dialog": true,
+  "contractTab": true,
+  "errs": [],
+  "sideways": false
+ },
+ {
+  "step": "change order amount label (en)",
+  "projectTable": true,
+  "dialog": true,
+  "contractTab": true,
+  "errs": [],
+  "sideways": false
+ },
+ {
+  "step": "change order amount label (ar-mobile)",
+  "projectTable": true,
+  "dialog": true,
+  "contractTab": true,
+  "errs": [],
+  "sideways": false
+ }
+]
