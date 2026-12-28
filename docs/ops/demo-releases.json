@@ -93,5 +93,12 @@
     "date": "2026-12-28T10:22Z",
     "status": "stable",
     "evidence": "Visitor signs in (or creates an account) right after writing a request, then continues the same draft; no nested main on status/invite pages. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 53c86163 VERIFIED (home → write → sign-in note; /request also sends a visitor to sign in). Owner approved this deploy in chat."
+  },
+  {
+    "commit": "c6fde09ed458b8d429d4ec4b7add9e8dcc87e49e",
+    "deployment": "a7c3e590-cc5b-4a97-af12-d463c74488fd",
+    "date": "2026-12-28T17:29Z",
+    "status": "stable",
+    "evidence": "Mobile app server additions (app session, /api/app/open) and the MWV fixes (B1-B5, N1-N9). predeploy-local passed (typecheck, 625 unit, build, 361/361 integration, MWV suites, inventory). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 0ff22eda VERIFIED (app sign-in on four account types). Owner approved this deploy in chat."
   }
 ]
