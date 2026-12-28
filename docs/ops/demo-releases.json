@@ -72,5 +72,12 @@
     "date": "2026-12-28T08:23Z",
     "status": "stable",
     "evidence": "Security fixes AUD-S1 (cross-site tRPC form posts refused) and AUD-S2 (browser protection headers), on top of 386299d (RC-1..RC-17 from another session). Deploy gate passed (disk, backup, integrity, isolated restore, tests). Local: predeploy-local PASS (unit, build, 355/355 integration). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, live check: cross-site logout 403 and session kept, headers present. Railway verifier aud-s1-s2-1bda16a (3a632d53) VERIFIED: ok 403 true."
+  },
+  {
+    "commit": "1df1800d7ecce9fc6144890516cb4f6675de1973",
+    "deployment": "0edd8c1d-2c48-44b4-8635-f9d808e2c822",
+    "date": "2026-12-28T09:28Z",
+    "status": "stable",
+    "evidence": "Fixes RQ-1..RQ-3 and AUD-1,3,4,6,7,8. predeploy-local passed (typecheck, 611 unit, build, 359/359 integration). Deploy gate passed (disk, backup, integrity, isolated restore, tests). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 21550955 VERIFIED (admin.missingFiles for staff, 403 for a buyer, NOT_FOUND for a missing request)."
   }
 ]
