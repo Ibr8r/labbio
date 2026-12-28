@@ -79,5 +79,12 @@
     "date": "2026-12-28T09:28Z",
     "status": "stable",
     "evidence": "Fixes RQ-1..RQ-3 and AUD-1,3,4,6,7,8. predeploy-local passed (typecheck, 611 unit, build, 359/359 integration). Deploy gate passed (disk, backup, integrity, isolated restore, tests). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 21550955 VERIFIED (admin.missingFiles for staff, 403 for a buyer, NOT_FOUND for a missing request)."
+  },
+  {
+    "commit": "ac8eaa6c8748ef1040b044366f879e0709bad73b",
+    "deployment": "8b5b63d3-58b4-4c1b-84f7-0fce306e9254",
+    "date": "2026-12-28T09:42Z",
+    "status": "stable",
+    "evidence": "Staff list and repair of offers left accepted after a cancelled award (RQ-2 leftovers); AUD-5 closed. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 234966cc VERIFIED (0 stale offers on the demo, buyer 403 on list and repair, renamed companies show clean names). The repair ran on the demo and found nothing to change."
   }
 ]
