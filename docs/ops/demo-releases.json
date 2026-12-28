@@ -86,5 +86,12 @@
     "date": "2026-12-28T09:42Z",
     "status": "stable",
     "evidence": "Staff list and repair of offers left accepted after a cancelled award (RQ-2 leftovers); AUD-5 closed. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 234966cc VERIFIED (0 stale offers on the demo, buyer 403 on list and repair, renamed companies show clean names). The repair ran on the demo and found nothing to change."
+  },
+  {
+    "commit": "1f48fd4bb5e0adf21e93dc2b8b2c5267fdeb3704",
+    "deployment": "de483819-26fb-4d5d-b898-cf7b0618becc",
+    "date": "2026-12-28T10:22Z",
+    "status": "stable",
+    "evidence": "Visitor signs in (or creates an account) right after writing a request, then continues the same draft; no nested main on status/invite pages. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 53c86163 VERIFIED (home → write → sign-in note; /request also sends a visitor to sign in). Owner approved this deploy in chat."
   }
 ]
