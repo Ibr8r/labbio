@@ -14,6 +14,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // MWV: names each recorded API call / state check after its test (no effect unless MWV_COVERAGE_FILE is set)
+    setupFiles: ["server/testkit/setup.ts"],
     include: ["server/**/*.test.ts", "server/**/*.spec.ts", "client/**/*.test.ts", "client/**/*.spec.ts", "shared/**/*.test.ts"],
   },
 });

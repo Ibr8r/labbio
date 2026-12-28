@@ -418,7 +418,14 @@ function FormEditor({
         "راجع الحقول الإلزامية والقيم المدخلة.",
         "Check required fields and entered values."
       );
-    if (/FORBIDDEN|UNAUTHORIZED|forbidden|ممنوع|صلاحية/i.test(message))
+    // AUD-8: a refusal by role says why (the server's own message is translated when it has a translation)
+    const code = (e as { data?: { code?: string } } | null)?.data?.code;
+    if (code === "FORBIDDEN" && /Your role \(/i.test(message))
+      return L(
+        "دورك في الشركة لا يسمح بتعديل الطلبات المنشورة. اطلب ذلك من مالك الحساب أو مديره.",
+        "Your role in the company cannot edit published requests. Ask the account owner or a manager."
+      );
+    if (code === "FORBIDDEN" || code === "UNAUTHORIZED" || /FORBIDDEN|UNAUTHORIZED|forbidden|ممنوع|صلاحية/i.test(message))
       return message;
     return L(
       "تعذر حفظ الطلب. احتفظنا ببيانات النموذج لإعادة المحاولة.",

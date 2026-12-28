@@ -34,7 +34,9 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   revised: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
   withdrawn: { to: [], by: [] },
-  accepted: { to: [], by: [] },
+  // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
+  // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
+  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
   // E2E-F1: an offer that lost to an award later cancelled before signing comes back only by the buyer's choice
   // (awardRecovery.restoreOffers / reopen): to the comparison, or as expired when its validity lapsed meanwhile
   rejected: { to: ["submitted", "revised", "shortlisted", "expired"], by: ["buyer"] },
@@ -139,7 +141,9 @@ export const MILESTONE_SM: SM<MilestoneStatus> = {
   in_progress: { to: ["completed"], by: ["provider"] },
   // the buyer accepts it, or sends it back with a comment
   completed: { to: ["accepted", "in_progress"], by: ["buyer"] },
-  accepted: { to: [], by: [] },
+  // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
+  // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
+  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
   rejected: { to: [], by: [] },
 };
 
@@ -147,7 +151,9 @@ export type DeliveryReceiptStatus = "draft" | "submitted" | "accepted" | "reject
 export const DELIVERY_RECEIPT_SM: SM<DeliveryReceiptStatus> = {
   draft: { to: ["submitted"], by: ["provider"] },
   submitted: { to: ["accepted", "rejected"], by: ["buyer"] },
-  accepted: { to: [], by: [] },
+  // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
+  // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
+  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
   rejected: { to: [], by: [] },
 };
 
@@ -232,10 +238,14 @@ export class TransitionError extends Error {
   code = "INVALID_TRANSITION" as const;
 }
 
+/** MWV: set only in test runs (server/_core/testObserver.ts) to count which moves the tests exercised. */
+export const smObserver: { fn: null | ((sm: SM<string>, from: string, to: string, by: Actor, ok: boolean) => void) } = { fn: null };
+
 export function canTransition<S extends string>(sm: SM<S>, from: S, to: S, by: Actor): boolean {
   const rule = sm[from];
-  if (!rule) return false;
-  return rule.to.includes(to) && (rule.by.includes(by) || by === "system");
+  const ok = !!rule && rule.to.includes(to) && (rule.by.includes(by) || by === "system");
+  if (smObserver.fn) smObserver.fn(sm as SM<string>, from, to, by, ok);
+  return ok;
 }
 
 export function assertTransition<S extends string>(sm: SM<S>, from: S, to: S, by: Actor): void {

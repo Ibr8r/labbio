@@ -7,7 +7,8 @@
 //   after authenticating & authorizing the end-user in your backend.
 
 import { s3Configured, s3Put, s3SignedGet } from "./storageS3";
-import { localConfigured, localPut, localSignedGet } from "./storageLocal";
+import fsp from "node:fs/promises";
+import { localConfigured, localPathFor, localPut, localSignedGet } from "./storageLocal";
 
 /** Where files are served by path (public/ only). An older path for the same files keeps working for links already stored (storageProxy). */
 export const FILES_PATH = "/files";
@@ -113,4 +114,21 @@ export async function storageGetSignedUrl(
     return localSignedGet(key, secs);
   }
   throw new Error(NOT_CONFIGURED);
+}
+
+/**
+ * AUD-1: whether a stored file is really there, so a record that points at a lost file (uploaded before the demo had a
+ * volume) does not make every page ask for it. Only the local store can be checked cheaply; S3 and the proxy answer true.
+ */
+export async function storageHas(relKey: string | null | undefined): Promise<boolean> {
+  if (!relKey) return false;
+  if (s3Configured() || !localConfigured()) return true;
+  const p = localPathFor(relKey);
+  if (!p) return false;
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
 }

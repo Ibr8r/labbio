@@ -1,4 +1,6 @@
 import { SiteFacts, type SiteDetails } from "./Sites";
+import { orgCan } from "../../../../server/domain/permissions";
+import type { OrgRole } from "../../../../server/domain/constants";
 import { GroupPanel } from "./GroupRequest";
 import { VisitSlotsEditor } from "../shared/SiteVisits";
 import { useBuyerBase, useCanonicalArea } from "@/pages/shared/common";
@@ -88,7 +90,9 @@ export default function RequestDetail() {
   const role = me.data?.memberships.find((m) => m.orgId === r.buyerOrgId)?.role;
   const own = r.buyerUserId === me.data?.user.id;
   const decide = canDecide(role, own);
-  const canEdit = (!r.buyerOrgId && own) || ["owner", "manager", "procurement", "project_manager", "employee"].includes(role ?? "");
+  // AUD-8: a draft can be finished by anyone who may create requests; a request already out needs the right to publish
+  // (the server's own rule, same permission table), so an employee is not sent to an edit page that cannot save
+  const canEdit = (!r.buyerOrgId && own) || (r.status === "draft" ? orgCan(role as OrgRole, "request.create") : orgCan(role as OrgRole, "request.publish"));
   const canPublish = (!r.buyerOrgId && own) || ["owner", "manager", "procurement"].includes(role ?? "");
   const editable = EDITABLE_STATUSES.includes(r.status);
   const auctionState = auction.data;

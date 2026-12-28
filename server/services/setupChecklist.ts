@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { storageHas } from "../storage";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { actorProcedure, db, merchantSlot, notFound, orgMembership, type Actor } from "./core";
@@ -92,9 +93,10 @@ async function providerChecklist(a: Actor, base: "/provider" | "/supplier", p = 
 
 /** The provider account's own image: its company logo for a company profile, else its own logo (never the person's photo). */
 async function hasProfileImage(p: { orgId: string | null; logoKey?: string | null }) {
-  if (!p.orgId) return filled(p.logoKey);
+  // AUD-1: a logo whose file was lost counts as missing, so the checklist asks for it again
+  if (!p.orgId) return filled(p.logoKey) && (await storageHas(p.logoKey));
   const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0];
-  return filled(o?.logoKey);
+  return filled(o?.logoKey) && (await storageHas(o?.logoKey));
 }
 
 async function orgDocs(orgId: string) {

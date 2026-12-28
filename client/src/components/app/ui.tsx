@@ -161,10 +161,14 @@ export function ErrorState({
   title?: string;
   className?: string;
 }) {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
+  // AUD-3: a record that is not there (or not yours) cannot be fixed by retrying: say so and offer a way back
+  const code = (error as { data?: { code?: string } } | null | undefined)?.data?.code;
+  const gone = code === "NOT_FOUND" || code === "FORBIDDEN";
   return (
     <div
       role="alert"
+      data-testid={gone ? "not-found-state" : undefined}
       className={cn(
         "flex flex-col items-center justify-center rounded-xl border border-destructive/30 bg-destructive/5 px-6 py-10 text-center",
         className
@@ -172,17 +176,23 @@ export function ErrorState({
     >
       <AlertCircle className="mb-2 size-7 text-destructive" aria-hidden />
       <p className="font-semibold text-foreground">
-        {title ?? t("e.loadFailed")}
+        {title ?? (gone ? L("غير موجود أو لا تملك صلاحية الوصول إليه", "Not found, or you do not have access to it") : t("e.loadFailed"))}
       </p>
       {error != null && (
         <p className="mt-1 max-w-md text-sm text-muted-foreground">
           {errMsg(error, t)}
         </p>
       )}
-      {onRetry && (
-        <Button variant="outline" size="sm" className="mt-4" onClick={onRetry}>
-          <RefreshCw className="size-4" aria-hidden /> {t("a.retry")}
+      {gone ? (
+        <Button variant="outline" size="sm" className="mt-4" onClick={() => (window.history.length > 1 ? window.history.back() : window.location.assign("/"))}>
+          {L("رجوع", "Go back")}
         </Button>
+      ) : (
+        onRetry && (
+          <Button variant="outline" size="sm" className="mt-4" onClick={onRetry}>
+            <RefreshCw className="size-4" aria-hidden /> {t("a.retry")}
+          </Button>
+        )
       )}
     </div>
   );

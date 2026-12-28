@@ -1,0 +1,86 @@
+{
+  "N": 1000,
+  "C": 16,
+  "cycles": 112,
+  "buyers": 20,
+  "providers": 6,
+  "ops": 1008,
+  "wallS": 10.3,
+  "opsPerS": 97,
+  "errorRatePct": 0,
+  "errors": {},
+  "failedCycles": 0,
+  "latencyMs": {
+    "request.publish": {
+      "n": 112,
+      "p50": 126.8,
+      "p95": 647.7,
+      "p99": 993.3,
+      "max": 1065.2
+    },
+    "quote.saveDraft+submit": {
+      "n": 224,
+      "p50": 117.1,
+      "p95": 218.1,
+      "p99": 239.7,
+      "max": 311.8
+    },
+    "request.get": {
+      "n": 112,
+      "p50": 51.4,
+      "p95": 97.3,
+      "p99": 120.9,
+      "max": 124.8
+    },
+    "award.accept": {
+      "n": 112,
+      "p50": 470.1,
+      "p95": 572.2,
+      "p99": 662.6,
+      "max": 767.9
+    },
+    "transaction.list": {
+      "n": 112,
+      "p50": 411.3,
+      "p95": 503.8,
+      "p99": 513.8,
+      "max": 517.8
+    },
+    "notification.list": {
+      "n": 112,
+      "p50": 60.5,
+      "p95": 85.4,
+      "p99": 103.9,
+      "max": 106.8
+    }
+  },
+  "node": {
+    "rssPeakMB": 504,
+    "heapPeakMB": 377,
+    "cpuUserS": 10.9,
+    "cpuSysS": 1.2,
+    "cpuPctOfOneCore": 118
+  },
+  "mysql": {
+    "cpuS": 0,
+    "cpuPctOfOneCore": 0
+  },
+  "buyerListMs": {
+    "start": 61,
+    "end": 44
+  },
+  "volumeAfter": {
+    "req": 112,
+    "q": 224,
+    "aw": 112,
+    "ct": 112,
+    "pj": 112,
+    "nt": 1238,
+    "al": 1020
+  },
+  "invariants": {
+    "breaches": 0,
+    "ms": 31,
+    "sample": []
+  }
+}

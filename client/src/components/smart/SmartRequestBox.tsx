@@ -9,6 +9,7 @@ import { Spinner } from "@/components/app/ui";
 import { VoiceRecorder } from "./VoiceRecorder";
 import { ORG_ROLES_THAT_REQUEST } from "@/lib/orgRoles";
 import { deleteBlob, emptyDraft, getBlob, loadDraft, putBlob, saveDraft, type DraftFile, type SmartDraft, type SmartKind } from "@/lib/guestDraft";
+import { SIGN_IN_TO_CONTINUE_REQUEST } from "@/lib/requestLinks";
 
 /** The same file types the upload endpoint accepts (checked again on the server by their content). */
 export const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.pptx";
@@ -117,6 +118,8 @@ export function SmartRequestBox({ kind, buyerOrgId, preset, className, autoFocus
     const d: SmartDraft = { ...draft, ...preset, text: text.trim(), step: "understand", kind: kind ?? draft.kind, buyerOrgId: buyerOrgId ?? draft.buyerOrgId, ...chosen };
     if (!saveDraft(d)) setError(L("لا يمكن حفظ المسودة على هذا الجهاز؛ سنكمل بدون حفظ.", "The draft cannot be stored on this device; continuing without saving."));
     onStarted?.(d);
+    // a visitor signs in (or creates an account) before the request goes on; the draft waits on this device
+    if (!me.isLoading && !me.data) { navigate(SIGN_IN_TO_CONTINUE_REQUEST); return; }
     navigate(myOrgs.length && who ? (who === "me" ? "/request?for=me" : `/request?org=${who}`) : "/request");
   }
 

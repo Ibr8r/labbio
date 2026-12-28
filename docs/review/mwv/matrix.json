@@ -1,0 +1,1848 @@
+[
+  {
+    "id": "WF-SERVICE-RFQ",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مقارنة العروض",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published J96V26; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SERVICE-AUCTION",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "auction",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مزايدات تنازلية ثم انتهاء المزاد",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published GA7736; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SERVICE-SEALED",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "sealed",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "التحقق من إخفاء الأسعار قبل الموعد ثم فتحها",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published 4TETAR; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SUPPLY-RFQ",
+    "section": "WF",
+    "requestType": "supply",
+    "mode": "rfq",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مقارنة العروض",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد purchase_order وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published A941FT; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SUPPLY-AUCTION",
+    "section": "WF",
+    "requestType": "supply",
+    "mode": "auction",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مزايدات تنازلية ثم انتهاء المزاد",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد purchase_order وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published 0FCBNC; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SUPPLY-SEALED",
+    "section": "WF",
+    "requestType": "supply",
+    "mode": "sealed",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "التحقق من إخفاء الأسعار قبل الموعد ثم فتحها",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد purchase_order وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published BDWKZ6; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (purchase_order); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, delivery_note accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RENTAL-RFQ",
+    "section": "WF",
+    "requestType": "rental",
+    "mode": "rfq",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مقارنة العروض",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد rental_agreement وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published EFHBRJ; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RENTAL-AUCTION",
+    "section": "WF",
+    "requestType": "rental",
+    "mode": "auction",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مزايدات تنازلية ثم انتهاء المزاد",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد rental_agreement وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published N5Z0K7; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RENTAL-SEALED",
+    "section": "WF",
+    "requestType": "rental",
+    "mode": "sealed",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "التحقق من إخفاء الأسعار قبل الموعد ثم فتحها",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد rental_agreement وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published CCWVFV; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (rental_agreement); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RECURRING-RFQ",
+    "section": "WF",
+    "requestType": "recurring",
+    "mode": "rfq",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مقارنة العروض",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published AQJWD5; seen by providers · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RECURRING-AUCTION",
+    "section": "WF",
+    "requestType": "recurring",
+    "mode": "auction",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "مزايدات تنازلية ثم انتهاء المزاد",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published JWXTH0; seen by providers · bids 3000/2900/2950 then 2800; replay kept one bid; late bid refused · awarded 2800.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 1 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 2800.00; payments 1120.00 + 1680.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":4,\"milestones\":1,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":22}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-RECURRING-SEALED",
+    "section": "WF",
+    "requestType": "recurring",
+    "mode": "sealed",
+    "role": "مشترٍ فرد + 3 مزوّدين",
+    "pre": "حساب مشترٍ جديد، ثلاثة مزوّدين موثّقين في التصنيف نفسه",
+    "steps": [
+      "نشر الطلب بالنوع والطريقة",
+      "ثلاثة عروض (والمزايدات في المزاد)",
+      "التحقق من إخفاء الأسعار قبل الموعد ثم فتحها",
+      "ترسية أفضل عرض",
+      "التحقق من نوع العقد service_contract وقيمته",
+      "توقيع الطرفين",
+      "بدء العمل وقبول المراحل",
+      "تسليم وقبول",
+      "فاتورة ودفعتان (جزئية ثم الباقي) وتأكيدهما",
+      "تقييم متبادل",
+      "بعد كل خطوة: الحالة في صفحات الطرفين والمحرك، الإجراء التالي، الإشعارات، «بانتظارك»، المستندات، القيم المالية، سجل التدقيق، عدم التكرار"
+    ],
+    "expected": "كل خطوة تنجح وتظهر الحالة نفسها لدى الطرفين؛ المبالغ تطابق الحساب المستقل؛ لا سجلات مكررة؛ كل انتقال مسجّل ومسموح",
+    "actual": "published 2BDB6D; seen by providers · sealed: count only before the deadline, award refused; opened after · 3 offers 1155.00/1165.50/1186.50 = oracle · awarded 1155.00 (service_contract); losers rejected and notified; both asked to sign · signed both, started, 2 milestone(s) accepted, service_receipt accepted → project completed, request completed · invoice 1155.00; payments 462.00 + 693.00 confirmed → paid; overpay and second invoice refused · engine stage aftercare same for both; documents listed; footprint {\"quotations\":3,\"awards\":1,\"contracts\":1,\"projects\":1,\"bids\":0,\"milestones\":2,\"invoices\":1,\"changeOrders\":0,\"receipts\":1,\"payments\":2,\"audit\":25}; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/auction.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-MULTI-PROVIDER",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّدان",
+    "pre": "طلب بثلاثة بنود مع السماح بالترسية الجزئية",
+    "steps": [
+      "عرضان على البنود الثلاثة",
+      "ترسية بندين لمزوّد والثالث لآخر",
+      "إكمال المشروعين وفوترتهما"
+    ],
+    "expected": "عقدان بمبالغ البنود المرساة، الطلب «مُرسى جزئياً» ثم «مُرسى» ثم «مكتمل»، لا بند مرسى مرتين",
+    "actual": "lines 1-2 → A 1575.00, line 3 → B 630.00; double award of a line refused; completed after both",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/deals.ts",
+      "server/domain/requestSettle.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-PARTIAL-CLOSE",
+    "section": "WF",
+    "requestType": "rental",
+    "mode": "rfq",
+    "role": "شركة مشترية + مزوّد",
+    "pre": "طلب إيجار بثلاثة بنود",
+    "steps": [
+      "ترسية بندين",
+      "إنهاء البند الثالث",
+      "محاولة ترسيته"
+    ],
+    "expected": "الطلب مكتمل بعد التسليم، ورفض ترسية البند المنتهي",
+    "actual": "12 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/quotes.ts",
+      "server/domain/requestSettle.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SUPPLY-INSTALL",
+    "section": "WF",
+    "requestType": "supply",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "طلب توريد مع تركيب",
+    "steps": [
+      "عرض فيه خصم 7.5% ونقل 120.40 وتركيب 350",
+      "ترسية وعقد",
+      "إكمال وفاتورة ودفع"
+    ],
+    "expected": "الإجمالي والضريبة كما في الحساب المستقل في العرض والترسية والعقد والفاتورة والدفع",
+    "actual": "fees at 5% sent as the provider screen does (API default for an empty fee rate is 0%); oracle sub 6712.37 tax 359.14 total 7541.91 = offer = award = contract = invoice",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "shared/money.ts",
+      "server/services/quotes.ts",
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-URGENT",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "—",
+    "steps": [
+      "نشر طلب عاجل",
+      "رفض المزاد/المختوم للعاجل",
+      "عرض وترسية وعقد"
+    ],
+    "expected": "يُنشر عاجلاً، يُرفض بطريقة غير عروض الأسعار، وتكتمل الدورة",
+    "actual": "sealed urgent refused with nothing written; rfq urgent published, offered, awarded",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/emergency.ts",
+      "server/services/requests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-COMPANY-ROLES",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "شركة بخمسة أدوار + مزوّد",
+    "pre": "سياسة اعتماد للطلبات",
+    "steps": [
+      "المشتريات تنشر → بانتظار الاعتماد",
+      "المعتمد يعتمد",
+      "المالك يرسّي ويوقّع",
+      "المالية تدفع",
+      "القارئ يُرفض في كل تعديل"
+    ],
+    "expected": "كل دور يفعل ما يملكه فقط، والطلب يمر بالحالات الصحيحة",
+    "actual": "reader/finance cannot publish or award; procurement → pending_approval; self-approval refused; approver approves; owner awards & signs; finance pays and sees the invoice paid; reader refused on invoices (quote.view/reports.view only)",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/core.ts",
+      "server/services/accountScope.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-GROUP",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "منظّم + أعضاء + مزوّد",
+    "pre": "—",
+    "steps": [
+      "إنشاء طلب جماعي",
+      "انضمام أعضاء",
+      "ترسية",
+      "عقود لكل عضو"
+    ],
+    "expected": "عقود مجموعها مبلغ الترسية",
+    "actual": "24 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/groupRequests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-BAFO",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq/sealed",
+    "role": "مشترٍ + مزوّدان",
+    "pre": "—",
+    "steps": [
+      "فتح جولة",
+      "عرض نهائي واحد لكل مزوّد",
+      "الترسية تنتظر انتهاء الجولة"
+    ],
+    "expected": "سعر نهائي واحد مجهول الهوية، والترسية بعد الجولة",
+    "actual": "6 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/finalOffer.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-TENDER",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "sealed (tender)",
+    "role": "شركة + لجنة + مزوّدون",
+    "pre": "—",
+    "steps": [
+      "إعداد المناقصة",
+      "التأهيل",
+      "الملاحق",
+      "الضمان",
+      "التقييم الفني ثم المالي",
+      "الإلغاء وإعادة الطرح"
+    ],
+    "expected": "كل مرحلة تُغلق ما قبلها ولا يرى أحد الأسعار قبل المظروف المالي",
+    "actual": "6 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/tenders.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-MAINT-PLAN",
+    "section": "WF",
+    "requestType": "recurring",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "—",
+    "steps": [
+      "اقتراح خطة",
+      "قبولها",
+      "زيارات وتأكيدها",
+      "فاتورة الفترة"
+    ],
+    "expected": "فاتورة واحدة لكل فترة وزيارات بحالاتها",
+    "actual": "7 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/maintenance.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-PRODUCTS",
+    "section": "WF",
+    "requestType": "supply",
+    "mode": "rfq",
+    "role": "مشترٍ + تاجر",
+    "pre": "تاجر بمخزون",
+    "steps": [
+      "عرض مرتبط بالكتالوج",
+      "ترسية وشحن",
+      "طلب إرجاع وقبوله واستلامه"
+    ],
+    "expected": "المخزون والحالات صحيحة",
+    "actual": "11 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/supplier.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-PACKAGE",
+    "section": "WF",
+    "requestType": "service",
+    "mode": "rfq (package)",
+    "role": "مشترٍ + مزوّد",
+    "pre": "باقة منشورة",
+    "steps": [
+      "طلب الباقة",
+      "ترسية تلقائية بسعرها"
+    ],
+    "expected": "العقد بسعر الباقة",
+    "actual": "24 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "medium",
+    "files": [
+      "server/services/packages.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "WF-SUBCONTRACT",
+    "section": "WF",
+    "requestType": "service/supply",
+    "mode": "rfq",
+    "role": "مزوّد كمشترٍ",
+    "pre": "مشروع قائم",
+    "steps": [
+      "طلب من الباطن",
+      "عرض وترسية"
+    ],
+    "expected": "العميل الأصلي لا يرى مواد المزوّد",
+    "actual": "3 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "medium",
+    "files": [
+      "server/services/sourcing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-CANCEL-REOPEN",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّدان",
+    "pre": "طلب بعرضين",
+    "steps": [
+      "إلغاء الطلب",
+      "محاولة الترسية والتعديل والتمديد",
+      "طلب آخر ينتهي موعده ثم يُمدد"
+    ],
+    "expected": "العروض تُغلق والمزوّدون يُبلَّغون، كل محاولة على الملغى تُرفض دون كتابة، والمنتهي يعود منشوراً",
+    "actual": "cancelled with offers closed; award/extend/second cancel/new offer refused with nothing written; closed-without-offer request reopened by extension",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/requests.ts",
+      "server/domain/statemachine.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-WITHDRAW",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد + مشترٍ",
+    "pre": "عرض مقدَّم",
+    "steps": [
+      "سحب العرض",
+      "محاولة الترسية عليه",
+      "محاولة تقديم العرض من جديد"
+    ],
+    "expected": "الترسية على المسحوب مرفوضة؛ إعادة التقديم بعد السحب مرفوضة برسالة واضحة (عرض واحد لكل مزوّد) دون صف جديد",
+    "actual": "withdrawn offer cannot be awarded; a new offer after withdrawal is refused (\"withdrawn and cannot be edited\"), still one row",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/quotes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-BID-WITHDRAW",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "auction",
+    "role": "مزوّد + إدارة",
+    "pre": "مزاد جارٍ",
+    "steps": [
+      "طلب سحب",
+      "قرار الإدارة",
+      "الترتيب بعد السحب"
+    ],
+    "expected": "المسحوبة تخرج من الترتيب وتبقى في السجل",
+    "actual": "10 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/auction.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-AWARD-CANCEL-BEFORE-SIGN",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّدون",
+    "pre": "ترسية بعقد غير موقّع",
+    "steps": [
+      "إلغاء الترسية",
+      "إعادة العروض",
+      "ترسية أخرى"
+    ],
+    "expected": "العقد والمشروع ملغيان، ترسية جديدة صحيحة، لا عقدان نشطان",
+    "actual": "award cancelled → contract & project cancelled, request closed; own offer not restorable; second offer restored and awarded 1102.50; one live contract",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/awardRecovery.ts",
+      "server/services/deals.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-AWARD-CANCEL-AFTER-SIGN",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "عقد نشط",
+    "steps": [
+      "محاولة إلغاء الترسية",
+      "فتح نزاع",
+      "حلّه"
+    ],
+    "expected": "الإلغاء مرفوض دون كتابة؛ النزاع يُعلّق المشروع ويحلّ بقرار الإدارة",
+    "actual": "cancel after both signed refused, nothing written; dispute held the project, buyer could not resolve it, staff resolved → project back in progress",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/disputes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-REFUSE-SIGN",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد + مشترٍ",
+    "pre": "عقد صادر",
+    "steps": [
+      "المشتري يوقّع وحده",
+      "محاولة البدء والفوترة",
+      "إلغاء الترسية وإعادة الترسية"
+    ],
+    "expected": "لا بدء ولا فاتورة قبل التوقيعين، واسترجاع الترسية يعمل",
+    "actual": "only buyer signed: start, invoice and a second buyer signature refused; award cancel refused (BAD_REQUEST); dispute path refused: BAD_REQUEST Project is awaiting_confirmation",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/deals.ts",
+      "server/services/awardRecovery.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-UNSIGNED-EXIT",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + إدارة",
+    "pre": "عقد وقّعه المشتري وحده",
+    "steps": [
+      "إلغاء الترسية",
+      "أو فتح نزاع تحسمه الإدارة بالإلغاء"
+    ],
+    "expected": "أحد الطريقين يُنهي العقد والمشروع ويعيد الطلب لقرار المشتري",
+    "actual": "award cancel BAD_REQUEST; dispute BAD_REQUEST: Project is awaiting_confirmation · FAILED: expected false to be true // Object.is equality",
+    "status": "known_bug",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/deals.ts",
+      "server/services/disputes.ts",
+      "server/domain/statemachine.ts"
+    ],
+    "bug": "MWV-B2",
+    "gap": null
+  },
+  {
+    "id": "EX-REJECT-DELIVERY",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "مشروع جارٍ",
+    "steps": [
+      "تسليم",
+      "رفض بسبب",
+      "تسليم ثانٍ وقبوله"
+    ],
+    "expected": "المشروع يعود جارياً ثم يكتمل، والقرار الثاني على الإيصال نفسه مرفوض",
+    "actual": "rejection without reason refused; rejected → back in progress; second decision on the same receipt refused; resubmitted and accepted → completed",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/deals.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DISPUTE-RETURN",
+    "section": "EX",
+    "requestType": "service/supply",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد + إدارة",
+    "pre": "مشروع مسلَّم",
+    "steps": [
+      "فتح نزاع",
+      "رد المزوّد",
+      "قرار الإدارة"
+    ],
+    "expected": "الفواتير الصادرة لا تُعاد كتابتها والحالة تتبع القرار",
+    "actual": "delivered + invoiced project disputed (outsider and second dispute refused), provider answered, a party cannot decide, staff split once; project disputed → in_progress; invoice LAB-INV-2026-000001 unchanged (945.0000, issued); supplier return credited once: acceptance «B8: a return after the invoice is paid»",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/disputes.ts",
+      "server/services/credits.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-CHANGE-ORDER",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد + مشترٍ",
+    "pre": "مشروع جارٍ",
+    "steps": [
+      "أمر تغيير +500 يُقبل",
+      "أمر ثانٍ يُرفض",
+      "أمر ثالث: قبول ورفض معاً"
+    ],
+    "expected": "القيمة الحالية = العقد + المقبول فقط؛ قرار واحد يفوز والآخر CONFLICT/BAD_REQUEST",
+    "actual": "approved +500, rejected +300 adds nothing, opposite decisions at once → one stands (rejected, losers: BAD_REQUEST); current 1445.00 (contract 945.00)",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/deals.ts",
+      "server/services/projectFinance.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-INVOICE-DUP",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد",
+    "pre": "مشروع بلا عمل مقبول",
+    "steps": [
+      "فاتورة قبل أي عمل مقبول",
+      "قبول العمل ثم فاتورة",
+      "فاتورة ثانية للعمل نفسه",
+      "ثلاث فواتير متزامنة"
+    ],
+    "expected": "فاتورة واحدة فقط بقيمة المستحق",
+    "actual": "invoice before accepted work refused; 3 at once → 1 (BAD_REQUEST,BAD_REQUEST); 4th and buyer's refused",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/billing.ts",
+      "server/services/projectFinance.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-PAY-UNDER-OVER",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "فاتورة صادرة",
+    "steps": [
+      "دفعة 40%",
+      "دفعة أكبر من المتبقي",
+      "دفعة يرفضها المزوّد",
+      "الباقي",
+      "استرداد جزئي"
+    ],
+    "expected": "مدفوعة جزئياً ثم مدفوعة؛ الزائدة مرفوضة؛ المرفوضة لا تُحتسب؛ الاسترداد ينقص المدفوع",
+    "actual": "40% 378.00 → partially paid; overpay refused; rejected payment not counted; rest → paid; payment after paid refused; refund 25.50 → paid 919.5000 (partially_paid); refund above the payment refused",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-APPROVAL-CONFLICT",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "شركة بمعتمدَين",
+    "pre": "سياسة اعتماد",
+    "steps": [
+      "طلب ينتظر الاعتماد",
+      "اعتماد ورفض في اللحظة نفسها"
+    ],
+    "expected": "قرار واحد يُسجَّل والطلب بحالة تتبعه",
+    "actual": "three decisions at once → one stands (approval rejected, request draft); others CONFLICT,CONFLICT",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/transitions.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DOUBLE-CLICK",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "كل الأطراف",
+    "pre": "—",
+    "steps": [
+      "تقديم العرض والترسية والتوقيع وبدء العمل، كلٌّ 5 مرات متزامنة"
+    ],
+    "expected": "نتيجة واحدة لكل إجراء، والبقية تُرفض أو تُعاد كما هي",
+    "actual": "5× each: submit 1 ok, award 1 ok (BAD_REQUEST,BAD_REQUEST,BAD_REQUEST,BAD_REQUEST), buyer sign 1 ok, start 1 ok; one row of each; contract moved twice",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/deals.ts",
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DOUBLE-PUBLISH-KEY",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ",
+    "pre": "—",
+    "steps": [
+      "5 استدعاءات متزامنة لـ request.publish بالمفتاح نفسه"
+    ],
+    "expected": "طلب واحد، وكل الردود تعيده",
+    "actual": "5 publishes at once with one clientRef → 1 request(s); 5 answered ok with 1 id(s); refused: none",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/requests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-DOUBLE-PUBLISH",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ",
+    "pre": "—",
+    "steps": [
+      "5 استدعاءات متزامنة لـ request.publish بالمدخلات نفسها"
+    ],
+    "expected": "طلب واحد منشور وإشعار واحد للمزوّدين",
+    "actual": "5 publishes at once → 5 request(s), 5 answered ok · FAILED: expected 5 to be 1 // Object.is equality",
+    "status": "known_bug",
+    "evidence": "results-integration.jsonl",
+    "severity": "low",
+    "files": [
+      "server/services/requests.ts",
+      "client/src/pages/buyer/NewRequest.tsx"
+    ],
+    "bug": "MWV-B1",
+    "gap": null
+  },
+  {
+    "id": "EX-RETRY-AFTER-DROP",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq/auction",
+    "role": "مشترٍ + مزوّد",
+    "pre": "—",
+    "steps": [
+      "إرسال ثم إعادة الإرسال بالمفتاح نفسه (دفعة، مزايدة)",
+      "إعادة إرسال الترسية والتوقيع بعد نجاحهما"
+    ],
+    "expected": "لا سجل مكرر؛ الإعادة تُرجع الأصل أو تُرفض بوضوح",
+    "actual": "payment retried 4× with the same key → same payment (4 returned it, 0 refused), one row; same key with another amount returns the first payment, nothing written; replayed sign/award refused",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/billing.ts",
+      "server/services/auction.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-REFRESH-DURING",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ",
+    "pre": "—",
+    "steps": [
+      "ترسية مع قراءات متزامنة للطلب والمحرك"
+    ],
+    "expected": "كل قراءة متسقة: إن ظهرت الترسية ظهر عقدها",
+    "actual": "12 reads during the award saw published/0; never awarded without its contract",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-TWO-ACCOUNTS",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مالك + مشتريات + مزوّد",
+    "pre": "طلب شركة",
+    "steps": [
+      "ترسيتان متزامنتان",
+      "إلغاء الطلب مع تقديم عرض في اللحظة نفسها"
+    ],
+    "expected": "ترسية واحدة فقط؛ لا عرض مقبول على طلب ملغى",
+    "actual": "two members awarding different offers at once → one award (BAD_REQUEST); cancel during submit → request cancelled, offer rejected",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/requests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "EX-ATOMIC",
+    "section": "EX",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "مُشغّل (trigger) في القاعدة المعزولة يُفشل الإدراج",
+    "steps": [
+      "ترسية يفشل إنشاء مشروعها",
+      "فاتورة يفشل إدراجها",
+      "تأكيد دفعة يفشل تحديثها"
+    ],
+    "expected": "لا ترسية ولا عقد ولا فاتورة جزئية؛ الحالات كما كانت؛ الإعادة بعد زوال العطل تنجح",
+    "actual": "award failing at project insert left nothing; retry succeeded; invoice failing at its lines left no invoice; retry succeeded; payment confirm failing at the invoice update left payment reported and nothing paid; retry → paid",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts",
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-ORACLE",
+    "section": "FIN",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "أمثلة محسوبة يدوياً",
+      "مقارنة مع computeQuote"
+    ],
+    "expected": "تطابق تام بالفلس",
+    "actual": "3 اختبار نجح؛ MWV-B3 قائم (it.fails)",
+    "status": "known_bug",
+    "evidence": "server/testkit/oracle.test.ts",
+    "severity": "critical",
+    "files": [
+      "shared/money.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-CHAIN",
+    "section": "FIN",
+    "requestType": "supply",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "—",
+    "steps": [
+      "عرض بخصم ورسوم",
+      "ترسية",
+      "أمر تغيير",
+      "فاتورتان",
+      "دفعات",
+      "الملخص المالي"
+    ],
+    "expected": "كل رقم يطابق الحساب المستقل",
+    "actual": "oracle offer: sub 7673.29 discount 487.63 VAT 424.95 total 8923.79 · award = contract = 8923.79 · current after +735.20 approved and +99.99 rejected = 9658.99 · invoice 9658.99 = net 9199.03 + VAT 459.96 (VAT share of the contract 424.95/8923.79) · paid 3380.65 + 6278.34: invoice paid, remaining 0.00",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/projectFinance.ts",
+      "server/services/billing.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-DISPLAY",
+    "section": "FIN",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "400 عرض عشوائي"
+    ],
+    "expected": "الأرقام المعروضة تتجمع بدقة الفلس",
+    "actual": "0 اختبار نجح؛ MWV-B3 قائم (it.fails)",
+    "status": "known_bug",
+    "evidence": "server/testkit/oracle.test.ts",
+    "severity": "low",
+    "files": [
+      "shared/money.ts"
+    ],
+    "bug": "MWV-B3",
+    "gap": null
+  },
+  {
+    "id": "FIN-PARTIAL",
+    "section": "FIN",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ",
+    "pre": "—",
+    "steps": [
+      "ترسية بندين من ثلاثة"
+    ],
+    "expected": "المبلغ = مجموع البندين مع الضريبة",
+    "actual": "1 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-AUCTION",
+    "section": "FIN",
+    "requestType": "service",
+    "mode": "auction",
+    "role": "مشترٍ + مزوّدون",
+    "pre": "—",
+    "steps": [
+      "مزايدات",
+      "ترسية الفائز"
+    ],
+    "expected": "الترسية والعقد = المزايدة الفائزة",
+    "actual": "1 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/mwv/workflows.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/auction.ts",
+      "server/services/quotes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-STAGES",
+    "section": "FIN",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد",
+    "pre": "خطة دفع",
+    "steps": [
+      "مراحل 30/70",
+      "مطالبة لكل مرحلة"
+    ],
+    "expected": "مطالبة واحدة لكل مرحلة ومجموعها = العقد",
+    "actual": "8 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/paymentStages.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-VAT-ONCE",
+    "section": "FIN",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "سلسلة كاملة"
+    ],
+    "expected": "لا ضريبة مضاعفة",
+    "actual": "8 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "critical",
+    "files": [
+      "shared/money.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "FIN-CREDIT",
+    "section": "FIN",
+    "requestType": "supply",
+    "mode": "rfq",
+    "role": "مزوّد + مشترٍ",
+    "pre": "—",
+    "steps": [
+      "مرتجع",
+      "إشعار دائن"
+    ],
+    "expected": "المتبقي ينقص بقيمة الإشعار",
+    "actual": "11 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/credits.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-ANON",
+    "section": "SEC",
+    "requestType": "—",
+    "mode": "—",
+    "role": "زائر",
+    "pre": "—",
+    "steps": [
+      "استدعاء كل إجراء دون جلسة"
+    ],
+    "expected": "UNAUTHORIZED لكل إجراء",
+    "actual": "451 signed-in/staff procedures called anonymously; 451 UNAUTHORIZED; other: none",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/_core/trpc.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-STAFF",
+    "section": "SEC",
+    "requestType": "—",
+    "mode": "—",
+    "role": "عميل مسجّل",
+    "pre": "—",
+    "steps": [
+      "استدعاء كل إجراء إداري"
+    ],
+    "expected": "FORBIDDEN لكل إجراء",
+    "actual": "122 staff procedures called by a customer; 122 FORBIDDEN; other: none",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/core.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-IDOR",
+    "section": "SEC",
+    "requestType": "—",
+    "mode": "—",
+    "role": "غريب + منافس",
+    "pre": "دورة كاملة لضحية",
+    "steps": [
+      "كل إجراء بمعرّفات الضحية"
+    ],
+    "expected": "رفض، أو نجاح مسموح به لا يكشف بيانات خاصة ولا يغيّر شيئاً",
+    "actual": "outsider: refused 194, input_refused 27, allowed 9, LEAK 0, CHANGED 0; competitor: refused 189, input_refused 27, allowed 14, LEAK 0, CHANGED 0; other company owner: refused 194, input_refused 27, allowed 9, LEAK 0, CHANGED 0",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/accountScope.ts",
+      "server/services/attachmentAccess.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-COMPETITOR",
+    "section": "SEC",
+    "requestType": "service",
+    "mode": "rfq/sealed",
+    "role": "مزوّدان",
+    "pre": "—",
+    "steps": [
+      "قراءة العروض من منافس"
+    ],
+    "expected": "لا أسعار ولا أسماء للمنافسين",
+    "actual": "1 اختبار نجح (اختبار قبول قائم)",
+    "status": "pass",
+    "evidence": "server/integration.acceptance.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/quotes.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-COMPANY",
+    "section": "SEC",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "شركتان",
+    "pre": "—",
+    "steps": [
+      "قراءة وتعديل من شركة أخرى",
+      "تعديل من قارئ"
+    ],
+    "expected": "رفض في كل حالة",
+    "actual": "another company's owner and finance: every read refused or empty, lists empty; the victim's reader refused on payment, change, refund, award cancel and dispute",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/accountScope.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-TICKET-THREAD",
+    "section": "SEC",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد + مشترٍ + دعم",
+    "pre": "مزوّد يرى الطلب",
+    "steps": [
+      "المزوّد يفتح تذكرة مرتبطة بالطلب",
+      "المزوّد يرد في محادثة التذكرة",
+      "الدعم يرد",
+      "المشتري يفتح رسائله وإشعاراته"
+    ],
+    "expected": "الرسائل كلها في محادثة التذكرة، ولا يرى المشتري شيئاً منها",
+    "actual": "{\"providerReply\":[\"ticket thread\"],\"staffReply\":[\"ticket thread\"],\"buyerSeesTicket\":false}",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/services/messaging.ts",
+      "server/services/deals.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SEC-HTTP",
+    "section": "SEC",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مزوّد خاسر + غريب + زائر",
+    "pre": "صفقة مدفوعة",
+    "steps": [
+      "GET /api/trpc لخمس قراءات خاصة",
+      "كوكي مزوّر",
+      "ترويسات الصفحة"
+    ],
+    "expected": "401 للزائر، رفض للخاسر والغريب، الطرف يقرأ؛ X-Frame-Options وCSP وكوكي HttpOnly/SameSite",
+    "actual": "5 private procedures by raw HTTP: anonymous 401 UNAUTHORIZED, losing provider and outsider refused, the buyer reads them; forged cookie refused; X-Frame-Options SAMEORIGIN, CSP frame-ancestors; session cookie httpOnly true sameSite Lax",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/_core/context.ts",
+      "server/http/app.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "PERF-LOAD",
+    "section": "PERF",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترون + مزوّدون (تزامن)",
+    "pre": "قاعدة معزولة labbio_perf*",
+    "steps": [
+      "نشر",
+      "عرضان",
+      "قراءة الطلب",
+      "ترسية",
+      "معاملاتي",
+      "الإشعارات"
+    ],
+    "expected": "صفر أخطاء، p95 معقول، الذاكرة مستقرة، لا خرق لقواعد السلامة",
+    "actual": "1000: 1008 عملية، 97 ع/ث، أخطاء 0% · 10000: 9568 عملية، 9 ع/ث، أخطاء 0.57% · 100000: 25483 عملية (أوقفها الحد الزمني قبل الهدف)، 7 ع/ث، أخطاء 0.76% · لم يكتمل: 100000",
+    "status": "fail",
+    "evidence": "docs/review/mwv/load/",
+    "severity": "high",
+    "files": [
+      "server/services/requests.ts",
+      "server/services/quotes.ts",
+      "server/services/deals.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "PERF-READ",
+    "section": "PERF",
+    "requestType": "—",
+    "mode": "—",
+    "role": "أكبر مشترٍ + أكبر مزوّد",
+    "pre": "قاعدة حجم معزولة labbio_rehearsal_perf100",
+    "steps": [
+      "معاملاتي بتبويباتها وصفحاتها",
+      "بانتظارك",
+      "الإشعارات",
+      "تفاصيل طلب ومشروع"
+    ],
+    "expected": "صفر أخطاء، وزمن p95 مقبول",
+    "actual": "2269 من 9000 قراءة (أوقفها الحد الزمني 900 ث) على 126357 طلباً، 2 ق/ث، أخطاء 0%",
+    "status": "fail",
+    "evidence": "docs/review/mwv/load/",
+    "severity": "high",
+    "files": [
+      "server/services/transactionStage.ts",
+      "server/services/pending.ts",
+      "server/services/messaging.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-CYCLE",
+    "section": "BR",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + 5 مزوّدين",
+    "pre": "خادم محلي على قاعدة معزولة",
+    "steps": [
+      "scripts/e2e/full-cycle.mjs"
+    ],
+    "expected": "كل خطوة تنجح، الخاسرون يرون «لم يُختر»، مستويات الإغلاق الأربعة مكتملة، صفر أخطاء صفحة و5xx",
+    "actual": "published 01MAY7KTX8FVGVN019SZYSAV18 E2E hzfge AC installation for an office, four 1.5-ton split units · offers on the board: 5 · awarded -> /app/projects/01MAY7NDY6VPY3FDMFRPJ6CR6V?tab=overview · contract status: ActiveLAB | buyer signed: true | provider signed: true · project status after delivery acceptance: completed · invoice paid: true | payment confirmed: true · page errors / 5xx during the run: 0 [] · E2E OK",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "critical",
+    "files": [
+      "client/src/pages",
+      "scripts/e2e/full-cycle.mjs"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-CROSS",
+    "section": "BR",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + فائز + خاسر + غريب",
+    "pre": "خادم محلي",
+    "steps": [
+      "عروض",
+      "ترسية",
+      "توقيع وبدء",
+      "فاتورة",
+      "دفع",
+      "بعد كل مرحلة: صفحة الطلب، معاملاتي، بانتظارك، العقد، المشروع، الفاتورة، الجرس"
+    ],
+    "expected": "المرجع ظاهر للطرفين، الجرس = الصفوف غير المقروءة، «بانتظارك» = المحرك، لا تكرار في القاعدة، لا تسرب",
+    "actual": "5 stages × buyer, winner, loser, outsider: 70 page loads; bells [{\"buyer\":{\"shown\":97,\"rows\":97},\"winner\":{\"shown\":46,\"rows\":46}},{\"buyer\":{\"shown\":98,\"rows\":98},\"winner\":{\"shown\":47,\"rows\":47}},{\"buyer\":{\"shown\":99,\"rows\":100},\"winner\":{\"shown\":48,\"rows\":48}},{\"buyer\":{\"shown\":99,\"rows\":105},\"winner\":{\"shown\":51,\"rows\":51}},{\"buyer\":{\"shown\":99,\"rows\":106},\"winner\":{\"shown\":52,\"rows\":52}}]; waiting-for-you [{\"buyer\":[],\"winner\":[]},{\"buyer\":[\"sign_contract\"],\"winner\":[\"sign_contract\"]},{\"buyer\":[],\"winner\":[]},{\"buyer\":[\"pay_invoice\",\"leave_review\"],\"winner\":[\"leave_review\"]},{\"buyer\":[\"leave_review\"],\"winner\":[\"leave_review\"]}]; db {\"maxQuotesPerProvider\":1,\"awards\":1,\"contracts\":1,\"projects\":1,\"invoices\":1,\"payments\":1}; problems: none",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "high",
+    "files": [
+      "client/src/components/app/HeaderMenus.tsx",
+      "server/services/pending.ts",
+      "server/services/transactionStage.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-UX",
+    "section": "BR",
+    "requestType": "—",
+    "mode": "—",
+    "role": "فرد + شركة + مزوّد + تاجر",
+    "pre": "خادم محلي",
+    "steps": [
+      "فتح كل صفحة في كل تركيبة"
+    ],
+    "expected": "الاتجاه واللغة والسمة صحيحة، لا تمرير أفقي، لا أخطاء، زمن التحميل مسجّل",
+    "actual": "4 accounts (individual, company, provider, merchant) × 8 combinations: 152 page loads, slowest 1665 ms; problems 0: none",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "medium",
+    "files": [
+      "client/src"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-DOUBLE",
+    "section": "BR",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ",
+    "pre": "خادم محلي",
+    "steps": [
+      "نقر مزدوج على النشر والتأكيد",
+      "قطع الشبكة ثم النشر ثم إعادتها",
+      "تحديث الصفحة أثناء النشر"
+    ],
+    "expected": "طلب واحد في كل حالة، لا شيء أثناء الانقطاع",
+    "actual": "double click → 1 request(s) · offline click → 0 written; message to the person: none (button keeps spinning) — MWV-U1; back online → 1 (sent once, no duplicate) · reload during publish → 1 request(s), page errors 0",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "high",
+    "files": [
+      "client/src/pages/request"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-SLOW",
+    "section": "BR",
+    "requestType": "—",
+    "mode": "—",
+    "role": "مشترٍ",
+    "pre": "خادم محلي",
+    "steps": [
+      "معاملاتي مع تأخير",
+      "اللوحة على خط بطيء"
+    ],
+    "expected": "تكتمل الصفحة دون أخطاء",
+    "actual": "every API answer +1.5 s: transactions loaded in 6152 ms, errors 0; 400 kb/s + 300 ms latency: dashboard in 10462 ms, errors 0",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "medium",
+    "files": [
+      "client/src/main.tsx"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "BR-TWO-TABS",
+    "section": "BR",
+    "requestType": "service",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّدان",
+    "pre": "خادم محلي",
+    "steps": [
+      "award.accept من تبويبين",
+      "request.cancel ‖ quote.submit"
+    ],
+    "expected": "ترسية وعقد واحد، والطلب الملغى لا يقبل ترسية",
+    "actual": "two tabs award two offers: ok/BAD_REQUEST → 1 award, 1 contract · cancel ‖ submit: ok/CONFLICT → request cancelled, offer rejected · award on the cancelled request: BAD_REQUEST",
+    "status": "pass",
+    "evidence": "browser/results-browser.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/deals.ts",
+      "server/services/requests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SM-GUARD",
+    "section": "SM",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "كل زوج حالات ممنوع لكل آلة"
+    ],
+    "expected": "BAD_REQUEST ولا UPDATE",
+    "actual": "2 اختبار نجح",
+    "status": "pass",
+    "evidence": "server/mwv/machines.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/transitions.ts",
+      "server/domain/statemachine.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SM-CAS",
+    "section": "SM",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "تحديث لا يطابق أي صف"
+    ],
+    "expected": "CONFLICT",
+    "actual": "1 اختبار نجح",
+    "status": "pass",
+    "evidence": "server/mwv/machines.test.ts",
+    "severity": "critical",
+    "files": [
+      "server/services/transitions.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SM-RULES",
+    "section": "SM",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "جدول قواعد مكتوب يدوياً"
+    ],
+    "expected": "كل قاعدة تحترمها الآلة",
+    "actual": "1 اختبار نجح؛ MWV-B4 قائم (it.fails)",
+    "status": "known_bug",
+    "evidence": "server/mwv/machines.test.ts",
+    "severity": "high",
+    "files": [
+      "server/domain/statemachine.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "SM-DIRECT-WRITES",
+    "section": "SM",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "فحص الكود"
+    ],
+    "expected": "لا جديد خارج القائمة المعروفة",
+    "actual": "1 اختبار نجح",
+    "status": "pass",
+    "evidence": "server/mwv/machines.test.ts",
+    "severity": "high",
+    "files": [
+      "server/services/*.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "DB-GLOBAL",
+    "section": "DB",
+    "requestType": "—",
+    "mode": "—",
+    "role": "—",
+    "pre": "—",
+    "steps": [
+      "تشغيل كل القواعد"
+    ],
+    "expected": "لا خرق",
+    "actual": "28 rules over the whole database: 50 requests (27 awarded or later); breaches: none",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "critical",
+    "files": [
+      "server/testkit/invariants.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
+    "id": "DB-COUNTERS",
+    "section": "DB",
+    "requestType": "—",
+    "mode": "—",
+    "role": "مشترٍ + مزوّد",
+    "pre": "عدة معاملات بحالات مختلفة",
+    "steps": [
+      "مقارنة العدادات بعدّ مستقل"
+    ],
+    "expected": "تطابق تام",
+    "actual": "5 requests in the rows; list all=5; tabs {\"active\":4,\"waiting\":2,\"held\":0,\"closed\":1,\"all\":5} · unread 17 = list total 17 = badge 17 · waiting for you: leave_review,pay_invoice,sign_contract",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "high",
+    "files": [
+      "server/services/transactionStage.ts",
+      "server/services/pending.ts"
+    ],
+    "bug": null,
+    "gap": null
+  }
+]

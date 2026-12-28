@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-28T10:04:44.082Z",
+  "approvedBy": "owner (chat, 28 Dec 2026: «أبدأ»)",
+  "via": "admin.saveCmsPage as admin.staff (titles only; body, publish state and legal flag unchanged)",
+  "changes": [
+    {
+      "slug": "how-it-works",
+      "id": "01MA93M2RK6R90TQGPF7QKDF1C",
+      "before": {
+        "titleAr": "كيف تعمل المنصة",
+        "titleEn": "How it works"
+      },
+      "after": {
+        "titleAr": "دليل الاستخدام خطوة بخطوة",
+        "titleEn": "Step-by-step user guide"
+      },
+      "verified": true
+    },
+    {
+      "slug": "help-center",
+      "id": "01MA93M2RK5YTQG1P3J6C705F2",
+      "before": {
+        "titleAr": "مركز المساعدة",
+        "titleEn": "Help center"
+      },
+      "after": {
+        "titleAr": "أدلة المساعدة حسب الموضوع",
+        "titleEn": "Help guides by topic"
+      },
+      "verified": true
+    }
+  ]
+}

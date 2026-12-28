@@ -7,7 +7,7 @@ import { registerLegacyLoginRedirect } from "./legacyLogin";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { registerAppRoutes } from "../http/app";
+import { registerAppRoutes, securityHeaders } from "../http/app";
 import { registerDevRoutes } from "../http/dev";
 import { registerStorageProxy } from "./storageProxy";
 import { startWorkers } from "../services/workers";
@@ -18,6 +18,7 @@ async function startServer() {
   const server = createServer(app);
   // gzip text responses (HTML, JS, CSS, JSON); uploads and images are left as they are
   app.use(compression());
+  app.use(securityHeaders);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));

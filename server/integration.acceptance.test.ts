@@ -280,6 +280,7 @@ beforeAll(async () => {
   }
 
   const app = express();
+  app.use((await import("./http/app")).securityHeaders);
   app.use(express.json({ limit: "5mb" }));
   app.get("/api/health", (_q, r) => r.json({ status: "ok" }));
   // the same routes as the real server (sign-in return address, files, API), with no Manus settings
@@ -1450,6 +1451,35 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
     expect(crossSiteWrite(`http://${host}`, [host])).toBe(false);
     expect(crossSiteWrite("https://labbio-demo.up.railway.app.evil.example", ["labbio-demo.up.railway.app"])).toBe(true);
     expect(crossSiteWrite("not a url", [host])).toBe(true);
+  });
+
+  it("AUD-S1: tRPC mutations refuse another site's form (multipart cross-site request forgery)", async () => {
+    const host = new URL(base).host;
+    const me = async () => (await (await http(buyer, "/api/trpc/auth.me", {})).text()).includes(`"id":${buyer.id}`);
+    expect(await me()).toBe(true);
+    for (const origin of ["https://evil.example", "null"]) {
+      const f = new FormData(); f.append("x", "1");
+      const r = await http(buyer, "/api/trpc/auth.logout", { method: "POST", body: f, headers: { origin } });
+      expect(r.status).toBe(403);
+      expect(await me()).toBe(true); // the session was not ended
+    }
+    // the platform's own pages still write (same host), and so do clients that send no Origin
+    const same = await http(buyer, "/api/trpc/notification.markAllRead", { method: "POST", body: JSON.stringify({ json: {} }), headers: { origin: `http://${host}`, "content-type": "application/json" } });
+    expect(same.status).not.toBe(403);
+    const noOrigin = await http(buyer, "/api/trpc/notification.markAllRead", { method: "POST", body: JSON.stringify({ json: {} }), headers: { "content-type": "application/json" } });
+    expect(noOrigin.status).not.toBe(403);
+    expect(await me()).toBe(true);
+  });
+
+  it("AUD-S2: pages and API answers carry the basic browser protection headers (no framing by other sites)", async () => {
+    for (const path of ["/api/health", "/api/trpc/auth.me"]) {
+      const r = await http(null, path, {});
+      expect(r.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+      expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    }
+    expect((await http(null, "/api/health", { headers: { "x-forwarded-proto": "https" } })).headers.get("strict-transport-security")).toMatch(/max-age=\d+/);
   });
 
   it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
@@ -11124,5 +11154,122 @@ suite("FX-7 (N1): buyer and provider review each other once after completion, an
     expect(home.some((x) => x.comment === "N1 conduct review: slow to accept")).toBe(false);
     // and the provider's service index never counted it
     expect((await profileOf(both.u.id)).reviewCount).toBe(0);
+  });
+});
+
+suite("RQ: request-cycle audit fixes (28 Dec 2026)", () => {
+  // a buyer of its own: the shared one has used up its hourly publish limit by now
+  let rqBuyer: Caller;
+  beforeAll(async () => { rqBuyer = caller(await mkUser("RQ buyer")); });
+  const notesOf = async (userId: number) => (await db().select({ type: s.notifications.type, link: s.notifications.link }).from(s.notifications).where(eq(s.notifications.userId, userId)));
+
+  it("RQ-1: closing an RFQ early tells the providers whose offers are live; their offers stay for the buyer to decide", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-1 early close tells the quoting providers" }));
+    const items = await reqItems(r.id);
+    const q0 = await quoteFor(ac[0].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "1000", requestItemId: i.id })));
+    await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "1100", requestItemId: i.id })));
+    // a provider who withdrew is not told
+    await ac[1].c.quote.withdraw({ quotationId: (await q1(r.id, ac[1].u.id)).id, reason: "Busy this month, sorry" });
+    const before0 = (await notesOf(ac[0].u.id)).filter((n) => n.type === "request.closed").length;
+    const before1 = (await notesOf(ac[1].u.id)).filter((n) => n.type === "request.closed").length;
+    await rqBuyer.quote.close({ requestId: r.id });
+    expect((await notesOf(ac[0].u.id)).filter((n) => n.type === "request.closed").length).toBe(before0 + 1);
+    expect((await notesOf(ac[1].u.id)).filter((n) => n.type === "request.closed").length).toBe(before1);
+    expect((await db().select().from(s.quotations).where(eq(s.quotations.id, q0)))[0].status).toBe("submitted");
+  });
+
+  it("RQ-2: cancelling an award before signing takes the offer out of «accepted» (won counter) and leaves other providers' parts as they are", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const wonOf = async (c: Caller) => ((await c.provider.dashboard()) as { won: number }).won;
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 award cancelled before signing" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[2].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "900", requestItemId: i.id })));
+    const won0 = await wonOf(ac[2].c);
+    const aw = (await rqBuyer.award.accept({ quotationId: qa, confirm: true })) as { awardId: string };
+    expect(await wonOf(ac[2].c)).toBe(won0 + 1);
+    await rqBuyer.award.cancel({ id: aw.awardId, reason: "Provider could not start in time" });
+    const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, qa)))[0];
+    expect(q.status).toBe("rejected");
+    expect(q.decisionReason).toMatch(/cancelled before signing/);
+    expect(await wonOf(ac[2].c)).toBe(won0);
+    // the cancelled offer is not offered back automatically (the buyer chooses among the others)
+    expect((await rqBuyer.award.recovery({ requestId: r.id })).restorable.map((o) => o.id)).not.toContain(qa);
+
+    // partial: cancelling one provider's part leaves the other provider's accepted offer as it is
+    const r2 = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 partial award keeps the other line", allowPartialAward: true }));
+    const it2 = await reqItems(r2.id);
+    const qp = await quoteFor(ac[2].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "800", requestItemId: i.id })));
+    const qo = await quoteFor(ac[0].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "820", requestItemId: i.id })));
+    const a1 = (await rqBuyer.award.accept({ quotationId: qp, itemIds: [it2[0].id], confirm: true })) as { awardId: string };
+    await rqBuyer.award.accept({ quotationId: qo, itemIds: [it2[1].id], confirm: true });
+    await rqBuyer.award.cancel({ id: a1.awardId, reason: "First line is no longer needed" });
+    const st = await db().select({ id: s.quotations.id, status: s.quotations.status }).from(s.quotations).where(eq(s.quotations.requestId, r2.id));
+    expect(st.find((x) => x.id === qp)?.status).toBe("rejected");
+    expect(st.find((x) => x.id === qo)?.status).toBe("accepted");
+    expect(st.filter((x) => x.status === "accepted")).toHaveLength(1);
+  });
+
+  it("RQ-3: awarding a line that is already awarded says so", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-3 line already awarded message", allowPartialAward: true }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[0].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "700", requestItemId: i.id })));
+    const qb = await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "750", requestItemId: i.id })));
+    await rqBuyer.award.accept({ quotationId: qa, itemIds: [items[0].id], confirm: true });
+    await expect(rqBuyer.award.accept({ quotationId: qb, itemIds: [items[0].id], confirm: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "This line was already awarded" });
+    // the other line can still be awarded to the second offer
+    await rqBuyer.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true });
+  });
+
+  it("RQ-2 leftovers: staff list offers left «accepted» by an award cancelled before the fix, and repair them through the state machine", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 leftover from before the fix" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "910", requestItemId: i.id })));
+    const aw = (await rqBuyer.award.accept({ quotationId: qa, confirm: true })) as { awardId: string };
+    await rqBuyer.award.cancel({ id: aw.awardId, reason: "Cancelled before the fix" });
+    // the state a cancellation left before the RQ-2 fix: the offer stayed accepted
+    await db().update(s.quotations).set({ status: "accepted", decisionReason: null }).where(eq(s.quotations.id, qa));
+    // an offer with a live award is not listed
+    const r2 = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 leftover: live award stays" }));
+    const it2 = await reqItems(r2.id);
+    const qLive = await quoteFor(ac[1].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "915", requestItemId: i.id })));
+    await rqBuyer.award.accept({ quotationId: qLive, confirm: true });
+
+    const listed = (await adminC.admin.staleAcceptedQuotes()).items.map((x) => x.id);
+    expect(listed).toContain(qa);
+    expect(listed).not.toContain(qLive);
+    await expect(rqBuyer.admin.staleAcceptedQuotes()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(rqBuyer.admin.repairStaleAcceptedQuotes()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const res = await adminC.admin.repairStaleAcceptedQuotes();
+    expect(res.repaired).toBeGreaterThanOrEqual(1);
+    const after = await db().select().from(s.quotations).where(inArray(s.quotations.id, [qa, qLive]));
+    expect(after.find((x) => x.id === qa)?.status).toBe("rejected");
+    expect(after.find((x) => x.id === qa)?.decisionReason).toMatch(/cancelled before signing/);
+    expect(after.find((x) => x.id === qLive)?.status).toBe("accepted");
+    expect((await adminC.admin.staleAcceptedQuotes()).items).toHaveLength(0);
+    // the move is in the audit log, and a second run changes nothing
+    const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityType, "quotation"), eq(s.auditLogs.entityId, qa)));
+    expect(log.some((x) => /rejected/.test(JSON.stringify(x.after ?? "")))).toBe(true);
+    expect((await adminC.admin.repairStaleAcceptedQuotes()).repaired).toBe(0);
+  });
+});
+
+suite("AUD-1: a stored image whose file is lost", () => {
+  it("is reported as missing (header, admin list) and the record is kept", async () => {
+    const owner = await mkUser("Lost logo owner");
+    const oc = caller(owner);
+    const org = await oc.org.create({ ...biz(), type: "buyer_company", countryCode: "AE", emirateCode: "DXB", nameAr: "شركة الشعار", nameEn: "Lost Logo Co" } as never);
+    const key = `private/org-logos/${org.id}/lost-${Date.now()}.png`;
+    await db().update(s.organizations).set({ logoKey: key }).where(eq(s.organizations.id, org.id));
+    const mine = (await oc.me.bootstrap()) as { memberships: Array<{ orgId: string; hasLogo: boolean }> };
+    expect(mine.memberships.find((m) => m.orgId === org.id)?.hasLogo).toBe(false);
+    const report = await adminC.admin.missingFiles();
+    expect(report.missing).toContainEqual({ kind: "org_logo", id: String(org.id), name: expect.any(String) });
+    // read-only: the record still points where it did
+    expect((await db().select({ k: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, org.id)))[0].k).toBe(key);
+    await expect(caller(await mkUser("Not staff")).admin.missingFiles()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

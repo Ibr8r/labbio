@@ -1,0 +1,327 @@
+{
+  "date": "2026-12-28",
+  "approvedBy": "owner (chat, 28 Dec 2026: «يسمح لك بعرض او انشاء بينات وهميه وطلبات وترسيات»)",
+  "scope": "Live demo only (LABBIO_DEMO_DATABASE=yes), demo accounts only, through the site's own API actions; nothing deleted, no direct database writes, no real people or payments.",
+  "summary": {
+    "A": "buyer2: AC cleaning in Dubai, 3 offers, awarded to Al Saqr, contract signed by both, work started",
+    "B": "buyer3: two split AC units in Sharjah, 4 offers waiting for the buyer's decision",
+    "C": "company.alwaha owner, created in the PERSONAL account by mistake (no company id sent): office cleaning in Abu Dhabi, 3 offers, partial award to Lamaan and Naseem, contracts awaiting signature",
+    "D": "buyer4: pest control in Dubai, open, 1 offer",
+    "E": "company.alwaha in the company account (Al Waha Facility Management): preventive AC maintenance, 3 offers, partial award to Al Saqr and Naseem, contracts awaiting signature"
+  },
+  "scenarios": {
+    "A": [
+      {
+        "action": "request.publish",
+        "by": "buyer2",
+        "id": "01MAY0R8KF9GC51DN86NZ7YEH2",
+        "title": "صيانة وتنظيف 4 مكيفات سبليت في شقة بدبي",
+        "status": "published",
+        "needsApproval": false,
+        "items": [
+          "01MAY0R8KWQQ12D1K4ZV414C64"
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.saqr",
+        "requestId": "01MAY0R8KF9GC51DN86NZ7YEH2",
+        "quotationId": "01MAY0R9010X98VWVAYGNXZM0C",
+        "prices": [
+          260
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.naseem",
+        "requestId": "01MAY0R8KF9GC51DN86NZ7YEH2",
+        "quotationId": "01MAY0R99FWDSBSPD4GWS89PPN",
+        "prices": [
+          285
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.qimma",
+        "requestId": "01MAY0R8KF9GC51DN86NZ7YEH2",
+        "quotationId": "01MAY0R9JXN8MSTDNWJSXEPJMJ",
+        "prices": [
+          300
+        ]
+      },
+      {
+        "action": "award.accept",
+        "by": "buyer2",
+        "quotationId": "01MAY0R9010X98VWVAYGNXZM0C",
+        "pendingApproval": false,
+        "approvalRequestId": null,
+        "awardId": "01MAY0R9SW8PJ8JBFP7XSS9YSD",
+        "awardNo": "LAB-AWD-2026-000026",
+        "contractId": "01MAY0R9TWDZ37JGWP3T6TSFW0",
+        "contractNo": "LAB-CTR-2026-000022",
+        "projectId": "01MAY0R9V5VXQ3HY35Z92ZM7RM",
+        "projectNo": "LAB-PRJ-2026-000026",
+        "amount": "1092.00",
+        "requestStatus": "awarded",
+        "allDone": true
+      },
+      {
+        "action": "contract.sign (both parties)",
+        "contractId": "01MAY0R9TWDZ37JGWP3T6TSFW0"
+      },
+      {
+        "action": "project.start",
+        "by": "owner.saqr",
+        "projectId": "01MAY0R9V5VXQ3HY35Z92ZM7RM"
+      },
+      {
+        "scenario": "A",
+        "ok": true
+      }
+    ],
+    "B": [
+      {
+        "action": "request.publish",
+        "by": "buyer3",
+        "id": "01MAY0R6R2SJ9Z30QWYNG60954",
+        "title": "تركيب وحدتي تكييف سبليت جديدتين في فيلا بالشارقة",
+        "status": "published",
+        "needsApproval": false,
+        "items": [
+          "01MAY0R6RETR90W4CXBGH8RAZJ",
+          "01MAY0R6RGS11S31HRMYHPDMF4"
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.saqr",
+        "requestId": "01MAY0R6R2SJ9Z30QWYNG60954",
+        "quotationId": "01MAY0R73DVMPPPJPD2BF06G9V",
+        "prices": [
+          2650,
+          450
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.naseem",
+        "requestId": "01MAY0R6R2SJ9Z30QWYNG60954",
+        "quotationId": "01MAY0R7CJS74YG134AY4BXNVH",
+        "prices": [
+          2800,
+          400
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.qimma",
+        "requestId": "01MAY0R6R2SJ9Z30QWYNG60954",
+        "quotationId": "01MAY0R7NVDA7MBHGNBWJR7JZW",
+        "prices": [
+          2550,
+          520
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.lamaan",
+        "requestId": "01MAY0R6R2SJ9Z30QWYNG60954",
+        "quotationId": "01MAY0R7ZW4Q1QYKHC2K0QHSE8",
+        "prices": [
+          2900,
+          380
+        ]
+      },
+      {
+        "scenario": "B",
+        "ok": true
+      }
+    ],
+    "C": [
+      {
+        "action": "request.publish",
+        "by": "company.alwaha",
+        "id": "01MAY0RD0JKF8R4RY6EEX8JBY7",
+        "title": "تنظيف دوري لمكاتب الشركة في أبوظبي لمدة 3 أشهر",
+        "status": "published",
+        "needsApproval": false,
+        "items": [
+          "01MAY0RD0WFWPCDZ9DEKJMH7K0",
+          "01MAY0RD0YZ4ZTWQ8WC98E0WR0"
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.lamaan",
+        "requestId": "01MAY0RD0JKF8R4RY6EEX8JBY7",
+        "quotationId": "01MAY0RDA4EF4GDFBARJ80APH7",
+        "prices": [
+          6200,
+          1500
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.naseem",
+        "requestId": "01MAY0RD0JKF8R4RY6EEX8JBY7",
+        "quotationId": "01MAY0RDJXWZ67YKYTWVM0KFT7",
+        "prices": [
+          6600,
+          1150
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.qimma",
+        "requestId": "01MAY0RD0JKF8R4RY6EEX8JBY7",
+        "quotationId": "01MAY0RDVDWY1WVBACEN6DW3NX",
+        "prices": [
+          6900,
+          1400
+        ]
+      },
+      {
+        "action": "award.accept (line 1)",
+        "by": "company.alwaha",
+        "quotationId": "01MAY0RDA4EF4GDFBARJ80APH7",
+        "pendingApproval": false,
+        "approvalRequestId": null,
+        "awardId": "01MAY0RE303ZP9V9GQADGRPV6Y",
+        "awardNo": "LAB-AWD-2026-000027",
+        "contractId": "01MAY0RE3QT7TMTTQGSM0ATJX2",
+        "contractNo": "LAB-CTR-2026-000023",
+        "projectId": "01MAY0RE42MJNVAK1CRBCMC4KE",
+        "projectNo": "LAB-PRJ-2026-000027",
+        "amount": "19530.00",
+        "requestStatus": "partially_awarded",
+        "allDone": false
+      },
+      {
+        "action": "award.accept (line 2)",
+        "by": "company.alwaha",
+        "quotationId": "01MAY0RDJXWZ67YKYTWVM0KFT7",
+        "pendingApproval": false,
+        "approvalRequestId": null,
+        "awardId": "01MAY0RE95PTYGRK72SME19YM3",
+        "awardNo": "LAB-AWD-2026-000028",
+        "contractId": "01MAY0REA2T7325GVCDDEFZWD2",
+        "contractNo": "LAB-CTR-2026-000024",
+        "projectId": "01MAY0REAC80SQ0T45D9MJH0JV",
+        "projectNo": "LAB-PRJ-2026-000028",
+        "amount": "3622.50",
+        "requestStatus": "awarded",
+        "allDone": true
+      },
+      {
+        "scenario": "C",
+        "ok": true
+      }
+    ],
+    "D": [
+      {
+        "action": "request.publish",
+        "by": "buyer4",
+        "id": "01MAY0QYXPQBR2K3YH8WJ82XW9",
+        "title": "مكافحة حشرات لفيلا في دبي مع ضمان 3 أشهر",
+        "status": "published",
+        "needsApproval": false,
+        "items": [
+          "01MAY0QYY1ZXC05KWAG6ACMDPJ"
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.lamaan",
+        "requestId": "01MAY0QYXPQBR2K3YH8WJ82XW9",
+        "quotationId": "01MAY0QZ7AJB3DK5W9VNN97M6Y",
+        "prices": [
+          750
+        ]
+      },
+      {
+        "scenario": "D",
+        "ok": true
+      }
+    ],
+    "E": [
+      {
+        "action": "request.publish",
+        "by": "company.alwaha",
+        "id": "01MAY0TK2YJ43NCGFJ61TAAT5E",
+        "title": "صيانة وقائية لمكيفات مكاتب الشركة في أبوظبي",
+        "status": "published",
+        "needsApproval": false,
+        "items": [
+          "01MAY0TK3FZDMXE9Y9R0FTQZ39",
+          "01MAY0TK3GC82ZMXVX9TXGZFVX"
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.saqr",
+        "requestId": "01MAY0TK2YJ43NCGFJ61TAAT5E",
+        "quotationId": "01MAY0TKD2J2HSY2RET2PKB0X3",
+        "prices": [
+          210,
+          1300
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.naseem",
+        "requestId": "01MAY0TK2YJ43NCGFJ61TAAT5E",
+        "quotationId": "01MAY0TKPKPGX7A7WKSJB6D7JM",
+        "prices": [
+          235,
+          980
+        ]
+      },
+      {
+        "action": "quote.submit",
+        "by": "owner.qimma",
+        "requestId": "01MAY0TK2YJ43NCGFJ61TAAT5E",
+        "quotationId": "01MAY0TKZ9WTZA1PVKR06JNZBW",
+        "prices": [
+          250,
+          1150
+        ]
+      },
+      {
+        "action": "award.accept (line 1)",
+        "by": "company.alwaha",
+        "quotationId": "01MAY0TKD2J2HSY2RET2PKB0X3",
+        "pendingApproval": false,
+        "approvalRequestId": null,
+        "awardId": "01MAY0TM625PYMQ2RDH8CCK254",
+        "awardNo": "LAB-AWD-2026-000029",
+        "contractId": "01MAY0TM6S7D0V080AMJRXRY2G",
+        "contractNo": "LAB-CTR-2026-000025",
+        "projectId": "01MAY0TM74K83E79B9CQG3BFNS",
+        "projectNo": "LAB-PRJ-2026-000029",
+        "amount": "2646.00",
+        "requestStatus": "partially_awarded",
+        "allDone": false
+      },
+      {
+        "action": "award.accept (line 2)",
+        "by": "company.alwaha",
+        "quotationId": "01MAY0TKPKPGX7A7WKSJB6D7JM",
+        "pendingApproval": false,
+        "approvalRequestId": null,
+        "awardId": "01MAY0TMCRQSR5AJRSQYYSC1DY",
+        "awardNo": "LAB-AWD-2026-000030",
+        "contractId": "01MAY0TMDTSSKSMZ8VBPVJZH7Z",
+        "contractNo": "LAB-CTR-2026-000026",
+        "projectId": "01MAY0TME7FN9J3NWABK0AN2PY",
+        "projectNo": "LAB-PRJ-2026-000030",
+        "amount": "2058.00",
+        "requestStatus": "awarded",
+        "allDone": true
+      },
+      {
+        "scenario": "E",
+        "ok": true
+      }
+    ]
+  }
+}

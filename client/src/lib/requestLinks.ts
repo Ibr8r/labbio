@@ -24,3 +24,9 @@ export function fromLegacyNewRequest(search: string): string {
   const p = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   return newRequestHref({ cat: p.get("cat"), org: p.get("org"), invite: p.get("invite") === "favorites" ? "favorites" : null, kind: p.get("kind") });
 }
+
+/**
+ * A visitor who is not signed in writes the request, then signs in or creates an account before going on.
+ * The text (and any files or voice note) stays on the device; after sign-in /request?resume=1 opens the same draft.
+ */
+export const SIGN_IN_TO_CONTINUE_REQUEST = `/login?next=${encodeURIComponent("/request?resume=1")}&why=request`;

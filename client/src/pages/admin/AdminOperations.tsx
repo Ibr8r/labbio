@@ -166,6 +166,8 @@ function OperationsContent() {
       <PlatformFunnel />
       <SupplyDemand />
       <Satisfaction />
+      <MissingFiles />
+      <StaleAcceptedQuotes />
 
       <Section
         id="gaps"
@@ -250,10 +252,78 @@ function OperationsContent() {
   );
 }
 
+/** AUD-1: stored images whose file is gone. Read-only: owners see the image as missing in their checklist and upload it again. */
+function MissingFiles() {
+  const { L } = useI18n();
+  const q = trpc.admin.missingFiles.useQuery();
+  const kind = (k: "org_logo" | "provider_logo" | "user_photo") =>
+    k === "org_logo" ? L("شعار شركة", "Company logo") : k === "provider_logo" ? L("شعار مزود", "Provider logo") : L("صورة شخصية", "Personal photo");
+  if (q.isLoading) return null;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <Section
+      id="missing-files"
+      title={L("صور مفقودة الملف", "Images with a missing file")}
+      description={L(
+        "سجلات تشير إلى صورة لم يعد ملفها موجوداً. لا يُحذف شيء: يرى صاحب الحساب الصورة ناقصة في قائمة «أكمل حسابك» ويرفعها من جديد.",
+        "Records that point at an image whose file is gone. Nothing is deleted: the owner sees the image as missing in the account checklist and uploads it again.",
+      )}
+    >
+      {d.missing.length === 0 ? (
+        <Note tone="info">{L(`كل الصور موجودة (فُحصت ${d.checked}).`, `All images are present (${d.checked} checked).`)}</Note>
+      ) : (
+        <ul className="divide-y divide-border text-sm" data-testid="missing-files">
+          {d.missing.map((m) => (
+            <li key={`${m.kind}:${m.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 truncate font-medium">{m.name || "—"}</span>
+              <Tag tone="amber">{kind(m.kind)}</Tag>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 export default function AdminOperations() {
   return (
     <CapGate cap="reports.view">
       <OperationsContent />
     </CapGate>
+  );
+}
+
+/** RQ-2 leftovers: offers still «accepted» after every award on them was cancelled before signing. */
+function StaleAcceptedQuotes() {
+  const { L } = useI18n();
+  const can = useCan("moderation.manage");
+  const q = trpc.admin.staleAcceptedQuotes.useQuery(undefined, { enabled: can });
+  const fix = trpc.admin.repairStaleAcceptedQuotes.useMutation({
+    onSuccess: (r) => { toast.success(L(`نُقل ${r.repaired} عرض إلى «غير مختار».`, `${r.repaired} offers moved to «not selected».`)); void q.refetch(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  if (!can || q.isLoading) return null;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  const items = q.data?.items ?? [];
+  return (
+    <Section
+      id="stale-accepted-quotes"
+      title={L("عروض مقبولة أُلغيت ترسيتها", "Accepted offers whose award was cancelled")}
+      description={L(
+        "عروض بقيت «مقبولة» مع أن كل ترسية عليها أُلغيت قبل التوقيع (قبل إصلاح 28 ديسمبر 2026). الإصلاح ينقلها إلى «غير مختار» مع السبب ويسجّل ذلك في سجل التدقيق، ولا يحذف شيئاً.",
+        "Offers still «accepted» although every award on them was cancelled before signing (before the 28 Dec 2026 fix). The repair moves them to «not selected» with the reason, in the audit log; nothing is deleted.",
+      )}
+    >
+      {items.length === 0 ? (
+        <Note tone="info">{L("لا توجد عروض تحتاج إصلاحاً.", "No offers need repair.")}</Note>
+      ) : (
+        <div className="space-y-3" data-testid="stale-accepted-quotes">
+          <ul className="divide-y divide-border text-sm">{items.map((x) => <li key={x.id} className="py-2 font-mono text-xs">{x.quoteNo}</li>)}</ul>
+          <Button size="sm" disabled={fix.isPending} onClick={() => fix.mutate()}><Wrench className="me-1 size-4" />{L(`إصلاح ${items.length}`, `Repair ${items.length}`)}</Button>
+        </div>
+      )}
+    </Section>
   );
 }

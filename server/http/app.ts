@@ -9,7 +9,7 @@ import { invoiceLineText } from "../../shared/invoiceLine";
 import { partyProfileIs } from "../services/partyProfile";
 import { canSeeOrgLogo, canSeeUserAvatar, providerImageKeyFor } from "../services/profileImages";
 import crypto from "node:crypto";
-import type { Express, Request, Response } from "express";
+import type { Express, NextFunction, Request, Response } from "express";
 import multer from "multer";
 import { and, eq, inArray } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
@@ -110,7 +110,23 @@ export function hasValidCronSecret(req: Request): boolean {
 }
 
 /** Express write routes that rely on the session cookie (the others use a signed link, a secret or an API key). */
-export const COOKIE_WRITE_PATHS = ["/api/files", "/api/intake/transcribe", "/api/users/me/avatar", "/api/providers/mine/logo"];
+// "/api/trpc" (AUD-S1): tRPC also accepts multipart/form-data for mutations, which a form on another site can send
+// with the SameSite=None cookie; no-input mutations (sign-out, mark all read, ...) would then run in the person's name.
+/**
+ * AUD-S2: basic browser protections on every answer. The session cookie is SameSite=None, so another site must not frame
+ * the pages (clickjacking); no MIME sniffing; no full URLs (record ids) in the Referer sent to other sites; HTTPS only
+ * once the site is reached over HTTPS.
+ */
+export function securityHeaders(req: Request, res: Response, next: NextFunction) {
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (req.secure || req.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https") res.setHeader("Strict-Transport-Security", "max-age=15552000");
+  next();
+}
+
+export const COOKIE_WRITE_PATHS = ["/api/files", "/api/intake/transcribe", "/api/users/me/avatar", "/api/providers/mine/logo", "/api/trpc"];
 
 /**
  * True when a browser sent this write from another site. A browser always sends Origin on a cross-site POST or DELETE;

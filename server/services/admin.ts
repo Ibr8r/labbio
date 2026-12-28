@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
+import { storageHas } from "../storage";
 import { assertRecentlyConfirmed } from "./auth/reauth";
 import { resetTotpFor, totpEnabledUserIds } from "./auth/totp";
 import { dayToStored } from "../../shared/dateOnly";
@@ -12,7 +13,9 @@ import { router } from "../_core/trpc";
 import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
 import { privacyAdminProcedures } from "./privacy";
 import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, staffUserIds, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
-import { followRequest } from "./transitions";
+import { followRequest, moveStatus } from "./transitions";
+import { QUOTE_SM } from "../domain/statemachine";
+import { AWARD_CANCELLED } from "./awardRecovery";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
@@ -1459,6 +1462,42 @@ export const adminRouter = router({
     return platformFunnel(db(), input.days);
   }),
 
+  /**
+   * AUD-1: stored images whose file is gone (uploaded before the demo had a volume). Read-only: the records are kept, and
+   * the owners see the image as missing in their account checklist so they can upload it again.
+   */
+  /**
+   * RQ-2 leftovers: offers still «accepted» although every award on them was cancelled before signing (cancelled
+   * before the RQ-2 fix, which now moves the offer at cancellation). Read-only list; the repair moves each one to
+   * «not selected» through the quote state machine and the audit log, the same step a cancellation takes today.
+   */
+  staleAcceptedQuotes: staffProcedure("moderation.manage").query(async () => ({ items: await staleAcceptedQuotes(db()) })),
+  repairStaleAcceptedQuotes: staffProcedure("moderation.manage").mutation(async ({ ctx }) => {
+    await assertRecentlyConfirmed(ctx);
+    return db().transaction(async (tx) => {
+      const items = await staleAcceptedQuotes(tx);
+      for (const q of items) await moveStatus(tx, { sm: QUOTE_SM, table: s.quotations, entityType: "quotation", id: q.id, from: "accepted", to: "rejected", by: "admin", actorUserId: ctx.actor.user.id, requestId: q.requestId, set: { decisionReason: AWARD_CANCELLED }, reason: "Repair: every award on this offer was cancelled before signing" });
+      await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "quote.repairCancelledAwards", entityType: "quotation", entityId: items[0]?.id ?? "none", after: { count: items.length, ids: items.map((q) => q.id) } });
+      return { repaired: items.length };
+    });
+  }),
+  missingFiles: staffProcedure("reports.view").query(async () => {
+    const d = db();
+    const [orgs, provs, users] = await Promise.all([
+      d.select({ id: s.organizations.id, name: s.organizations.name, key: s.organizations.logoKey }).from(s.organizations).where(isNotNull(s.organizations.logoKey)),
+      d.select({ id: s.providerProfiles.id, name: s.providerProfiles.displayName, key: s.providerProfiles.logoKey }).from(s.providerProfiles).where(isNotNull(s.providerProfiles.logoKey)),
+      d.select({ id: s.users.id, name: s.users.name, key: s.users.avatarKey }).from(s.users).where(isNotNull(s.users.avatarKey)),
+    ]);
+    const rows = [
+      ...orgs.map((o) => ({ kind: "org_logo" as const, id: String(o.id), name: o.name ?? "", key: o.key })),
+      ...provs.map((p) => ({ kind: "provider_logo" as const, id: String(p.id), name: p.name ?? "", key: p.key })),
+      ...users.map((u) => ({ kind: "user_photo" as const, id: String(u.id), name: u.name ?? "", key: u.key })),
+    ];
+    const missing: Array<{ kind: "org_logo" | "provider_logo" | "user_photo"; id: string; name: string }> = [];
+    for (const r of rows) if (r.key && !(await storageHas(r.key))) missing.push({ kind: r.kind, id: r.id, name: r.name });
+    return { checked: rows.length, missing };
+  }),
+
   operationsOverview: staffProcedure("reports.view").query(async () => {
     const d = db();
     const q = async (sqlq: ReturnType<typeof sql>) => num(await d.execute(sqlq));
@@ -1804,4 +1843,17 @@ export const adminRouter = router({
 export type AdminRouter = typeof adminRouter;
 export async function staffAudit(tx: DbOrTx, userId: number, role: string, action: string, type: string, id: string, reason?: string) {
   await audit(tx, { actorUserId: userId, actorRole: role, action, entityType: type, entityId: id, reason: reason ?? null });
+}
+
+/** Offers still accepted while every award on them is cancelled (and they have at least one). */
+async function staleAcceptedQuotes(d: Pick<ReturnType<typeof db>, "select">) {
+  return d
+    .select({ id: s.quotations.id, quoteNo: s.quotations.quoteNo, requestId: s.quotations.requestId, providerUserId: s.quotations.providerUserId })
+    .from(s.quotations)
+    .where(and(
+      eq(s.quotations.status, "accepted"),
+      sql`EXISTS (SELECT 1 FROM awards a WHERE a.quotationId = ${s.quotations.id})`,
+      sql`NOT EXISTS (SELECT 1 FROM awards a WHERE a.quotationId = ${s.quotations.id} AND a.status <> 'cancelled')`,
+    ))
+    .limit(500);
 }

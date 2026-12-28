@@ -65,5 +65,33 @@
     "date": "2026-12-27T21:07Z",
     "status": "stable",
     "evidence": "Request header layout fix (UI1). Gate passed in 63 s: disk 63.6% (268.4/422 MB, ok), backup pre_b72ffff.sql.gz sha256 9cce1c71..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8360 rows, every table matched), unit tests. Start backup kept on /data/db-exports/pre_b72ffff_20261227T210712.sql.gz (sha256 d43f6a79..., restore-checked). Local: predeploy-local PASS (610 unit, 353/353 integration, build). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, Railway verifier ui-header-b72ffff (95b4e93f) VERIFIED: ok b72ffff 1 true."
+  },
+  {
+    "commit": "1bda16ab21dce83eb08d6e4851313687de826df7",
+    "deployment": "0869a94c-2605-499c-838d-3596b1c8898b",
+    "date": "2026-12-28T08:23Z",
+    "status": "stable",
+    "evidence": "Security fixes AUD-S1 (cross-site tRPC form posts refused) and AUD-S2 (browser protection headers), on top of 386299d (RC-1..RC-17 from another session). Deploy gate passed (disk, backup, integrity, isolated restore, tests). Local: predeploy-local PASS (unit, build, 355/355 integration). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, live check: cross-site logout 403 and session kept, headers present. Railway verifier aud-s1-s2-1bda16a (3a632d53) VERIFIED: ok 403 true."
+  },
+  {
+    "commit": "1df1800d7ecce9fc6144890516cb4f6675de1973",
+    "deployment": "0edd8c1d-2c48-44b4-8635-f9d808e2c822",
+    "date": "2026-12-28T09:28Z",
+    "status": "stable",
+    "evidence": "Fixes RQ-1..RQ-3 and AUD-1,3,4,6,7,8. predeploy-local passed (typecheck, 611 unit, build, 359/359 integration). Deploy gate passed (disk, backup, integrity, isolated restore, tests). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 21550955 VERIFIED (admin.missingFiles for staff, 403 for a buyer, NOT_FOUND for a missing request)."
+  },
+  {
+    "commit": "ac8eaa6c8748ef1040b044366f879e0709bad73b",
+    "deployment": "8b5b63d3-58b4-4c1b-84f7-0fce306e9254",
+    "date": "2026-12-28T09:42Z",
+    "status": "stable",
+    "evidence": "Staff list and repair of offers left accepted after a cancelled award (RQ-2 leftovers); AUD-5 closed. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 234966cc VERIFIED (0 stale offers on the demo, buyer 403 on list and repair, renamed companies show clean names). The repair ran on the demo and found nothing to change."
+  },
+  {
+    "commit": "1f48fd4bb5e0adf21e93dc2b8b2c5267fdeb3704",
+    "deployment": "de483819-26fb-4d5d-b898-cf7b0618becc",
+    "date": "2026-12-28T10:22Z",
+    "status": "stable",
+    "evidence": "Visitor signs in (or creates an account) right after writing a request, then continues the same draft; no nested main on status/invite pages. predeploy-local passed (typecheck, 611 unit, build, 360/360 integration). postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifier 53c86163 VERIFIED (home → write → sign-in note; /request also sends a visitor to sign in). Owner approved this deploy in chat."
   }
 ]
