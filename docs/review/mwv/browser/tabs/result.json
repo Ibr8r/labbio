@@ -1,0 +1,833 @@
+{
+ "buyer": "maryam.buyer@demo.labbio.test",
+ "provider": "owner.arcticpro@demo.labbio.test",
+ "records": [
+  {
+   "requestNo": "LAB-REQ-2026-000001",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000002",
+   "status": "closed",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000003",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000004",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000006",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000007",
+   "status": "completed",
+   "projectNo": "LAB-PRJ-2026-000002",
+   "contractNo": "LAB-CTR-2026-000002",
+   "invoiceNo": "LAB-INV-2026-000002"
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000008",
+   "status": "completed",
+   "projectNo": "LAB-PRJ-2026-000003",
+   "contractNo": "LAB-CTR-2026-000003",
+   "invoiceNo": "LAB-INV-2026-000003"
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000009",
+   "status": "awarded",
+   "projectNo": "LAB-PRJ-2026-000004",
+   "contractNo": "LAB-CTR-2026-000004",
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000010",
+   "status": "cancelled",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000011",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000012",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  },
+  {
+   "requestNo": "LAB-REQ-2026-000013",
+   "status": "published",
+   "projectNo": null,
+   "contractNo": null,
+   "invoiceNo": null
+  }
+ ],
+ "lists": [
+  {
+   "account": "buyer",
+   "name": "requests",
+   "path": "/app/requests",
+   "tabs": [
+    {
+     "tab": "Drafts0",
+     "found": [],
+     "shot": "shots/buyer-requests-req-tab-drafts.jpg"
+    },
+    {
+     "tab": "Published3",
+     "found": [
+      "LAB-REQ-2026-000011",
+      "LAB-REQ-2026-000012",
+      "LAB-REQ-2026-000013"
+     ],
+     "shot": "shots/buyer-requests-req-tab-published.jpg"
+    },
+    {
+     "tab": "Receiving offers3",
+     "found": [
+      "LAB-REQ-2026-000003",
+      "LAB-REQ-2026-000004",
+      "LAB-REQ-2026-000006"
+     ],
+     "shot": "shots/buyer-requests-req-tab-receiving.jpg"
+    },
+    {
+     "tab": "Evaluating1",
+     "found": [
+      "LAB-REQ-2026-000002"
+     ],
+     "shot": "shots/buyer-requests-req-tab-evaluating.jpg"
+    },
+    {
+     "tab": "Closed & cancelled4",
+     "found": [
+      "LAB-REQ-2026-000007",
+      "LAB-REQ-2026-000008",
+      "LAB-REQ-2026-000009",
+      "LAB-REQ-2026-000010"
+     ],
+     "shot": "shots/buyer-requests-req-tab-ended.jpg"
+    },
+    {
+     "tab": "All11",
+     "found": [
+      "LAB-REQ-2026-000002",
+      "LAB-REQ-2026-000003",
+      "LAB-REQ-2026-000004",
+      "LAB-REQ-2026-000006",
+      "LAB-REQ-2026-000007",
+      "LAB-REQ-2026-000008",
+      "LAB-REQ-2026-000009",
+      "LAB-REQ-2026-000010",
+      "LAB-REQ-2026-000011",
+      "LAB-REQ-2026-000012",
+      "LAB-REQ-2026-000013"
+     ],
+     "shot": "shots/buyer-requests-req-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-REQ-2026-000007",
+     "tab": "Closed & cancelled4",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6MWBZ7PNJZ0CH2FSXXJKM",
+     "request": "here"
+    },
+    {
+     "no": "LAB-REQ-2026-000008",
+     "tab": "Closed & cancelled4",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6RAJKDC90CQCEX21A96VF",
+     "request": "here"
+    },
+    {
+     "no": "LAB-REQ-2026-000009",
+     "tab": "Closed & cancelled4",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6W5XEHFZ7D5977GM1773V",
+     "request": "here"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002",
+    "LAB-PRJ-2026-000003",
+    "LAB-CTR-2026-000003",
+    "LAB-INV-2026-000003",
+    "LAB-PRJ-2026-000004",
+    "LAB-CTR-2026-000004"
+   ]
+  },
+  {
+   "account": "buyer",
+   "name": "projects",
+   "path": "/app/projects",
+   "tabs": [
+    {
+     "tab": "Awaiting signature1",
+     "found": [
+      "LAB-PRJ-2026-000004"
+     ],
+     "shot": "shots/buyer-projects-project-tab-sign.jpg"
+    },
+    {
+     "tab": "Awaiting start0",
+     "found": [],
+     "shot": "shots/buyer-projects-project-tab-start.jpg"
+    },
+    {
+     "tab": "In progress0",
+     "found": [],
+     "shot": "shots/buyer-projects-project-tab-progress.jpg"
+    },
+    {
+     "tab": "Awaiting acceptance0",
+     "found": [],
+     "shot": "shots/buyer-projects-project-tab-acceptance.jpg"
+    },
+    {
+     "tab": "Work complete0",
+     "found": [],
+     "shot": "shots/buyer-projects-project-tab-complete.jpg"
+    },
+    {
+     "tab": "Financially closed2",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-PRJ-2026-000003"
+     ],
+     "shot": "shots/buyer-projects-project-tab-closed.jpg"
+    },
+    {
+     "tab": "All3",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-PRJ-2026-000004"
+     ],
+     "shot": "shots/buyer-projects-project-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-PRJ-2026-000002",
+     "tab": "Financially closed2",
+     "href": "/app/projects/:id#row-click",
+     "landed": "/app/projects/01MAZ6PQS5XMBSM0A7D5YRB0A9",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-PRJ-2026-000003",
+     "tab": "Financially closed2",
+     "href": "/app/projects/:id#row-click",
+     "landed": "/app/projects/01MAZ6RQRD5YVJB497C773GMDP",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-PRJ-2026-000004",
+     "tab": "Awaiting signature1",
+     "href": "/app/projects/:id#row-click",
+     "landed": "/app/projects/01MAZ6W6EZ30N4HQYV414MTJRF",
+     "request": "one click (/app/requests/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-REQ-2026-000002",
+    "LAB-REQ-2026-000003",
+    "LAB-REQ-2026-000004",
+    "LAB-REQ-2026-000006",
+    "LAB-REQ-2026-000007",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002",
+    "LAB-REQ-2026-000008",
+    "LAB-CTR-2026-000003",
+    "LAB-INV-2026-000003",
+    "LAB-REQ-2026-000009",
+    "LAB-CTR-2026-000004",
+    "LAB-REQ-2026-000010",
+    "LAB-REQ-2026-000011",
+    "LAB-REQ-2026-000012",
+    "LAB-REQ-2026-000013"
+   ]
+  },
+  {
+   "account": "buyer",
+   "name": "contracts",
+   "path": "/app/contracts",
+   "tabs": [
+    {
+     "tab": "Awaiting signature1",
+     "found": [
+      "LAB-PRJ-2026-000004",
+      "LAB-CTR-2026-000004"
+     ],
+     "shot": "shots/buyer-contracts-contract-tab-sign.jpg"
+    },
+    {
+     "tab": "In force0",
+     "found": [],
+     "shot": "shots/buyer-contracts-contract-tab-active.jpg"
+    },
+    {
+     "tab": "Completed2",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-CTR-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-CTR-2026-000003"
+     ],
+     "shot": "shots/buyer-contracts-contract-tab-done.jpg"
+    },
+    {
+     "tab": "All3",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-CTR-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-CTR-2026-000003",
+      "LAB-PRJ-2026-000004",
+      "LAB-CTR-2026-000004"
+     ],
+     "shot": "shots/buyer-contracts-contract-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-CTR-2026-000002",
+     "tab": "Completed2",
+     "href": "/app/contracts/:id",
+     "landed": "/app/contracts/01MAZ6PQS4J63GHSAQ530M2JZN",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-CTR-2026-000003",
+     "tab": "Completed2",
+     "href": "/app/contracts/:id",
+     "landed": "/app/contracts/01MAZ6RQRCVRSKATW4JCBDMB3M",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-CTR-2026-000004",
+     "tab": "Awaiting signature1",
+     "href": "/app/contracts/:id",
+     "landed": "/app/contracts/01MAZ6W6EXF0Q8JY561GGQ5RJ3",
+     "request": "one click (/app/requests/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-REQ-2026-000002",
+    "LAB-REQ-2026-000003",
+    "LAB-REQ-2026-000004",
+    "LAB-REQ-2026-000006",
+    "LAB-REQ-2026-000007",
+    "LAB-INV-2026-000002",
+    "LAB-REQ-2026-000008",
+    "LAB-INV-2026-000003",
+    "LAB-REQ-2026-000009",
+    "LAB-REQ-2026-000010",
+    "LAB-REQ-2026-000011",
+    "LAB-REQ-2026-000012",
+    "LAB-REQ-2026-000013"
+   ]
+  },
+  {
+   "account": "buyer",
+   "name": "invoices",
+   "path": "/app/invoices",
+   "tabs": [
+    {
+     "tab": "Overdue0",
+     "found": [],
+     "shot": "shots/buyer-invoices-invoice-tab-overdue.jpg"
+    },
+    {
+     "tab": "Due0",
+     "found": [],
+     "shot": "shots/buyer-invoices-invoice-tab-due.jpg"
+    },
+    {
+     "tab": "Paid2",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-INV-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-INV-2026-000003"
+     ],
+     "shot": "shots/buyer-invoices-invoice-tab-paid.jpg"
+    },
+    {
+     "tab": "All2",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-INV-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-INV-2026-000003"
+     ],
+     "shot": "shots/buyer-invoices-invoice-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-INV-2026-000002",
+     "tab": "Paid2",
+     "href": "/app/invoices/:id",
+     "landed": "/app/invoices/01MAZ6QEE81HFW3Y8KBMY3SR46",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-INV-2026-000003",
+     "tab": "Paid2",
+     "href": "/app/invoices/:id",
+     "landed": "/app/invoices/01MAZ6T95ZQAGDDZZ8GYV0RMC3",
+     "request": "one click (/app/requests/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-REQ-2026-000002",
+    "LAB-REQ-2026-000003",
+    "LAB-REQ-2026-000004",
+    "LAB-REQ-2026-000006",
+    "LAB-REQ-2026-000007",
+    "LAB-CTR-2026-000002",
+    "LAB-REQ-2026-000008",
+    "LAB-CTR-2026-000003",
+    "LAB-REQ-2026-000009",
+    "LAB-PRJ-2026-000004",
+    "LAB-CTR-2026-000004",
+    "LAB-REQ-2026-000010",
+    "LAB-REQ-2026-000011",
+    "LAB-REQ-2026-000012",
+    "LAB-REQ-2026-000013"
+   ]
+  },
+  {
+   "account": "buyer",
+   "name": "transactions",
+   "path": "/app/transactions",
+   "tabs": [
+    {
+     "tab": "Active8",
+     "found": [
+      "LAB-REQ-2026-000002",
+      "LAB-REQ-2026-000003",
+      "LAB-REQ-2026-000004",
+      "LAB-REQ-2026-000006",
+      "LAB-REQ-2026-000009",
+      "LAB-REQ-2026-000011",
+      "LAB-REQ-2026-000012",
+      "LAB-REQ-2026-000013"
+     ],
+     "shot": "shots/buyer-transactions-tx-tab-active.jpg"
+    },
+    {
+     "tab": "Waiting for me3",
+     "found": [
+      "LAB-REQ-2026-000002",
+      "LAB-REQ-2026-000008",
+      "LAB-REQ-2026-000009"
+     ],
+     "shot": "shots/buyer-transactions-tx-tab-waiting.jpg"
+    },
+    {
+     "tab": "On hold0",
+     "found": [],
+     "shot": "shots/buyer-transactions-tx-tab-held.jpg"
+    },
+    {
+     "tab": "Closed3",
+     "found": [
+      "LAB-REQ-2026-000007",
+      "LAB-REQ-2026-000008",
+      "LAB-REQ-2026-000010"
+     ],
+     "shot": "shots/buyer-transactions-tx-tab-closed.jpg"
+    },
+    {
+     "tab": "All11",
+     "found": [
+      "LAB-REQ-2026-000002",
+      "LAB-REQ-2026-000003",
+      "LAB-REQ-2026-000004",
+      "LAB-REQ-2026-000006",
+      "LAB-REQ-2026-000007",
+      "LAB-REQ-2026-000008",
+      "LAB-REQ-2026-000009",
+      "LAB-REQ-2026-000010",
+      "LAB-REQ-2026-000011",
+      "LAB-REQ-2026-000012",
+      "LAB-REQ-2026-000013"
+     ],
+     "shot": "shots/buyer-transactions-tx-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-REQ-2026-000007",
+     "tab": "Closed3",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6MWBZ7PNJZ0CH2FSXXJKM",
+     "request": "here"
+    },
+    {
+     "no": "LAB-REQ-2026-000008",
+     "tab": "Closed3",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6RAJKDC90CQCEX21A96VF",
+     "request": "here"
+    },
+    {
+     "no": "LAB-REQ-2026-000009",
+     "tab": "Active8",
+     "href": "/app/requests/:id",
+     "landed": "/app/requests/01MAZ6W5XEHFZ7D5977GM1773V",
+     "request": "here"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002",
+    "LAB-PRJ-2026-000003",
+    "LAB-CTR-2026-000003",
+    "LAB-INV-2026-000003",
+    "LAB-PRJ-2026-000004",
+    "LAB-CTR-2026-000004"
+   ]
+  },
+  {
+   "account": "buyer",
+   "name": "pending",
+   "path": "/app/pending",
+   "tabs": [
+    {
+     "tab": "(no tabs)",
+     "found": [
+      "LAB-REQ-2026-000002",
+      "LAB-PRJ-2026-000003",
+      "LAB-CTR-2026-000004"
+     ],
+     "shot": "shots/buyer-pending-page.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-PRJ-2026-000003",
+     "tab": "(no tabs)",
+     "href": "/app/projects/:id?tab=billing",
+     "landed": "/app/projects/01MAZ6RQRD5YVJB497C773GMDP",
+     "request": "one click (/app/requests/:id)"
+    },
+    {
+     "no": "LAB-CTR-2026-000004",
+     "tab": "(no tabs)",
+     "href": "/app/contracts/:id",
+     "landed": "/app/contracts/01MAZ6W6EXF0Q8JY561GGQ5RJ3",
+     "request": "one click (/app/requests/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000001",
+    "LAB-REQ-2026-000003",
+    "LAB-REQ-2026-000004",
+    "LAB-REQ-2026-000006",
+    "LAB-REQ-2026-000007",
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002",
+    "LAB-REQ-2026-000008",
+    "LAB-CTR-2026-000003",
+    "LAB-INV-2026-000003",
+    "LAB-REQ-2026-000009",
+    "LAB-PRJ-2026-000004",
+    "LAB-REQ-2026-000010",
+    "LAB-REQ-2026-000011",
+    "LAB-REQ-2026-000012",
+    "LAB-REQ-2026-000013"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "quotes",
+   "path": "/provider/quotes",
+   "tabs": [
+    {
+     "tab": "(no tabs)",
+     "found": [
+      "LAB-REQ-2026-000007"
+     ],
+     "shot": "shots/provider-quotes-page.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-REQ-2026-000007",
+     "tab": "(no tabs)",
+     "href": "/provider/contracts",
+     "landed": "/provider/contracts",
+     "request": "no link to the request page"
+    }
+   ],
+   "missing": [
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "projects",
+   "path": "/provider/projects",
+   "tabs": [
+    {
+     "tab": "Awaiting signature0",
+     "found": [],
+     "shot": "shots/provider-projects-project-tab-sign.jpg"
+    },
+    {
+     "tab": "Awaiting start0",
+     "found": [],
+     "shot": "shots/provider-projects-project-tab-start.jpg"
+    },
+    {
+     "tab": "In progress0",
+     "found": [],
+     "shot": "shots/provider-projects-project-tab-progress.jpg"
+    },
+    {
+     "tab": "Awaiting acceptance0",
+     "found": [],
+     "shot": "shots/provider-projects-project-tab-acceptance.jpg"
+    },
+    {
+     "tab": "Work complete0",
+     "found": [],
+     "shot": "shots/provider-projects-project-tab-complete.jpg"
+    },
+    {
+     "tab": "Financially closed1",
+     "found": [
+      "LAB-PRJ-2026-000002"
+     ],
+     "shot": "shots/provider-projects-project-tab-closed.jpg"
+    },
+    {
+     "tab": "All1",
+     "found": [
+      "LAB-PRJ-2026-000002"
+     ],
+     "shot": "shots/provider-projects-project-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-PRJ-2026-000002",
+     "tab": "Financially closed1",
+     "href": "/provider/projects/:id#row-click",
+     "landed": "/provider/projects/01MAZ6PQS5XMBSM0A7D5YRB0A9",
+     "request": "one click (/provider/opportunities/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000007",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "contracts",
+   "path": "/provider/contracts",
+   "tabs": [
+    {
+     "tab": "Awaiting signature0",
+     "found": [],
+     "shot": "shots/provider-contracts-contract-tab-sign.jpg"
+    },
+    {
+     "tab": "In force0",
+     "found": [],
+     "shot": "shots/provider-contracts-contract-tab-active.jpg"
+    },
+    {
+     "tab": "Completed1",
+     "found": [
+      "LAB-REQ-2026-000007",
+      "LAB-CTR-2026-000002"
+     ],
+     "shot": "shots/provider-contracts-contract-tab-done.jpg"
+    },
+    {
+     "tab": "All1",
+     "found": [
+      "LAB-REQ-2026-000007",
+      "LAB-CTR-2026-000002"
+     ],
+     "shot": "shots/provider-contracts-contract-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-CTR-2026-000002",
+     "tab": "Completed1",
+     "href": "/provider/contracts/:id",
+     "landed": "/provider/contracts/01MAZ6PQS4J63GHSAQ530M2JZN",
+     "request": "one click (/provider/opportunities/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-PRJ-2026-000002",
+    "LAB-INV-2026-000002"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "invoices",
+   "path": "/provider/invoices",
+   "tabs": [
+    {
+     "tab": "Overdue0",
+     "found": [],
+     "shot": "shots/provider-invoices-invoice-tab-overdue.jpg"
+    },
+    {
+     "tab": "Due0",
+     "found": [],
+     "shot": "shots/provider-invoices-invoice-tab-due.jpg"
+    },
+    {
+     "tab": "Paid1",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-INV-2026-000002"
+     ],
+     "shot": "shots/provider-invoices-invoice-tab-paid.jpg"
+    },
+    {
+     "tab": "All1",
+     "found": [
+      "LAB-PRJ-2026-000002",
+      "LAB-INV-2026-000002"
+     ],
+     "shot": "shots/provider-invoices-invoice-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-INV-2026-000002",
+     "tab": "Paid1",
+     "href": "/provider/projects/:id",
+     "landed": "/provider/projects/01MAZ6PQS5XMBSM0A7D5YRB0A9",
+     "request": "one click (/provider/opportunities/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-REQ-2026-000007",
+    "LAB-CTR-2026-000002"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "transactions",
+   "path": "/provider/transactions",
+   "tabs": [
+    {
+     "tab": "Active1",
+     "found": [],
+     "shot": "shots/provider-transactions-tx-tab-active.jpg"
+    },
+    {
+     "tab": "Waiting for me0",
+     "found": [],
+     "shot": "shots/provider-transactions-tx-tab-waiting.jpg"
+    },
+    {
+     "tab": "On hold0",
+     "found": [],
+     "shot": "shots/provider-transactions-tx-tab-held.jpg"
+    },
+    {
+     "tab": "Closed1",
+     "found": [
+      "LAB-REQ-2026-000007"
+     ],
+     "shot": "shots/provider-transactions-tx-tab-closed.jpg"
+    },
+    {
+     "tab": "All2",
+     "found": [
+      "LAB-REQ-2026-000007"
+     ],
+     "shot": "shots/provider-transactions-tx-tab-all.jpg"
+    }
+   ],
+   "follow": [
+    {
+     "no": "LAB-REQ-2026-000007",
+     "tab": "Closed1",
+     "href": "/provider/projects/:id",
+     "landed": "/provider/projects/01MAZ6PQS5XMBSM0A7D5YRB0A9",
+     "request": "one click (/provider/opportunities/:id)"
+    }
+   ],
+   "missing": [
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002"
+   ]
+  },
+  {
+   "account": "provider",
+   "name": "pending",
+   "path": "/provider/pending",
+   "tabs": [
+    {
+     "tab": "(no tabs)",
+     "found": [],
+     "shot": "shots/provider-pending-page.jpg"
+    }
+   ],
+   "follow": [],
+   "missing": [
+    "LAB-REQ-2026-000007",
+    "LAB-PRJ-2026-000002",
+    "LAB-CTR-2026-000002",
+    "LAB-INV-2026-000002"
+   ]
+  }
+ ],
+ "problems": [
+  "provider quotes: from LAB-REQ-2026-000007 ((no tabs)) → /provider/contracts: no link to the request page"
+ ]
+}
