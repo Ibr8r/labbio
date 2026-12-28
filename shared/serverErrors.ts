@@ -565,6 +565,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Too many codes were requested from this network. Try again later": "طُلبت رموز كثيرة من هذه الشبكة. حاول لاحقاً",
   "Too many providers": "عدد المزوّدين كبير جداً",
   "Too many requests, please retry later": "طلبات كثيرة، حاول بعد قليل",
+  "Too many actions from this account in one minute. Wait a moment, then try again.": "عمليات كثيرة من هذا الحساب خلال دقيقة واحدة. انتظر قليلاً ثم حاول مجدداً.",
   "Total must be greater than zero": "يجب أن يكون الإجمالي أكبر من صفر",
   "Unknown billing period": "فترة فوترة غير معروفة",
   "Unknown branch": "فرع غير معروف",

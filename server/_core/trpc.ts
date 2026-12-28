@@ -5,6 +5,8 @@ import type { TrpcContext } from "./context";
 import { safeErrorShape } from "./errorShape";
 import { bumpDataEpoch } from "./dataEpoch";
 import { observing, recordProcedure } from "./testObserver";
+import { countCall } from "./accountRateLimit";
+import { ENV } from "./env";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -33,7 +35,20 @@ const observe = t.middleware(async ({ ctx, type, path, next }) => {
   recordProcedure(path, type, r.ok, r.ok ? undefined : (r as { error: TRPCError }).error.code, !!ctx.user, ctx.user?.role === "admin");
   return r;
 });
-const base = t.procedure.use(observe).use(readOnlyGuard);
+/** Phase 4: the general per-account (visitors: per-address) limit per minute, before any work (accountRateLimit.ts). */
+const accountLimit = t.middleware(async ({ ctx, type, next }) => {
+  countCall({ userId: ctx.user?.id ?? null, ip: ctx.user ? null : clientAddress(ctx.req) }, type);
+  return next();
+});
+function clientAddress(req: TrpcContext["req"] | undefined): string | null {
+  if (!req) return null;
+  const hops = ENV.trustedProxyHops;
+  const xff = req.headers?.["x-forwarded-for"];
+  const list = (Array.isArray(xff) ? xff.join(",") : String(xff ?? "")).split(",").map((v) => v.trim()).filter(Boolean);
+  if (hops > 0 && list.length) return list[Math.max(0, list.length - hops)] ?? null;
+  return req.ip ?? req.socket?.remoteAddress ?? null;
+}
+const base = t.procedure.use(observe).use(accountLimit).use(readOnlyGuard);
 
 export const publicProcedure = base;
 
