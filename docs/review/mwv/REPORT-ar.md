@@ -7,13 +7,13 @@
 
 | الحالات | نجح | فشل | خطأ معروف | فجوة | لم يُختبر | نسبة النجاح الفعلية |
 |---|---|---|---|---|---|---|
-| 86 | 86 | 0 | 0 | 0 | 0 | 100% |
+| 87 | 87 | 0 | 0 | 0 | 0 | 100% |
 
 ## التغطية حسب القسم
 
 | القسم | الحالات | نجح | فشل | خطأ معروف | فجوة | لم يُختبر | النسبة |
 |---|---|---|---|---|---|---|---|
-| دورات العمل (WF) | 24 | 24 | 0 | 0 | 0 | 0 | 100% |
+| دورات العمل (WF) | 25 | 25 | 0 | 0 | 0 | 0 | 100% |
 | الاستثناءات (EX) | 28 | 28 | 0 | 0 | 0 | 0 | 100% |
 | التدقيق المالي (FIN) | 8 | 8 | 0 | 0 | 0 | 0 | 100% |
 | الأمن والعزل (SEC) | 8 | 8 | 0 | 0 | 0 | 0 | 100% |
@@ -29,10 +29,10 @@
 
 | نوع الطلب | الحالات | نجح | فشل | خطأ معروف | فجوة | لم يُختبر | النسبة |
 |---|---|---|---|---|---|---|---|
-| خدمة (service) | 54 | 54 | 0 | 0 | 0 | 0 | 100% |
-| توريد (supply) | 9 | 9 | 0 | 0 | 0 | 0 | 100% |
-| إيجار (rental) | 4 | 4 | 0 | 0 | 0 | 0 | 100% |
-| صيانة دورية (recurring) | 4 | 4 | 0 | 0 | 0 | 0 | 100% |
+| خدمة (service) | 55 | 55 | 0 | 0 | 0 | 0 | 100% |
+| توريد (supply) | 10 | 10 | 0 | 0 | 0 | 0 | 100% |
+| إيجار (rental) | 5 | 5 | 0 | 0 | 0 | 0 | 100% |
+| صيانة دورية (recurring) | 5 | 5 | 0 | 0 | 0 | 0 | 100% |
 | عابر لكل الأنواع (—) | 17 | 17 | 0 | 0 | 0 | 0 | 100% |
 
 ### نوع الطلب × طريقة المنافسة (دورات العمل الكاملة WF-*)
@@ -177,6 +177,7 @@
 | WF-MAINT-PLAN | WF | recurring | rfq | مشترٍ + مزوّد | — | اقتراح خطة؛ قبولها؛ زيارات وتأكيدها؛ فاتورة الفترة | فاتورة واحدة لكل فترة وزيارات بحالاتها | 7 اختبار نجح (اختبار قبول قائم) | نجح | server/integration.acceptance.test.ts | high | server/services/maintenance.ts |
 | WF-PRODUCTS | WF | supply | rfq | مشترٍ + تاجر | تاجر بمخزون | عرض مرتبط بالكتالوج؛ ترسية وشحن؛ طلب إرجاع وقبوله واستلامه | المخزون والحالات صحيحة | 11 اختبار نجح (اختبار قبول قائم) | نجح | server/integration.acceptance.test.ts | high | server/services/supplier.ts |
 | WF-PACKAGE | WF | service | rfq (package) | مشترٍ + مزوّد | باقة منشورة | طلب الباقة؛ ترسية تلقائية بسعرها | العقد بسعر الباقة | 24 اختبار نجح (اختبار قبول قائم) | نجح | server/integration.acceptance.test.ts | medium | server/services/packages.ts |
+| WF-KINDS | WF | service/supply/rental/recurring | rfq | مشترٍ + مزوّد لكل نوع | مزوّد في تصنيف كل نوع | نشر الطلب بنوع لا يطابق النوع الفرعي؛ ظهوره للمزوّد؛ عرض وترسية | الخادم يأخذ النوع من النوع الفرعي ويحفظه، والعقد من نوعه (عقد خدمة، أمر شراء، عقد إيجار) | 9 kinds published with a mismatched type: the server set the kind's type, kept the kind, matched a provider of that type, awarded the right contract: purchase→supply/purchase_order, supply→supply/purchase_order, service→service/service_contract, recurring→recurring/service_contract, rental→rental/rental_agreement, purchase_install→supply/purchase_order, rental_install→rental/rental_agreement, project→service/service_contract, supply_agreement→recurring/service_contract; invariants clean | نجح | results-integration.jsonl | medium | shared/requestTypes.ts، server/services/requests.ts |
 | WF-SUBCONTRACT | WF | service/supply | rfq | مزوّد كمشترٍ | مشروع قائم | طلب من الباطن؛ عرض وترسية | العميل الأصلي لا يرى مواد المزوّد | 3 اختبار نجح (اختبار قبول قائم) | نجح | server/integration.acceptance.test.ts | medium | server/services/sourcing.ts |
 | EX-CANCEL-REOPEN | EX | service | rfq | مشترٍ + مزوّدان | طلب بعرضين | إلغاء الطلب؛ محاولة الترسية والتعديل والتمديد؛ طلب آخر ينتهي موعده ثم يُمدد | العروض تُغلق والمزوّدون يُبلَّغون، كل محاولة على الملغى تُرفض دون كتابة، والمنتهي يعود منشوراً | cancelled with offers closed; award/extend/second cancel/new offer refused with nothing written; closed-without-offer request reopened by extension | نجح | results-integration.jsonl | high | server/services/requests.ts، server/domain/statemachine.ts |
 | EX-WITHDRAW | EX | service | rfq | مزوّد + مشترٍ | عرض مقدَّم | سحب العرض؛ محاولة الترسية عليه؛ تقديم عرض جديد قبل موعد الإغلاق؛ سحب عرض آخر ثم محاولة تقديمه بعد الموعد | الترسية على المسحوب مرفوضة؛ العرض الجديد قبل الموعد يُقبل على الصف نفسه (إصدار جديد مع بقاء السحب في السجل)؛ بعد الموعد يُرفض دون كتابة | withdrawn offer cannot be awarded; within the offer period a new offer after withdrawal is accepted on the same row (submitted, version 2, versions 1 and 2 kept, withdrawal in the audit, response metric not counted twice); after the deadline a new offer is refused and nothing is written | نجح | results-integration.jsonl | high | server/services/quotes.ts |

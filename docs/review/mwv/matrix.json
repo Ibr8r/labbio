@@ -699,6 +699,30 @@
     "gap": null
   },
   {
+    "id": "WF-KINDS",
+    "section": "WF",
+    "requestType": "service/supply/rental/recurring",
+    "mode": "rfq",
+    "role": "مشترٍ + مزوّد لكل نوع",
+    "pre": "مزوّد في تصنيف كل نوع",
+    "steps": [
+      "نشر الطلب بنوع لا يطابق النوع الفرعي",
+      "ظهوره للمزوّد",
+      "عرض وترسية"
+    ],
+    "expected": "الخادم يأخذ النوع من النوع الفرعي ويحفظه، والعقد من نوعه (عقد خدمة، أمر شراء، عقد إيجار)",
+    "actual": "9 kinds published with a mismatched type: the server set the kind's type, kept the kind, matched a provider of that type, awarded the right contract: purchase→supply/purchase_order, supply→supply/purchase_order, service→service/service_contract, recurring→recurring/service_contract, rental→rental/rental_agreement, purchase_install→supply/purchase_order, rental_install→rental/rental_agreement, project→service/service_contract, supply_agreement→recurring/service_contract; invariants clean",
+    "status": "pass",
+    "evidence": "results-integration.jsonl",
+    "severity": "medium",
+    "files": [
+      "shared/requestTypes.ts",
+      "server/services/requests.ts"
+    ],
+    "bug": null,
+    "gap": null
+  },
+  {
     "id": "WF-SUBCONTRACT",
     "section": "WF",
     "requestType": "service/supply",

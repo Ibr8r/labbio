@@ -335,3 +335,42 @@ suite("MWV workflows — features", () => {
     actual("reader/finance cannot publish or award; procurement → pending_approval; self-approval refused; approver approves; owner awards & signs; finance pays and sees the invoice paid; reader refused on invoices (quote.view/reports.view only)");
   });
 });
+
+/**
+ * Request kinds: what the buyer says they want (purchase, purchase with installation, integrated project, …). Each runs on
+ * one of the four request types: the server sets the type from the kind, whatever type the client sent, keeps the kind, and
+ * the award gives that type's contract. Kinds with installation add it to what matching looks for.
+ */
+suite("MWV request kinds", () => {
+  mwvIt("WF-KINDS", async ({ actual }) => {
+    const { REQUEST_KINDS, typeForKind } = await import("../../shared/requestTypes");
+    const notes: string[] = [];
+    for (const kind of REQUEST_KINDS) {
+      const type = typeForKind(kind) as Kind;
+      const buyer = await w.buyer(`kind-${kind}`);
+      const prov = await w.provider(`kind-${kind}`, CAT[type]);
+      const rental = type === "rental";
+      // the client sends a type that does not fit the kind: the kind decides
+      const wrong = type === "service" ? "supply" : "service";
+      const items = [{ description: `MWV ${kind} line`, quantity: "2", unit: rental ? "month" : "unit", alternativesAllowed: false, isMandatory: true, sortOrder: 0, ...(rental ? { rentalPeriodValue: 2, rentalPeriodUnit: "month" } : {}) }];
+      const pub = (await buyer.c.request.publish(reqInput(w.cat[CAT[type]], { requestType: wrong, requestKind: kind, items, title: `MWV kind ${kind} ${Date.now().toString(36)}` }))) as { id: string; status: string };
+      expect(pub.status).toBe("published");
+      const row = (await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, pub.id)))[0];
+      expect(row.requestType).toBe(type);
+      expect(row.requestKind).toBe(kind);
+      // the provider in the type's category sees it, and the buyer's view keeps the kind
+      const opp = (await prov.c.request.opportunities({ page: 1, pageSize: 50, dir: "desc" } as never)) as { items: Array<{ id: string }> };
+      expect(opp.items.some((x) => x.id === pub.id)).toBe(true);
+      expect(((await buyer.c.request.get({ id: pub.id })) as { requestKind: string | null }).requestKind).toBe(kind);
+      const it = await reqItems(pub.id);
+      const q = await quoteFor(prov.c, pub.id, it.map((x) => ({ description: x.description, quantity: String(x.quantity), unitPrice: "250.00", requestItemId: x.id })), { pricingModel: rental ? "unit_rental" : "fixed" });
+      const a = (await buyer.c.award.accept({ quotationId: q, confirm: true })) as { contractId: string };
+      const ct = (await db().select().from(s.contracts).where(eq(s.contracts.id, a.contractId)))[0];
+      expect(ct.type).toBe(CONTRACT[type]);
+      expect(await checkInvariants([pub.id])).toEqual([]);
+      notes.push(`${kind}→${type}/${ct.type}`);
+    }
+    actual(`${REQUEST_KINDS.length} kinds published with a mismatched type: the server set the kind's type, kept the kind, matched a provider of that type, awarded the right contract: ${notes.join(", ")}; invariants clean`);
+  }, 300_000);
+});
+
