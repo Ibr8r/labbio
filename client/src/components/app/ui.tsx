@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   X,
   FileText,
 } from "lucide-react";
+import { Link } from "wouter";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,33 +41,15 @@ import {
 
 /* ---------------------------------------------------------------- brand */
 
+/** LabiBid app icon (navy tile, white ب, mint dot). */
 export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 40 40"
-      className={cn("size-8 shrink-0", className)}
-      aria-hidden="true"
-    >
-      <rect width="40" height="40" rx="11" fill="#10243D" />
-      <circle
-        cx="20"
-        cy="20"
-        r="10.5"
-        fill="none"
-        stroke="#0D9488"
-        strokeWidth="2.6"
-      />
-      <circle cx="20" cy="20" r="4.6" fill="#0D9488" />
-      <path
-        d="M20 9.5v3M20 27.5v3M9.5 20h3M27.5 20h3"
-        stroke="#ffffff"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <img src="/labibid-icon.png" alt="" aria-hidden="true" width={32} height={32} className={cn("size-8 shrink-0 rounded-[9px]", className)} />;
 }
 
+/**
+ * LabiBid lockup (symbol + لبيبد + LabiBid). The navy/teal file sits on light backgrounds and the
+ * white/mint file on dark ones (`inverted`, or the site's dark mode).
+ */
 export function Wordmark({
   className,
   inverted = false,
@@ -74,19 +57,17 @@ export function Wordmark({
   className?: string;
   inverted?: boolean;
 }) {
+  const img = "h-10 w-auto shrink-0";
   return (
-    <span
-      className={cn("inline-flex items-center gap-2 select-none", className)}
-    >
-      <LogoMark />
-      <span
-        className={cn(
-          "text-[1.35rem] font-extrabold lowercase tracking-tight leading-none",
-          inverted ? "text-white" : "text-navy dark:text-white"
-        )}
-      >
-        lab<span className={inverted ? "text-[#2dd4bf]" : "text-teal dark:text-[#2dd4bf]"}>bio</span>
-      </span>
+    <span className={cn("inline-flex items-center select-none", className)} data-testid="brand-logo">
+      {inverted ? (
+        <img src="/labibid-logo-dark.png" alt="LabiBid لبيبد" width={97} height={40} className={img} />
+      ) : (
+        <>
+          <img src="/labibid-logo.png" alt="LabiBid لبيبد" width={97} height={40} className={cn(img, "dark:hidden")} />
+          <img src="/labibid-logo-dark.png" alt="LabiBid لبيبد" width={97} height={40} className={cn(img, "hidden dark:block")} />
+        </>
+      )}
     </span>
   );
 }
@@ -111,17 +92,13 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "mb-6 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between",
-        className
-      )}
-    >
+    <div className={cn("mb-6", className)}>
+      {back && <div className="mb-3 min-w-0">{back}</div>}
+      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
       <div className="min-w-0 sm:flex-[1_1_20rem]">
-        {back && <div className="mb-2">{back}</div>}
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-[1.7rem]">
-            {title}
+            {typeof title === "string" ? <span dir="auto">{title}</span> : title}
           </h1>
           {badge}
         </div>
@@ -134,6 +111,7 @@ export function PageHeader({
       {actions && (
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
       )}
+      </div>
     </div>
   );
 }
@@ -267,6 +245,7 @@ export function StatCard({
   icon,
   tone = "default",
   className,
+  href,
 }: {
   label: ReactNode;
   value: ReactNode;
@@ -274,6 +253,8 @@ export function StatCard({
   icon?: ReactNode;
   tone?: "default" | "teal" | "gold" | "danger";
   className?: string;
+  /** The list the figure counts: the whole card opens it. */
+  href?: string;
 }) {
   const tones = {
     default: "bg-navy/5 text-navy dark:bg-white/10 dark:text-white",
@@ -281,8 +262,8 @@ export function StatCard({
     gold: "bg-gold/15 text-[#8a6d12] dark:text-gold",
     danger: "bg-destructive/10 text-destructive",
   } as const;
-  return (
-    <div className={cn("surface p-4 shadow-xs sm:p-5", className)}>
+  const body = (
+    <>
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-medium text-muted-foreground">{label}</p>
         {icon && (
@@ -303,7 +284,12 @@ export function StatCard({
         {value}
       </p>
       {hint && <div className="mt-1 text-xs text-muted-foreground">{hint}</div>}
-    </div>
+    </>
+  );
+  return href ? (
+    <Link href={href} className={cn("surface block p-4 shadow-xs transition-colors hover:border-teal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5", className)} data-testid="stat-link">{body}</Link>
+  ) : (
+    <div className={cn("surface p-4 shadow-xs sm:p-5", className)}>{body}</div>
   );
 }
 
@@ -426,6 +412,11 @@ const URGENT_STATUS = new Set(["overdue", "late"]);
 const Dot = () => <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot)]" />;
 
 export type StatusKind =
+  | "plan"
+  | "milestone"
+  | "change"
+  | "return"
+  | "claim"
   | "request"
   | "quote"
   | "project"
@@ -437,6 +428,20 @@ export type StatusKind =
   | "dispute"
   | "ticket"
   | "auction";
+
+/**
+ * W9: the one source for a status's name, the `st.<kind>.<status>` dictionary. Every screen asks here, so a status
+ * reads the same in the badge, the hub cards, the lists and the timeline. Unknown values show as they are.
+ */
+export function useStatusText() {
+  const { t } = useI18n();
+  return useCallback((kind: StatusKind, status: string | null | undefined) => {
+    if (!status) return "—";
+    const key = `st.${kind}.${status}`;
+    const v = t(key);
+    return v === key ? status : v;
+  }, [t]);
+}
 
 export function StatusBadge({
   kind,
@@ -765,7 +770,8 @@ export function SimpleSelect({
     <Select
       // Keep Radix controlled for the component lifetime. An empty value is
       // represented by a stable sentinel instead of switching to undefined.
-      value={value === "" ? EMPTY_OPT : value}
+      // (with no empty option, "" shows the placeholder: nothing chosen yet)
+      value={value === "" && empty ? EMPTY_OPT : value}
       onValueChange={v => {
         if (!empty && (!v || v === EMPTY_OPT)) return;
         onChange(v === EMPTY_OPT ? "" : v);
@@ -862,6 +868,7 @@ export function FileUploader({
   docType,
   note,
   orgId,
+  projectId,
   value,
   onChange,
   accept,
@@ -881,6 +888,7 @@ export function FileUploader({
   docType?: string;
   note?: string;
   orgId?: string;
+  projectId?: string;
   value: UploadedFile[];
   onChange: (files: UploadedFile[]) => void;
   accept?: string;
@@ -919,6 +927,7 @@ export function FileUploader({
         docType,
         note,
         orgId,
+        projectId,
       });
       for (const f of out)
         if (f.warning) toast.warning(`${f.name}: ${f.warning}`);
@@ -997,8 +1006,8 @@ export function FileUploader({
               </span>
               <button
                 type="button"
-                className="rounded p-1 hover:bg-muted"
-                aria-label={`remove ${f.name}`}
+                className="grid size-8 place-items-center rounded hover:bg-muted"
+                aria-label={`${L("إزالة", "Remove")}: ${f.name}`}
                 onClick={() => onChange(value.filter(x => x.id !== f.id))}
               >
                 <X className="size-4" />

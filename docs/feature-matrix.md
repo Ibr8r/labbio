@@ -1,4 +1,4 @@
-# Feature matrix — 2026-12-15
+# Feature matrix — 2026-12-15, platform rows updated 2026-12-27 (R5)
 
 **Implemented:** yes = source path exists; partial = subset/known gap; no = not found. **Tested:** yes = a matching test assertion is present in reviewed source; partial = selected assertions only; not yet = no adequate test located. This is a feature-coverage matrix, not a claim that every path is production-ready. Runtime evidence is summarized in [test-results.md](test-results.md).
 
@@ -9,7 +9,7 @@ Phase 0 = foundation/rules; 1 = discovery/onboarding/catalog; 2 = request/quote/
 | Catalog 22 top / 112 sub / 502 services | 1 | yes | partial | `seed/catalog.json` and seed verified structurally; 43 integration assertions include seed rerun/demo isolation, not every service/category. Names/regulatory correctness not independently reviewed. |
 | Catalog public tree/flat/search/get/regions/countries/tax rules/public info | 1 | yes | partial | `services/catalog.ts`; category tree dynamic fields/search. No pre-award provider directory. |
 | Admin catalog create/update/merge | 1/4 | partial | partial | CRUD + audited merge. Merge moves direct children/deactivates source/updates direct request category; recursive descendant paths/levels and deeper request reclassification not a complete reparent engine. |
-| Manus OAuth authentication/session/logout | 1 | yes | yes | Platform tests/session/logout; OAuth provider connectivity and production cookies not locally verified. Manus only. |
+| Sign-in by email or phone code, sessions, logout, signed-in devices | 1 | yes | yes | Independent of Manus since the independence work (`server/services/auth/emailOtp.ts`, `phoneOtp.ts`, `sessions.ts`). Email/SMS delivery needs provider keys; on the demo codes go to the dev mailbox. |
 | Demo login + demo users | 1 | yes | yes | HTTP test checks production 404; actual demo seed not run by docs agent. Seed has fictional users/privileged staff. |
 | Buyer onboarding/profile | 1 | yes | not yet | `buyer.completeOnboarding`, preferences/workspace; UI completeness unverified. |
 | Provider onboarding/business types/profile/docs/verification | 1 | yes | partial | Integration approves profiles/staff verification; portfolio/license authenticity not verified. Private storage configured externally. |
@@ -50,11 +50,17 @@ Phase 0 = foundation/rules; 1 = discovery/onboarding/catalog; 2 = request/quote/
 | PDF Arabic/English/bidi/font embedding | 3/4 | yes | partial | PDFKit+Bidi/Fontkit, selectable text; quotation AR/EN and sealed zeroing in integration. All docs/visual/bidi/page-break cases unverified. |
 | Admin console APIs (staff-only) | 4 | yes | yes | Verification/users/catalog/CMS/flags/settings/audit/report/moderation; non-staff rejection asserted. Final browser smoke includes admin routes. |
 | CMS/FAQ/help/legal drafts | 1/4 | yes | not yet | Seeded 15 pages and CMS APIs; legal/policy drafts needsLegalReview. Not legally approved content. |
+| One money engine (amounts, VAT, discounts, allocation in fils) | 3 | yes | yes | `shared/money.ts` (R1, R5-1); unit tests on rounding and allocation; integration totals across award, contract, invoice and payment. |
+| State machines for every transaction entity, one transition helper | 3 | yes | yes | 16 machines in `server/domain/statemachine.ts`, all moves through `moveStatus`/`moveAll`/`followRequest` with `WHERE status = from` and an audit entry (R2, R5-2). A few auction/approval writes remain direct, listed in the hub review file. |
+| Available actions per person and transaction | 3 | yes | yes | `availableActions.ts` (19 action keys, R2, R5-3); integration tests per role. |
+| Transaction integrity check (links, parties, paid amounts) | 4 | yes | partial | `pnpm integrity:check`, read-only (R5-5). Clean on the local demo copy; not yet run on the Railway demo (no change to the demo in R5). |
+| One registry of notification types | 4 | yes | yes | `shared/notificationTypes.ts`, 155 types; `notify()` accepts only these (R5-4). |
+| One status dictionary for every screen | 1 | yes | yes | `st.<kind>.<status>` in `client/src/i18n/dict.ts`; guard tests keep private tables out (W9, R5-4). |
 | Feature flags OFF at launch / gating | 4 | yes | yes | Integration/domain flags default-off. Most flags not operational; escrow enable rejected; a flag does not install provider. |
 | Audit log / staff audit view | 4 | yes | partial | Publish/verification/award and other actions audit; redaction, selected not exhaustive. Immutable retention/tamperproof storage not verified. |
 | AI draft/price/category suggestions and smart-request reading (chat assistant removed) | 4 | yes, flag OFF | not yet | Built-in adapter and scrubPii; no automatic mutations. External LLM adapter/quality/privacy evaluation absent; flags remain OFF. |
 | Payments online/PSP/webhooks/escrow | 4 | no | not yet | Manual record methods only; no PSP charge/webhook/refund provider. Escrow/custody prohibited by product boundary. |
-| Alternate identity / 2FA | 4 | no | not yet | Manus only. UAE PASS/Apple/Google/2FA not implemented. |
+| Alternate identity / 2FA | 4 | partial | partial | Staff two-step codes (TOTP, `auth/totp.ts`) exist. UAE PASS/Apple/Google and 2FA for customers are not implemented. |
 | Companies/members/roles/branches/policies | 2/3 | partial | partial | Company creation/invites/roles and policy approvals asserted. Branch API/map, deeper policies, company billing not tested. Domain capability map does not prove all capabilities wired. |
 | Rate limiting | 4 | partial | not yet | Process-memory per-operation limits; no distributed quota/store. Values in permissions doc. |
 | SEO robots.txt/sitemap.xml/noindex | 4 | partial | not yet | Route middleware exists; live crawler/indexing/sitemap and client SEO completeness not verified. |
@@ -75,13 +81,13 @@ The 43 integration `it` cases are source assertions for: anonymous RFQ/award/rev
 |---|---|---|
 | PSP keys, sandbox, signed webhooks, settlement/refund integration | Not implemented/configured; manual reported/confirmed payment only | Licensed PSP contract, keys via secure environment, signature verification, idempotency/replay tests, refund/cancellation/chargeback policies, legal/privacy review. |
 | Email provider, SMS/WhatsApp, push | Not implemented/configured; SMTP variables insufficient | Approved provider/sender, verified domain, consent/opt-out, templates, real transport/retry/suppression, UAE sender/WhatsApp approval where needed, credentials. |
-| UAE PASS / Apple / Google / alternate identity / 2FA | Manus OAuth only | OAuth/identity implementation, recovery, account linking, security/accessibility/privacy review; provider keys. |
+| UAE PASS / Apple / Google / alternate identity / 2FA | Email and phone codes; staff TOTP | OAuth/identity implementation, recovery, account linking, security/accessibility/privacy review; provider keys. |
 | Malware scanner | Pending only; no scan service | Sandbox/scanner, worker/quarantine policy, authorized credentials, false-positive handling. |
 | Legal review terms/contracts/DPA/privacy/refund policy | Draft content needsLegalReview | Qualified legal counsel, applicable UAE law/entity review; no claim of compliance. |
 | Regulated-category licensing/regulatory checks | Catalog flags + app blockers only | Jurisdiction/category authorization, prohibited-service policy, verification/licensing evidence; approval workflow not a completed legal determination. |
 | Domain/trademark | Not verified/not cleared by code | Registrar/domain and trademark counsel/clearance; no ownership claim. |
 | Qualified e-signature | Typed names only | Qualified/legal provider, identity assurance, audit/evidence, timestamp requirements. |
-| Manus OAuth/storage/managed DB/TLS/backups/PITR | Platform dependencies; local config not verified | Platform runtime access, private storage policy, credential rotation, TLS verification, backup retention/RPO/RTO/restore drill. |
+| Storage/managed DB/TLS/backups/PITR | Local or S3 storage (`server/storage*.ts`); demo on Railway with a volume and an in-database backup gate | Production hosting (Railway + AWS) is prepared and parked. Backups outside the MySQL disk and restore checks on a separate server are designed in `docs/ops/demo-backup-redesign-ar.md`, not applied. |
 | AR/EN/RTL/dark/browser/accessibility | Foundation present; all pages/visual QA not verified | Browser/device/screen-reader/keyboard/performance pass; WCAG 2.2 AA is a goal, not certification. |
 
 A backend procedure, database enum, flag, plan table or PDF route does **not** substitute for the external implementation/approval listed above.

@@ -6,12 +6,13 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { EMAIL_CATEGORIES, isMandatory } from "./email/categories";
 import { readEmailPrefs, setEmailCategory } from "./email/prefs";
+import { channelReady, DAILY_CAP as TEXT_DAILY_CAP, TEXT_EVENTS, textChannelOf, withTextChannel } from "./textAlerts";
 import { emailSendingConfigured } from "./email/send";
 import { FLAGS } from "../domain/constants";
 import { actorProcedure, audit, actorLabel, badRequest, db, flagEnabled, forbidden, newId, notFound, notify, pageInput, paged, rateLimit, type Actor, type Db, type DbOrTx } from "./core";
 import { filterContactInfo, aliasLabel } from "../domain/privacy";
 
-type ConvTarget = { requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
+type ConvTarget = { conversationId?: string | null; hoodListingId?: string | null; requestId?: string | null; projectId?: string | null; quotationId?: string | null; disputeId?: string | null; ticketId?: string | null; subject?: string | null };
 
 async function one<T>(p: Promise<T[]>): Promise<T | null> {
   return (await p)[0] ?? null;
@@ -31,6 +32,13 @@ async function pairRevealed(tx: DbOrTx, conv: typeof s.conversations.$inferSelec
 }
 
 async function resolveMembers(tx: DbOrTx, t: ConvTarget, actorUserId: number): Promise<{ type: "request" | "project" | "support" | "dispute"; memberIds: Array<{ userId: number; role: "buyer" | "provider" | "support" }>; requestId: string | null; projectId: string | null; subject?: string }> {
+  if (t.hoodListingId) {
+    // «سوق الحارة»: one private thread per neighbour and listing; the owner answers in the threads neighbours start
+    const l = must(await one(tx.select().from(s.hoodListings).where(eq(s.hoodListings.id, t.hoodListingId))), "Listing");
+    if (l.userId === actorUserId) throw badRequest("This is your own listing");
+    if (!["active", "reserved"].includes(l.status) || l.expiresAt < new Date()) throw badRequest("This listing is no longer available");
+    return { type: "request", requestId: null, projectId: null, subject: l.title, memberIds: [{ userId: l.userId, role: "buyer" }, { userId: actorUserId, role: "buyer" }] };
+  }
   if (t.projectId) {
     const p = must(await one(tx.select().from(s.projects).where(eq(s.projects.id, t.projectId))), "Project");
     return { type: "project", requestId: p.requestId, projectId: p.id, memberIds: [{ userId: p.buyerUserId, role: "buyer" }, { userId: p.providerUserId, role: "provider" }] };
@@ -71,6 +79,14 @@ async function resolveMembers(tx: DbOrTx, t: ConvTarget, actorUserId: number): P
 
 async function findConversation(tx: DbOrTx, t: ConvTarget, actorUserId: number) {
   const conds = [];
+  if (t.hoodListingId) {
+    // a reply goes to the exact thread it was written in (a listing owner has one thread per neighbour)
+    if (t.conversationId) return one(tx.select().from(s.conversations).where(and(eq(s.conversations.id, t.conversationId), eq(s.conversations.hoodListingId, t.hoodListingId))).limit(1));
+    const mine = await tx.select({ id: s.conversationMembers.conversationId }).from(s.conversationMembers).where(eq(s.conversationMembers.userId, actorUserId));
+    const ids = mine.map((m) => m.id);
+    if (!ids.length) return null;
+    return one(tx.select().from(s.conversations).where(and(eq(s.conversations.hoodListingId, t.hoodListingId), inArray(s.conversations.id, ids))).orderBy(asc(s.conversations.createdAt)).limit(1));
+  }
   if (t.projectId) conds.push(eq(s.conversations.projectId, t.projectId));
   else if (t.requestId && t.quotationId) conds.push(and(eq(s.conversations.requestId, t.requestId), eq(s.conversations.quotationId, t.quotationId)));
   else if (t.requestId) {
@@ -106,7 +122,7 @@ export async function openConversation(tx: DbOrTx, actor: Actor, t: ConvTarget):
   if (!meta.memberIds.some((m) => m.userId === actor.user.id)) throw forbidden("You are not a participant in this conversation");
   const id = newId();
   const subject = t.disputeId ? `dispute:${t.disputeId}` : t.ticketId ? `ticket:${t.ticketId}` : (meta.subject ?? t.subject ?? null);
-  await tx.insert(s.conversations).values({ id, requestId: meta.requestId, projectId: meta.projectId, quotationId: t.quotationId ?? null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
+  await tx.insert(s.conversations).values({ id, hoodListingId: t.hoodListingId ?? null, requestId: meta.requestId, projectId: meta.projectId, quotationId: meta.type === "request" && meta.requestId ? (t.quotationId ?? null) : null, type: meta.type, subject: subject?.slice(0, 300) ?? null });
   const seen = new Set<number>();
   for (const m of meta.memberIds) {
     if (seen.has(m.userId)) continue;
@@ -226,7 +242,7 @@ export const messagingRouter = router({
       const revealed = c.type !== "request" && c.type !== "support";
       const partnerIds = mem.filter((m) => m.userId !== a.user.id).map((m) => m.userId);
       const provs = partnerIds.length && !revealed ? await d.select({ alias: s.quotations.alias, requestId: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.providerUserId, partnerIds), eq(s.quotations.requestId, c.requestId ?? "_"))) : [];
-      items.push({ id: c.id, type: c.type, subject: shownSubject(c.subject), lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview, requestId: c.requestId, projectId: c.projectId, request: reqs.find((r) => r.id === c.requestId) ?? null, unread: unreadCount, partnerLabels: revealed ? [] : provs.map((p) => aliasLabel(p.alias, "en")), revealed, blocked: mine?.blocked ?? false });
+      items.push({ id: c.id, type: c.hoodListingId ? ("hood" as const) : c.type, subject: shownSubject(c.subject), lastMessageAt: c.lastMessageAt, lastMessagePreview: c.lastMessagePreview, requestId: c.requestId, projectId: c.projectId, request: reqs.find((r) => r.id === c.requestId) ?? null, unread: unreadCount, partnerLabels: revealed ? [] : provs.map((p) => aliasLabel(p.alias, "en")), revealed, blocked: mine?.blocked ?? false });
     }
     return paged(items, total, { ...input, dir: "desc" });
   }),
@@ -245,7 +261,7 @@ export const messagingRouter = router({
     const atts = mids.length
       ? await d.select({ id: s.attachments.id, messageId: s.attachments.messageId, name: s.attachments.displayName, mime: s.attachments.mime, size: s.attachments.size, scanStatus: s.attachments.scanStatus }).from(s.attachments).where(and(inArray(s.attachments.messageId, mids), sql`${s.attachments.scanStatus} <> 'rejected'`))
       : [];
-    return { conversation: { id: conv.id, type: conv.type, requestId: conv.requestId, projectId: conv.projectId, revealed, blocked: m.blocked, subject: shownSubject(conv.subject) }, items: rows.reverse().map((r) => ({ id: r.id, senderUserId: r.senderUserId, mine: r.senderUserId === a.user.id, body: r.body, type: r.messageType, contactBlocked: r.contactBlocked, createdAt: r.createdAt, attachments: atts.filter((x) => x.messageId === r.id).map(({ messageId: _m, ...rest }) => rest) })), total, page: input.page, pageSize: input.pageSize };
+    return { conversation: { id: conv.id, type: conv.hoodListingId ? ("hood" as const) : conv.type, requestId: conv.requestId, projectId: conv.projectId, revealed, blocked: m.blocked, subject: shownSubject(conv.subject) }, items: rows.reverse().map((r) => ({ id: r.id, senderUserId: r.senderUserId, mine: r.senderUserId === a.user.id, body: r.body, type: r.messageType, contactBlocked: r.contactBlocked, createdAt: r.createdAt, attachments: atts.filter((x) => x.messageId === r.id).map(({ messageId: _m, ...rest }) => rest) })), total, page: input.page, pageSize: input.pageSize };
   }),
 
   send: actorProcedure.input(z.object({ conversationId: z.string().max(26), body: z.string().max(4000).default(""), attachmentIds: z.array(z.string().max(26)).max(10).default([]) })).mutation(async ({ ctx, input }) => {
@@ -270,7 +286,7 @@ export const messagingRouter = router({
     const body = input.body.trim();
     const ids = [...new Set(input.attachmentIds)];
     if (!body && !ids.length) throw badRequest("Write a message or attach a file");
-    const target: ConvTarget = conv.projectId ? { projectId: conv.projectId } : conv.requestId ? { requestId: conv.requestId, quotationId: conv.quotationId } : conv.type === "dispute" ? { disputeId: conv.subject?.replace("dispute:", "") ?? "_" } : { ticketId: conv.subject?.replace("ticket:", "") ?? "_" };
+    const target: ConvTarget = conv.hoodListingId ? { hoodListingId: conv.hoodListingId, conversationId: conv.id } : conv.projectId ? { projectId: conv.projectId } : conv.requestId ? { requestId: conv.requestId, quotationId: conv.quotationId } : conv.type === "dispute" ? { disputeId: conv.subject?.replace("dispute:", "") ?? "_" } : { ticketId: conv.subject?.replace("ticket:", "") ?? "_" };
     const r = await d.transaction(async (tx) => {
       const members = await tx.select().from(s.conversationMembers).where(eq(s.conversationMembers.conversationId, conv.id));
       const drafts = ids.length
@@ -316,18 +332,27 @@ export const messagingRouter = router({
   }),
 });
 
+/** Notification type prefixes behind each tab of the notifications page. */
+export const NOTIFICATION_GROUPS: Record<"offers" | "deals" | "messages", string[]> = {
+  offers: ["request.", "quote.", "auction.", "tender.", "award.", "group.", "visit.", "final_offer.", "rfi."],
+  deals: ["contract.", "invoice.", "payment", "delivery.", "milestone.", "project.", "warranty.", "maintenance.", "refund.", "change.", "return.", "credit."],
+  messages: ["message.", "ticket.", "dispute.", "review."],
+};
+
 export const notificationRouter = router({
   /**
    * Notifications of the account in use: `scopes` are its keys ("buyer", "provider", "company:<id>", ...); notices
    * for every account ("all") are always included. Without scopes, everything (older clients).
    */
-  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false), scopes: z.array(z.string().max(40)).max(8).optional() })).query(async ({ ctx, input }) => {
+  list: actorProcedure.input(z.object({ page: z.number().int().min(1).default(1), pageSize: z.number().int().min(1).max(100).default(30), unreadOnly: z.boolean().default(false), scopes: z.array(z.string().max(40)).max(8).optional(), group: z.enum(["offers", "deals", "messages"]).optional() })).query(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     await backfillScopes(d, a.user.id);
     const mine = and(eq(s.notifications.userId, a.user.id), inScopes(input.scopes ?? []));
     const conds = [mine];
     if (input.unreadOnly) conds.push(sql`${s.notifications.readAt} IS NULL`);
+    // the notifications page tabs: offers and requests · contracts, work and payments · messages, support and disputes
+    if (input.group) conds.push(sql`(${sql.join(NOTIFICATION_GROUPS[input.group].map((p) => sql`${s.notifications.type} LIKE ${`${p}%`}`), sql` OR `)})`);
     const where = and(...conds);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.notifications).where(where).orderBy(desc(s.notifications.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
@@ -366,6 +391,30 @@ export const notificationRouter = router({
   setEmailPref: actorProcedure.input(z.object({ category: z.enum(EMAIL_CATEGORIES), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
     if (isMandatory(input.category) && !input.enabled) throw badRequest("Account and security emails cannot be turned off");
     await setEmailCategory(ctx.actor.user.id, input.category, input.enabled);
+    return { ok: true };
+  }),
+
+  /** «التنبيه بالرسائل»: important events by SMS or WhatsApp (services/textAlerts). */
+  textPrefs: actorProcedure.query(async ({ ctx }) => {
+    const row = (await db().select().from(s.userSettings).where(eq(s.userSettings.userId, ctx.actor.user.id)).limit(1))[0];
+    const u = ctx.actor.user;
+    return {
+      channel: textChannelOf(row?.notifPrefs),
+      phone: u.phone && u.phoneVerifiedAt ? u.phone : null,
+      ready: { sms: channelReady("sms"), whatsapp: channelReady("whatsapp") },
+      events: Object.entries(TEXT_EVENTS).map(([type, l]) => ({ type, ar: l.ar, en: l.en })),
+      dailyCap: TEXT_DAILY_CAP,
+    };
+  }),
+
+  setTextChannel: actorProcedure.input(z.object({ channel: z.enum(["sms", "whatsapp"]).nullable() })).mutation(async ({ ctx, input }) => {
+    const u = ctx.actor.user;
+    if (input.channel && !(u.phone && u.phoneVerifiedAt)) throw badRequest("Add and verify your phone number first");
+    const d = db();
+    const row = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, u.id)).limit(1))[0];
+    const notifPrefs = withTextChannel(row?.notifPrefs, input.channel);
+    if (row) await d.update(s.userSettings).set({ notifPrefs }).where(eq(s.userSettings.userId, u.id));
+    else await d.insert(s.userSettings).values({ userId: u.id, notifPrefs });
     return { ok: true };
   }),
 

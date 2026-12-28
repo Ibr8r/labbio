@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, ErrorState, Field, KV, Note, Num, PageHeader, PageSkeleton, RefNo, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
-import { BusinessType, CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, useCan, type AdminOutputs, type AuditRow } from "./_shared";
+import { BusinessType, CapGate, FileDownload, ReasonDialog, compactTime, docTypeLabel, DocExpiryField, useCan, type AdminOutputs, type AuditRow } from "./_shared";
+import { auditActionLabel } from "./auditLabels";
 
 type Detail = AdminOutputs["admin"]["verificationDetail"];
 type Document = Detail["documents"][number];
@@ -29,6 +30,7 @@ function VerificationDetailContent() {
   const [months, setMonths] = useState("12");
   const [documentDialog, setDocumentDialog] = useState<{ document: Document; decision: DocumentDecision } | null>(null);
   const [documentNote, setDocumentNote] = useState("");
+  const [documentExpiry, setDocumentExpiry] = useState("");
   const review = trpc.admin.reviewVerification.useMutation({
     onSuccess: () => { toast.success(t("a.saved")); setDialog(null); setNote(""); void utils.admin.verificationDetail.invalidate({ providerId: id }); void utils.admin.verificationQueue.invalidate(); void utils.admin.dashboard.invalidate(); void utils.admin.audit.invalidate(); },
     onError: (error) => toast.error(errMsg(error, t)),
@@ -40,19 +42,19 @@ function VerificationDetailContent() {
   const detail = query.data;
   const historyColumns : Column<AuditRow>[] = [
     { key: "time", header: L("الوقت", "Time"), cell: (r: AuditRow) => compactTime(r.createdAt) },
-    { key: "action", header: L("الإجراء", "Action"), cell: (r: AuditRow) => <code className="text-xs" dir="ltr">{r.action}</code> },
+    { key: "action", header: L("الإجراء", "Action"), cell: (r: AuditRow) => <span title={r.action}>{auditActionLabel(r.action, L)}</span> },
     { key: "actor", header: L("منفّذ الإجراء", "Actor"), cell: (r: AuditRow) => <span><Num>{r.actorUserId ?? "—"}</Num> · {r.actorRole ?? "—"}</span> },
     { key: "reason", header: t("ad.reason"), cell: (r: AuditRow) => <span className="whitespace-pre-wrap">{r.reason ?? "—"}</span> },
   ];
   const documentColumns : Column<Document>[] = [
     { key: "type", header: L("نوع المستند", "Document type"), cell: (r: Document) => docTypeLabel(r.type, L) },
-    { key: "file", header: L("الملف", "File"), cell: (r: Document) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} /> },
+    { key: "file", header: L("الملف", "File"), cell: (r: Document) => <FileDownload id={r.id} name={r.displayName} mime={r.mime} scanStatus={(r as { scanStatus?: string }).scanStatus} /> },
     { key: "status", header: t("a.status"), cell: (r: Document) => <StatusBadge kind="verif" status={r.status === "approved" ? "verified" : r.status === "rejected" ? "rejected" : r.status === "expired" ? "expired" : "pending"} /> },
     { key: "expires", header: L("انتهاء الصلاحية", "Expiry date"), cell: (r: Document) => compactTime(r.expiresAt) },
     { key: "uploaded", header: L("أُضيف", "Uploaded"), cell: (r: Document) => compactTime(r.createdAt) },
     { key: "reviewed", header: L("روجع", "Reviewed"), cell: (r: Document) => compactTime(r.reviewedAt) },
     { key: "note", header: L("ملاحظة المراجعة", "Review note"), cell: (r: Document) => <span className="whitespace-pre-wrap">{r.reviewNote ?? "—"}</span> },
-    { key: "actions", header: t("a.actions"), cell: (r: Document) => <div className="flex flex-wrap gap-1"><Button size="sm" variant="outline" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "approved" }); setDocumentNote(""); }}>{t("a.approve")}</Button><Button size="sm" variant="outline" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "rejected" }); setDocumentNote(""); }}>{t("a.reject")}</Button><Button size="sm" variant="destructive" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "quarantined" }); setDocumentNote(""); }}>{L("عزل","Quarantine")}</Button></div> },
+    { key: "actions", header: t("a.actions"), cell: (r: Document) => <div className="flex flex-wrap gap-1"><Button size="sm" variant="outline" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "approved" }); setDocumentNote(""); setDocumentExpiry(r.expiresAt ? new Date(r.expiresAt).toISOString().slice(0, 10) : ""); }}>{t("a.approve")}</Button><Button size="sm" variant="outline" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "rejected" }); setDocumentNote(""); }}>{t("a.reject")}</Button><Button size="sm" variant="destructive" disabled={documentReview.isPending} onClick={() => { setDocumentDialog({ document: r, decision: "quarantined" }); setDocumentNote(""); }}>{L("عزل","Quarantine")}</Button></div> },
   ];
 
   if (!id) return <ErrorState title={L("ملف التوثيق غير موجود","Verification profile not found")} />;
@@ -133,7 +135,8 @@ function VerificationDetailContent() {
       <Field label={L("ملاحظة للمزود","Note to the provider")} required={reasonRequired} htmlFor="verification-decision-note" error={reasonRequired && note.length > 0 && note.trim().length < 3 ? L("أدخل 3 أحرف على الأقل.","Enter at least 3 characters.") : null} hint={reasonRequired ? t("ad.reason") : t("a.optional")}><textarea id="verification-decision-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} className="min-h-24 w-full rounded-md border border-input bg-card px-3 py-2 text-sm" disabled={review.isPending} /></Field>
       {(dialog?.decision === "approve" || dialog?.decision === "reinstate") && <Field label={L("مدة الصلاحية بالأشهر","Validity in months")} required htmlFor="verification-validity-months" hint={<>{L("يُحسب تاريخ الانتهاء على الخادم بإضافة","Expiry is calculated by the server by adding")} <Num>{monthsValid ? monthsNumber : 0}</Num> {L("× 30 يوماً إلى وقت المراجعة؛ ليس إدخال تاريخ انتهاء حر.","× 30 days to the review time; there is no arbitrary expiry-date input.")}</>} error={!monthsValid ? L("أدخل عدداً صحيحاً من 1 إلى 60.","Enter a whole number from 1 to 60.") : null}><Input id="verification-validity-months" type="number" min={1} max={60} step={1} value={months} onChange={(e) => setMonths(e.target.value)} disabled={review.isPending} /></Field>}
     </ReasonDialog>
-    <ReasonDialog open={Boolean(documentDialog)} onOpenChange={(open) => { if (!open && !documentReview.isPending) setDocumentDialog(null); }} title={documentDialog ? (documentDialog.decision === "approved" ? L("اعتماد المستند","Approve document") : documentDialog.decision === "rejected" ? L("رفض المستند","Reject document") : L("عزل المستند","Quarantine document")) : ""} description={documentDialog?.document.displayName} required={documentDialog?.decision !== "approved"} min={1} max={500} reason={documentNote} setReason={setDocumentNote} pending={documentReview.isPending} destructive={documentDialog?.decision !== "approved"} onConfirm={() => { if (documentDialog && !documentReview.isPending && (documentDialog.decision === "approved" || documentNote.trim())) documentReview.mutate({ documentId: documentDialog.document.id, decision: documentDialog.decision, note: documentNote.trim() }); }}>
+    <ReasonDialog open={Boolean(documentDialog)} onOpenChange={(open) => { if (!open && !documentReview.isPending) setDocumentDialog(null); }} title={documentDialog ? (documentDialog.decision === "approved" ? L("اعتماد المستند","Approve document") : documentDialog.decision === "rejected" ? L("رفض المستند","Reject document") : L("عزل المستند","Quarantine document")) : ""} description={documentDialog?.document.displayName} required={documentDialog?.decision !== "approved"} min={1} max={500} reason={documentNote} setReason={setDocumentNote} pending={documentReview.isPending} destructive={documentDialog?.decision !== "approved"} onConfirm={() => { if (documentDialog && !documentReview.isPending && (documentDialog.decision === "approved" || documentNote.trim())) documentReview.mutate({ documentId: documentDialog.document.id, decision: documentDialog.decision, note: documentNote.trim(), expiresOn: documentDialog.decision === "approved" && documentExpiry ? documentExpiry : undefined }); }}>
+      {documentDialog?.decision === "approved" && <DocExpiryField type={documentDialog.document.type} value={documentExpiry} onChange={setDocumentExpiry} id="document-expiry" />}
       {documentDialog?.decision === "approved" && <Field label={L("ملاحظة المراجعة","Review note")} htmlFor="document-review-note" hint={t("a.optional")}><Input id="document-review-note" value={documentNote} maxLength={500} onChange={(e) => setDocumentNote(e.target.value)} disabled={documentReview.isPending} /></Field>}
       {documentDialog?.decision === "quarantined" && <Note tone="warn">{L("العزل يمنع تنزيل المستند من مسار التنزيل العادي. راجع سبب القرار واحفظه.","Quarantine blocks the normal download route. Record the reason for the decision.")}</Note>}
     </ReasonDialog>

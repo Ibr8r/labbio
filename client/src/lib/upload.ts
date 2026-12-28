@@ -1,35 +1,23 @@
-import { COOKIE_NAME } from "@shared/const";
 import { requestAccountHeader } from "./requestAccount";
 
-/** Auth headers for plain fetch() calls (PDF/upload endpoints). Cookie is primary; bearer is the Preview fallback. */
+/** Headers for plain fetch() calls (PDF/upload endpoints): the session cookie goes by itself; add the open account. */
 export function authHeaders(): Record<string, string> {
-  try {
-    const raw = sessionStorage.getItem("manus-cookie");
-    if (raw) {
-      const prefix = `${COOKIE_NAME}=`;
-      const pair = raw.split(";").find((s) => s.trim().startsWith(prefix));
-      const token = pair?.trim().slice(prefix.length);
-      if (token) return { ...requestAccountHeader(), Authorization: `Bearer ${token}` };
-    }
-  } catch {
-    /* ignore */
-  }
   // the open account (provider / merchant), so files are attached to that account's profile
   return requestAccountHeader();
 }
 
-export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo" | "tender";
+export type UploadContext = "request" | "quotation" | "message" | "verification" | "dispute" | "delivery" | "portfolio" | "logo" | "avatar" | "provider_logo" | "tender" | "hood_photo";
 
 export type UploadedFile = { id: string; name: string; mime: string; size: number; warning?: string };
 
 export async function uploadFiles(
   files: File[],
-  ctx: { context: UploadContext; requestId?: string; quotationId?: string; messageId?: string; conversationId?: string; disputeId?: string; docType?: string; note?: string; orgId?: string },
+  ctx: { context: UploadContext; requestId?: string; quotationId?: string; messageId?: string; conversationId?: string; disputeId?: string; docType?: string; note?: string; orgId?: string; projectId?: string },
 ): Promise<UploadedFile[]> {
   const fd = new FormData();
   for (const f of files) fd.append("files", f);
   fd.append("context", ctx.context);
-  for (const k of ["requestId", "quotationId", "messageId", "conversationId", "disputeId", "docType", "note", "orgId"] as const) {
+  for (const k of ["requestId", "quotationId", "messageId", "conversationId", "disputeId", "docType", "note", "orgId", "projectId"] as const) {
     const v = ctx[k];
     if (v) fd.append(k, v);
   }

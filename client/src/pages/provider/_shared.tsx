@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { FinalOfferCard } from "./FinalOfferCard";
+import { ExtendValidityCard } from "./ExtendValidityCard";
 import { ConfirmDialog, Countdown, EmptyState, ErrorState, Field, KV, Money, Note, Num, PageSkeleton, Section, SkeletonRows, Spinner, StatusBadge, Tag, PrivacyNote } from "@/components/app/ui";
 
 export type RouterOutputs = inferRouterOutputs<AppRouter>;
@@ -39,7 +40,9 @@ export function useProviderCatalog() {
   const flat = trpc.catalog.flat.useQuery(undefined, { staleTime: 60_000 });
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
   const categories = useMemo(() => (flat.data ?? []).filter((c) => c.isActive), [flat.data]);
-  const byId = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  // names come from every category, archived ones included, so old requests and specialties keep their name;
+  // only the active ones are offered for choosing
+  const byId = useMemo(() => new Map((flat.data ?? []).map((c) => [c.id, c])), [flat.data]);
   const emirates = useMemo(() => (regions.data ?? []).filter((r) => r.kind === "emirate" && r.isActive), [regions.data]);
   const crumb = (id: string | null | undefined): Category[] => {
     const out: Category[] = [];
@@ -55,7 +58,12 @@ export function useProviderCatalog() {
   return {
     categories, emirates, byId, isLoading: flat.isLoading || regions.isLoading,
     error: flat.error ?? regions.error, retry: () => { void flat.refetch(); void regions.refetch(); },
-    categoryName: (id: string | null | undefined) => id ? (byId.has(id) ? bi(byId.get(id)) : L("تصنيف غير متاح", "Unavailable category")) : "—",
+    categoryName: (id: string | null | undefined) => {
+      if (!id) return "—";
+      const c = byId.get(id);
+      if (!c) return L("تصنيف غير متاح", "Unavailable category");
+      return c.isActive ? bi(c) : `${bi(c)} ${L("(مؤرشف)", "(archived)")}`;
+    },
     categoryBreadcrumb: (id: string | null | undefined) => crumb(id).map(bi).join(" / "),
     categoryCrumb: crumb,
     regionName: (code: string | null | undefined) => code ? bi(emirates.find((r) => r.code === code)) || L("إمارة غير متاحة", "Unavailable emirate") : "—",
@@ -154,7 +162,7 @@ export function AuctionRulesNote({ auction }: { auction: ProviderRequest["auctio
   const { L } = useI18n();
   return (
     <Note tone="info" title={L("كيف يعمل المزاد؟", "How the auction works")}>
-      <p>{L("يُعتمد وقت الخادم لتحديد موعد البدء والإغلاق وقبول المزايدة. كل تحسين يجب أن يكون أقل من مزايدتك السارية بفارق لا يقل عن الحد الأدنى المعلن. لا يمكن رفع مزايدة معتمدة. طلب السحب يُراجع بشرياً ولا يعني حذف المزايدة تلقائياً.", "The server clock controls start, close and bid acceptance. Each improvement must be lower than your active bid by at least the announced minimum decrement. A confirmed bid cannot be raised. Withdrawal requests receive human review; they do not automatically remove a bid.")}</p>
+      <p>{L("يُعتمد توقيت المنصة لتحديد موعد البدء والإغلاق وقبول المزايدة. كل تحسين يجب أن يكون أقل من مزايدتك السارية بفارق لا يقل عن الحد الأدنى المعلن. لا يمكن رفع مزايدة معتمدة. طلب السحب يُراجع بشرياً ولا يعني حذف المزايدة تلقائياً.", "The platform clock controls start, close and bid acceptance. Each improvement must be lower than your active bid by at least the announced minimum decrement. A confirmed bid cannot be raised. Withdrawal requests receive human review; they do not automatically remove a bid.")}</p>
       {auction?.antiSnipeEnabled && <p className="mt-2">{L("التمديد ضد المزايدة اللحظية: تُمدَّد النهاية عند مزايدة صالحة داخل آخر", "Anti-sniping: the end is extended for a valid bid within the final")} <Num>{auction.antiSnipeWindowSec}</Num> {L("ثانية، بمقدار", "seconds, by")} <Num>{auction.antiSnipeExtendSec}</Num> {L("ثانية، حتى حد التمديدات المعلن.", "seconds, up to the announced extension cap.")}</p>}
       <p className="mt-2 font-medium">{L("انتهاء المزاد لا يعني ترسية تلقائية. يختار المشتري العرض المناسب بعد الإغلاق.", "Auction expiry does not mean automatic award. The buyer selects a suitable offer after close.")}</p>
     </Note>
@@ -225,6 +233,7 @@ export function QuoteDetailSheet({ quote, open, onOpenChange }: {
               <>
                 <PrivacyNote>{L("العرض يظهر للعميل باسم مستعار قبل الترسية. لا تُضِف بيانات تواصلك إلى النصوص.", "The buyer sees your offer under an alias before award. Do not add contact details to its text.")}</PrivacyNote>
                 {!auction && ["submitted", "revised", "shortlisted"].includes(d.status) && <FinalOfferCard quotationId={id} />}
+                {!auction && <ExtendValidityCard offer={d} requestStatus={request.data?.status} />}
                 {d.needsReconfirmation && <Note tone="warn">{L("تغيّر الطلب منذ تقديم عرضك. يلزم إعادة تأكيد شروط العرض قبل الاعتماد.", "The request changed after your submission. Re-confirm your offer terms before acceptance.")}</Note>}
                 <Section title={L("ملخص العرض", "Offer summary")} description={auction ? L("المبلغ الإجمالي هو أحدث مزايدة معتمدة للعرض.", "The total is the latest confirmed auction bid for your offer.") : undefined}>
                   <KV items={[

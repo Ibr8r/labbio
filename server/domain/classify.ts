@@ -5,6 +5,7 @@
  * (service / supply / rental), quantity + unit, rental duration and emirate.
  * Deterministic and explainable: every suggestion carries the words that produced it.
  */
+import { isGoodsPath } from "../../shared/taxonomyKinds";
 import { normalizeText, normalizeUnit } from "./matching";
 import { UAE_EMIRATES } from "./constants";
 
@@ -57,6 +58,9 @@ const SYNONYMS: Record<string, string[]> = {
   ركب: ["تركيب"], نركب: ["تركيب"], تركب: ["تركيب"], install: ["تركيب"], installation: ["تركيب"], fix: ["صيان", "اصلاح"], repair: ["صيان", "اصلاح"], maintenance: ["صيان"], servicing: ["صيان"], تصليح: ["صيان", "اصلاح"], صلح: ["صيان", "اصلاح"],
   حمام: ["سباك"], الحمام: ["سباك"], بالحمام: ["سباك"], مطبخ: ["سباك"], bathroom: ["سباك"],
   نظافه: ["تنظيف"], تنضيف: ["تنظيف"], clean: ["تنظيف"],
+  // "غسيل سجاد" is a cleaning service, not a laundry appliance
+  غسيل: ["تنظيف"], غسل: ["تنظيف"], washing: ["تنظيف"], wash: ["تنظيف"],
+  حديقه: ["حدائق"], حديقتي: ["حدائق"], جنينه: ["حدائق"], garden: ["حدائق"], landscaping: ["حدائق"],
   chairs: ["كراسي", "اثاث"], chair: ["كراسي", "اثاث"], desks: ["مكاتب", "اثاث"], كراسي: ["اثاث"], طاولات: ["اثاث"],
 };
 const UNIT_WORDS = new Set(["قطعه", "قطع", "طن", "متر", "مكعب", "مربع", "م3", "م2", "m3", "m2", "cbm", "sqm", "kg", "كغ", "كيلو", "ton", "tons", "pcs", "piece", "pieces"]);
@@ -104,13 +108,16 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     let score = 0;
     let coverage = 0;
     let contradicts = false; // the name asks for a different action ("تركيب مكيفات" when the text says "صيانة") // the best share of one label's words found in the text ("حمامات سباحة" for "تسريب بالحمام": 1/2)
+    const names = new Set([c.nameAr, c.nameEn]);
     for (const label of [c.nameAr, c.nameEn, ...aliases]) {
       const lt = tokens(label);
       if (!lt.length) continue;
       const hit = lt.filter((t) => words.has(t));
       // "صيانة وتنظيف" lists two actions: an action word the text did not use does not count against it
       const core = lt.filter((t) => words.has(t) || !GENERIC_ACTIONS.has(t));
-      coverage = Math.max(coverage, core.length ? hit.length / core.length : 0);
+      // a broad search word ("مكيفات" on "تكييف سيارات") cannot by itself say the whole name was asked for
+      const cap = names.has(label) ? 1 : 0.6;
+      coverage = Math.max(coverage, core.length ? Math.min(cap, hit.length / core.length) : 0);
       const acts = lt.filter((t) => GENERIC_ACTIONS.has(t));
       if (hit.length && acts.length && !acts.some((t) => words.has(t)) && [...words].some((w) => GENERIC_ACTIONS.has(w))) contradicts = true;
       hit.forEach((h) => matched.add(h));
@@ -136,13 +143,13 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     }
     if (!mine) continue; // only categories whose own name matched are suggested
     let total = (score + union.size * 2 + c.level * 0.25) * (0.3 + 0.7 * mine.coverage);
-    // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, supply categories (15.*) step back
+    // "أصبغ فيلا" asks for work, not for paint: with work wording and no buy wording, goods categories step back
     // a category that matched only an action word ("صيانة", "تركيب") loses to one that also matched the thing itself
     if ([...union].every((w) => GENERIC_ACTIONS.has(w))) total *= 0.6;
     // "a villa" says where, not what: action + place only ("صيانة منازل") steps back for one that names the thing (AC)
     else if ([...union].every((w) => GENERIC_ACTIONS.has(w) || PLACE_WORDS.has(w))) total *= 0.6;
     if (mine.contradicts) total *= 0.65;
-    const isSupplyCat = c.path === "15" || c.path.startsWith("15.");
+    const isSupplyCat = isGoodsPath(c.path);
     if (isSupplyCat && serviceIntent && !saleEarly) total *= 0.6;
     if (!isSupplyCat && saleEarly && !serviceIntent) total *= 0.85;
     scored.push({ id: c.id, score: Math.round(total * 100) / 100, matched: [...union] });
@@ -180,10 +187,10 @@ export function classifyText(text: string, cats: ClassifiableCategory[]): Classi
     else if (/(سنه كامله|سنويا|annual|yearly)/.test(norm)) duration = { value: 1, unit: "year" };
   }
 
-  // with no buy/hire wording, the best category decides: a supply category (B2B supply, "15.*") means supply,
+  // with no buy/hire wording, the best category decides: a goods category (shared/taxonomyKinds.ts) means supply,
   // a rental category means rental ("we need 25 laptops" → supply)
   const top = scored[0] ? byId.get(scored[0].id) : undefined;
-  const fromCategory = !top ? null : top.path === "15" || top.path.startsWith("15.") ? "supply" : RENT.test(normalizeText(`${top.nameAr} ${top.nameEn}`)) ? "rental" : null;
+  const fromCategory = !top ? null : isGoodsPath(top.path) ? "supply" : RENT.test(normalizeText(`${top.nameAr} ${top.nameEn}`)) ? "rental" : null;
   const requestType: Classification["requestType"] = rent ? "rental" : sale ? "supply" : periodWord ? "rental" : fromCategory ?? "service";
 
   const emirate = UAE_EMIRATES.find((e) => norm.includes(normalizeText(e.ar)) || norm.includes(e.en.toLowerCase()));

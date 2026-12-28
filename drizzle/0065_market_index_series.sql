@@ -1,0 +1,1 @@
+ALTER TABLE `market_index_cells` MODIFY COLUMN `series` enum('offer','award','confirmed','list') NOT NULL;

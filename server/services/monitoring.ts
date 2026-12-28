@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { publicProcedure, router } from "../_core/trpc";
@@ -31,8 +31,17 @@ export function scrub(text: string): string {
     .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "<id>");
 }
 
+/**
+ * A browser still running the previous version asked for a page part that the new deploy replaced. The page
+ * already reloads itself once (client/src/lib/errorReporter.ts), so all of these are one row, not one per file.
+ */
+export function isStaleVersionError(message: string): boolean {
+  return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|Loading chunk [\w-]+ failed|ENOENT[^\n]*[\\/]assets[\\/]/i.test(message);
+}
+
 /** Same error → same fingerprint: numbers, ids and quoted values are ignored, plus the first stack frame. */
 export function fingerprintOf(r: Pick<ErrorReport, "source" | "kind" | "message" | "stack" | "procedure">): string {
+  if (isStaleVersionError(r.message)) return createHash("sha256").update([r.source, "stale-version"].join("|")).digest("hex");
   const msg = scrub(r.message)
     .replace(/"[^"]*"|«[^»]*»/g, "<q>")
     .replace(/\d+/g, "#")
@@ -166,8 +175,8 @@ export const monitorRouter = router({
         .limit(input.pageSize)
         .offset((input.page - 1) * input.pageSize);
       const total = Number((await d.select({ n: sql<number>`COUNT(*)` }).from(s.errorEvents).where(where))[0]?.n ?? 0);
-      const open = Number((await d.select({ n: sql<number>`COUNT(*)` }).from(s.errorEvents).where(eq(s.errorEvents.status, "open")))[0]?.n ?? 0);
-      return { items, total, open };
+      const openRows = await d.select({ message: s.errorEvents.message }).from(s.errorEvents).where(eq(s.errorEvents.status, "open"));
+      return { items: items.map((r) => ({ ...r, staleVersion: isStaleVersionError(r.message) })), total, open: openRows.length, staleOpen: openRows.filter((r) => isStaleVersionError(r.message)).length };
     }),
 
   get: staffProcedure("audit.view")
@@ -188,6 +197,25 @@ export const monitorRouter = router({
       await d.update(s.errorEvents).set({ status: input.status, resolvedAt: done ? new Date() : null, resolvedBy: done ? ctx.actor.user.id : null }).where(eq(s.errorEvents.id, input.id));
       await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `error.${input.status}`, entityType: "error_event", entityId: input.id, before: { status: row.status }, after: { status: input.status } });
       return { ok: true };
+    }),
+
+  /**
+   * Several errors at once: the chosen rows, or every open "old version after a deploy" row
+   * (rows stay stored with their counts; only the status changes, and one that happens again opens again).
+   */
+  setStatusMany: staffProcedure("audit.view")
+    .input(z.object({ ids: z.array(z.string().max(26)).max(200).optional(), staleVersion: z.boolean().optional(), status: z.enum(["resolved", "ignored"]) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      let ids = input.ids ?? [];
+      if (input.staleVersion) {
+        const open = await d.select({ id: s.errorEvents.id, message: s.errorEvents.message }).from(s.errorEvents).where(eq(s.errorEvents.status, "open"));
+        ids = [...new Set([...ids, ...open.filter((r) => isStaleVersionError(r.message)).map((r) => r.id)])];
+      }
+      if (!ids.length) return { changed: 0 };
+      await d.update(s.errorEvents).set({ status: input.status, resolvedAt: new Date(), resolvedBy: ctx.actor.user.id }).where(inArray(s.errorEvents.id, ids));
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `error.${input.status}`, entityType: "error_event", entityId: null, after: { status: input.status, count: ids.length, staleVersion: !!input.staleVersion } });
+      return { changed: ids.length };
     }),
 });
 

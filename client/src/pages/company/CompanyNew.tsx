@@ -65,7 +65,7 @@ export default function CompanyNew() {
   }
   const steps = [L("بيانات الشركة", "Company details"), L("الوثائق الثبوتية", "Documents"), L("المراجعة", "Review")];
   if (createdId) return <div className="mx-auto max-w-4xl">
-    <PageHeader title={L("الوثائق الثبوتية", "Company documents")} subtitle={L("ارفع الرخصة التجارية وهوية المالك أو المفوّض مرة واحدة. يُرسل حساب الشركة إلى فريق labbio للمراجعة، وحسابات مزوّد الخدمة والتاجر التي تفتحها منها تأخذ نفس التوثيق.", "Upload the trade licence and the owner's or representative's ID once. The company goes to labbio staff for review, and the provider and merchant accounts you open from it take the same verification.")} />
+    <PageHeader title={L("الوثائق الثبوتية", "Company documents")} subtitle={L("ارفع الرخصة التجارية وهوية المالك أو المفوّض مرة واحدة. يُرسل حساب الشركة إلى فريق لبيبد للمراجعة، وحسابات مزوّد الخدمة والتاجر التي تفتحها منها تأخذ نفس التوثيق.", "Upload the trade licence and the owner's or representative's ID once. The company goes to LabiBid staff for review, and the provider and merchant accounts you open from it take the same verification.")} />
     <CreateSteps steps={steps} current={1} />
     <DocumentsStep orgId={createdId} onDone={() => {
       toast.success(L("أُرسل حساب الشركة للمراجعة. سنُعلمك بالنتيجة.", "The company was sent for review. We will tell you the result."));
@@ -87,7 +87,7 @@ export default function CompanyNew() {
         <OrgProfileForm value={value} onChange={(v) => { setValue(v); setErrors({}); }} errors={errors} regions={regions.data?.filter((r) => r.kind === "emirate").map((r) => ({ value: r.code, label: L(r.nameAr, r.nameEn) })) ?? []} regionsLoading={regions.isLoading} regionError={regions.error} retryRegions={() => void regions.refetch()} disabled={create.isPending} showType={false} mode="create" />
       </Section>
       <Note tone="info" title={L("التحقق من الشركة يدوي", "Company verification is manual")}>
-        <div className="flex flex-wrap items-center gap-2"><StatusBadge kind="verif" status="not_submitted" />{L("تتم مراجعة التحقق من قبل فريق labbio. إنشاء المساحة لا يعني توثيق الشركة أو منح المزود صلاحية تقديم العروض.", "labbio staff review verification manually. Creating a workspace does not verify the company or authorize a provider to quote.")}</div>
+        <div className="flex flex-wrap items-center gap-2"><StatusBadge kind="verif" status="not_submitted" />{L("تتم مراجعة التحقق من قبل فريق لبيبد. إنشاء المساحة لا يعني توثيق الشركة أو منح المزود صلاحية تقديم العروض.", "LabiBid staff review verification manually. Creating a workspace does not verify the company or authorize a provider to quote.")}</div>
         {isProvider ? <p className="mt-2">{L("بعد الإنشاء تعود إلى ملف مزوّد الخدمة لاختيار تخصصاتك ومناطق خدمتك.", "After creation you return to the provider profile to choose your specialties and service areas.")} <Link href="/provider/profile" className="font-semibold underline">{t("nav.profile")}</Link></p> : null}
       </Note>
       <Note>{t("m.noTaxInvoice")} {t("flags.free")}</Note>

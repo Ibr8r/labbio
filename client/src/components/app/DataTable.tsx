@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -49,8 +49,14 @@ export function DataTable<T>({
   dense,
   className,
   footer,
+  mobileCards: mobileCardsProp,
+  bare,
 }: {
   data: T[] | undefined;
+  /** below the md breakpoint, show each row as a card (label: value) instead of a wide table; on by default past three columns */
+  mobileCards?: boolean;
+  /** a short list: no search box, filters or export row */
+  bare?: boolean;
   columns: Column<T>[];
   rowKey: (row: T) => string;
   isLoading?: boolean;
@@ -123,22 +129,43 @@ export function DataTable<T>({
     setSort((s) => (s?.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
   }
 
+  // Export: a column's own csv value when it has one; otherwise the text the cell shows on screen (searchValue if empty).
+  // Those cells are rendered once, hidden, inside this table (so every provider and translation applies), and read back.
+  const [exporting, setExporting] = useState(false);
+  const exportRef = useRef<HTMLTableSectionElement>(null);
+  // U1: on a phone a table of more than three columns reads as cards (each row a card), unless the page says otherwise
+  const mobileCards = mobileCardsProp ?? columns.filter((c) => !c.hideOnMobile).length > 3;
+  const textCols = columns.filter((c) => c.key !== "actions");
   function exportCsv() {
-    const headers = columns.map((c) => (typeof c.header === "string" ? c.header : c.key));
-    const body = rows.map((r) =>
-      columns.map((c) => {
+    if (textCols.every((c) => c.csv)) return finishExport(null);
+    setExporting(true);
+  }
+  function finishExport(rendered: HTMLTableSectionElement | null) {
+    const shown = (ri: number, ci: number) => (rendered?.rows[ri]?.cells[ci]?.innerText ?? rendered?.rows[ri]?.cells[ci]?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const values = rows.map((r, ri) =>
+      textCols.map((c, ci) => {
         if (c.csv) return c.csv(r);
-        if (c.searchValue) return c.searchValue(r);
-        return "";
+        const text = rendered ? shown(ri, ci) : "";
+        return text || (c.searchValue ? c.searchValue(r) : "");
       }),
     );
+    // a column with nothing in any row (icons only) is left out of the file
+    const keep = textCols.map((_, ci) => values.some((row) => String(row[ci] ?? "").trim() !== ""));
+    const headers = textCols.filter((_, ci) => keep[ci]).map((c) => (typeof c.header === "string" ? c.header : c.key));
+    const body = values.map((row) => row.filter((_, ci) => keep[ci]));
     downloadText(`${exportName ?? "export"}-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(headers, body));
     toast.success(t("dt.exported"));
   }
+  useEffect(() => {
+    if (!exporting) return;
+    finishExport(exportRef.current);
+    setExporting(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exporting]);
 
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
 
-  const hasControls = Boolean(columns.some((c) => c.searchValue)) || filters.length > 0 || exportName || toolbar;
+  const hasControls = !bare && Boolean(columns.some((c) => c.searchValue)) || filters.length > 0 || exportName || toolbar;
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -192,7 +219,28 @@ export function DataTable<T>({
           ) : rows.length === 0 ? (
             <EmptyState title={(data ?? []).length ? t("dt.noMatch") : emptyTitle ?? t("a.noData")} hint={(data ?? []).length ? undefined : empty} className="border-0 bg-transparent" />
           ) : (
-            <table className="w-full min-w-[40rem] border-collapse text-sm">
+            <>
+            {mobileCards && (
+              <ul className="divide-y divide-border md:hidden" data-testid="dt-cards">
+                {slice.map((r) => (
+                  <li
+                    key={rowKey(r)}
+                    onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(r) : undefined}
+                    className={cn("space-y-2 p-4 text-sm", onRowClick && "cursor-pointer active:bg-muted/40")}
+                  >
+                    {columns.map((c, i) => (
+                      <div key={c.key} className={i === 0 ? "font-medium" : "grid grid-cols-[7rem_1fr] items-start gap-2"}>
+                        {i > 0 && <span className="text-xs text-muted-foreground">{c.header}</span>}
+                        <div className="min-w-0 break-words">{c.cell(r)}</div>
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <table className={cn("w-full min-w-[40rem] border-collapse text-sm", mobileCards && "hidden md:table")}>
               <thead className="bg-muted/60 text-start">
                 <tr>
                   {columns.map((c) => (
@@ -203,7 +251,7 @@ export function DataTable<T>({
                       aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
                     >
                       {c.sortValue ? (
-                        <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => toggleSort(c.key)}>
+                        <button type="button" className="relative inline-flex items-center gap-1 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] hover:text-foreground" onClick={() => toggleSort(c.key)}>
                           {c.header}
                           {sort?.key === c.key ? sort.dir === "asc" ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden /> : <ArrowUpDown className="size-3.5 opacity-60" aria-hidden />}
                         </button>
@@ -232,6 +280,7 @@ export function DataTable<T>({
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </div>
       </div>
@@ -265,6 +314,15 @@ export function DataTable<T>({
         </div>
       )}
       {footer}
+      {exporting && (
+        <table aria-hidden="true" data-testid="dt-export" style={{ position: "absolute", left: -99999, top: 0, width: 1200 }}>
+          <tbody ref={exportRef}>
+            {rows.map((r) => (
+              <tr key={rowKey(r)}>{textCols.map((c) => <td key={c.key}>{c.csv ? null : c.cell(r)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

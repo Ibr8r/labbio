@@ -10,7 +10,7 @@ export type TourStep = { anchor?: string; ar: [string, string]; en: [string, str
 
 export const TOURS: Partial<Record<Workspace, TourStep[]>> = {
   buyer: [
-    { ar: ["أهلاً بك في labbio", "اكتب ما تحتاجه بكلماتك، فيصل طلبك إلى مزودين موثّقين يرسلون عروضهم، وتقارن بينها وتختار. النشر مجاني."], en: ["Welcome to labbio", "Describe what you need in your own words; verified providers send offers, and you compare and choose. Posting is free."] },
+    { ar: ["أهلاً بك في لبيبد", "اكتب ما تحتاجه بكلماتك، فيصل طلبك إلى مزودين موثّقين يرسلون عروضهم، وتقارن بينها وتختار. النشر مجاني."], en: ["Welcome to LabiBid", "Describe what you need in your own words; verified providers send offers, and you compare and choose. Posting is free."] },
     { anchor: "new-request", ar: ["اطلب خدمة", "من هنا تبدأ طلباً جديداً. يكفي وصف قصير، ونسألك بعدها ما يلزم فقط، والباقي اختياري."], en: ["Request a service", "Start a new request here. A short description is enough; we then ask only what is needed, the rest is optional."] },
     { anchor: "nav:/app/pending", ar: ["بانتظارك", "كل ما يحتاج قرارك في مكان واحد: عروض وصلت، موافقات، ومواعيد تقترب."], en: ["Waiting for you", "Everything that needs your decision in one place: new offers, approvals and close deadlines."] },
     { anchor: "nav:/app/requests", ar: ["طلباتي", "تابع كل طلب وعروضه، وقارنها جنباً إلى جنب قبل أن تختار."], en: ["My requests", "Follow each request and its offers, and compare them side by side before you choose."] },

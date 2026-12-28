@@ -14,6 +14,28 @@ function isChunkError(message: string): boolean {
   return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError|Unable to preload CSS/i.test(message);
 }
 
+const RELOAD_KEY = "labbio-new-version-reload";
+
+/**
+ * A page part that no longer exists on the server (a new version was deployed while this tab was open):
+ * reload once so the tab picks up the new version, instead of showing the error page. At most once a minute,
+ * so a part that is really missing still ends on the error page rather than reloading in a loop.
+ * Returns true when a reload was started.
+ */
+export function reloadOnceForNewVersion(error: unknown): boolean {
+  try {
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (!isChunkError(message)) return false;
+    const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
+    if (Date.now() - last < 60_000) return false;
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function reportError(kind: Kind, error: unknown, extraStack?: string): void {
   try {
     const err = error instanceof Error ? error : new Error(typeof error === "string" ? error : JSON.stringify(error ?? "unknown"));
@@ -48,5 +70,9 @@ export function installErrorReporter(): void {
     reportError("promise", r);
   });
   // a lazily loaded page part failed (usually after a new version was deployed)
-  window.addEventListener("vite:preloadError", (ev) => reportError("chunk", (ev as Event & { payload?: unknown }).payload ?? "preload failed"));
+  window.addEventListener("vite:preloadError", (ev) => {
+    const payload = (ev as Event & { payload?: unknown }).payload ?? "preload failed";
+    reportError("chunk", payload);
+    if (reloadOnceForNewVersion(payload)) ev.preventDefault();
+  });
 }

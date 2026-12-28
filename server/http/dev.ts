@@ -13,20 +13,18 @@ import { db } from "../services/core";
 export function registerDevRoutes(app: Express) {
   const isProd = () => process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
   const enabled = () => !isProd() && process.env.LABBIO_ENABLE_DEMO_LOGIN === "true";
+  // Demo mailbox: messages the demo would have emailed (sign-in codes), kept on the server instead of being sent
+  app.get("/api/dev/mailbox", async (_req, res) => {
+    const { demoMailbox, demoMailboxOn } = await import("../services/email/send");
+    if (!enabled() || !demoMailboxOn()) return res.status(404).json({ error: "Not found" });
+    res.set("Cache-Control", "no-store");
+    res.json({ messages: demoMailbox().slice(0, 30) });
+  });
   app.get("/api/dev/demo-users", async (_req, res) => {
     if (!enabled()) return res.status(404).json({ error: "Not found" });
     // a stable order (admin, then the buyers, then the rest) so every seeded buyer is on the list
     const rows = await db().select({ email: s.users.email, name: s.users.name }).from(s.users).where(eq(s.users.loginMethod, "demo")).orderBy(asc(s.users.email)).limit(60);
     res.json({ users: rows });
-  });
-  // Demo deployments only: relay downloads from the in-memory storage stub, so a hosted demo
-  // needs a single public port. Off unless demo sign-in is on and the stub port is configured.
-  app.get("/api/dev/storage/obj", async (req, res) => {
-    const stubPort = Number(process.env.STORAGE_STUB_PORT || 0);
-    if (!enabled() || !process.env.STORAGE_STUB_PUBLIC_URL || !Number.isInteger(stubPort) || stubPort <= 0) return res.status(404).json({ error: "Not found" });
-    const r = await fetch(`http://127.0.0.1:${stubPort}/obj?path=${encodeURIComponent(String(req.query.path ?? ""))}`).catch(() => null);
-    if (!r || !r.ok) return res.status(404).end();
-    res.set("Cache-Control", "no-store").send(Buffer.from(await r.arrayBuffer()));
   });
   app.post("/api/dev/login", async (req, res) => {
     if (!enabled()) return res.status(404).json({ error: "Not found" });

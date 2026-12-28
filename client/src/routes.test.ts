@@ -30,7 +30,7 @@ const USES = [
   /\b(?:to|href):\s*["'`](\/[^"'`]*)["'`]/g,
   /\b\w*[Hh]ref\(\s*["'`](\/[^"'`]*)["'`]/g, // helpers such as orgHref("/company/settings", id)
 ];
-const NOT_PAGES = /^\/(api|manus-storage|storage|assets|uploads)\b/;
+const NOT_PAGES = /^\/(api|files|manus-storage|storage|assets|uploads)\b/;
 
 function normalise(raw: string): string {
   const p = raw
@@ -72,6 +72,7 @@ describe("workspace pages are linked from the control panel", () => {
   const OPENED_FROM_A_PAGE = new Set([
     "/app/requests/new", // "new request" buttons
     "/company/new", "/supplier/register", // account sign-up (account types page, gates)
+    "/app/notifications", "/provider/notifications", "/company/notifications", "/supplier/notifications", // «See all» in the bell of every account
   ]);
   // a route that only redirects (an old address) is not a page of its own
   const pages = [...app.matchAll(/<Route path="([^"]+)"[^\n]*/g)]

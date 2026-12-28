@@ -5,6 +5,7 @@ import { trpc } from "@/lib/trpc";
 import { useEffect } from "react";
 import { useMe } from "@/lib/me";
 import { getActiveOrg, pickOrg, setActiveOrg } from "@/lib/activeOrg";
+import { dict } from "@/i18n/dict";
 
 export type SupplierOutputs = inferRouterOutputs<AppRouter>["supplier"];
 export type SupplierCap = SupplierOutputs["myOrgs"][number]["capabilities"][number];
@@ -30,9 +31,9 @@ export function movementLabel(type: string, L: (ar: string, en: string) => strin
   return m[type] ?? type;
 }
 
+/** A merchant return's status, from the one status dictionary (st.return.*, W9). */
 export function returnStatusLabel(status: string, L: (ar: string, en: string) => string) {
-  const m: Record<string, string> = { requested: L("بانتظار القرار", "Requested"), approved: L("موافق عليه", "Approved"), rejected: L("مرفوض", "Rejected"), received: L("تم الاستلام", "Received"), closed: L("مغلق", "Closed") };
-  return m[status] ?? status;
+  return dict[L("ar", "en") === "ar" ? "ar" : "en"].get(`st.return.${status}`) ?? status;
 }
 
 export const returnTone = (s: string) => (s === "approved" || s === "received" ? "teal" : s === "rejected" ? "red" : s === "closed" ? "neutral" : "amber") as "teal" | "red" | "neutral" | "amber";

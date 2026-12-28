@@ -1,5 +1,6 @@
 /** Signed-in header menus shared by the app shell and the public header: workspaces, notifications, account. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { announceSignOut } from "@/lib/authSync";
 import { Link, useLocation, useSearchParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, Building2, Check, CheckCheck, ChevronsUpDown, Inbox, LogOut, Settings, ShieldCheck, Truck, UserPlus, Wrench, type LucideIcon } from "lucide-react";
@@ -8,7 +9,7 @@ import { getActiveOrg, pickOrg, setActiveOrg } from "@/lib/activeOrg";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
@@ -230,6 +231,16 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
   const markRead = trpc.notification.markRead.useMutation({ onSuccess: refresh });
   const markAll = trpc.notification.markAllRead.useMutation({ onSuccess: refresh });
   const unread = q.data?.unread ?? 0;
+  // a new notification means the other side acted: the open page and "waiting for you" are read again, so the bell
+  // never announces something the page still denies (RC-3)
+  const newest = q.data?.items[0]?.id;
+  const seen = useRef<string | undefined>(undefined);
+  const refreshPage = () => Promise.all([utils.pending.invalidate(), utils.quote.compare.invalidate(), utils.quote.mine.invalidate(), utils.request.get.invalidate(), utils.award.invalidate(), utils.contract.invalidate(), utils.project.invalidate(), utils.billing.invalidate(), utils.transaction.invalidate()]);
+  useEffect(() => {
+    if (!newest) return;
+    if (seen.current && seen.current !== newest) void refreshPage();
+    seen.current = newest;
+  }, [newest]); // eslint-disable-line react-hooks/exhaustive-deps
   const byAccount = useUnreadByAccount();
   const others = accounts.filter((a) => a.key !== cur?.key && (byAccount[a.key] ?? 0) > 0);
   const { go } = useSwitchAccount();
@@ -269,6 +280,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
                     onClick={() => {
                       if (!n.readAt) markRead.mutate({ ids: [n.id] });
                       setOpen(false);
+                      void refreshPage();
                       if (n.link) nav(notificationPath(n.link, workspaceOf(currentPath)));
                     }}
                   >
@@ -281,6 +293,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
             </ul>
           )}
         </div>
+        {ws !== "admin" && <Link href={`${ws === "buyer" ? "/app" : `/${ws}`}/notifications`} onClick={() => setOpen(false)} className="block border-t border-border px-4 py-2.5 text-center text-sm font-medium text-primary hover:bg-muted/50" data-testid="notif-see-all">{L("عرض كل الإشعارات", "See all notifications")}</Link>}
         {others.length > 0 && (
           <div className="border-t border-border bg-muted/30 px-2 py-2">
             <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{L("جديد في حساباتك الأخرى", "New in your other accounts")}</p>
@@ -307,7 +320,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
   );
 }
 
-function notificationPath(link: string, workspace: Workspace): string {
+export function notificationPath(link: string, workspace: Workspace): string {
   // The merchant workspace hosts the provider pages under /supplier.
   if (workspace === "supplier") {
     const r: string = notificationPath(link, "provider");
@@ -326,17 +339,39 @@ function notificationPath(link: string, workspace: Workspace): string {
 
 /* ------------------------------------------------------------------- menus */
 
+/**
+ * The image of the account in use, never borrowed from another account: the personal photo in the personal account,
+ * the company logo in a company or merchant account (and for a provider company), the provider's own logo for an
+ * independent provider. With no image, the letters of that account's name.
+ */
+function useAccountImage(ws?: Workspace): { src: string | null; name: string | null } {
+  const me = useMe();
+  const acc = useCurrentAccount(ws ?? "buyer");
+  const d = me.data;
+  if (!d || !ws || ws === "buyer" || ws === "admin") return { src: d?.user.hasAvatar ? "/api/users/me/avatar" : null, name: null };
+  if (ws === "provider") {
+    const p = d.provider as { id: string; orgId: string | null; displayName?: string | null; logoKey?: string | null } | null;
+    if (!p) return { src: null, name: null };
+    const m = p.orgId ? d.memberships.find((x) => x.orgId === p.orgId) : undefined;
+    return { src: p.orgId ? (m?.hasLogo ? `/api/orgs/${p.orgId}/logo` : null) : p.logoKey ? `/api/providers/${p.id}/image` : null, name: p.displayName ?? null };
+  }
+  const m = acc?.orgId ? d.memberships.find((x) => x.orgId === acc.orgId) : undefined;
+  return { src: m?.hasLogo ? `/api/orgs/${m.orgId}/logo` : null, name: acc?.title ?? null };
+}
+
 export function UserMenu({ name, email, tour = false, ws }: { name: string | null; email: string | null; tour?: boolean; ws?: Workspace }) {
   const { t, L } = useI18n();
   const { logout, pending } = useAuthLogout();
   const me = useMe();
+  const img = useAccountImage(ws);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" >
+        <button type="button" className="flex items-center gap-2 rounded-full p-0.5 ring-2 ring-transparent hover:ring-border" data-testid="user-menu" >
           <span className="sr-only">{t("nav.myAccount")}</span>
           <Avatar className="size-8">
-            <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(name)}</AvatarFallback>
+            {img.src && <AvatarImage src={img.src} alt="" className="object-cover" data-testid="user-menu-image" />}
+            <AvatarFallback className="bg-navy text-xs font-bold text-white dark:bg-white dark:text-navy">{initials(img.name ?? name)}</AvatarFallback>
           </Avatar>
         </button>
       </DropdownMenuTrigger>
@@ -377,13 +412,8 @@ function useAuthLogout() {
         await queryClient.cancelQueries();
         await m.mutateAsync().catch(() => undefined);
       } finally {
-        try {
-          sessionStorage.removeItem("manus-cookie");
-          localStorage.removeItem("manus-runtime-user-info");
-        } catch {
-          /* ignore */
-        }
         queryClient.clear();
+        announceSignOut();
         window.location.replace("/");
       }
     },

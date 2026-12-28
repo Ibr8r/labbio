@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { D, lineAmounts } from "@shared/money";
 import { ArrowRight, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
@@ -11,10 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Money, Note, Num, Spinner } from "@/components/app/ui";
 
-/** Client-side estimate only; the server recomputes and enforces that the total does not go up. */
-function lineTotal(qty: number, price: number, disc: number, tax: number, inclusive: boolean) {
-  const net = qty * price * (1 - disc / 100);
-  return inclusive ? net : net * (1 + tax / 100);
+/** Client-side estimate with the server's own line rule (shared/money: decimals, rounded per line): F6. The server recomputes. */
+function lineTotal(qty: string, price: string, disc: string, tax: string, inclusive: boolean) {
+  try { return lineAmounts({ quantity: qty, unitPrice: price || "0", discountPct: disc || "0", taxRatePct: tax, inclusive }).total; } catch { return D(0); }
 }
 
 /** Provider: banner + one-shot final-offer form when the buyer invited this offer to a BAFO round. */
@@ -32,13 +32,13 @@ export function FinalOfferCard({ quotationId }: { quotationId: string }) {
     onError: (e) => toast.error(errMsg(e, t)),
   });
   const data = q.data;
-  const fixed = data ? Number(data.quote.transportFee) + Number(data.quote.installationFee) : 0;
+  const fixed = data ? D(data.quote.transportFee || 0).plus(data.quote.installationFee || 0).toNumber() : 0;
   const estimate = useMemo(() => {
     if (!data) return 0;
     // fees (and their tax) stay as in the current offer: estimate = current total - current lines + new lines
-    const cur = data.items.reduce((s, i) => s + lineTotal(Number(i.quantity), Number(i.unitPrice), Number(i.discountPct), Number(i.taxRatePct), data.quote.taxInclusive), 0);
-    const next = data.items.reduce((s, i) => { const p = prices[i.id]; return s + lineTotal(Number(i.quantity), Number(p?.unitPrice ?? i.unitPrice), Number(p?.discountPct ?? i.discountPct), Number(i.taxRatePct), data.quote.taxInclusive); }, 0);
-    return Number(data.quote.grandTotal) - cur + next;
+    const cur = data.items.reduce((s, i) => s.plus(lineTotal(i.quantity, i.unitPrice, i.discountPct, i.taxRatePct, data.quote.taxInclusive)), D(0));
+    const next = data.items.reduce((s, i) => { const p = prices[i.id]; return s.plus(lineTotal(i.quantity, p?.unitPrice ?? i.unitPrice, p?.discountPct ?? i.discountPct, i.taxRatePct, data.quote.taxInclusive)); }, D(0));
+    return Number(D(data.quote.grandTotal).minus(cur).plus(next).toFixed(2));
   }, [data, prices]);
   if (!data?.live) return null;
   const { live, answered } = data;
@@ -52,7 +52,7 @@ export function FinalOfferCard({ quotationId }: { quotationId: string }) {
     setNote(""); setConfirm(false); setOpen(true);
   }
   const badLine = Object.values(prices).some((p) => !/^\d{1,14}(\.\d{1,4})?$/.test(p.unitPrice) || !/^\d{1,3}(\.\d{1,4})?$/.test(p.discountPct) || Number(p.discountPct) > 100);
-  const higher = estimate > Number(data.quote.grandTotal) + 0.005;
+  const higher = D(estimate).gt(data.quote.grandTotal); // both are 2-decimal values from the same rule
   const badTimeline = timeline !== "" && !/^\d{1,4}$/.test(timeline);
 
   return <>

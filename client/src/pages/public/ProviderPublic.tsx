@@ -17,7 +17,7 @@ export default function ProviderPublic() {
   const p = q.data;
   const name = p ? (locale === "ar" ? p.nameAr : p.nameEn) : "";
   useEffect(() => {
-    if (p) document.title = `${name} | labbio`;
+    if (p) document.title = `${name} | LabiBid`;
   }, [p, name]);
   if (!valid || (!q.isLoading && !q.isError && !p)) return <div className="container py-12"><EmptyState title={t("e.notFoundTitle")} hint={L("هذه الصفحة غير منشورة أو لم تعد متاحة.", "This page is not published or no longer available.")} action={<Link href="/categories" className="text-sm font-medium text-teal hover:underline">{L("تصفّح الخدمات", "Browse services")}</Link>} /></div>;
   if (q.isLoading) return <div className="container py-10"><PageSkeleton /></div>;
@@ -29,7 +29,7 @@ export default function ProviderPublic() {
   const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
   return <div className="container max-w-5xl space-y-6 py-8 sm:py-10" data-testid="provider-public">
     <header className="surface flex flex-col gap-5 p-5 sm:flex-row sm:items-start sm:p-7">
-      <span aria-hidden className="grid size-16 shrink-0 place-items-center rounded-2xl bg-teal/10 text-xl font-bold text-teal-700 dark:text-teal-300">{initials}</span>
+      <span aria-hidden className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-teal/10 text-xl font-bold text-teal-700 dark:text-teal-300">{p.image ? <img src={p.image} alt="" className="size-full object-cover" data-testid="provider-public-image" /> : initials}</span>
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{name}</h1>
@@ -42,10 +42,10 @@ export default function ProviderPublic() {
     </header>
 
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="provider-facts">
-      <Fact icon={<CheckCircle2 className="size-4" aria-hidden />} label={L("مشاريع مكتملة على labbio", "Projects completed on labbio")}><Num>{p.completedCount}</Num></Fact>
+      <Fact icon={<CheckCircle2 className="size-4" aria-hidden />} label={L("مشاريع مكتملة على لبيبد", "Projects completed on LabiBid")}><Num>{p.completedCount}</Num></Fact>
       <Fact icon={<Star className="size-4" aria-hidden />} label={t("r.rating")}>{p.rating != null ? <><Num>{p.rating}</Num> / 5 <span className="text-xs font-normal text-muted-foreground">(<Num>{p.reviewCount}</Num>)</span></> : <span className="text-sm font-normal text-muted-foreground">{t("r.noReviews")}</span>}</Fact>
       <Fact icon={<Briefcase className="size-4" aria-hidden />} label={L("سنوات الخبرة", "Years of experience")}>{p.experienceYears > 0 ? <Num>{p.experienceYears}</Num> : "—"}</Fact>
-      <Fact icon={<CalendarDays className="size-4" aria-hidden />} label={L("على labbio منذ", "On labbio since")}><Num>{p.memberSince}</Num></Fact>
+      <Fact icon={<CalendarDays className="size-4" aria-hidden />} label={L("على لبيبد منذ", "On LabiBid since")}><Num>{p.memberSince}</Num></Fact>
     </dl>
 
     {about && <section className="surface p-5 sm:p-6"><h2 className="text-lg font-semibold">{L("نبذة", "About")}</h2><p className="mt-2 whitespace-pre-line leading-relaxed text-muted-foreground">{about}</p></section>}
@@ -63,7 +63,7 @@ export default function ProviderPublic() {
 
     {p.portfolio.length > 0 && <section className="surface p-5 sm:p-6"><h2 className="text-lg font-semibold">{L("من أعماله", "Selected work")}</h2><ul className="mt-3 grid gap-3 sm:grid-cols-2">{p.portfolio.map((w) => <li key={w.id} className="rounded-xl border border-border p-3"><p className="font-medium">{w.title}</p>{w.summary && <p className="mt-1 text-sm text-muted-foreground">{w.summary}</p>}</li>)}</ul></section>}
 
-    <Note tone="privacy">{L("التواصل والطلبات تتم عبر labbio: انشر طلبك، تصل العروض من المزودين المطابقين بأسماء مستعارة، وتُكشف الهوية بعد الترسية. لا تعرض هذه الصفحة بيانات تواصل.", "Contact and requests go through labbio: post your request, offers arrive from matching providers under aliases, and identities are revealed after award. This page shows no contact details.")}</Note>
+    <Note tone="privacy">{L("التواصل والطلبات تتم عبر لبيبد: انشر طلبك، تصل العروض من المزودين المطابقين بأسماء مستعارة، وتُكشف الهوية بعد الترسية. لا تعرض هذه الصفحة بيانات تواصل.", "Contact and requests go through LabiBid: post your request, offers arrive from matching providers under aliases, and identities are revealed after award. This page shows no contact details.")}</Note>
   </div>;
 }
 

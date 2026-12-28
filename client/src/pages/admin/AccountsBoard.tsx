@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Note, Num, PageHeader, RefNo, SimpleSelect, StatCard, StatusBadge } from "@/components/app/ui";
+import { ConfirmDialog, ErrorState, Note, Num, PageHeader, RefNo, SimpleSelect, StatCard, StatusBadge } from "@/components/app/ui";
 import { CapGate, accountTypeLabel, compactTime } from "./_shared";
 
 type Stage = "documents" | "review" | "info" | "renewal";
@@ -41,11 +41,16 @@ function BoardContent() {
     },
     onError: (e) => toast.error(errMsg(e)),
   });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const bulk = trpc.adminTools.remindStuckAtDocuments.useMutation({
+    onSuccess: (r) => { setBulkOpen(false); toast.success(L(`أُرسل ${r.sent} تذكيراً${r.skipped ? `، وتُرك ${r.skipped} (ذُكّر اليوم أو بلا مالك)` : ""}.`, `${r.sent} reminders sent${r.skipped ? `, ${r.skipped} skipped (reminded today or no owner)` : ""}.`)); void utils.admin.accountsBoard.invalidate(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
   const s = query.data?.summary;
 
   const stageInfo: Record<Stage, { label: string; hint: string; icon: React.ReactNode; tone: "default" | "teal" | "gold" | "danger" }> = {
     documents: { label: L("توقفت عند الوثائق", "Stopped at documents"), hint: L("فتحت الحساب ولم ترسل الوثائق", "Opened, no documents sent"), icon: <FileWarning className="size-5" />, tone: "gold" },
-    review: { label: L("بانتظار المراجعة", "Waiting for review"), hint: L("الوثائق عند فريق labbio", "Documents are with labbio staff"), icon: <Hourglass className="size-5" />, tone: "teal" },
+    review: { label: L("بانتظار المراجعة", "Waiting for review"), hint: L("الوثائق عند فريق لبيبد", "Documents are with LabiBid staff"), icon: <Hourglass className="size-5" />, tone: "teal" },
     info: { label: L("بانتظار معلومات منها", "Waiting for their information"), hint: L("طُلبت معلومات أو رُفض التوثيق", "Information requested, or rejected"), icon: <MessageSquareWarning className="size-5" />, tone: "danger" },
     renewal: { label: L("تجديد الرخصة", "Licence renewal"), hint: L(`تنتهي خلال 60 يوماً أو انتهت`, "Ends within 60 days, or expired"), icon: <CalendarClock className="size-5" />, tone: "default" },
   };
@@ -76,8 +81,19 @@ function BoardContent() {
         <span className="grid size-9 place-items-center rounded-lg bg-teal/10 text-teal-600"><UserPlus className="size-5" /></span>
         <p className="text-sm">{s ? L(`فُتح ${s.opened} حساباً خلال آخر ${days} يوماً، وُثّق منها ${s.openedVerified}، وتوقف ${s.stuckAtDocuments} عند الوثائق لأكثر من يوم.`, `${s.opened} accounts opened in the last ${days} days: ${s.openedVerified} verified, ${s.stuckAtDocuments} stopped at documents for over a day.`) : "…"}</p>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" disabled={bulk.isPending} onClick={() => setBulkOpen(true)} data-testid="remind-all-documents"><BellRing className="size-4" />{L("تذكير كل من توقف عند الوثائق", "Remind everyone stuck at documents")}</Button>
       <div className="w-44"><SimpleSelect value={String(days)} onChange={(v) => setDays(Number(v) as 7 | 30 | 90)} ariaLabel={L("الفترة", "Period")} options={[{ value: "7", label: L("آخر 7 أيام", "Last 7 days") }, { value: "30", label: L("آخر 30 يوماً", "Last 30 days") }, { value: "90", label: L("آخر 90 يوماً", "Last 90 days") }]} /></div>
+      </div>
     </section>
+    <ConfirmDialog
+      open={bulkOpen} onOpenChange={setBulkOpen}
+      title={L("تذكير كل الحسابات المتوقفة عند الوثائق؟", "Remind every account stuck at documents?")}
+      description={L("يصل تذكير لكل حساب فُتح قبل أكثر من يوم ولم يرفع وثائقه بعد. الحساب الذي ذُكّر اليوم لا يُذكَّر مرة ثانية. يُسجَّل في التدقيق.", "Every account opened over a day ago without documents gets a reminder. An account already reminded today is skipped. Recorded in the audit log.")}
+      confirmLabel={L("إرسال التذكيرات", "Send reminders")}
+      pending={bulk.isPending}
+      onConfirm={() => bulk.mutate()}
+    />
 
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="tablist" aria-label={L("المراحل", "Stages")}>
       {(Object.keys(stageInfo) as Stage[]).map((key) => (
@@ -88,7 +104,7 @@ function BoardContent() {
     </div>
 
     {query.error && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
-    <DataTable data={query.data?.items as Row[] | undefined} columns={columns} rowKey={(r) => `${r.kind}:${r.id}`} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(r.href)} exportName={`new-accounts-${stage}`} emptyTitle={L("لا توجد حسابات في هذه المرحلة", "No accounts at this stage")} />
+    <DataTable mobileCards data={query.data?.items as Row[] | undefined} columns={columns} rowKey={(r) => `${r.kind}:${r.id}`} isLoading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} onRowClick={(r) => nav(r.href)} exportName={`new-accounts-${stage}`} emptyTitle={L("لا توجد حسابات في هذه المرحلة", "No accounts at this stage")} />
     <Note tone="info"><p>{L("التذكير يصل لمالك الحساب ومديريه كإشعار، مرة واحدة يومياً على الأكثر. يصلهم تلقائياً أيضاً تذكير تجديد الرخصة قبل 60 و30 و7 أيام من انتهائها، ويتوقف بعد رفع الرخصة المجدّدة.", "The reminder reaches the account owner and managers as a notification, at most once a day. Licence renewal reminders also go out automatically 60, 30 and 7 days before expiry, and stop once the renewed licence is uploaded.")}</p></Note>
   </div>;
 }

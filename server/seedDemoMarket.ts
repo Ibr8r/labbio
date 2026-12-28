@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 /**
  * Demo marketplace (demo databases only): ready-made providers, a merchant, and requests at every stage, so the person
  * testing the demo can try comparing offers, awarding, the contract, work in progress and a finished project with a review,
@@ -75,9 +76,10 @@ async function providerFor(staff: User, p: { person: string; email: string; name
   return { user, name: p.nameAr };
 }
 
+import { categoryIdsBySlug } from "./services/taxonomy";
+
 async function catIds(slugs: string[]) {
-  const rows = await db().select({ id: s.categories.id, slug: s.categories.slug }).from(s.categories);
-  const m = new Map(rows.map((r) => [r.slug, r.id]));
+  const m = await categoryIdsBySlug(db(), slugs);
   return Object.fromEntries(slugs.map((sl) => {
     const id = m.get(sl);
     if (!id) throw new Error(`demo market: missing category ${sl}`);
@@ -260,4 +262,171 @@ async function awardAndWork(buyer: User, p: Prov, requestId: string, quotationId
   }
   const inv = (await d.select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.projectId, project.id)).limit(1))[0];
   if (!inv) await pc.billing.createInvoice({ projectId: project.id, type: "invoice", dueInDays: 14 }).catch((e) => log("invoice", (e as Error).message));
+}
+
+/**
+ * Two company requests waiting for approval against the same cost center, so the approver's budget view can be
+ * tried on the demo: a policy for purchases of AED 20,000 or more (the owner may decide, as the demo company has
+ * no other member), and requests that together go past the yearly budget of FM-01.
+ */
+export async function seedDemoApprovals() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY2 = "demo_budget_approvals_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY2)).limit(1))[0]) return;
+  const owner = (await d.select().from(s.users).where(eq(s.users.email, DEMO_MARKET_EMAILS.company)).limit(1))[0];
+  const org = (await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.licenseNo, "DEMO-TL-7301")).limit(1))[0];
+  if (!owner || !org) { log("approvals skipped: the demo company is missing"); return; }
+  const cc = (await d.select({ id: s.costCenters.id, branchId: s.costCenters.branchId }).from(s.costCenters).where(and(eq(s.costCenters.orgId, org.id), eq(s.costCenters.code, "FM-01"))).limit(1))[0];
+  if (!cc) { log("approvals skipped: cost center FM-01 is missing"); return; }
+  const oc = caller(owner);
+  const name = "مشتريات 20,000 درهم فأكثر (تجريبي)";
+  const has = (await d.select({ id: s.approvalPolicies.id }).from(s.approvalPolicies).where(and(eq(s.approvalPolicies.orgId, org.id), eq(s.approvalPolicies.name, name))).limit(1))[0];
+  if (!has) await oc.org.saveApprovalPolicy({ orgId: org.id, name, entityType: "service_request", minAmount: "20000", steps: [{ step: 1, orgRole: "owner" }], preventSelfApproval: false, isActive: true } as never);
+  const cat = await catIds(["hvac-maintenance-cleaning", "office-commercial-cleaning"]);
+  const company = { buyerOrgId: org.id, branchId: cc.branchId ?? undefined, costCenterId: cc.id, emirateCode: "AUH", city: "Abu Dhabi", privateAddress: { line1: "المقر الرئيسي، شارع المطار (تجريبي)", notes: "بيانات تجريبية" } };
+  await requestFor(owner, "استبدال 12 وحدة تكييف مركزي في المستودع", {
+    ...company, categoryId: cat["hvac-maintenance-cleaning"], requestType: "service", budget: "78000", budgetVisible: false, internalRef: "PR-2026-030",
+    description: "إزالة 12 وحدة قديمة وتوريد وتركيب وحدات بديلة بنفس السعة، مع التشغيل التجريبي وضمان سنتين.",
+    quotesDeadline: soon(8), paymentTerms: "30% مقدم، 70% بعد الاستلام",
+    items: [{ description: "توريد وتركيب وحدة تكييف مركزي", quantity: "12", unit: "unit", isMandatory: true, sortOrder: 0 }],
+  });
+  await requestFor(owner, "تنظيف عميق للمستودع بعد أعمال الصيانة", {
+    ...company, categoryId: cat["office-commercial-cleaning"], requestType: "service", budget: "35000", budgetVisible: false, internalRef: "PR-2026-031",
+    description: "تنظيف عميق لمستودع بمساحة 1,500 م² بعد أعمال الصيانة، مع إزالة المخلفات.",
+    quotesDeadline: soon(8), paymentTerms: "بعد الاستلام",
+    items: [{ description: "تنظيف عميق للمستودع", quantity: "1", unit: "job", isMandatory: true, sortOrder: 0 }],
+  });
+  await d.insert(s.systemSettings).values({ key: KEY2, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo approvals ready: two requests wait for approval against cost center FM-01");
+}
+
+
+/**
+ * Demo data for offer validity, document expiry and company templates (demo database only, idempotent):
+ * - Noura's AC request: one offer valid for 5 more days (she can ask to extend it) and one she already asked the
+ *   provider (Al Saqr) to extend, so his «waiting for you» list shows it;
+ * - Al Saqr: an approved insurance certificate that ends in 20 days (the reminder worker tells him);
+ * - Al Waha: the preventive-maintenance request saved as a template.
+ */
+export async function seedDemoValidityDocsTemplates() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY3 = "demo_validity_docs_templates_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY3)).limit(1))[0]) return;
+  const byEmail = async (email: string) => (await d.select().from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  const noura = await byEmail(DEMO_MARKET_EMAILS.personal);
+  const owner = await byEmail(DEMO_MARKET_EMAILS.company);
+  const saqr = await byEmail("owner.saqr@demo.labbio.test");
+  const naseem = await byEmail("owner.naseem@demo.labbio.test");
+  if (!noura || !owner || !saqr || !naseem) { log("validity/docs/templates skipped: demo accounts are missing"); return; }
+
+  // 1) offer validity on Noura's open AC request
+  const ac = (await d.select({ id: s.serviceRequests.id }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, noura.id), eq(s.serviceRequests.title, "توريد وتركيب 3 مكيفات سبليت لشقة في دبي"))).limit(1))[0];
+  if (ac) {
+    const q = async (u: User) => (await d.select().from(s.quotations).where(and(eq(s.quotations.requestId, ac.id), eq(s.quotations.providerUserId, u.id))).limit(1))[0];
+    const qs = await q(saqr), qn = await q(naseem);
+    if (qn && ["submitted", "revised", "shortlisted"].includes(qn.status)) await d.update(s.quotations).set({ validUntil: soon(5) }).where(eq(s.quotations.id, qn.id));
+    if (qs && ["submitted", "revised", "shortlisted"].includes(qs.status)) {
+      await d.update(s.quotations).set({ validUntil: soon(6) }).where(eq(s.quotations.id, qs.id));
+      await caller(noura).quote.requestExtension({ quotationId: qs.id }).catch((e) => log("extension request", (e as Error).message));
+    }
+  }
+
+  // 2) Al Saqr's insurance certificate, approved with its printed end date. His provider account is verified through
+  //    the company it was opened from, so the document belongs to that company (as an upload there would)
+  const prof = (await d.select({ id: s.providerProfiles.id, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.userId, saqr.id)).limit(1))[0];
+  const provOrg = prof?.orgId ? (await d.select({ id: s.organizations.id, sourceOrgId: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, prof.orgId)).limit(1))[0] : undefined;
+  const docOrg = provOrg?.sourceOrgId ?? provOrg?.id ?? null;
+  const hasIns = prof && (await d.select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(and(eq(s.verificationDocuments.ownerUserId, saqr.id), eq(s.verificationDocuments.type, "insurance"))).limit(1))[0];
+  if (prof && !hasIns) {
+    const { storagePutPrivate } = await import("./storage");
+    const pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+    const { key } = await storagePutPrivate(`verification/demo-insurance-${prof.id}.pdf`, Buffer.from(pdf), "application/pdf");
+    const { newId } = await import("./services/core");
+    await d.insert(s.verificationDocuments).values({ id: newId(), ownerUserId: saqr.id, providerProfileId: docOrg ? null : prof.id, orgId: docOrg, type: "insurance", storageKey: key, displayName: "insurance-demo.pdf", mime: "application/pdf", size: pdf.length, status: "approved", expiresAt: soon(20), reviewedAt: new Date(), reviewNote: "وثيقة تجريبية" });
+  }
+
+  // 3) Al Waha keeps its preventive-maintenance request as a template
+  const hvac = (await d.select({ id: s.serviceRequests.id, orgId: s.serviceRequests.buyerOrgId }).from(s.serviceRequests).where(and(eq(s.serviceRequests.buyerUserId, owner.id), eq(s.serviceRequests.title, "صيانة وقائية ربع سنوية لـ 20 مكيفاً — المبنى الإداري"))).limit(1))[0];
+  if (hvac?.orgId) {
+    const name = "صيانة وقائية للمكيفات — المبنى الإداري";
+    const has = (await d.select({ id: s.requestTemplates.id }).from(s.requestTemplates).where(and(eq(s.requestTemplates.orgId, hvac.orgId), eq(s.requestTemplates.name, name))).limit(1))[0];
+    if (!has) await caller(owner).requestTemplate.saveFromRequest({ requestId: hvac.id, name });
+  }
+  await d.insert(s.systemSettings).values({ key: KEY3, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo validity/docs/templates ready: an offer to extend, an insurance certificate ending in 20 days, a company template");
+}
+
+/** A small PNG (a coloured band picture) so proof photos show as real images on the demo. */
+function demoPng(w: number, h: number, top: [number, number, number], bottom: [number, number, number]): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const stripe = Math.floor(x / (w / 6)) % 2 === 0 ? 1 : 0.92;
+      for (let k = 0; k < 3; k++) raw[y * (w * 3 + 1) + 1 + x * 3 + k] = Math.round((top[k] * (1 - t) + bottom[k] * t) * stripe);
+    }
+  }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/**
+ * Proof photos on Lamaan's first cleaning milestone (waiting for Al Waha's acceptance), and a warranty claim on the
+ * finished AC maintenance with Al Saqr (agreed warranty 3 months), open so it waits for Al Saqr. Demo database only.
+ */
+export async function seedDemoWarrantyProof() {
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
+  const d = db();
+  const KEY4 = "demo_warranty_proof_v1";
+  if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, KEY4)).limit(1))[0]) return;
+  const byEmail = async (email: string) => (await d.select().from(s.users).where(eq(s.users.email, email)).limit(1))[0];
+  const owner = await byEmail(DEMO_MARKET_EMAILS.company);
+  const saqr = await byEmail("owner.saqr@demo.labbio.test");
+  const lamaan = await byEmail("owner.lamaan@demo.labbio.test");
+  if (!owner || !saqr || !lamaan) { log("warranty/proof skipped: demo accounts are missing"); return; }
+  const { storagePutPrivate } = await import("./storage");
+  const { newId } = await import("./services/core");
+  const photo = async (u: User, projectId: string, name: string, colours: [[number, number, number], [number, number, number]], link: { milestoneId?: string }) => {
+    const buf = demoPng(480, 300, colours[0], colours[1]);
+    const id = newId();
+    const { key } = await storagePutPrivate(`delivery/${projectId}/${id}.png`, buf, "image/png");
+    await d.insert(s.attachments).values({ id, ownerUserId: u.id, projectId, context: "delivery", storageKey: key, displayName: name, mime: "image/png", size: buf.length, scanStatus: "clean", ...link } as never);
+    return id;
+  };
+
+  // 1) proof photos on the cleaning milestone that waits for the company
+  const clean = (await d.select().from(s.projects).where(and(eq(s.projects.buyerUserId, owner.id), eq(s.projects.providerUserId, lamaan.id))).limit(1))[0];
+  if (clean) {
+    const m = (await d.select().from(s.milestones).where(and(eq(s.milestones.projectId, clean.id), eq(s.milestones.status, "completed"))).limit(1))[0];
+    const has = m && (await d.select({ id: s.attachments.id }).from(s.attachments).where(eq(s.attachments.milestoneId, m.id)).limit(1))[0];
+    if (m && !has) {
+      await photo(lamaan, clean.id, "قبل التنظيف — الاستقبال.png", [[150, 140, 120], [110, 100, 85]], { milestoneId: m.id });
+      await photo(lamaan, clean.id, "بعد التنظيف — الاستقبال.png", [[225, 240, 250], [180, 210, 230]], { milestoneId: m.id });
+    }
+  }
+
+  // 2) warranty on the finished AC maintenance, and one open claim from the company
+  const hvac = (await d.select().from(s.projects).where(and(eq(s.projects.buyerUserId, owner.id), eq(s.projects.providerUserId, saqr.id), eq(s.projects.status, "completed"))).limit(1))[0];
+  if (hvac) {
+    if (!hvac.warrantyEndsAt) {
+      const contract = (await d.select().from(s.contracts).where(eq(s.contracts.id, hvac.contractId)).limit(1))[0];
+      const { agreedWarrantyMonths, addMonths } = await import("./services/warranty");
+      const months = agreedWarrantyMonths(contract?.snapshot ?? null) ?? 3;
+      await d.update(s.projects).set({ warrantyMonths: months, warrantyEndsAt: addMonths(hvac.endDate ?? new Date(), months) }).where(eq(s.projects.id, hvac.id));
+    }
+    const open = (await d.select({ id: s.warrantyClaims.id }).from(s.warrantyClaims).where(eq(s.warrantyClaims.projectId, hvac.id)).limit(1))[0];
+    if (!open) {
+      const att = await photo(owner, hvac.id, "تسريب مياه — مكيف الطابق الثاني.png", [[200, 205, 210], [120, 130, 140]], {});
+      await caller(owner).warranty.open({ projectId: hvac.id, description: "مكيف غرفة الاجتماعات في الطابق الثاني يسرّب مياهاً من الوحدة الداخلية منذ يومين (تجريبي).", attachmentIds: [att] })
+        .catch((e) => log("warranty claim", (e as Error).message));
+    }
+  }
+  await d.insert(s.systemSettings).values({ key: KEY4, value: { at: new Date().toISOString() } } as never).catch(() => undefined);
+  log("demo warranty/proof ready: proof photos on a milestone, a warranty with an open claim");
 }

@@ -10,14 +10,16 @@ import { appRouter } from "./routers";
 import { sweepDeadlines } from "./services/workers";
 import { invalidateMatchCache } from "./services/requests";
 import type { User } from "../drizzle/schema";
-import { seedDemoMarketplace } from "./seedDemoMarket";
+import { seedDemoApprovals, seedDemoMarketplace, seedDemoValidityDocsTemplates, seedDemoWarrantyProof } from "./seedDemoMarket";
 
 const DAY = 86400_000;
 const log = (...a: unknown[]) => console.log("[seed:demo]", ...a);
 
+import { categoryIdsBySlug } from "./services/taxonomy";
+
 async function findCat(slugs: string[]) {
-  const rows = await db().select({ id: s.categories.id, slug: s.categories.slug }).from(s.categories).where(inArray(s.categories.slug, slugs));
-  const m = new Map(rows.map((r) => [r.slug, r.id]));
+  // slugs of the first catalog resolve to the category of the detailed taxonomy they were carried into
+  const m = await categoryIdsBySlug(db(), slugs);
   for (const sl of slugs) if (!m.get(sl)) throw new Error(`demo seed: missing category ${sl}`);
   return m;
 }
@@ -198,16 +200,21 @@ export async function seedDemo() {
   if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("Refusing to seed demo data in production");
   const d = db();
   // staff console demo account (super_admin in this dev database only; never created by the prod seed)
-  const staffUser2 = await upsertUser("Layla (labbio staff)", "admin.staff@demo.labbio.test");
+  const staffUser2 = await upsertUser("Layla (LabiBid staff)", "admin.staff@demo.labbio.test");
   const hasStaff = await d.select().from(s.userRoles).where(eq(s.userRoles.userId, staffUser2.id));
   if (!hasStaff.some((r) => r.role === "super_admin")) await d.insert(s.userRoles).values({ id: newId(), userId: staffUser2.id, role: "super_admin", orgId: null, status: "active" });
   await d.execute(sql`UPDATE users SET role='admin' WHERE id=${staffUser2.id}`);
+  // demo staff account created before the rebrand still carries the old name: rename only that exact old value
+  if (staffUser2.name === "Layla (labbio staff)") await d.update(s.users).set({ name: "Layla (LabiBid staff)" }).where(eq(s.users.id, staffUser2.id)); // brand-test: old value being replaced
   // After scripts/demo-reset-accounts.mjs the demo starts clean: only the admin and four empty buyer accounts.
   // The person testing creates companies, providers and merchants inside them; the sample dataset is not re-added.
   if ((await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_accounts_fresh")).limit(1))[0]) {
     await seedFreshBuyers();
     // ready-made providers, a merchant and requests at every stage, in their own demo accounts (once per database)
     await seedDemoMarketplace().catch((e) => log("demo marketplace incomplete (retried on the next start):", (e as Error).message));
+    await seedDemoApprovals().catch((e) => log("demo approvals incomplete (retried on the next start):", (e as Error).message));
+    await seedDemoValidityDocsTemplates().catch((e) => log("demo validity/docs/templates incomplete (retried on the next start):", (e as Error).message));
+    await seedDemoWarrantyProof().catch((e) => log("demo warranty/proof incomplete (retried on the next start):", (e as Error).message));
     return;
   }
   const done =await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, "demo_seeded")).limit(1);
@@ -332,7 +339,7 @@ export async function seedDemo() {
     const q = await quoteFor(provUsers.water, wpReq.id, "55", 10).catch(() => null);
     if (q) {
       const acc = await caller(ahmed).award.accept({ quotationId: q, confirm: true }).catch((e) => { log("award skip", (e as Error).message); return null; });
-      if (acc) {
+      if (acc && !acc.pendingApproval) {
         await caller(ahmed).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "Ahmed Al Mansoori" });
         await caller(provUsers.water).contract.sign({ id: acc.contractId, confirmRead: true, typedName: "AquaShield Waterproofing" });
         await caller(provUsers.water).project.start({ id: acc.projectId });

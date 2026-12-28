@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { orgName } from "@/lib/orgName";
 import { useLocation } from "wouter";
+import { settleScroll } from "@/lib/listContext";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
@@ -49,13 +50,14 @@ export function workspaceOf(path: string): Workspace {
 /** Apply the user's stored locale + theme once bootstrap arrives (local choice still wins afterwards). */
 export function useUserPrefs() {
   const me = useMe();
-  const { locale, setLocale } = useI18n();
+  const { locale, setLocale, extra } = useI18n();
   const { theme, setTheme } = useTheme();
   const s = me.data?.settings;
   const serverLocale = s?.locale as "ar" | "en" | undefined;
   const serverTheme = s?.theme as Theme | undefined;
   useEffect(() => {
-    if (!serverLocale || serverLocale === locale) return;
+    // Urdu or Hindi chosen on this device (picker or ?lang=) wins over the account's stored Arabic/English
+    if (!serverLocale || serverLocale === locale || extra) return;
     let local: string | null = null;
     try {
       local = localStorage.getItem("labbio-locale");
@@ -63,7 +65,7 @@ export function useUserPrefs() {
       /* ignore */
     }
     if (!local) setLocale(serverLocale);
-  }, [serverLocale, locale, setLocale]);
+  }, [serverLocale, locale, setLocale, extra]);
   useEffect(() => {
     if (!serverTheme || serverTheme === theme) return;
     let local: string | null = null;
@@ -77,10 +79,11 @@ export function useUserPrefs() {
 }
 
 /** Scroll to top on route change. */
+/** Top of the page on a new page; the saved place when going back (WF-3, lib/listContext). */
 export function useScrollTop() {
   const [loc] = useLocation();
   useEffect(() => {
-    window.scrollTo({ top: 0 });
+    settleScroll();
   }, [loc]);
 }
 

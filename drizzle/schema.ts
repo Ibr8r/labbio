@@ -2,7 +2,7 @@
  * labbio database schema (MySQL / TiDB compatible).
  *
  * Conventions
- * - `users.id` is the platform auth user (int, Manus OAuth). Every other table uses ULID varchar(26) ids.
+ * - `users.id` is the platform auth user (int; sign-in by email or phone code). Every other table uses ULID varchar(26) ids.
  * - Money/quantities: decimal(18,4) strings; all math is done in TypeScript with decimal.js.
  * - Timestamps are UTC (MySQL timestamp) and rendered in the viewer's locale/timezone.
  * - We intentionally do NOT declare FOREIGN KEY / CHECK / FULLTEXT constraints: the managed
@@ -34,11 +34,17 @@ export const users = mysqlTable("users", {
   /** Verified mobile number in E.164 (e.g. +971501234567); a sign-in identifier once set. */
   phone: varchar("phone", { length: 20 }).unique(),
   phoneVerifiedAt: timestamp("phoneVerifiedAt"),
+  /** «ادعُ غيرك»: the person's own invite code (made the first time they open the page), and who invited them, if anyone. No rewards or money. */
+  inviteCode: varchar("inviteCode", { length: 12 }).unique(),
+  invitedByUserId: int("invitedByUserId"),
+  invitedAt: timestamp("invitedAt"),
   createdAt: created(),
   updatedAt: updated(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
   /** "Sign out of other devices": session cookies issued before this moment without a device id stop working. */
   sessionsValidFrom: timestamp("sessionsValidFrom"),
+  /** Optional personal photo (private storage key). Shown to the person and staff; to the other party only after award. */
+  avatarKey: varchar("avatarKey", { length: 500 }),
 });
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
@@ -54,7 +60,7 @@ export const phoneOtpChallenges = mysqlTable(
     id: id(),
     /** E.164 number for SMS codes; empty for email codes. */
     phone: varchar("phone", { length: 20 }).notNull(),
-    /** How the code was sent. Email codes sign in without a Manus account (independent hosting). */
+    /** How the code was sent. Email codes or SMS codes. */
     channel: mysqlEnum("channel", ["sms", "email"]).default("sms").notNull(),
     /** Lower-cased address for email codes; NULL for SMS codes. */
     email: varchar("email", { length: 320 }),
@@ -79,6 +85,8 @@ export const userSettings = mysqlTable("user_settings", {
   activeWorkspace: varchar("activeWorkspace", { length: 32 }).default("buyer").notNull(),
   notifPrefs: json("notifPrefs"),
   quietHours: json("quietHours"),
+  /** Account types whose first-visit tour the person finished or closed: kept on the account, so it does not come back on another device. */
+  seenTours: json("seenTours").$type<string[]>(),
   updatedAt: updated(),
 });
 
@@ -310,6 +318,11 @@ export const branches = mysqlTable("branches", {
   phone: varchar("phone", { length: 40 }),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: created(),
+  /** what kind of site this branch is (villa, office, shop, warehouse…) and its area, for requests and the site history */
+  kind: varchar("kind", { length: 30 }),
+  area: varchar("area", { length: 200 }),
+  /** {areaSqm, rooms, floors, acUnits, notes}: the details a provider asks about */
+  details: json("details"),
 });
 
 export const costCenters = mysqlTable("cost_centers", {
@@ -361,7 +374,75 @@ export const approvalDecisions = mysqlTable("approval_decisions", {
   decision: mysqlEnum("decision", ["approved", "rejected"]).notNull(),
   comment: text("comment"),
   decidedAt: timestamp("decidedAt").defaultNow().notNull(),
+  /** Set when a stand-in decided while the assigned approver was away (approval_delegations). */
+  onBehalfOfUserId: int("onBehalfOfUserId"),
 });
+
+/**
+ * Saved opportunity alert of one provider or merchant profile (its own account): a new matched opportunity that also fits
+ * these filters arrives as a highlighted notice. Empty lists mean "any".
+ */
+export const opportunityAlerts = mysqlTable(
+  "opportunity_alerts",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    categoryIds: json("categoryIds"),
+    emirateCodes: json("emirateCodes"),
+    minBudget: money("minBudget"),
+    isActive: boolean("isActive").default(true).notNull(),
+    hits: int("hits").default(0).notNull(),
+    lastHitAt: timestamp("lastHitAt"),
+    createdAt: created(),
+  },
+  (t) => ({ profile: index("oa_profile").on(t.providerProfileId, t.isActive) }),
+);
+
+/**
+ * An approver away (leave, travel): a stand-in in the same company decides their approval steps between two dates.
+ * Ended early by setting cancelledAt; rows are kept as the record of who could decide when.
+ */
+/**
+ * Saved request templates of a company: the details of a request (items, fields, location, branch, cost center…)
+ * kept under a name so the team can start the same kind of request again. Using one creates a draft; nothing is
+ * published from a template directly. Archived templates are kept (archivedAt), never deleted.
+ */
+export const requestTemplates = mysqlTable(
+  "request_templates",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    sourceRequestId: varchar("sourceRequestId", { length: 26 }),
+    payload: json("payload").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    useCount: int("useCount").default(0).notNull(),
+    lastUsedAt: timestamp("lastUsedAt"),
+    archivedAt: timestamp("archivedAt"),
+    createdAt: created(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ org: index("rt_org").on(t.orgId, t.archivedAt) }),
+);
+
+export const approvalDelegations = mysqlTable(
+  "approval_delegations",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    fromUserId: int("fromUserId").notNull(),
+    toUserId: int("toUserId").notNull(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    reason: varchar("reason", { length: 300 }),
+    createdByUserId: int("createdByUserId").notNull(),
+    createdAt: created(),
+    cancelledAt: timestamp("cancelledAt"),
+  },
+  (t) => ({ org: index("ad_org").on(t.orgId, t.toUserId), from: index("ad_from").on(t.orgId, t.fromUserId) }),
+);
 
 /* --------------------------------------------------------------- profiles */
 export const buyerProfiles = mysqlTable("buyer_profiles", {
@@ -400,6 +481,12 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   capacityNote: varchar("capacityNote", { length: 300 }),
   /** «Busy» until this time: no new matched opportunities are announced to this profile (direct invitations still are). Work and offers already running are not affected. */
   busyUntil: timestamp("busyUntil"),
+  /** Working days and hours plus days off (UAE time): {week:[{day,open,close}], off:[{from,to,note}]} — see shared/workSchedule. Days off mute new matched opportunities like «busy»; urgent requests go only to providers working at that moment. */
+  workSchedule: json("workSchedule"),
+  /** hears of urgent requests in its emirates (a few hours to answer); the provider can turn it off */
+  emergencyAlerts: boolean("emergencyAlerts").default(true).notNull(),
+  /** With saved opportunity alerts: hear only of new opportunities that match an alert (the list still shows all). */
+  alertsOnly: boolean("alertsOnly").default(false).notNull(),
   verificationStatus: mysqlEnum("verificationStatus", ["not_submitted", "pending", "needs_information", "verified", "rejected", "suspended", "expired"]).default("not_submitted").notNull(),
   verificationExpiresAt: timestamp("verificationExpiresAt"),
   verificationNote: text("verificationNote"),
@@ -415,6 +502,8 @@ export const providerProfiles = mysqlTable("provider_profiles", {
   /** Opt-in public page (/providers/:id). Off by default: the name stays private before award unless the provider chooses to publish it. */
   publicProfile: boolean("publicProfile").default(false).notNull(),
   publicProfileAt: timestamp("publicProfileAt"),
+  /** An independent provider's own logo (private storage key). A company profile uses its company logo instead; never the person's photo. */
+  logoKey: varchar("logoKey", { length: 500 }),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => ({ userSlot: uniqueIndex("pp_user_slot").on(t.userId, t.slot) }));
@@ -474,6 +563,9 @@ export const verificationDocuments = mysqlTable("verification_documents", {
   mime: varchar("mime", { length: 120 }).notNull(),
   size: int("size").notNull(),
   sha256: varchar("sha256", { length: 64 }),
+  /** upload security check (server/services/fileScan.ts): pending = built-in checks passed, no antivirus engine */
+  scanStatus: mysqlEnum("scanStatus", ["pending", "clean", "quarantined", "rejected"]).default("pending").notNull(),
+  scanNote: varchar("scanNote", { length: 400 }),
   expiresAt: timestamp("expiresAt"),
   status: mysqlEnum("status", ["pending", "approved", "rejected", "expired", "quarantined"]).default("pending").notNull(),
   reviewedByUserId: int("reviewedByUserId"),
@@ -533,10 +625,84 @@ export const categories = mysqlTable(
     isRegulated: boolean("isRegulated").default(false).notNull(),
     regulatedReason: varchar("regulatedReason", { length: 300 }),
     countryAvailability: json("countryAvailability"),
+    /** Display group of a section (category_groups.id); level 1 only. */
+    groupId: varchar("groupId", { length: 26 }),
+    /** Which licence the provider needs for this category, in both languages (with requiresLicense). */
+    licenceAr: varchar("licenceAr", { length: 400 }),
+    licenceEn: varchar("licenceEn", { length: 400 }),
+    /** Archived: kept for the records that use it (requests, contracts, history) and hidden from every new choice. */
+    archivedAt: timestamp("archivedAt"),
+    archivedReason: varchar("archivedReason", { length: 300 }),
+    /** 1 = the first catalog, 2 = the detailed taxonomy (seed/taxonomy-v2.json); categories added by staff keep the current version. */
+    taxonomyVersion: int("taxonomyVersion").default(1).notNull(),
     createdAt: created(),
     updatedAt: updated(),
   },
-  (t) => ({ slug: uniqueIndex("cat_slug").on(t.slug), path: uniqueIndex("cat_path").on(t.path), parent: index("cat_parent").on(t.parentId), level: index("cat_level").on(t.level) }),
+  (t) => ({ slug: uniqueIndex("cat_slug").on(t.slug), path: uniqueIndex("cat_path").on(t.path), parent: index("cat_parent").on(t.parentId), level: index("cat_level").on(t.level), group: index("cat_group").on(t.groupId), live: index("cat_live").on(t.archivedAt, t.isActive, t.level) }),
+);
+
+/** The 12 display groups the sections are shown in (a level above the three-level tree, for choosing only). */
+export const categoryGroups = mysqlTable(
+  "category_groups",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    key: varchar("key", { length: 40 }).notNull(),
+    nameAr: varchar("nameAr", { length: 200 }).notNull(),
+    nameEn: varchar("nameEn", { length: 200 }).notNull(),
+    icon: varchar("icon", { length: 60 }),
+    sortOrder: int("sortOrder").default(0).notNull(),
+    isActive: boolean("isActive").default(true).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ key: uniqueIndex("cg_key").on(t.key) }),
+);
+
+/**
+ * How each category of the old catalog was carried into the detailed taxonomy: reused (the same id now carries the
+ * new name and place, so every record keeps working), merged (records that can move were moved to newCategoryId; the
+ * old row is archived) or archived (no safe equivalent; kept for history). One row per old category, never deleted.
+ */
+export const categoryMigrationMap = mysqlTable(
+  "category_migration_map",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    oldCategoryId: varchar("oldCategoryId", { length: 26 }).notNull(),
+    oldPath: varchar("oldPath", { length: 40 }).notNull(),
+    oldSlug: varchar("oldSlug", { length: 160 }).notNull(),
+    oldLevel: int("oldLevel").notNull(),
+    oldNameAr: varchar("oldNameAr", { length: 200 }).notNull(),
+    oldNameEn: varchar("oldNameEn", { length: 200 }).notNull(),
+    newCategoryId: varchar("newCategoryId", { length: 26 }),
+    method: mysqlEnum("method", ["reused", "merged", "archived"]).notNull(),
+    /** what was moved: {providerSpecialties, alerts, packages, products, templates, campaigns, openRequests} */
+    moved: json("moved"),
+    createdAt: created(),
+  },
+  (t) => ({ old: uniqueIndex("cmm_old").on(t.oldCategoryId), oldSlug: index("cmm_old_slug").on(t.oldSlug), target: index("cmm_new").on(t.newCategoryId) }),
+);
+
+/** «Didn't find it?»: a person described their need, the platform suggested a category; staff review new ones here. */
+export const categorySuggestions = mysqlTable(
+  "category_suggestions",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId"),
+    text: varchar("text", { length: 1000 }).notNull(),
+    /** the existing category suggested (null when nothing fitted) */
+    suggestedCategoryId: varchar("suggestedCategoryId", { length: 26 }),
+    /** a new specialty proposed when nothing fitted */
+    proposedNameAr: varchar("proposedNameAr", { length: 200 }),
+    proposedNameEn: varchar("proposedNameEn", { length: 200 }),
+    proposedParentId: varchar("proposedParentId", { length: 26 }),
+    source: mysqlEnum("source", ["ai", "rules"]).default("rules").notNull(),
+    status: mysqlEnum("status", ["pending", "accepted", "added", "rejected"]).default("pending").notNull(),
+    resolvedCategoryId: varchar("resolvedCategoryId", { length: 26 }),
+    reviewedBy: int("reviewedBy"),
+    reviewedAt: timestamp("reviewedAt"),
+    createdAt: created(),
+  },
+  (t) => ({ status: index("cs_status").on(t.status, t.createdAt) }),
 );
 
 export const categoryFields = mysqlTable("category_fields", {
@@ -571,6 +737,12 @@ export const serviceRequests = mysqlTable(
     description: text("description"),
     categoryId: varchar("categoryId", { length: 26 }),
     requestType: mysqlEnum("requestType", ["service", "recurring", "supply", "rental", "multiphase", "tender", "rfi", "rfq", "rfp"]).default("service").notNull(),
+    /**
+     * What the buyer chose, as one of the request kinds (shared/requestTypes.ts REQUEST_KINDS): purchase, supply, service,
+     * recurring (periodic maintenance contract), rental, purchase_install, rental_install, project, supply_agreement.
+     * requestType stays the engine type that matching, offers and contracts use (purchase_install → supply, …).
+     */
+    requestKind: varchar("requestKind", { length: 32 }),
     competitionMode: mysqlEnum("competitionMode", ["rfq", "auction", "sealed"]).default("rfq").notNull(),
     status: mysqlEnum("status", ["draft", "pending_approval", "published", "closed", "awarded", "partially_awarded", "no_award", "in_progress", "completed", "cancelled", "expired", "disputed"]).default("draft").notNull(),
     version: int("version").default(1).notNull(),
@@ -588,6 +760,8 @@ export const serviceRequests = mysqlTable(
     quotesDeadline: timestamp("quotesDeadline").notNull(),
     warrantyMonths: int("warrantyMonths"),
     paymentTerms: varchar("paymentTerms", { length: 400 }),
+    /** The buyer's proposed payment schedule (shared/paymentPlan.ts), if any. Free-text paymentTerms stays as a note. */
+    paymentPlan: json("paymentPlan"),
     siteVisitRequired: boolean("siteVisitRequired").default(false).notNull(),
     visitWindow: varchar("visitWindow", { length: 200 }),
     evaluationCriteria: json("evaluationCriteria"),
@@ -606,11 +780,36 @@ export const serviceRequests = mysqlTable(
     sourcingProjectId: varchar("sourcingProjectId", { length: 26 }),
     /** Set by the client for one request it is creating (smart request box): a retry or double click returns the same request. */
     clientRef: varchar("clientRef", { length: 64 }),
+    /** one of the person's saved sites (buyer_sites); a company request uses branchId */
+    siteId: varchar("siteId", { length: 26 }),
+    /** urgent request: offers within hours, sent at once to available providers in the emirate */
+    emergency: boolean("emergency").default(false).notNull(),
+    /** group request: neighbours join with their own units through this code until the organizer publishes */
+    groupCode: varchar("groupCode", { length: 16 }),
+    /** group request: when the wait for neighbours ends and the request publishes by itself (null = the organizer publishes) */
+    groupAutoPublishAt: timestamp("groupAutoPublishAt"),
+    /**
+     * group request listed for nearby neighbours («طلبات جماعية قريبة منك»): the organizer chose to show it.
+     * Only an approximate point (rounded to ~100 m) is kept; never an address or a name.
+     */
+    groupListed: boolean("groupListed").default(false).notNull(),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    /** the building or compound name as the organizer wrote it, so neighbours there see «in your compound» */
+    communityName: varchar("communityName", { length: 120 }),
+    /** «حارتي» building account: a request its manager shared with the building's residents */
+    buildingId: varchar("buildingId", { length: 26 }),
+    /** ordered from a provider's fixed-price package (no competition) */
+    packageId: varchar("packageId", { length: 26 }),
     createdAt: created(),
     updatedAt: updated(),
   },
   (t) => ({
     buyer: index("sr_buyer").on(t.buyerUserId, t.status),
+    groupCode: uniqueIndex("sr_group_code").on(t.groupCode),
+    nearby: index("sr_group_nearby").on(t.groupListed, t.nearLat, t.nearLng),
+    byBuilding: index("sr_building").on(t.buildingId),
+    site: index("sr_site").on(t.siteId),
     sourcing: index("sr_sourcing").on(t.sourcingProjectId),
     org: index("sr_org").on(t.buyerOrgId, t.status),
     statusDeadline: index("sr_status_deadline").on(t.status, t.quotesDeadline),
@@ -649,6 +848,11 @@ export const requestItems = mysqlTable("request_items", {
   rentalPeriodValue: int("rentalPeriodValue"),
   rentalPeriodUnit: varchar("rentalPeriodUnit", { length: 16 }),
   sortOrder: int("sortOrder").default(0).notNull(),
+  // WF-N6: the buyer ended the competition on what is left of this line without awarding it. NULL = not ended.
+  // The line's state is derived (awarded / ended / open), never stored as text. The audit log keeps the full record.
+  closedWithoutAwardAt: timestamp("closedWithoutAwardAt"),
+  closedWithoutAwardByUserId: int("closedWithoutAwardByUserId"), // users.id, logical link (no FK, like decidedByUserId)
+  closedWithoutAwardReason: varchar("closedWithoutAwardReason", { length: 500 }),
 }, (t) => ({ byRequest: index("ri_request").on(t.requestId, t.itemNo) }));
 
 export const requestFieldValues = mysqlTable("request_field_values", {
@@ -673,6 +877,22 @@ export const favoriteProviders = mysqlTable(
     createdAt: created(),
   },
   (t) => ({ uniq: uniqueIndex("fav_user_provider").on(t.userId, t.providerUserId) })
+);
+
+/** A company keeps a provider away from its requests (internal reason, never shown to the provider). Removing keeps the row (removedAt). */
+export const orgProviderExclusions = mysqlTable(
+  "org_provider_exclusions",
+  {
+    id: id(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    reason: varchar("reason", { length: 300 }),
+    createdByUserId: int("createdByUserId").notNull(),
+    removedAt: timestamp("removedAt"),
+    removedByUserId: int("removedByUserId"),
+    createdAt: created(),
+  },
+  (t) => ({ org: index("ope_org").on(t.orgId, t.removedAt), prov: index("ope_provider").on(t.providerProfileId, t.removedAt) }),
 );
 
 export const requestInvitations = mysqlTable("request_invitations", {
@@ -732,6 +952,10 @@ export const attachments = mysqlTable("attachments", {
   /** Conversation a draft attachment was uploaded to (messages context); set before messageId exists. */
   conversationId: varchar("conversationId", { length: 26 }),
   disputeId: varchar("disputeId", { length: 26 }),
+  /** "delivery" files: the project they belong to, and the milestone or warranty claim they prove (null while still a draft). */
+  projectId: varchar("projectId", { length: 26 }),
+  milestoneId: varchar("milestoneId", { length: 26 }),
+  warrantyClaimId: varchar("warrantyClaimId", { length: 26 }),
   context: mysqlEnum("context", ["request", "quotation", "message", "verification", "dispute", "delivery", "portfolio"]).notNull(),
   storageKey: varchar("storageKey", { length: 500 }).notNull(),
   displayName: varchar("displayName", { length: 200 }).notNull(),
@@ -742,7 +966,7 @@ export const attachments = mysqlTable("attachments", {
   scanNote: varchar("scanNote", { length: 400 }),
   visibility: mysqlEnum("visibility", ["participants", "buyer_only", "owner_only", "support"]).default("participants").notNull(),
   createdAt: created(),
-}, (t) => ({ byRequest: index("att_request").on(t.requestId), byQuotation: index("att_quotation").on(t.quotationId), byMessage: index("att_message").on(t.messageId) }));
+}, (t) => ({ byRequest: index("att_request").on(t.requestId), byQuotation: index("att_quotation").on(t.quotationId), byMessage: index("att_message").on(t.messageId), byProject: index("att_project").on(t.projectId) }));
 
 /* --------------------------------------------------------------- auctions */
 export const auctions = mysqlTable(
@@ -809,6 +1033,9 @@ export const auctionWithdrawals = mysqlTable("auction_withdrawals", {
   reason: varchar("reason", { length: 500 }).notNull(),
   status: mysqlEnum("status", ["requested", "approved", "rejected"]).default("requested").notNull(),
   reviewedByUserId: int("reviewedByUserId"),
+  /** When staff decided, and the note sent to the provider with the decision. */
+  reviewedAt: timestamp("reviewedAt"),
+  decisionNote: varchar("decisionNote", { length: 500 }),
   createdAt: created(),
 });
 
@@ -839,6 +1066,8 @@ export const quotations = mysqlTable(
     warrantyMonths: int("warrantyMonths"),
     validUntil: timestamp("validUntil"),
     paymentTerms: varchar("paymentTerms", { length: 400 }),
+    /** The offer's payment schedule: the buyer's plan accepted as is, or the provider's own proposal. */
+    paymentPlan: json("paymentPlan"),
     inclusions: text("inclusions"),
     exclusions: text("exclusions"),
     alternatives: text("alternatives"),
@@ -852,6 +1081,9 @@ export const quotations = mysqlTable(
     withdrawnReason: varchar("withdrawnReason", { length: 500 }),
     shortlisted: boolean("shortlisted").default(false).notNull(),
     needsReconfirmation: boolean("needsReconfirmation").default(false).notNull(),
+    /** the buyer asked the provider to extend how long the offer stays valid (cleared when the provider extends it) */
+    extensionRequestedAt: timestamp("extensionRequestedAt"),
+    extensionRequestedBy: int("extensionRequestedBy"),
     /** Buyer's internal evaluation: set aside (reversible, not a rejection; the provider is not told). */
     excludedAt: timestamp("excludedAt"),
     excludedReason: varchar("excludedReason", { length: 300 }),
@@ -922,6 +1154,9 @@ export const quotationItems = mysqlTable("quotation_items", {
   requestItemId: varchar("requestItemId", { length: 26 }),
   /** Catalog product this line was priced from (supplier quotes). Never shown to buyers as an identity. */
   supplierProductId: varchar("supplierProductId", { length: 26 }),
+  /** The catalog's own unit price for this quantity when the line was priced (quantity breaks applied). The line's
+   *  unitPrice is the price offered and agreed; it may be lower or higher. Kept for the merchant's records only. */
+  catalogUnitPrice: decimal("catalogUnitPrice", { precision: 18, scale: 4 }),
   description: varchar("description", { length: 1000 }).notNull(),
   quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
   unit: varchar("unit", { length: 40 }),
@@ -1027,9 +1262,37 @@ export const projects = mysqlTable("projects", {
   endDate: timestamp("endDate"),
   rentalReturnDate: timestamp("rentalReturnDate"),
   progress: int("progress").default(0).notNull(),
+  /** Agreed warranty (from the contract) and when it ends, counted from the accepted handover. */
+  warrantyMonths: int("warrantyMonths"),
+  warrantyEndsAt: timestamp("warrantyEndsAt"),
+  /** The team member each side put in charge (company / provider company only); gets the project's notifications too. */
+  buyerOwnerUserId: int("buyerOwnerUserId"),
+  providerOwnerUserId: int("providerOwnerUserId"),
   createdAt: created(),
   updatedAt: updated(),
 });
+
+/** A buyer reports a defect under a completed project's warranty; the provider answers, fixes it, and the buyer confirms. */
+export const warrantyClaims = mysqlTable(
+  "warranty_claims",
+  {
+    id: id(),
+    claimNo: varchar("claimNo", { length: 32 }).notNull().unique(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    openedByUserId: int("openedByUserId").notNull(),
+    description: text("description").notNull(),
+    /** open: waiting for the provider; accepted: the provider will fix it; fixed: the provider says it is done; closed: the buyer confirmed; declined: the provider says it is not covered. */
+    status: mysqlEnum("status", ["open", "accepted", "fixed", "closed", "declined"]).default("open").notNull(),
+    providerNote: text("providerNote"),
+    visitAt: timestamp("visitAt"),
+    respondedAt: timestamp("respondedAt"),
+    fixedAt: timestamp("fixedAt"),
+    closedAt: timestamp("closedAt"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ project: index("wc_project").on(t.projectId, t.status) }),
+);
 
 export const milestones = mysqlTable("milestones", {
   id: id(),
@@ -1148,9 +1411,43 @@ export const invoices = mysqlTable("invoices", {
   externalRef: varchar("externalRef", { length: 120 }),
   /** Billing period of a maintenance plan this invoice covers (1-based), if any. */
   maintenancePeriod: int("maintenancePeriod"),
+  /** Credit notes only: the invoice this credit reduces. The original invoice itself is never edited. */
+  creditForInvoiceId: varchar("creditForInvoiceId", { length: 26 }),
+  /** Credit notes only: the approved goods return it comes from (one credit note per return, enforced by a unique index). */
+  sourceReturnId: varchar("sourceReturnId", { length: 26 }),
+  /** The agreed payment stage this invoice claims, if the contract has a payment schedule. */
+  paymentStageId: varchar("paymentStageId", { length: 26 }),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId), byPaymentStage: index("inv_payment_stage").on(t.paymentStageId) }));
+
+/**
+ * One stage of a contract's agreed payment schedule (from the accepted offer's plan). It becomes due when its moment
+ * comes (signing, an item's work stage accepted, final delivery submitted, final acceptance, or a date); the provider
+ * then claims it on its own invoice. Stages are never deleted; a cancelled contract cancels its stages.
+ */
+export const paymentStages = mysqlTable(
+  "payment_stages",
+  {
+    id: id(),
+    projectId: varchar("projectId", { length: 26 }).notNull(),
+    contractId: varchar("contractId", { length: 26 }).notNull(),
+    seq: int("seq").notNull(),
+    label: varchar("label", { length: 120 }).notNull(),
+    pct: decimal("pct", { precision: 5, scale: 2 }).notNull(),
+    /** the stage's amount when the contract was made (the last stage also absorbs approved change orders when claimed) */
+    amount: money("amount").notNull(),
+    trigger: mysqlEnum("trigger", ["signing", "milestone", "delivery", "acceptance", "date"]).notNull(),
+    /** trigger "milestone": the project milestone whose acceptance makes the stage due (null if the item was not awarded: then due on final delivery) */
+    milestoneId: varchar("milestoneId", { length: 26 }),
+    dueDate: timestamp("dueDate"),
+    /** when the stage's moment came (set once; also marks that both sides were told) */
+    dueAt: timestamp("dueAt"),
+    status: mysqlEnum("status", ["active", "cancelled"]).default("active").notNull(),
+    createdAt: created(),
+  },
+  (t) => ({ byProject: index("pay_stage_project").on(t.projectId), oneSeq: uniqueIndex("pay_stage_seq").on(t.projectId, t.seq) }),
+);
 
 export const invoiceItems = mysqlTable("invoice_items", {
   id: id(),
@@ -1227,6 +1524,8 @@ export const conversations = mysqlTable("conversations", {
   projectId: varchar("projectId", { length: 26 }),
   quotationId: varchar("quotationId", { length: 26 }),
   type: mysqlEnum("type", ["request", "project", "support", "dispute"]).default("request").notNull(),
+  /** «سوق الحارة»: a private thread between a listing's owner and one neighbour (no request, no project) */
+  hoodListingId: varchar("hoodListingId", { length: 26 }),
   subject: varchar("subject", { length: 300 }),
   lastMessageAt: timestamp("lastMessageAt").defaultNow().notNull(),
   lastMessagePreview: varchar("lastMessagePreview", { length: 200 }),
@@ -1257,13 +1556,16 @@ export const messages = mysqlTable("messages", {
   createdAt: created(),
 });
 
-/* ------------------------------------------------------------- labbio AI */
+/* ------------------------------------------------------------- «اسأل لبيبد» */
+/** Conversations with the «Ask LabiBid» assistant, one account at a time. Rows from the removed 2026-12-16 assistant are kept, archived (migration 0049). */
 export const aiConversations = mysqlTable(
   "ai_conversations",
   {
     id: id(),
     ownerUserId: int("ownerUserId").notNull(),
     orgId: varchar("orgId", { length: 26 }),
+    /** The account the conversation belongs to ("buyer", "provider", "company:<id>", "supplier:<id>"); null on the old assistant's rows. */
+    account: varchar("account", { length: 40 }),
     mode: mysqlEnum("mode", ["buyer", "provider", "company", "admin"]).default("buyer").notNull(),
     title: varchar("title", { length: 200 }),
     status: mysqlEnum("status", ["active", "archived"]).default("active").notNull(),
@@ -1286,9 +1588,20 @@ export const aiMessages = mysqlTable(
     promptVersion: varchar("promptVersion", { length: 40 }).notNull(),
     promptTokens: int("promptTokens"),
     completionTokens: int("completionTokens"),
+    /** What the assistant understood the question to be (requests, offers, help, …). */
+    intent: varchar("intent", { length: 40 }),
+    /** A question the assistant could not answer: listed for staff, who write the answer once. */
+    answered: boolean("answered").default(true).notNull(),
+    /** The asker's verdict on an answer. */
+    feedback: mysqlEnum("feedback", ["up", "down"]),
+    /** Staff dealt with it (answered an unanswered question, or reviewed a down-voted answer). */
+    resolvedAt: timestamp("resolvedAt"),
+    resolvedByUserId: int("resolvedByUserId"),
+    /** The help answer staff wrote from it, now known to the assistant. */
+    faqEntryId: varchar("faqEntryId", { length: 26 }),
     createdAt: created(),
   },
-  (t) => ({ conversation: index("aim_conversation_created").on(t.conversationId, t.createdAt) }),
+  (t) => ({ conversation: index("aim_conversation_created").on(t.conversationId, t.createdAt), review: index("aim_review").on(t.answered, t.resolvedAt, t.createdAt) }),
 );
 
 export const notifications = mysqlTable(
@@ -1367,6 +1680,9 @@ export const moderationReports = mysqlTable("moderation_reports", {
   reporterUserId: int("reporterUserId").notNull(),
   targetType: mysqlEnum("targetType", ["message", "review", "quotation", "request", "attachment", "user"]).notNull(),
   targetId: varchar("targetId", { length: 26 }).notNull(),
+  /** a report on «حارتي» content: targetType is "user" (its author) and these name the item itself */
+  subjectType: varchar("subjectType", { length: 30 }),
+  subjectId: varchar("subjectId", { length: 26 }),
   reason: varchar("reason", { length: 120 }).notNull(),
   details: text("details"),
   status: mysqlEnum("status", ["open", "investigating", "actioned", "dismissed"]).default("open").notNull(),
@@ -1758,6 +2074,8 @@ export const userSessions = mysqlTable(
     revokedReason: varchar("revokedReason", { length: 30 }),
     /** Last time the person confirmed it is them on this device (a fresh code) before a sensitive action. */
     reauthAt: timestamp("reauthAt"),
+    /** Staff two-step verification: when this device entered a valid authenticator code (null = not yet). */
+    totpAt: timestamp("totpAt"),
   },
   (t) => ({ user: index("us_user").on(t.userId, t.revokedAt) }),
 );
@@ -1775,4 +2093,500 @@ export const termsAcceptances = mysqlTable(
     acceptedAt: timestamp("acceptedAt").defaultNow().notNull(),
   },
   (t) => ({ once: uniqueIndex("ta_user_slug_version").on(t.userId, t.slug, t.version) }),
+);
+
+/** A person's saved sites (home, villa, apartment…): picked when making a request, with the history of work done there. Companies use branches. */
+export const buyerSites = mysqlTable(
+  "buyer_sites",
+  {
+    id: id(),
+    userId: int("userId").notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    kind: varchar("kind", { length: 30 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    city: varchar("city", { length: 120 }),
+    area: varchar("area", { length: 200 }),
+    /** PRIVATE: shared with a provider only after award (or a booked site visit), like a request's private address */
+    addressLine: varchar("addressLine", { length: 300 }),
+    /** {areaSqm, rooms, floors, acUnits, notes} */
+    details: json("details"),
+    isActive: boolean("isActive").default(true).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byUser: index("bs_user").on(t.userId, t.isActive) }),
+);
+
+/** Neighbours who joined a group request with their own units; each gets their own contract and project at award. */
+export const requestGroupMembers = mysqlTable(
+  "request_group_members",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    units: int("units").notNull(),
+    /** PRIVATE: {line1, notes}, shown to the provider of this member's own project only */
+    privateAddress: json("privateAddress"),
+    note: varchar("note", { length: 300 }),
+    status: mysqlEnum("status", ["joined", "left"]).default("joined").notNull(),
+    projectId: varchar("projectId", { length: 26 }),
+    joinedAt: timestamp("joinedAt").defaultNow().notNull(),
+    leftAt: timestamp("leftAt"),
+  },
+  (t) => ({ once: uniqueIndex("rgm_request_user").on(t.requestId, t.userId), byUser: index("rgm_user").on(t.userId) }),
+);
+
+/** Times the client offers for a site visit before offers; one provider books one time. */
+export const siteVisitSlots = mysqlTable(
+  "site_visit_slots",
+  {
+    id: id(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    status: mysqlEnum("status", ["open", "booked", "visited", "missed", "cancelled"]).default("open").notNull(),
+    providerUserId: int("providerUserId"),
+    providerProfileId: varchar("providerProfileId", { length: 26 }),
+    bookedAt: timestamp("bookedAt"),
+    reminderSentAt: timestamp("reminderSentAt"),
+    outcomeAt: timestamp("outcomeAt"),
+    createdAt: created(),
+  },
+  (t) => ({ byRequest: index("svs_request").on(t.requestId, t.startsAt), byProvider: index("svs_provider").on(t.providerUserId, t.status) }),
+);
+
+/** A provider's fixed-price service: a client orders it directly (no competition) and it becomes a contract and project. */
+export const servicePackages = mysqlTable(
+  "service_packages",
+  {
+    id: id(),
+    packageNo: varchar("packageNo", { length: 32 }).notNull().unique(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    title: varchar("title", { length: 200 }).notNull(),
+    description: text("description").notNull(),
+    /** what is included, one per line */
+    includes: text("includes"),
+    /** price before VAT, per unit */
+    price: money("price").notNull(),
+    currency: varchar("currency", { length: 3 }).default("AED").notNull(),
+    unitLabel: varchar("unitLabel", { length: 60 }),
+    maxUnits: int("maxUnits").default(1).notNull(),
+    durationDays: int("durationDays"),
+    warrantyMonths: int("warrantyMonths"),
+    /** emirates served by this package (subset of the provider's areas); empty = all of them */
+    emirates: json("emirates"),
+    status: mysqlEnum("status", ["active", "paused", "archived"]).default("active").notNull(),
+    ordersCount: int("ordersCount").default(0).notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => ({ byProvider: index("sp_provider").on(t.providerProfileId, t.status), byCategory: index("sp_category").on(t.categoryId, t.status) }),
+);
+
+/**
+ * «حارتي» seasonal campaigns, created by the platform team: e.g. «AC cleaning before summer» for a service, in some
+ * emirates (or all), between two dates. People see it in «My neighbourhood» with the open group requests nearby in
+ * that service, and start a group request with the service already chosen. No money, no discount promised.
+ */
+export const neighbourhoodCampaigns = mysqlTable(
+  "neighbourhood_campaigns",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    titleAr: varchar("titleAr", { length: 160 }).notNull(),
+    titleEn: varchar("titleEn", { length: 160 }).notNull(),
+    bodyAr: text("bodyAr"),
+    bodyEn: text("bodyEn"),
+    /** the service people request together (categories.id); null = any service */
+    categoryId: varchar("categoryId", { length: 26 }),
+    /** emirate codes it shows in; null = every emirate */
+    emirates: json("emirates").$type<string[]>(),
+    startsAt: timestamp("startsAt").notNull(),
+    endsAt: timestamp("endsAt").notNull(),
+    active: boolean("active").default(true).notNull(),
+    createdBy: int("createdBy").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("nc_live").on(t.active, t.endsAt) }),
+);
+
+/**
+ * «حارتي» provider neighbourhood offer: a provider offers one of its fixed-price packages to one area or compound on a
+ * visit day, with a discount once enough homes book. Neighbours book (no contract yet); when the minimum is reached each
+ * one confirms their own order at the discounted price (an ordinary package order: contract, project, invoice).
+ * Only an approximate point (~100 m) is kept, as for group requests.
+ */
+export const neighbourhoodOffers = mysqlTable(
+  "neighbourhood_offers",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    providerProfileId: varchar("providerProfileId", { length: 26 }).notNull(),
+    providerUserId: int("providerUserId").notNull(),
+    packageId: varchar("packageId", { length: 26 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    /** the day the provider comes to the area */
+    visitDate: timestamp("visitDate").notNull(),
+    /** bookings close at this time (before the visit day) */
+    bookBy: timestamp("bookBy").notNull(),
+    minHomes: int("minHomes").notNull(),
+    maxHomes: int("maxHomes").notNull(),
+    /** off the package price once minHomes have booked */
+    discountPct: decimal("discountPct", { precision: 5, scale: 2 }).notNull(),
+    notes: text("notes"),
+    status: mysqlEnum("status", ["open", "cancelled"]).default("open").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("no_live").on(t.status, t.emirateCode, t.bookBy), byProvider: index("no_provider").on(t.providerProfileId, t.status) }),
+);
+
+/** A neighbour's booking on a neighbourhood offer; becomes an order (requestId) when they confirm it. */
+export const neighbourhoodOfferBookings = mysqlTable(
+  "neighbourhood_offer_bookings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    offerId: varchar("offerId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    units: int("units").notNull(),
+    status: mysqlEnum("status", ["booked", "cancelled", "ordered"]).default("booked").notNull(),
+    requestId: varchar("requestId", { length: 26 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ one: uniqueIndex("nob_one").on(t.offerId, t.userId), byUser: index("nob_user").on(t.userId, t.status) }),
+);
+
+/**
+ * «حارتي» building account: the owners' committee or the building manager opens requests for the whole building (tanks,
+ * lifts, façade) and residents follow them, join the group ones with their own units, and write notes under them.
+ * Residents join with a link (code); only the manager sees who joined and their unit label.
+ */
+export const buildings = mysqlTable(
+  "buildings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    code: varchar("code", { length: 16 }).notNull().unique(),
+    name: varchar("name", { length: 160 }).notNull(),
+    emirateCode: varchar("emirateCode", { length: 8 }).notNull(),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    managerUserId: int("managerUserId").notNull(),
+    status: mysqlEnum("status", ["active", "closed"]).default("active").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ byManager: index("bld_manager").on(t.managerUserId) }),
+);
+
+export const buildingMembers = mysqlTable(
+  "building_members",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    buildingId: varchar("buildingId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    role: mysqlEnum("role", ["manager", "resident"]).default("resident").notNull(),
+    /** e.g. «شقة 1204» — seen by the manager only */
+    unitLabel: varchar("unitLabel", { length: 60 }),
+    status: mysqlEnum("status", ["active", "left", "removed"]).default("active").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ one: uniqueIndex("bm_one").on(t.buildingId, t.userId), byUser: index("bm_user").on(t.userId, t.status) }),
+);
+
+/** Notes and questions of a building's members under one of its requests. */
+export const buildingRequestNotes = mysqlTable(
+  "building_request_notes",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    buildingId: varchar("buildingId", { length: 26 }).notNull(),
+    requestId: varchar("requestId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 1000 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byRequest: index("brn_request").on(t.buildingId, t.requestId, t.createdAt) }),
+);
+
+/**
+ * Company API (Settings → «ربط الأنظمة»): read-only keys a company uses to pull its own requests, offers, contracts,
+ * projects and invoices into its own systems. Only a hash of the key is stored; the key is shown once.
+ * A key acts as the member who made it, inside that company only, and stops when that member leaves or loses the role.
+ */
+export const orgApiKeys = mysqlTable(
+  "org_api_keys",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    name: varchar("name", { length: 80 }).notNull(),
+    /** The first characters, shown in the list ("lbk_ab12…"). */
+    prefix: varchar("prefix", { length: 16 }).notNull(),
+    keyHash: varchar("keyHash", { length: 64 }).notNull().unique(),
+    createdByUserId: int("createdByUserId").notNull(),
+    lastUsedAt: timestamp("lastUsedAt"),
+    revokedAt: timestamp("revokedAt"),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byOrg: index("oak_org").on(t.orgId) }),
+);
+
+/** Company webhooks: LabiBid POSTs a short signed event (no personal data) to the company's https address. */
+export const orgWebhooks = mysqlTable(
+  "org_webhooks",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    orgId: varchar("orgId", { length: 26 }).notNull(),
+    url: varchar("url", { length: 500 }).notNull(),
+    /** Signs each delivery (HMAC-SHA256); shown once when the webhook is made. */
+    secret: varchar("secret", { length: 80 }).notNull(),
+    events: json("events").$type<string[]>().notNull(),
+    status: mysqlEnum("status", ["active", "paused"]).default("active").notNull(),
+    createdByUserId: int("createdByUserId").notNull(),
+    lastStatus: varchar("lastStatus", { length: 40 }),
+    lastAt: timestamp("lastAt"),
+    failCount: int("failCount").default(0).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ byOrg: index("owh_org").on(t.orgId) }),
+);
+
+/**
+ * «رأيك في لبيبد»: the platform satisfaction question (0–10, would you recommend LabiBid) with an optional comment.
+ * Asked in the dashboards after the person has used the platform, at most once every 90 days; «later» (score null)
+ * hides it for 14 days. Staff see the board (NPS, by account type, by month, latest comments without names).
+ */
+export const platformFeedback = mysqlTable(
+  "platform_feedback",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    score: int("score"),
+    comment: varchar("comment", { length: 1000 }),
+    accountKind: varchar("accountKind", { length: 20 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byUser: index("pf_user").on(t.userId, t.createdAt), byTime: index("pf_time").on(t.createdAt) }),
+);
+
+/** Staff two-step verification (authenticator app, RFC 6238). The secret is stored encrypted with the server key. */
+export const staffTotp = mysqlTable("staff_totp", {
+  id: id(),
+  userId: int("userId").notNull(),
+  secretEnc: varchar("secretEnc", { length: 200 }).notNull(),
+  /** null while being set up (the code was not confirmed yet) */
+  enabledAt: timestamp("enabledAt"),
+  /** last accepted 30-second step: a code is never accepted twice */
+  lastStep: bigint("lastStep", { mode: "number" }),
+  /** sha256 of the unused one-time recovery codes */
+  recoveryHashes: json("recoveryHashes").$type<string[]>(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => [uniqueIndex("staff_totp_user").on(t.userId)]);
+
+/** Staff-only notes on a user, a company or a request (never shown to the user). Removal hides a note, it is kept. */
+export const staffNotes = mysqlTable("staff_notes", {
+  id: id(),
+  /** user · organization · request */
+  entityType: varchar("entityType", { length: 20 }).notNull(),
+  entityId: varchar("entityId", { length: 40 }).notNull(),
+  body: text("body").notNull(),
+  authorUserId: int("authorUserId").notNull(),
+  pinned: boolean("pinned").default(false).notNull(),
+  createdAt: created(),
+  removedAt: timestamp("removedAt"),
+  removedByUserId: int("removedByUserId"),
+}, (t) => [index("staff_notes_entity").on(t.entityType, t.entityId)]);
+
+/** Saved support replies staff insert into a ticket answer (Arabic and English). */
+export const cannedReplies = mysqlTable("canned_replies", {
+  id: id(),
+  titleAr: varchar("titleAr", { length: 120 }).notNull(),
+  titleEn: varchar("titleEn", { length: 120 }).notNull(),
+  bodyAr: text("bodyAr").notNull(),
+  bodyEn: text("bodyEn").notNull(),
+  /** a ticket category it suits, or null for any */
+  category: varchar("category", { length: 40 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** A broadcast written now and sent later by the scheduler (in-app notice, plus email where the person allows it). */
+export const scheduledBroadcasts = mysqlTable("scheduled_broadcasts", {
+  id: id(),
+  payload: json("payload").$type<Record<string, unknown>>().notNull(),
+  sendAt: timestamp("sendAt").notNull(),
+  /** scheduled · sending · sent · cancelled · failed */
+  status: varchar("status", { length: 12 }).default("scheduled").notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: created(),
+  sentAt: timestamp("sentAt"),
+  recipientCount: int("recipientCount"),
+  note: varchar("note", { length: 300 }),
+}, (t) => [index("scheduled_broadcasts_due").on(t.status, t.sendAt)]);
+
+/** Staff wording for notification emails, per notification type ("*" = every type), Arabic and English.
+ *  Placeholders: {title} {body} {brand}. Empty fields keep the built-in wording. */
+export const emailTemplates = mysqlTable("email_templates", {
+  id: id(),
+  type: varchar("type", { length: 60 }).notNull(),
+  subjectAr: varchar("subjectAr", { length: 200 }),
+  subjectEn: varchar("subjectEn", { length: 200 }),
+  introAr: text("introAr"),
+  introEn: text("introEn"),
+  buttonAr: varchar("buttonAr", { length: 60 }),
+  buttonEn: varchar("buttonEn", { length: 60 }),
+  footerAr: varchar("footerAr", { length: 400 }),
+  footerEn: varchar("footerEn", { length: 400 }),
+  isActive: boolean("isActive").default(true).notNull(),
+  updatedByUserId: int("updatedByUserId").notNull(),
+  createdAt: created(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => [uniqueIndex("email_templates_type").on(t.type)]);
+
+/**
+ * «حارتي» › «سوق الحارة»: neighbours sell or give away used things (furniture, an old AC, leftover tiles or paint).
+ * Only an approximate point (~100 m) and the area are kept; no phone or address is shown, and contact is through the
+ * site chat only. No money passes through the platform: the price is what the owner asks.
+ */
+export const hoodListings = mysqlTable(
+  "hood_listings",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    kind: mysqlEnum("kind", ["sell", "gift"]).notNull(),
+    section: mysqlEnum("section", ["furniture", "appliances", "ac", "electronics", "leftovers", "kids", "other"]).notNull(),
+    title: varchar("title", { length: 120 }).notNull(),
+    description: text("description"),
+    priceAed: decimal("priceAed", { precision: 10, scale: 2 }),
+    itemCondition: mysqlEnum("itemCondition", ["new", "good", "used", "needs_repair"]).default("used").notNull(),
+    /** up to 4 private storage keys (images), served only to signed-in users through the listing */
+    photoKeys: json("photoKeys").$type<string[]>(),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    status: mysqlEnum("status", ["active", "reserved", "done", "removed"]).default("active").notNull(),
+    removedReason: varchar("removedReason", { length: 200 }),
+    expiresAt: timestamp("expiresAt").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("hl_live").on(t.status, t.emirateCode, t.expiresAt), byUser: index("hl_user").on(t.userId, t.status) }),
+);
+
+/**
+ * «حارتي» › «اسأل جيرانك»: a question to nearby neighbours («who knows a good satellite technician?»). Answers show
+ * no names; the asker can turn the question into a request in one step. Questions close by themselves.
+ */
+export const hoodQuestions = mysqlTable(
+  "hood_questions",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 500 }).notNull(),
+    categoryId: varchar("categoryId", { length: 26 }),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    area: varchar("area", { length: 200 }),
+    communityName: varchar("communityName", { length: 120 }),
+    nearLat: decimal("nearLat", { precision: 7, scale: 3 }),
+    nearLng: decimal("nearLng", { precision: 7, scale: 3 }),
+    status: mysqlEnum("status", ["open", "closed", "removed"]).default("open").notNull(),
+    removedReason: varchar("removedReason", { length: 200 }),
+    expiresAt: timestamp("expiresAt").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  (t) => ({ live: index("hq_live").on(t.status, t.emirateCode, t.expiresAt), byUser: index("hq_user").on(t.userId, t.status) }),
+);
+
+export const hoodAnswers = mysqlTable(
+  "hood_answers",
+  {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    questionId: varchar("questionId", { length: 26 }).notNull(),
+    userId: int("userId").notNull(),
+    body: varchar("body", { length: 1000 }).notNull(),
+    status: mysqlEnum("status", ["shown", "removed"]).default("shown").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  (t) => ({ byQuestion: index("ha_question").on(t.questionId, t.status) }),
+);
+
+/* ------------------------------------------------------- market index (phase 1: internal, staff only) */
+/**
+ * Aggregated market-index cells built by server/services/marketIndex/build.ts. Derived data only: each build replaces
+ * the previous rows of the same dataset in one transaction, so a failed build leaves the last good one in place.
+ * `dataset` keeps demo transactions apart from real ones ("demo" is never published to users).
+ * Price columns are filled only for cells that pass the publication thresholds; hidden cells keep their reason.
+ */
+export const marketIndexCells = mysqlTable(
+  "market_index_cells",
+  {
+    id: id(),
+    buildId: varchar("buildId", { length: 26 }).notNull(),
+    dataset: mysqlEnum("dataset", ["live", "demo"]).notNull(),
+    cellKey: varchar("cellKey", { length: 191 }).notNull(),
+    series: mysqlEnum("series", ["offer", "award", "confirmed", "list"]).notNull(),
+    categoryId: varchar("categoryId", { length: 26 }).notNull(),
+    kind: mysqlEnum("kind", ["service", "supply", "rental", "maintenance"]).notNull(),
+    basis: mysqlEnum("basis", ["unit", "lump", "rental_period"]).notNull(),
+    unit: varchar("unit", { length: 24 }),
+    emirateCode: varchar("emirateCode", { length: 8 }),
+    buyerType: mysqlEnum("buyerType", ["all", "individual", "business"]).notNull(),
+    periodKind: mysqlEnum("periodKind", ["month", "quarter", "year"]).notNull(),
+    period: varchar("period", { length: 8 }).notNull(),
+    n: int("n").notNull(),
+    providers: int("providers").notNull(),
+    buyers: int("buyers").notNull(),
+    topShare: decimal("topShare", { precision: 5, scale: 4 }).notNull(),
+    p05: decimal("p05", { precision: 14, scale: 2 }),
+    p25: decimal("p25", { precision: 14, scale: 2 }),
+    p50: decimal("p50", { precision: 14, scale: 2 }),
+    p75: decimal("p75", { precision: 14, scale: 2 }),
+    p95: decimal("p95", { precision: 14, scale: 2 }),
+    trimmedMean: decimal("trimmedMean", { precision: 14, scale: 2 }),
+    cv: decimal("cv", { precision: 8, scale: 3 }),
+    confidence: mysqlEnum("confidence", ["high", "medium", "hidden"]).notNull(),
+    suppressedReason: varchar("suppressedReason", { length: 40 }),
+    builtAt: timestamp("builtAt").notNull(),
+  },
+  (t) => ({
+    uniq: uniqueIndex("mic_cell").on(t.dataset, t.cellKey, t.periodKind, t.period),
+    byCat: index("mic_cat").on(t.dataset, t.categoryId, t.series, t.periodKind, t.period),
+    byConf: index("mic_conf").on(t.dataset, t.confidence),
+  }),
+);
+
+/** One row per market-index build: when, how, how long, what it read and why lines were left out. */
+export const marketIndexBuilds = mysqlTable(
+  "market_index_builds",
+  {
+    id: id(),
+    /** "run" while a build is running, NULL afterwards: the unique index lets only one build run at a time. */
+    lockSlot: varchar("lockSlot", { length: 8 }),
+    status: mysqlEnum("status", ["running", "ok", "failed"]).notNull(),
+    trigger: mysqlEnum("trigger", ["schedule", "manual"]).notNull(),
+    triggeredByUserId: int("triggeredByUserId"),
+    startedAt: timestamp("startedAt").notNull(),
+    finishedAt: timestamp("finishedAt"),
+    durationMs: int("durationMs"),
+    linesRead: int("linesRead").default(0).notNull(),
+    linesEligible: int("linesEligible").default(0).notNull(),
+    cellsBuilt: int("cellsBuilt").default(0).notNull(),
+    cellsPublished: int("cellsPublished").default(0).notNull(),
+    /** counts per exclusion reason and per hidden-cell reason, and the thresholds used */
+    detail: json("detail"),
+    error: varchar("error", { length: 500 }),
+  },
+  (t) => ({ lock: uniqueIndex("mib_lock").on(t.lockSlot), byStart: index("mib_started").on(t.startedAt) }),
 );

@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Megaphone, X } from "lucide-react";
+import { Megaphone, Wrench, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export function AnnouncementBanner() {
   const { locale, t } = useI18n();
-  const info = trpc.catalog.publicInfo.useQuery(undefined, { staleTime: 60_000, refetchOnWindowFocus: false });
+  // refreshed every minute so a maintenance window shows up on pages that are already open
+  const info = trpc.catalog.publicInfo.useQuery(undefined, { staleTime: 60_000, refetchInterval: 60_000, refetchOnWindowFocus: false });
   const ann = info.data?.announcement ?? null;
+  const ro = info.data?.readOnly ?? null;
   const dismissKey = ann ? `labbio-ann-dismissed:${ann.updatedAt ?? ann.messageEn.slice(0, 24)}` : "";
   const [dismissedKey, setDismissedKey] = useState<string>(() => {
     try {
@@ -18,6 +20,17 @@ export function AnnouncementBanner() {
     }
   });
 
+  // maintenance mode cannot be dismissed: until it ends, nothing people try to save will go through
+  if (ro) {
+    return (
+      <div role="status" data-testid="read-only-banner" className="border-b border-amber-500/40 bg-amber-100 px-4 py-2.5 text-xs text-amber-950 sm:text-sm dark:bg-amber-950/60 dark:text-amber-50">
+        <div className="mx-auto flex max-w-[1400px] items-center gap-2">
+          <Wrench className="size-4 shrink-0" aria-hidden />
+          <p className="min-w-0 font-medium leading-snug">{locale === "ar" ? ro.messageAr : ro.messageEn}</p>
+        </div>
+      </div>
+    );
+  }
   if (!ann || !ann.enabled || dismissedKey === dismissKey) return null;
   const text = locale === "ar" ? ann.messageAr : ann.messageEn;
   if (!text?.trim()) return null;

@@ -42,7 +42,8 @@ const OPENER_WORDS = new Set("انا احنا نحن بدي بدنا ابغى ا
 
 /** A short, faithful title: the person's own words without the opener, first sentence only. */
 export function titleFrom(text: string): string {
-  const first = text.trim().split(/[\n.!؟?]/)[0]?.trim() ?? "";
+  // a period between digits is a decimal ("1.5-ton", "2.5 م"), not the end of the sentence
+  const first = text.trim().split(/[\n!؟?]|\.(?!\d)|(?<!\d)\./)[0]?.trim() ?? "";
   const words = first.split(/\s+/);
   let i = 0;
   while (i < words.length - 1 && i < 4 && OPENER_WORDS.has(normalizeText(words[i]).replace(/[^\p{L}]/gu, ""))) i++;
@@ -96,6 +97,10 @@ export function extractTiming(text: string, now = new Date()): Timing | null {
     [/(بعد بكره|بعد بكرا|بعد الغد|day after tomorrow)/, 2, "normal"],
     [/(بكره|بكرا|بكرة|باكر|غدا|الغد|tomorrow)/, 1, "high"],
     [/(الاسبوع الجاي|الاسبوع القادم|الاسبوع المقبل|الجمعه الجايه|next week)/, 7, "normal"],
+    // "within two weeks" states its last day; "within a week/month" likewise (RC-17)
+    [/((?:خلال|في غضون) اسبوعين|(?:with)?in (?:two|2) weeks)/, 14, "normal"],
+    [/((?:خلال|في غضون) اسبوع(?!\S)|within (?:a|one|1) week)/, 7, "normal"],
+    [/((?:خلال|في غضون) شهر(?!\S)|within (?:a|one|1) month)/, 30, "normal"],
     [/(الشهر الجاي|الشهر القادم|الشهر المقبل|next month)/, 30, "normal"],
   ];
   for (const [re, days, urgency] of rel) {
@@ -126,7 +131,8 @@ export function extractQuantities(text: string, first: Classification["quantity"
   const n = normalizeText(asciiDigits(text));
   const out: Quantity[] = [];
   const seen = new Set<string>();
-  const re = /(\d+(?:\.\d+)?)\s*(متر مكعب|متر مربع|م3|م2|m3|m2|sqm|cbm|طن|ton|tons|kg|كغ|كيلو|متر|m|\p{L}+)(?![\p{L}\d])/gu;
+  // a number inside a word ("E2E", gas "R410A", model "X5") is part of a name, not a quantity
+  const re = /(?<![\p{L}\d.])(\d+(?:\.\d+)?)\s*(متر مكعب|متر مربع|م3|م2|m3|m2|sqm|cbm|طن|ton|tons|kg|كغ|كيلو|متر|m|\p{L}+)(?![\p{L}\d])/gu;
   for (const m of n.matchAll(re)) {
     const word = m[2];
     if (/^(درهم|دراهم|aed|dhs?|dirhams?|k|الف|الاف|مليون|يوم|ايام|اسبوع|اسابيع|شهر|اشهر|شهور|سنه|سنوات|days?|weeks?|months?|years?|ساعه|ساعات|hours?|طابق|طوابق|floors?|storeys?|stories)$/.test(word)) continue;

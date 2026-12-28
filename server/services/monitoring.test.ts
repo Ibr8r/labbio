@@ -21,3 +21,14 @@ describe("error monitoring helpers", () => {
     expect(ignoredClientError("Cannot read properties of undefined (reading 'map')")).toBe(false);
   });
 });
+
+import { isStaleVersionError } from "./monitoring";
+describe("old version after a deploy", () => {
+  it("is one row, whatever file was missing", () => {
+    const a = fingerprintOf({ source: "client", kind: "chunk", message: "Failed to fetch dynamically imported module: https://x/assets/Home-AbC123.js" });
+    const b = fingerprintOf({ source: "client", kind: "chunk", message: "Failed to fetch dynamically imported module: https://x/assets/Admin-Zz99.js" });
+    expect(a).toBe(b);
+    expect(isStaleVersionError("ENOENT: no such file or directory, stat '/app/dist/public/assets/x.js'")).toBe(true);
+    expect(isStaleVersionError("Cannot read properties of undefined")).toBe(false);
+  });
+});

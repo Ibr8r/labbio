@@ -87,7 +87,27 @@ The `Actor` has `user`, active `roles`, active `memberships`, `provider`, `buyer
 - Support/disputes have their own participant/staff boundaries; support capability does not grant all commercial records.
 - Sensitive IDOR/nonmember paths generally return `NOT_FOUND` (`null` for some getters) to avoid existence leaks. Other action failures can return `FORBIDDEN`, `BAD_REQUEST` or `CONFLICT`. This is not uniformly 404 for every API.
 - Org ownership and role changes are audited. Organization membership orgId and capabilities are checked server-side; staff review/approval is separate from organization self-service.
-- No database FK/row-level-security policy exists. The application uses explicit queries, transactions and row locks; audit/documentation does not prove every orphan or cross-tenant edge case is impossible.
+- No database FK/row-level-security policy exists. The application uses explicit queries, transactions and row locks. `pnpm integrity:check` (`scripts/integrity-check.mjs`, read-only) checks the links and the parties of the transaction chain on a database (A2); it does not prove every cross-tenant edge case is impossible.
+
+### Transaction actions: one answer for every screen (R2, R5)
+
+`server/services/availableActions.ts` (`projectActions`) answers "what may this person do now in this project" with `{ key, targetId }` entries. Each entry repeats the procedure's own checks: the side and company capability through `partyAccess` / `PROJECT_SIDE_CAP` (`server/services/dealsCore.ts`) and the state the procedure requires. A button shown from this list is one the server accepts; the list grants nothing the procedures do not already allow, and the procedures still check everything again.
+
+| Key | Procedure | Side / capability |
+|---|---|---|
+| `contract.sign` | deals.signContract | either party (contract.sign) |
+| `project.start` | deals.setProjectStatus | provider (project.update), active contract, scheduled project |
+| `milestone.complete` / `milestone.accept` | deals milestones | provider (project.update) / buyer (project.accept) |
+| `delivery.submit` / `delivery.accept` | deals receipts | provider (project.update) / buyer (project.accept) |
+| `change.propose` / `change.decide` | deals change orders | either party (project.update); the decision belongs to the side that did not propose (or has not approved yet) |
+| `invoice.create` | billing.create | provider (invoice.create) |
+| `payment.report` / `payment.confirm` | billing.reportPayment / confirmPayment | either party (payment.confirm); a payment is confirmed only by the side that did not report it |
+| `refund.request` / `refund.confirm` | billing.requestRefund / confirmRefund | provider requests, buyer confirms (payment.confirm) |
+| `dispute.open` | disputes.open | either party, project in `DISPUTABLE_PROJECT`, no dispute already open |
+| `review.leave` | reviews.create | either party (quote.view) once the project is completed, one review per side |
+| `warranty.open` / `respond` / `fix` / `confirm` | warranty.* | buyer opens and confirms (project.accept); provider responds and fixes (project.update); open claims are capped by `MAX_OPEN_CLAIMS` |
+
+Unit and integration tests compare this list against the procedures for each role (finance, reader, provider, outsider).
 
 ## Privacy response rules
 

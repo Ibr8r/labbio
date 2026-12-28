@@ -27,6 +27,13 @@ Decisions are inferred from the current requirements, architecture, schema and s
 | D-021 | 2026-12-15 | Base/test/demo seeds separated; production demo guard | Prevent test users and privileged demo staff in production | Base seed natural-key upserts/fill-missing, not full non-destructive. Demo seed guard checks env and `.test` accounts. Managed DB is shared, so env labels do not isolate writes; use ephemeral test harness. |
 | D-022 | 2026-12-15 | Human buyer award, typed-name signatures | No auto-award on expiry; no qualified e-signature/provider required | Request/quote/award transaction locks check quantities and uniqueness. Both typed names accepted before active work. Signing identity/legal validity is not independently authenticated. |
 
+
+## Deferred by the product owner
+
+| Date | Topic | Decision |
+|---|---|---|
+| 2026-12-23 | Estimated cost of a request (for buyers only, never shown to providers) | Not built now. To be designed after launch, once the platform has enough real awards to estimate from. Options left open: estimates from the platform's own awards with a minimum sample, with or without a guide range entered by staff. |
+
 ## Known mismatches / gaps to preserve honestly
 
 - `architecture.md` and old working notes described unfinished items. Their broad statements about state-machine coverage and tests must be read against current services/tests; docs here do not silently “fix” source.

@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { SatisfactionPrompt } from "@/components/app/SatisfactionPrompt";
 import { ClipboardList, FolderKanban, Inbox, Plus } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { SavingsCard, FavoritesCard } from "@/components/app/BuyerInsights";
@@ -8,7 +9,8 @@ import { useMe } from "@/lib/me";
 import { newRequestHref } from "@/lib/requestLinks";
 import { Button } from "@/components/ui/button";
 import { ErrorState, Note, Num, PageSkeleton, StatCard, StatusBadge } from "@/components/app/ui";
-import { DashHeader, Kpis, ListCard, PendingPreview, SmartBox, StartSteps, useHello } from "@/components/app/Dashboard";
+import { QuickStartCards } from "@/components/smart/RequestTypeCards";
+import { DashHeader, Kpis, LegalLine, ListCard, PendingPreview, StartSteps, useHello } from "@/components/app/Dashboard";
 
 /** The personal account: what waits for you, your requests and projects. Company work lives in the company account. */
 export default function Dashboard() {
@@ -35,7 +37,7 @@ export default function Dashboard() {
     return (
       <div className="space-y-6">
         <DashHeader title={hello} subtitle={L("حسابك الشخصي: اطلب ما تحتاجه ودع المزودين الموثّقين يتنافسون.", "Your personal account: ask for what you need and let verified providers compete.")} actions={actions} />
-        <SmartBox hrefFor={(text) => newRequestHref({ forMe: true, text })} />
+        <QuickStartCards hrefFor={(card) => newRequestHref({ forMe: true, card })} />
         <StartSteps
           title={L("ثلاث خطوات وتبدأ", "Three steps to start")}
           subtitle={L("تختفي هذه الخطوات بعد أول طلب، وتظهر مكانها طلباتك ومشاريعك.", "These steps go away after your first request; your requests and projects show here instead.")}
@@ -46,7 +48,8 @@ export default function Dashboard() {
           ]}
         />
         <PendingPreview ws="buyer" />
-        <Note tone="legal">{t("flags.free")} {t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
+      <SatisfactionPrompt accountKind="buyer" />
+        <LegalLine />
       </div>
     );
   }
@@ -56,10 +59,10 @@ export default function Dashboard() {
       <DashHeader title={hello} subtitle={L("هذا ما يحتاج انتباهك في حسابك الشخصي.", "Here is what needs your attention in your personal account.")} actions={actions} />
       <PendingPreview ws="buyer" />
       <Kpis>
-        <StatCard label={L("طلبات مفتوحة", "Open requests")} value={all.isLoading ? "…" : <Num>{openNow}</Num>} hint={L("تقبل العروض الآن", "Accepting offers now")} icon={<ClipboardList className="size-5" aria-hidden />} />
-        <StatCard label={L("عروض بانتظار قرارك", "Offers to decide on")} value={all.isLoading ? "…" : <Num>{waitingDecision}</Num>} hint={L("في الطلبات المفتوحة", "On open requests")} icon={<Inbox className="size-5" aria-hidden />} />
-        <StatCard label={L("مشاريع قيد التنفيذ", "Projects in progress")} value={activeProjects.isLoading ? "…" : <Num>{activeProjects.data?.total ?? 0}</Num>} icon={<FolderKanban className="size-5" aria-hidden />} />
-        <StatCard label={L("كل طلباتك", "All your requests")} value={<Num>{recent.data?.total ?? 0}</Num>} hint={L("منذ فتح الحساب", "Since you joined")} />
+        <StatCard href="/app/requests?status=published" label={L("طلبات مفتوحة", "Open requests")} value={all.isLoading ? "…" : <Num>{openNow}</Num>} hint={L("تقبل العروض الآن", "Accepting offers now")} icon={<ClipboardList className="size-5" aria-hidden />} />
+        <StatCard href="/app/requests?status=closed" label={L("عروض بانتظار قرارك", "Offers to decide on")} value={all.isLoading ? "…" : <Num>{waitingDecision}</Num>} hint={L("في الطلبات المفتوحة", "On open requests")} icon={<Inbox className="size-5" aria-hidden />} />
+        <StatCard href="/app/projects" label={L("مشاريع قيد التنفيذ", "Projects in progress")} value={activeProjects.isLoading ? "…" : <Num>{activeProjects.data?.total ?? 0}</Num>} icon={<FolderKanban className="size-5" aria-hidden />} />
+        <StatCard href="/app/requests" label={L("كل طلباتك", "All your requests")} value={<Num>{recent.data?.total ?? 0}</Num>} hint={L("منذ فتح الحساب", "Since you joined")} />
       </Kpis>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-6">
@@ -83,7 +86,7 @@ export default function Dashboard() {
                   <li key={p.id}>
                     <Link href={`/app/projects/${p.id}`} className="flex items-center gap-3 px-4 py-3 text-sm transition-colors hover:bg-muted/50">
                       <span className="min-w-0 flex-1"><span className="block truncate font-medium">{p.title}</span><span className="num text-xs text-muted-foreground">{p.projectNo}</span></span>
-                      <span className="num text-xs text-muted-foreground">{p.progress}%</span>
+                      {(p.status === "in_progress" || p.status === "awaiting_acceptance") && <span className="num text-xs text-muted-foreground">{p.progress}%</span>}
                       <StatusBadge kind="project" status={p.status} />
                     </Link>
                   </li>
@@ -94,11 +97,11 @@ export default function Dashboard() {
           <SavingsCard />
         </div>
         <div className="space-y-6">
-          <SmartBox hrefFor={(text) => newRequestHref({ forMe: true, text })} />
+          <QuickStartCards hrefFor={(card) => newRequestHref({ forMe: true, card })} />
           <FavoritesCard />
         </div>
       </div>
-      <Note tone="legal">{t("flags.free")} {t("m.noFunds")} {t("m.noTaxInvoice")}</Note>
+      <LegalLine />
     </div>
   );
 }

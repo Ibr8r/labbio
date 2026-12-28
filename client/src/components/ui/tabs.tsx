@@ -1,14 +1,18 @@
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 function Tabs({
   className,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.Root>) {
+  // without a direction Radix writes dir="ltr" on the root, which turns Arabic content around
+  const { dir } = useI18n();
   return (
     <TabsPrimitive.Root
+      dir={dir}
       data-slot="tabs"
       className={cn("flex flex-col gap-2", className)}
       {...props}

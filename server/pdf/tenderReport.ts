@@ -57,7 +57,7 @@ function sortedOffers(input: TenderReportInput) {
   return [...input.offers].sort((a, b) => (a.rank || 999) - (b.rank || 999) || a.alias.localeCompare(b.alias));
 }
 
-export async function buildTenderReportPdf(input: TenderReportInput, brand = "labbio"): Promise<Buffer> {
+export async function buildTenderReportPdf(input: TenderReportInput, brand = "LabiBid"): Promise<Buffer> {
   const { locale } = input;
   const t = T[locale];
   const ctx = createDoc({ locale, brandName: brand, meta: { title: `${t.title} ${input.request.requestNo}`, subject: input.request.title } });
@@ -124,7 +124,7 @@ export async function buildTenderReportPdf(input: TenderReportInput, brand = "la
   return finishDoc(doc);
 }
 
-export async function buildTenderReportXlsx(input: TenderReportInput, brand = "labbio"): Promise<Buffer> {
+export async function buildTenderReportXlsx(input: TenderReportInput, brand = "LabiBid"): Promise<Buffer> {
   const { locale } = input;
   const t = T[locale];
   const wb = new ExcelJS.Workbook();

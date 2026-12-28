@@ -150,11 +150,11 @@ export async function remindAccount(d: DbOrTx, input: { kind: "organization" | "
   const text = {
     documents: {
       titleAr: "أكمل توثيق حسابك", titleEn: "Finish verifying your account",
-      bodyAr: `لم تصلنا وثائق ${name} بعد. ارفع الرخصة التجارية وهوية المالك أو المفوّض، ويُراجعها فريق labbio.`,
+      bodyAr: `لم تصلنا وثائق ${name} بعد. ارفع الرخصة التجارية وهوية المالك أو المفوّض، ويُراجعها فريق لبيبد.`,
       bodyEn: `We have not received ${name}'s documents yet. Upload the trade licence and the owner's or authorized person's ID for review.`,
     },
     info: {
-      titleAr: "فريق labbio بانتظار معلومات منك", titleEn: "labbio is waiting for more information",
+      titleAr: "فريق لبيبد بانتظار معلومات منك", titleEn: "LabiBid is waiting for more information",
       bodyAr: `يحتاج توثيق ${name} إلى معلومات أو وثائق إضافية. افتح صفحة التوثيق لقراءة ملاحظة المراجعة ورفع المطلوب.`,
       bodyEn: `${name}'s verification needs more information or documents. Open the verification page to read the review note and upload what is needed.`,
     },

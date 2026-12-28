@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { CategoryBrowser } from "@/components/app/CategoryBrowser";
 import { useEffect, useRef, useState } from "react";
 import { CHOOSABLE_REQUEST_TYPES, REQUEST_TYPE_INFO, isChoosableRequestType } from "@shared/requestTypes";
 import { normalizeSearch } from "@shared/search";
@@ -60,6 +61,7 @@ import {
   Tag,
 } from "@/components/app/ui";
 import type { UploadedFile } from "@/lib/upload";
+import { PaymentPlanEditor, PaymentPlanView } from "@/components/app/PaymentPlan";
 import {
   AuctionRules,
   CategoryCrumb,
@@ -613,6 +615,9 @@ export function CategoryStep({
                 </>
               )}
             </p>
+            {!terms.length ? (
+              <CategoryBrowser hideSearch excludeRegulated selected={new Set(form.categoryId ? [form.categoryId] : [])} onPick={c => { if (!busy) setForm(f => ({ ...f, categoryId: c.id })); }} />
+            ) : (
             <div className="scroll-x max-h-72 space-y-1 overflow-y-auto pe-1">
               {filtered.map(c => (
                 <button
@@ -643,6 +648,7 @@ export function CategoryStep({
                 </button>
               ))}
             </div>
+            )}
             {!filtered.length && (
               <p className="py-6 text-center text-sm text-muted-foreground" data-testid="no-category-match">
                 {L(
@@ -870,6 +876,20 @@ export function TermsStep({
               rows={3}
             />
           </Field>
+          <Field
+            label={L("خطة الدفعات", "Payment schedule")}
+            className="sm:col-span-2"
+          >
+            <PaymentPlanEditor
+              idPrefix="request-plan-quick"
+              mode="request"
+              value={form.paymentPlan ?? null}
+              onChange={paymentPlan => setForm(f => ({ ...f, paymentPlan }))}
+              currency={form.currency}
+              allowMilestones={form.competitionMode !== "auction"}
+              items={[{ itemNo: 1, description: form.title || L("الخدمة", "The service") }]}
+            />
+          </Field>
           {memberships.length > 0 && (
             <Field
               label={L("شركة الطلب", "Request organization")}
@@ -984,8 +1004,8 @@ export function DetailsStep({ form, setForm, errors, busy }: StepProps) {
     }));
     toast.success(
       L(
-        "أُضيفت بنود المعاينة إلى النموذج. تُحسب المبالغ على الخادم بعد حفظ الطلب.",
-        "Preview rows added to the form. The server calculates amounts when the request is saved."
+        "أُضيفت بنود المعاينة إلى النموذج. تُحسب المبالغ بعد حفظ الطلب.",
+        "Preview rows added to the form. The platform calculates amounts when the request is saved."
       )
     );
   }
@@ -1620,8 +1640,8 @@ export function LocationStep({
             htmlFor="request-deadline"
             error={errors.quotesDeadline}
             hint={L(
-              "يجب أن يكون بعد الوقت الحالي. الوقت يتحقق منه الخادم.",
-              "Must be in the future. The server validates the time."
+              "يجب أن يكون بعد الوقت الحالي. الوقت يتحقق منه المنصة.",
+              "Must be in the future. The platform validates the time."
             )}
           >
             <Input
@@ -1689,6 +1709,20 @@ export function LocationStep({
               }
               rows={3}
               maxLength={400}
+            />
+          </Field>
+          <Field
+            label={L("خطة الدفعات", "Payment schedule")}
+            className="sm:col-span-2"
+          >
+            <PaymentPlanEditor
+              idPrefix="request-plan"
+              mode="request"
+              value={form.paymentPlan ?? null}
+              onChange={paymentPlan => setForm(f => ({ ...f, paymentPlan }))}
+              currency={form.currency}
+              allowMilestones={form.competitionMode !== "auction"}
+              items={form.items.map((it, i) => ({ itemNo: i + 1, description: it.description || `${L("بند", "Item")} ${i + 1}` }))}
             />
           </Field>
         </div>
@@ -1899,8 +1933,8 @@ export function CompetitionStep(props: StepProps) {
         <Section
           title={L("قواعد المزاد العكسي", "Reverse auction rules")}
           description={L(
-            "وقت الخادم هو المرجع. تظهر القواعد للمزودين قبل المشاركة، ولا تتغير أثناء جريان المزاد.",
-            "Server time is authoritative. Providers see the rules before bidding, and rules cannot change while the auction is running."
+            "توقيت المنصة هو المرجع. تظهر القواعد للمزودين قبل المشاركة، ولا تتغير أثناء جريان المزاد.",
+            "Platform time is the reference. Providers see the rules before bidding, and rules cannot change while the auction is running."
           )}
         >
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -2123,8 +2157,8 @@ export function CompetitionStep(props: StepProps) {
       <Section
         title={L("معايير القيمة والترسية", "Value and award criteria")}
         description={L(
-          "النسب أدناه تُعرض للتخطيط. يعيد الخادم حساب درجة القيمة عند المقارنة باستخدام أوزانك. أقل سعر ليس توصية.",
-          "The shares below help you plan. The server recalculates value scores using your weights. Cheapest is not a recommendation."
+          "النسب أدناه تُعرض للتخطيط. تعيد المنصة حساب درجة القيمة عند المقارنة باستخدام أوزانك. أقل سعر ليس توصية.",
+          "The shares below help you plan. The platform recalculates value scores using your weights. Cheapest is not a recommendation."
         )}
       >
         <div className="space-y-4">
@@ -2243,8 +2277,8 @@ export function CompetitionStep(props: StepProps) {
           <p className="mt-4 text-xs text-muted-foreground">
             {policyHint ??
               L(
-                "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
-                "The server decides whether internal approval is required under your organization's policy and budget."
+                "تقرر المنصة ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
+                "The platform decides whether internal approval is required under your organization's policy and budget."
               )}
           </p>
         )}
@@ -2294,6 +2328,9 @@ export function ReviewStep(props: StepProps) {
     alternativesAllowed: i.alternativesAllowed,
     isMandatory: i.isMandatory,
     awardedQuantity: "0",
+    closedWithoutAwardAt: null,
+    closedWithoutAwardByUserId: null,
+    closedWithoutAwardReason: null,
     rentalPeriodValue:
       form.requestType === "rental" || i.rentalPeriodValue !== ""
         ? Number(i.rentalPeriodValue || 0)
@@ -2394,6 +2431,14 @@ export function ReviewStep(props: StepProps) {
                 "—"
               )}{" "}
               · {form.paymentTerms || "—"}
+            </dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-muted-foreground">
+              {L("خطة الدفعات", "Payment schedule")}
+            </dt>
+            <dd className="mt-1">
+              <PaymentPlanView plan={form.paymentPlan} currency={form.currency} />
             </dd>
           </div>
           <div>
@@ -2586,8 +2631,8 @@ export function ReviewStep(props: StepProps) {
                     "This country is not active. This launch supports the UAE only."
                   )
                 : L(
-                    "البلد المفعّل يحدد العملة والضريبة التي يحسبها الخادم.",
-                    "The active country determines the currency and tax calculated by the server."
+                    "البلد المفعّل يحدد العملة والضريبة التي تحسبها المنصة.",
+                    "The active country determines the currency and tax calculated by the platform."
                   )}
             </p>
           </Field>
@@ -2706,8 +2751,8 @@ export function ReviewStep(props: StepProps) {
         description={
           form.id
             ? L(
-                "الملفات خاصة وتُرفع بعد حفظ المسودة. لا يوجد ماسح برمجيات خبيثة مهيأ؛ تُخزن الملفات دون فحص.",
-                "Files are private and can be uploaded after saving a draft. No malware scanner is configured; files are stored without scanning."
+                "الملفات خاصة وتُرفع بعد حفظ المسودة؛ تُخزن الملفات دون فحص.",
+                "Files are private and can be uploaded after saving a draft"
               )
             : L(
                 "احفظ المسودة أولاً لربط المرفقات بالطلب، ثم ارفعها هنا.",

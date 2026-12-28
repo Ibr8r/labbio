@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { Workspace } from "@/lib/me";
+import { trpc } from "@/lib/trpc";
 import { TOURS, TOUR_EVENT, TOUR_HOME, tourSeenKey, type TourStep } from "@/lib/tours";
 
 /** The first visible element for a step's anchor (the side menu on a computer, the bottom bar on a phone). */
@@ -32,17 +33,20 @@ const markSeen = (userId: number, ws: Workspace) => { try { localStorage.setItem
  * A short tour of an account type: starts by itself on the first visit to its home page (once per
  * person and account type on this device), and again from the account menu ("Quick tour").
  */
-export function WorkspaceTour({ ws, path, userId }: { ws: Workspace; path: string; userId: number }) {
+export function WorkspaceTour({ ws, path, userId, seenOnAccount }: { ws: Workspace; path: string; userId: number; /** account types finished on any device */ seenOnAccount?: string[] | null }) {
   const steps = TOURS[ws];
+  const utils = trpc.useUtils();
+  const remember = trpc.me.markTourSeen.useMutation({ onSuccess: () => void utils.me.bootstrap.invalidate() });
+  const done = seen(userId, ws) || Boolean(seenOnAccount?.includes(ws));
   const [open, setOpen] = useState(false);
   const [i, setI] = useState(0);
 
   useEffect(() => {
-    if (!steps || path !== TOUR_HOME[ws] || seen(userId, ws)) return;
+    if (!steps || path !== TOUR_HOME[ws] || done) return;
     // let the page settle first, so the places it points at are on screen
     const t = setTimeout(() => { setI(0); setOpen(true); }, 900);
     return () => clearTimeout(t);
-  }, [steps, path, ws, userId]);
+  }, [steps, path, ws, userId, done]);
 
   useEffect(() => {
     const start = () => { if (steps) { setI(0); setOpen(true); } };
@@ -50,7 +54,8 @@ export function WorkspaceTour({ ws, path, userId }: { ws: Workspace; path: strin
     return () => window.removeEventListener(TOUR_EVENT, start);
   }, [steps]);
 
-  const close = useCallback(() => { markSeen(userId, ws); setOpen(false); }, [userId, ws]);
+  // remembered on this device at once and on the account (every device)
+  const close = useCallback(() => { markSeen(userId, ws); setOpen(false); if (!seenOnAccount?.includes(ws)) remember.mutate({ workspace: ws }); }, [userId, ws, seenOnAccount, remember]);
   if (!open || !steps) return null;
   return createPortal(<TourCard steps={steps} i={i} setI={setI} onClose={close} />, document.body);
 }

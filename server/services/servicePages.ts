@@ -62,11 +62,36 @@ export function resolveService(all: CatLite[], slugOrId: string): CatLite | null
   return cat;
 }
 
+/** Like resolveService; an address of the first catalog (old slug) opens the category it was carried into. */
+export async function resolveServiceOrOld(all: CatLite[], slugOrId: string): Promise<CatLite | null> {
+  const cat = resolveService(all, slugOrId);
+  if (cat || all.some((c) => c.id === slugOrId || c.slug === slugOrId)) return cat;
+  const { categoryIdsBySlug } = await import("./taxonomy");
+  const { db } = await import("./core");
+  const to = (await categoryIdsBySlug(db(), [slugOrId])).get(slugOrId);
+  return to ? resolveService(all, to) : null;
+}
+
 /* ------------------------------------------------------------------ head tags */
 
-export type PageHead = { title: string; description: string; canonical: string; index: boolean };
+export type PageHead = { title: string; description: string; canonical: string; index: boolean; jsonLd?: Array<Record<string, unknown>> };
 
-const SITE_AR = "labbio";
+/**
+ * Structured data (schema.org JSON-LD) so search engines understand what a public page is. Built only from what the
+ * page itself shows; nothing is added that a visitor cannot see.
+ */
+export function siteJsonLd(base: string): Array<Record<string, unknown>> {
+  return [
+    { "@context": "https://schema.org", "@type": "Organization", "@id": `${base}/#org`, name: "LabiBid", url: `${base}/`, logo: `${base}/labibid-logo-full.png`, areaServed: { "@type": "Country", name: "United Arab Emirates" } },
+    { "@context": "https://schema.org", "@type": "WebSite", "@id": `${base}/#site`, name: "LabiBid", url: `${base}/`, inLanguage: ["ar", "en"], publisher: { "@id": `${base}/#org` } },
+  ];
+}
+
+export function breadcrumbJsonLd(items: Array<{ name: string; url: string }>): Record<string, unknown> {
+  return { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items.map((it, i) => ({ "@type": "ListItem", position: i + 1, name: it.name, item: it.url })) };
+}
+
+const SITE_AR = "لبيبد";
 
 /** Title, description and indexing for a public service page, or null when the address is not one. */
 export async function serviceHead(pathname: string, base: string): Promise<PageHead | null> {
@@ -77,20 +102,29 @@ export async function serviceHead(pathname: string, base: string): Promise<PageH
   const place = placeKey ? findPlace(placeKey) : null;
   if (placeKey && !place) return null;
   const all = await allCategories();
-  const cat = resolveService(all, slug);
+  const cat = await resolveServiceOrOld(all, slug);
   if (!cat) return null;
   const sec = await placeSection(all, cat, place);
   const canonical = `${base}${servicePagePath(cat.slug, place?.slug)}`;
+  const crumbs = [{ name: "LabiBid", url: `${base}/` }, { name: "الخدمات", url: `${base}/categories` },
+    ...breadcrumb(all, cat.id).map((c) => ({ name: c.nameAr, url: `${base}${servicePagePath(c.slug)}` }))];
+  if (place && sec.place) crumbs.push({ name: place.ar, url: canonical });
+  const service = (description: string) => ({
+    "@context": "https://schema.org", "@type": "Service", name: place ? `${cat.nameAr} في ${place.ar}` : cat.nameAr,
+    alternateName: place ? `${cat.nameEn} in ${place.en}` : cat.nameEn, serviceType: cat.nameEn, description, url: canonical,
+    areaServed: place ? { "@type": "AdministrativeArea", name: place.en, alternateName: place.ar } : { "@type": "Country", name: "United Arab Emirates" },
+    provider: { "@id": `${base}/#org` },
+  });
   if (place && sec.place) {
     const n = sec.place.providerCount;
     const title = `${cat.nameAr} في ${place.ar} — اطلب عروض أسعار | ${cat.nameEn} in ${place.en} | ${SITE_AR}`;
     const providersAr = n > 0 ? `${n} مزود موثّق يخدم ${place.ar}. ` : "";
     const description = `اطلب ${cat.nameAr} في ${place.ar} مجاناً واستلم عروض أسعار من مزودين موثّقين وقارن بينها. ${providersAr}Request ${cat.nameEn} in ${place.en} and compare quotes from verified providers.`;
-    return { title, description, canonical, index: indexingOn() && n > 0 };
+    return { title, description, canonical, index: indexingOn() && n > 0, jsonLd: [service(description), breadcrumbJsonLd(crumbs)] };
   }
   const title = `${cat.nameAr} في الإمارات — اطلب عروض أسعار | ${cat.nameEn} in the UAE | ${SITE_AR}`;
   const description = `اطلب ${cat.nameAr} في الإمارات واستلم عروض أسعار من مزودين موثّقين وقارن بينها. Request ${cat.nameEn} in the UAE and compare quotes from verified providers.`;
-  return { title, description, canonical, index: indexingOn() };
+  return { title, description, canonical, index: indexingOn(), jsonLd: [service(description), breadcrumbJsonLd(crumbs)] };
 }
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -106,9 +140,38 @@ export function applyHead(html: string, head: PageHead | null): string {
       .replace(/<meta property="og:description" content="[^"]*"\s*\/?>/, `<meta property="og:description" content="${esc(head.description)}" />`)
       .replace("</head>", `<link rel="canonical" href="${esc(head.canonical)}" />\n</head>`);
   }
+  if (head?.jsonLd?.length) out = applyJsonLd(out, head.jsonLd);
   const index = head ? head.index : indexingOn();
   if (!index) out = out.replace("</head>", `<meta name="robots" content="noindex" />\n</head>`);
   return out;
+}
+
+export const SHARE_IMAGE = "/og-labibid.jpg";
+
+/**
+ * Link previews (WhatsApp, X, LinkedIn…) need absolute addresses: the shared image and the page's own address.
+ * The page's title and description are already in og:title / og:description (applyHead).
+ */
+export function applySocial(html: string, base: string, path: string): string {
+  const img = `${base}${SHARE_IMAGE}`;
+  const url = `${base}${path === "/" ? "/" : path}`;
+  const tags = [
+    `<meta property="og:url" content="${esc(url)}" />`,
+    `<meta property="og:image" content="${esc(img)}" />`,
+    `<meta property="og:image:secure_url" content="${esc(img)}" />`,
+    `<meta property="og:image:type" content="image/jpeg" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:image:alt" content="لبيبد — اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك | Tell us what you need. Let professionals compete for your business." />`,
+    `<meta name="twitter:image" content="${esc(img)}" />`,
+  ].join("\n");
+  return html.replace("</head>", `${tags}\n</head>`);
+}
+
+/** Adds JSON-LD blocks to the page; "<" is escaped so a name can never close the script tag. */
+export function applyJsonLd(html: string, items: Array<Record<string, unknown>>): string {
+  const tags = items.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");
+  return html.replace("</head>", `${tags}\n</head>`);
 }
 
 /** Service × emirate addresses worth listing for search engines: at least one verified provider serves there. */

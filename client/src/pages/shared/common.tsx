@@ -6,8 +6,9 @@ import type { AppRouter } from "../../../../server/routers";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Num, SimpleSelect, Spinner } from "@/components/app/ui";
+import { Field, Num, SimpleSelect, Spinner } from "@/components/app/ui";
 import { useI18n } from "@/i18n";
+import { listHref, restoreScrollOnNextNavigation } from "@/lib/listContext";
 
 export type Scope = "buyer" | "provider";
 export type Outputs = inferRouterOutputs<AppRouter>;
@@ -55,13 +56,45 @@ export function QueryErrorRetry({ error, retry }: { error: unknown; retry: () =>
   return <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"><p className="text-destructive">{L("تعذر تحديث البيانات: ","Could not refresh data: ")}{String((error as Error)?.message ?? "")}</p><Button size="sm" variant="outline" className="mt-2" onClick={retry}><RefreshCw className="size-3.5" />{t("a.retry")}</Button></div>;
 }
 
+/** Back to a list: with the filters and page it was left with, at the same scroll position (WF-3). */
 export function BackLink({ href, label }: { href: string; label: string }) {
-  return <Link href={href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{label}</Link>;
+  return <Link href={listHref(href)} onClick={restoreScrollOnNextNavigation} data-testid="back-to-list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-teal"><ArrowLeft className="size-4 rtl:rotate-180" />{label}</Link>;
+}
+
+/** The transaction hub remembers its open section per project (this tab only), so a way back reopens it. */
+export const hubTabKey = (projectId: string) => `labbio.hubTab.${projectId}`;
+export function rememberHubTab(projectId: string, tab: string) { try { sessionStorage.setItem(hubTabKey(projectId), tab); } catch { /* storage off */ } }
+function lastHubTab(projectId: string) { try { return sessionStorage.getItem(hubTabKey(projectId)); } catch { return null; } }
+
+/**
+ * Way back from a contract, invoice, claim or dispute to its transaction, in the same workspace (base) and to the
+ * section that was open; the list link stays beside it.
+ */
+export function BackLinks({ list, project, base }: { list: { href: string; label: string }; project?: { id: string; projectNo?: string | null } | null; base: string }) {
+  const { L } = useI18n();
+  if (!project?.id) return <BackLink href={list.href} label={list.label} />;
+  const tab = lastHubTab(project.id);
+  // the company account in the address stays with the way back (no switch of account on the way)
+  const q = new URLSearchParams();
+  const org = new URLSearchParams(window.location.search).get("org");
+  if (org) q.set("org", org);
+  if (tab) q.set("tab", tab);
+  const qs = q.toString();
+  return <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    <Link href={`${base}/projects/${project.id}${qs ? `?${qs}` : ""}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline" data-testid="back-to-transaction"><ArrowLeft className="size-4 rtl:rotate-180" />{L("العودة إلى المعاملة", "Back to the transaction")}{project.projectNo && <span dir="ltr" className="num text-xs text-muted-foreground">{project.projectNo}</span>}</Link>
+    <BackLink href={list.href} label={list.label} />
+  </span>;
+}
+
+/** «Issued within» filter of the contracts and invoices lists (the last 30, 90 or 365 days). */
+export function PeriodField({ value, onChange, label }: { value: "" | "30" | "90" | "365"; onChange: (v: "" | "30" | "90" | "365") => void; label: string }) {
+  const { L } = useI18n();
+  return <Field label={label}><SimpleSelect value={value} onChange={(v) => onChange(v as "" | "30" | "90" | "365")} ariaLabel={label} options={[{ value: "", label: L("أي وقت", "Any time") }, { value: "30", label: L("آخر 30 يوماً", "Last 30 days") }, { value: "90", label: L("آخر 3 أشهر", "Last 3 months") }, { value: "365", label: L("آخر سنة", "Last year") }]} /></Field>;
 }
 
 export function StatusFilter({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }) {
   const { L } = useI18n();
-  return <div className="sm:w-52"><SimpleSelect value={value} onChange={onChange} options={options} placeholder={L("كل الحالات","All statuses")} ariaLabel={L("تصفية حسب الحالة","Filter by status")} /></div>;
+  return <div className="sm:w-52"><SimpleSelect value={value} onChange={onChange} options={options.some(o => o.value === "") ? options : [{ value: "", label: L("كل الحالات","All statuses") }, ...options]} placeholder={L("كل الحالات","All statuses")} ariaLabel={L("تصفية حسب الحالة","Filter by status")} /></div>;
 }
 
 /** Exact non-negative server decimal format. Never use float arithmetic for a submitted money value. */
@@ -80,6 +113,11 @@ export function remainingMoney(total: string, paid: string) {
   const right = halfUpCents(paid);
   const remaining = left > right ? left - right : 0n;
   return `${remaining / 100n}.${String(remaining % 100n).padStart(2, "0")}`;
+}
+/** What can still be reported on an invoice: the balance less payments already reported and awaiting confirmation (the server applies the same rule). */
+export function reportableMoney(inv: Pick<InvoiceData, "total" | "amountPaid" | "balance" | "payments">) {
+  const due = inv.balance?.balanceDue ?? remainingMoney(inv.total, inv.amountPaid);
+  return inv.payments.filter((p) => p.status === "reported").reduce((left, p) => remainingMoney(left, p.amount), due);
 }
 
 /** Where a buyer-side page lives: the company account ("/company") or the personal one ("/app"). */

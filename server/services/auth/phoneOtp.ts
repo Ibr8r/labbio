@@ -63,8 +63,8 @@ function smsBody(code: string, locale: "ar" | "en"): string {
   const minutes = CODE_TTL_MS / 60_000;
   const text =
     locale === "en"
-      ? `Your labbio code is ${code}. It expires in ${minutes} minutes. Never share it with anyone.`
-      : `رمز التحقق في labbio هو ${code}. صالح لمدة ${minutes} دقائق. لا تشاركه مع أي شخص.`;
+      ? `Your LabiBid code is ${code}. It expires in ${minutes} minutes. Never share it with anyone.`
+      : `رمز التحقق في لبيبد هو ${code}. صالح لمدة ${minutes} دقائق. لا تشاركه مع أي شخص.`;
   // WebOTP line: lets Android browsers offer the code automatically on this site's sign-in page.
   let host = "";
   try { host = ENV.appBaseUrl ? new URL(ENV.appBaseUrl).host : ""; } catch { host = ""; }
@@ -194,13 +194,16 @@ export const phoneAuthRouter = router({
     return { ok: true as const, isNew: created, needsProfile: !user.name, sessionToken: session.token };
   }),
 
-  /** Phone accounts have no name from an identity provider: the person types it once after sign-up. */
+  /** The person's own name: typed once after sign-up and changed later from «Your name and photo» in settings. */
   setName: actorProcedure.input(z.object({ name: z.string().trim().min(2).max(120) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
-    if (a.user.loginMethod !== "phone" && a.user.loginMethod !== "email") throw forbidden("Your name comes from your sign-in provider");
+    if (a.user.loginMethod === "deleted") throw forbidden("Your name comes from your sign-in provider");
     const name = input.name.replace(/[\u0000-\u001f\u007f]/g, "").trim();
     if (name.length < 2) throw badRequest("Enter your name");
-    await db().update(s.users).set({ name }).where(eq(s.users.id, a.user.id));
+    if (name === a.user.name) return { ok: true as const };
+    const d = db();
+    await d.update(s.users).set({ name }).where(eq(s.users.id, a.user.id));
+    await audit(d, { actorUserId: a.user.id, action: "account.name_changed", entityType: "user", entityId: String(a.user.id), before: { name: a.user.name ?? null }, after: { name }, ip: clientIp(ctx.req) });
     return { ok: true as const };
   }),
 
@@ -225,7 +228,7 @@ export const phoneAuthRouter = router({
     const a = ctx.actor;
     const phone = await checkChallenge(input.challengeId, input.code, "link", a.user.id);
     const owner = await userByPhone(phone);
-    const taken = () => new TRPCError({ code: "CONFLICT", message: "This number is already used by another labbio account" });
+    const taken = () => new TRPCError({ code: "CONFLICT", message: "This number is already used by another LabiBid account" });
     if (owner && owner.id !== a.user.id) throw taken();
     const d = db();
     const before = a.user.phone ? maskPhone(a.user.phone) : null;

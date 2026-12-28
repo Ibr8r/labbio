@@ -54,12 +54,12 @@
    |---|---|
    | `DATABASE_URL` | `mysql://labbio_app:<كلمة المرور>@<عنوان RDS>:3306/labbio?ssl=Amazon%20RDS` (يتحقق من شهادة RDS) |
    | `SESSION_SECRET` | 64 حرفاً عشوائياً، مثلاً من `openssl rand -hex 32` |
-   | `APP_BASE_URL` | `https://<الدومين>` |
+   | `APP_BASE_URL` | `https://labibid.com` |
    | `S3_BUCKET` | `labbio-files-prod` |
    | `S3_REGION` | `me-central-1` |
    | `AWS_ACCESS_KEY_ID` و`AWS_SECRET_ACCESS_KEY` | مفاتيح مستخدم IAM ‏`labbio-app` |
    | `SMTP_URL` | `smtps://<SMTP user>:<SMTP password>@email-smtp.me-central-1.amazonaws.com:465` |
-   | `SMTP_FROM` | `labbio <no-reply@<الدومين>>` |
+   | `SMTP_FROM` | `LabiBid <no-reply@labibid.com>` |
    | `LABBIO_ADMIN_EMAILS` | بريدك أنت. احذفه بعد أول دخول |
    | `TRUSTED_PROXY_HOPS` | `1` |
    | `SEO_INDEX` | `yes` — بدونه كل الصفحات `noindex` ولا يؤرشفها Google (هذا هو الحال على الديمو). صفحة «خدمة في إمارة» بلا مزود موثّق تبقى `noindex` حتى معه |
@@ -67,7 +67,7 @@
 3. **انشر وافحص:** راقب سجل *Pre-deploy* حتى تظهر `[migrate] migrations applied` و`[seed] base data ready`. بعدها افتح `/api/health`.
 4. **أول دخول:** ادخل ببريدك من `/login`. ستصبح مديراً، ويُسجَّل ذلك في سجل التدقيق. بعدها احذف `LABBIO_ADMIN_EMAILS`.
 5. **من لوحة الإدارة:** فعّل علم إشعارات البريد `notifications.email_provider` إذا أردت إشعارات بالبريد.
-6. **اربط الدومين:** من *Settings → Domains* أضف الدومين، ثم سجل CNAME في DNS.
+6. **اربط الدومين:** من *Settings → Domains* أضف `labibid.com` و`www.labibid.com`، ثم سجّل ما يطلبه Railway في DNS (التفاصيل: `docs/domain-labibid-ar.md`).
 
 ### 3) البيئة التجريبية
 - مشروع الديمو الحالي `labbio-demo` يبقى كما هو، ببيانات تجريبية ودخول بنقرة. هو منفصل تماماً عن الإنتاج.

@@ -38,7 +38,7 @@ function usePhoneError() {
       [/^Phone codes are temporarily unavailable/, "رموز الموبايل غير متاحة مؤقتاً. حاول لاحقاً.", "Phone codes are temporarily unavailable. Please try again later."],
       [/^Phone sign-in is not available/, "الدخول برقم الموبايل غير متاح حالياً.", "Phone sign-in is not available yet."],
       [/^This account is suspended or closed/, "هذا الحساب موقوف أو مغلق. تواصل مع الدعم.", "This account is suspended or closed. Contact support."],
-      [/^This number is already used by another/, "هذا الرقم مستخدم في حساب labbio آخر.", "This number is already used by another labbio account."],
+      [/^This number is already used by another/, "هذا الرقم مستخدم في حساب لبيبد آخر.", "This number is already used by another LabiBid account."],
       [/^This number is already verified/, "هذا الرقم موثّق في حسابك مسبقاً.", "This number is already verified on your account."],
     ];
     for (const [re, ar, en] of known) if (re.test(m)) return L(ar, en);

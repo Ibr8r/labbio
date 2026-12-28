@@ -47,6 +47,18 @@ export const FLAGS = {
   aiAssistant: "ai.assistant",
   aiQuotationDraft: "ai.quotation_draft",
   aiPriceGuidance: "ai.price_guidance",
+  /** Market index shown to users (later phases). OFF: phase 1 builds the index for staff only and shows nothing to users. */
+  marketIndex: "market.index",
+  /** Phase 3 parts, each OFF by default and each needing market.index too (owner decision: nothing reaches users before the final, legal and security review). */
+  marketAnalytics: "market.analytics",
+  marketAnalyticsSupply: "market.analytics_supply",
+  marketPriceCard: "market.price_card",
+  marketOfferContext: "market.offer_context",
+  marketAsk: "market.ask",
+  /** Reserved: following and alerts are a study only in phase 3; nothing reads this flag yet. */
+  marketAlerts: "market.alerts",
+  /** «اسأل لبيبد»: the assistant in every dashboard. ON from migration 0049; it answers from the account's own data and the help answers, with no AI key. */
+  askAssistant: "assistant.ask",
   billingProIndividual: "billing.pro_individual",
   billingCompanyPlans: "billing.company_plans",
   billingSuccessFee: "billing.success_fee",
@@ -66,10 +78,13 @@ export const FLAGS = {
 } as const;
 
 /** Feature flags and why they are disabled (surfaced in the admin console instead of fake buttons). */
+/** The only flags ON from the start: free in-app helpers that need no paid service or outside key. Every growth/billing flag stays OFF. */
+export const FLAGS_ON_BY_DEFAULT: readonly string[] = [FLAGS.askAssistant];
+
 export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string }> = {
   "ai.assistant": { ar: "يتطلب مزود نموذج لغوي مهيأ (يعمل تلقائياً مع نموذج المنصة المدمج عند التفعيل)", en: "Uses the built-in LLM adapter once enabled" },
   "payments.online_provider": { ar: "يتطلب عقد مزود دفع مرخص ومفاتيح بيئة اختبار ثم إنتاج ومراجعة قانونية", en: "Requires a licensed payment provider agreement, sandbox then production keys and legal review" },
-  "payments.escrow": { ar: "لا تحتفظ labbio بأموال العملاء دون مزود مرخص ومتطلبات قانونية مكتملة", en: "labbio does not hold customer funds without a licensed provider and completed legal requirements" },
+  "payments.escrow": { ar: "لا تحتفظ لبيبد بأموال العملاء دون مزود مرخص ومتطلبات قانونية مكتملة", en: "LabiBid does not hold customer funds without a licensed provider and completed legal requirements" },
   "notifications.email_provider": { ar: "يتطلب مزود بريد (مثل SES/SendGrid) ونطاق مرسل موثق", en: "Requires an email provider (e.g. SES/SendGrid) and a verified sending domain" },
   "notifications.push_provider": { ar: "يتطلب مفاتيح Web Push/PWA وتطبيقاً أو إذن المستخدم", en: "Requires Web Push keys and PWA opt-in" },
   "notifications.sms_whatsapp": { ar: "يتطلب مزود SMS/WhatsApp Business مصرح به في الإمارات", en: "Requires a UAE-approved SMS/WhatsApp Business provider" },
@@ -85,6 +100,13 @@ export const FLAG_EXTERNAL_REQUIREMENTS: Record<string, { ar: string; en: string
   "growth.gcc_expansion": { ar: "يتطلب مراجعة قوانين كل دولة", en: "Requires per-country legal review" },
   "growth.pwa": { ar: "معطل افتراضياً", en: "Disabled by default" },
   "ai.quotation_draft": { ar: "يتطلب نموذجاً لغوياً مهيأً", en: "Requires a configured language model" },
+  "market.index": { ar: "المرحلة الأولى داخلية لموظفي الإدارة فقط؛ لا يُعرض أي مؤشر للمستخدمين قبل موافقة المالك والمراجعة القانونية", en: "Phase 1 is internal (staff only); nothing is shown to users before the owner's approval and legal review" },
+  "market.analytics": { ar: "صفحة «تحليلات السوق» وتفاصيل المؤشر للمشترين (الأفراد والشركات). تحتاج market.index أيضاً، ولا تُفعَّل قبل المراجعة القانونية والأمنية", en: "Market analytics and index detail for buyers (individuals and companies). Needs market.index too; not before the legal and security review" },
+  "market.analytics_supply": { ar: "الصفحة نفسها للمزوّدين والتجار: تاريخية ومجمّعة بتأخير 60 يوماً، بلا توصيات تسعير. معطلة حتى المراجعة القانونية والأمنية", en: "The same page for providers and merchants: historical, aggregated, 60-day delay, no pricing advice. Off until the legal and security review" },
+  "market.price_card": { ar: "بطاقة «الأسعار المعتادة» عند إنشاء الطلب، من الإصدار المنشور للمؤشر فقط", en: "«Usual prices» card when creating a request, from the published index release only" },
+  "market.offer_context": { ar: "بطاقة «سياق السوق» في مقارنة العروض للمشتري صاحب الطلب فقط، ولا تظهر في المزاد الجاري", en: "«Market context» card in the offer comparison, for the buyer who owns the request only; never during a live auction" },
+  "market.ask": { ar: "إجابات «اسأل لبيبد» عن أسعار السوق من الإصدار المنشور للمؤشر فقط", en: "«Ask LabiBid» market price answers, from the published index release only" },
+  "market.alerts": { ar: "محجوز: المتابعة والتنبيهات في مرحلة الدراسة، ولا شيء يقرأ هذا المفتاح بعد", en: "Reserved: following and alerts are a study only; nothing reads this flag yet" },
   "ai.price_guidance": { ar: "لا تتوفر بيانات كافية أو لا يوجد تفعيل", en: "Needs enough anonymized data and the flag" },
 };
 
@@ -165,8 +187,8 @@ export const MAX_PAGE_SIZE = 100;
 
 export function brandDefaults() {
   return {
-    brandName: "labbio",
-    arabicMarketingName: "لابيو",
+    brandName: "LabiBid",
+    arabicMarketingName: "لبيبد",
     taglineAr: "اطلب ما تحتاجه، ودع المحترفين يتنافسون لخدمتك",
     taglineEn: "Tell us what you need. Let professionals compete for your business.",
     supportEmail: "",

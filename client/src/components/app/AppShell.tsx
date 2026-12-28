@@ -1,4 +1,6 @@
 import type { CSSProperties } from "react";
+import { clearInvite, pendingInvite } from "@/lib/invite";
+import { signInMethodsText, useSignInMethods } from "@/lib/signInMethods";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { TermsGate } from "./TermsGate";
 import { Link, useLocation, useSearch } from "wouter";
@@ -45,77 +47,102 @@ import {
   Undo2,
   BarChart3,
   type LucideIcon,
-  BellRing, FileSignature, UserPlus } from "lucide-react";
+  BellRing, ChevronDown, FileSignature, UserPlus, Tags, UsersRound, KeyRound, ShieldAlert, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { MY_SETTINGS, SETTINGS, SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, isSettingsPath, settingsPaths } from "./SettingsTabs";
+import { MY_SETTINGS, SETTINGS, SectionTabs, SettingsFrame, accountHref, accountPageWs, hubOf, hubTabs, isSettingsPath, settingsPaths } from "./SettingsTabs";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { useMe, useNoIndex, useScrollTop, useUserPrefs, workspaceOf, type Workspace } from "@/lib/me";
 import { useTheme } from "@/lib/theme";
 import { Note, PageSkeleton, Wordmark } from "./ui";
 import { AnnouncementBanner } from "./AnnouncementBanner";
+import { ViewAsBanner } from "./ViewAsBanner";
 import { CancelCreate } from "./CancelCreate";
 import { AccountSwitcher, NotificationsMenu, UserMenu, useAccountKey, useCurrentAccount } from "./HeaderMenus";
 import { WorkspaceTour } from "./Tour";
 import { QuickSearch, type SearchPage } from "./QuickSearch";
+import { AskLabiBid } from "./AskLabiBid";
 import { TOURS } from "@/lib/tours";
 
-/** group: the sidebar section an item belongs to; a heading is shown where the section changes. */
-type NavGroup = "work" | "store" | "team" | "deals" | "help" | "account";
-type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup };
+/**
+ * group: the sidebar section an item belongs to (WF-3). The first three items (dashboard, waiting for you, my transactions)
+ * have no group; each functional section below is a heading that can be folded. Every page keeps its own address.
+ */
+type NavGroup = "buy" | "sell" | "ops" | "supply" | "money" | "team";
+type NavItem = { to: string; labelKey: string; icon: LucideIcon; end?: boolean; badge?: "pending"; shortKey?: string; /** place in the mobile bottom bar (1–4); none = only in the menu */ mobile?: number; also?: string[]; group?: NavGroup; /** shown only when the server says the part is on for the account in use (the server still refuses every call) */ gate?: "market" };
 const GROUP_LABEL: Record<NavGroup, [string, string]> = {
-  work: ["العمل", "Work"], store: ["المتجر", "Store"], team: ["الفريق", "Team"],
-  deals: ["المال والتواصل", "Money & messages"], help: ["التواصل والدعم", "Messages & help"], account: ["الحساب", "Account"],
+  buy: ["المشتريات والمنافسات", "Purchasing & competitions"], sell: ["المنافسات والعروض", "Competitions & offers"],
+  ops: ["المشاريع والعمليات", "Projects & operations"], supply: ["التوريد والتسليم", "Supply & delivery"],
+  money: ["العقود والمالية", "Contracts & finance"], team: ["الإدارة", "Administration"],
 };
 const NAV: Record<Workspace, NavItem[]> = {
   buyer: [
-    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 3, group: "work" },
-    { to: "/app/projects", labelKey: "nav.projects", icon: Package, mobile: 4, group: "work" },
-    { to: "/app/contracts", labelKey: "nav.moneyHub", icon: ScrollText, group: "deals" },
-    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/app", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/app/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/app/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 3 },
+    { to: "/app/requests", labelKey: "nav.requests", icon: ClipboardList, mobile: 4, group: "buy" },
+    { to: "/app/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "buy" },
+    { to: "/app/sites", labelKey: "nav.sites", icon: Home, group: "buy" },
+    { to: "/app/market", labelKey: "nav.market", icon: BarChart3, group: "buy", gate: "market" },
+    { to: "/app/projects", labelKey: "nav.projectsMine", icon: Package, group: "ops" },
+    { to: "/app/warranties", labelKey: "nav.warranties", icon: ShieldCheck, group: "ops" },
+    { to: "/app/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/app/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   provider: [
-    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/provider/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "work" },
-    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, mobile: 4, group: "work" },
-    { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "work" },
-    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "work" },
-    { to: "/provider/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
-    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/provider", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/provider/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/provider/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 4 },
+    { to: "/provider/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", mobile: 3, group: "sell" },
+    { to: "/provider/quotes", labelKey: "nav.quotes", icon: PenLine, group: "sell" },
+    { to: "/provider/packages", labelKey: "nav.packages", icon: Tags, group: "sell" },
+    { to: "/provider/neighbourhood", labelKey: "nav.neighbourhood", icon: UsersRound, group: "sell" },
+    { to: "/provider/market", labelKey: "nav.market", icon: BarChart3, group: "sell", gate: "market" },
+    { to: "/provider/projects", labelKey: "nav.projects", icon: Package, group: "ops" },
+    { to: "/provider/sourcing", labelKey: "nav.sourcing", icon: Truck, group: "ops" },
+    { to: "/provider/warranties", labelKey: "nav.warrantiesGiven", icon: ShieldCheck, group: "ops" },
+    { to: "/provider/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/provider/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   company: [
-    { to: "/company", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/company/requests", labelKey: "nav.requests", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 3, group: "work" },
-    { to: "/company/tenders", labelKey: "nav.tenders", icon: Landmark, group: "work" },
-    { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "work" },
-    { to: "/company/approvals", labelKey: "nav.teamHub", icon: Users, shortKey: "nav.approvals", mobile: 4, group: "work" },
-    { to: "/company/contracts", labelKey: "nav.money", icon: CreditCard, group: "deals" },
-    { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/company", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/company/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/company/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 3 },
+    { to: "/company/requests", labelKey: "nav.purchasing", icon: ClipboardList, shortKey: "nav.requestsShortCo", mobile: 4, group: "buy" },
+    { to: "/company/market", labelKey: "nav.market", icon: BarChart3, group: "buy", gate: "market" },
+    { to: "/company/projects", labelKey: "nav.projects", icon: Package, group: "ops" },
+    { to: "/company/warranties", labelKey: "nav.warrantiesCo", icon: ShieldCheck, group: "ops" },
+    { to: "/company/contracts", labelKey: "nav.contractsLpo", icon: ScrollText, group: "money" },
+    { to: "/company/invoices", labelKey: "nav.finance", icon: CreditCard, group: "money" },
+    { to: "/company/approvals", labelKey: "nav.teamHub", icon: Users, shortKey: "nav.approvals", group: "team" },
   ],
   supplier: [
-    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1, group: "work" },
-    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2, group: "work" },
-    { to: "/supplier/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", group: "work" },
-    { to: "/supplier/quotes", labelKey: "nav.quotesHub", icon: PenLine, group: "work" },
-    { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", mobile: 4, group: "store" },
-    { to: "/supplier/orders", labelKey: "nav.ordersHub", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "store" },
-    { to: "/supplier/contracts", labelKey: "nav.moneyHub", icon: Wallet, group: "deals" },
-    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare, group: "deals" },
+    { to: "/supplier", labelKey: "nav.dashboard", icon: LayoutDashboard, end: true, shortKey: "nav.dashboardShort", mobile: 1 },
+    { to: "/supplier/pending", labelKey: "nav.pending", icon: BellRing, badge: "pending", shortKey: "nav.pendingShort", mobile: 2 },
+    { to: "/supplier/transactions", labelKey: "nav.transactions", icon: Workflow, shortKey: "nav.transactionsShort", mobile: 4 },
+    { to: "/supplier/opportunities", labelKey: "nav.oppsHub", icon: Search, shortKey: "nav.opportunitiesShort", group: "sell" },
+    { to: "/supplier/quotes", labelKey: "nav.quotes", icon: PenLine, group: "sell" },
+    { to: "/supplier/catalog", labelKey: "nav.store", icon: Library, shortKey: "nav.catalogShort", group: "sell" },
+    { to: "/supplier/market", labelKey: "nav.market", icon: BarChart3, group: "sell", gate: "market" },
+    { to: "/supplier/orders", labelKey: "nav.ordersHub", icon: Truck, shortKey: "nav.ordersShort", mobile: 3, group: "supply" },
+    { to: "/supplier/projects", labelKey: "nav.supplyProjects", icon: Package, group: "supply" },
+    { to: "/supplier/warranties", labelKey: "nav.warrantiesGiven", icon: ShieldCheck, group: "supply" },
+    { to: "/supplier/contracts", labelKey: "nav.contracts", icon: ScrollText, group: "money" },
+    { to: "/supplier/invoices", labelKey: "nav.finance", icon: Wallet, group: "money" },
   ],
   admin: [
     { to: "/admin", labelKey: "nav.dashboard", icon: Gauge, end: true },
     { to: "/admin/requests", labelKey: "nav.adminRequests", icon: ClipboardList },
     { to: "/admin/organizations", labelKey: "nav.organizations", icon: Building2 },
     { to: "/admin/operations", labelKey: "nav.operations", icon: Workflow },
+    { to: "/admin/market-index", labelKey: "nav.marketIndex", icon: BarChart3 },
     { to: "/admin/broadcast", labelKey: "nav.broadcast", icon: Megaphone },
+    { to: "/admin/campaigns", labelKey: "nav.campaigns", icon: Sun },
     { to: "/admin/accounts", labelKey: "nav.newAccounts", icon: UserPlus },
     { to: "/admin/verification", labelKey: "nav.verification", icon: ShieldCheck },
+    { to: "/admin/suspicious", labelKey: "nav.suspicious", icon: ShieldAlert },
     { to: "/admin/disputes", labelKey: "nav.disputes", icon: Scale },
     { to: "/admin/tickets", labelKey: "nav.tickets", icon: Ticket },
     { to: "/admin/moderation", labelKey: "nav.moderation", icon: Flag },
@@ -126,25 +153,31 @@ const NAV: Record<Workspace, NavItem[]> = {
     { to: "/admin/errors", labelKey: "nav.errors", icon: AlertOctagon },
     { to: "/admin/flags", labelKey: "nav.flags", icon: Gavel },
     { to: "/admin/settings", labelKey: "nav.settings", icon: Settings },
+    { to: "/admin/email-templates", labelKey: "nav.emailTemplates", icon: Mail },
+    { to: "/admin/security", labelKey: "nav.staffSecurity", icon: KeyRound },
     { to: "/admin/ai", labelKey: "nav.aiAdmin", icon: Sparkles },
   ],
 };
 
-/** The two items at the foot of every account's menu: all settings in one place, and help (support and disputes). */
+/** The foot of every account's menu: messages, all settings in one place, and help (support and disputes). */
 const FOOT: Record<Exclude<Workspace, "admin">, NavItem[]> = {
   buyer: [
+    { to: "/app/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/account/phone", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("buyer") },
     { to: "/app/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   provider: [
+    { to: "/provider/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/provider/profile", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("provider") },
     { to: "/provider/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   company: [
+    { to: "/company/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/company/settings", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("company") },
     { to: "/company/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
   supplier: [
+    { to: "/supplier/messages", labelKey: "nav.messages", icon: MessageSquare },
     { to: "/supplier/company", labelKey: "nav.settingsAll", icon: Settings, also: settingsPaths("supplier") },
     { to: "/supplier/support", labelKey: "nav.helpHub", icon: HelpCircle },
   ],
@@ -190,38 +223,88 @@ function usePendingCount(ws: Workspace, signedIn = true) {
 
 /** Nav items of a workspace. */
 function useNavItems(ws: Workspace): NavItem[] {
-  return NAV[ws];
+  return useGatedNav(NAV[ws]);
+}
+/** Drops the items whose part is off for the account in use: «تحليلات السوق» stays hidden until it is enabled. */
+function useGatedNav(items: NavItem[]): NavItem[] {
+  const account = useAccountKey();
+  const gated = items.some((i) => i.gate);
+  const market = trpc.marketView.status.useQuery({ account: account ?? "buyer" }, { enabled: gated && Boolean(account), staleTime: 60_000, retry: false });
+  const on = Boolean(market.data?.analytics);
+  return useMemo(() => items.filter((i) => !i.gate || on), [items, on]);
+}
+
+/** Folded sidebar sections of a workspace, kept on this device (a section with the open page never folds). */
+const foldKey = (ws: Workspace) => `labbio.navFolded.${ws}`;
+function useFolded(ws: Workspace): [Set<string>, (g: string) => void] {
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(foldKey(ws)) ?? "[]") as string[]); } catch { return new Set(); }
+  });
+  useEffect(() => {
+    try { setFolded(new Set(JSON.parse(localStorage.getItem(foldKey(ws)) ?? "[]") as string[])); } catch { setFolded(new Set()); }
+  }, [ws]);
+  const toggle = (g: string) => setFolded((cur) => {
+    const next = new Set(cur);
+    if (next.has(g)) next.delete(g); else next.add(g);
+    try { localStorage.setItem(foldKey(ws), JSON.stringify([...next])); } catch { /* storage off: folding lasts for this page only */ }
+    return next;
+  });
+  return [folded, toggle];
 }
 
 function NavList({ ws, loc, onNavigate, dark = true }: { ws: Workspace; loc: string; onNavigate?: () => void; dark?: boolean }) {
   const { t, L } = useI18n();
   const pending = usePendingCount(ws);
   const items = useNavItems(ws);
+  const [folded, toggle] = useFolded(ws);
+  // the sections in menu order, each with its items; the items without a section come first
+  const sections = useMemo(() => {
+    const out: Array<{ group?: NavGroup; items: NavItem[] }> = [];
+    for (const item of items) {
+      const last = out[out.length - 1];
+      if (last && last.group === item.group) last.items.push(item); else out.push({ group: item.group, items: [item] });
+    }
+    return out;
+  }, [items]);
+  const link = (item: NavItem) => {
+    const active = isActive(loc, item);
+    const I = item.icon;
+    return (
+      <Link
+        key={item.to}
+        href={item.to}
+        data-nav={item.to}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+          dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "relative bg-accent font-semibold text-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-[3px] before:rounded-full before:bg-[var(--acc)]" : "text-foreground/80 hover:bg-muted",
+        )}
+      >
+        <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
+        <span className="truncate">{t(item.labelKey)}</span>
+        {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
+      </Link>
+    );
+  };
   return (
-    <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")}>
-      {items.map((item, i) => {
-        const active = isActive(loc, item);
-        const I = item.icon;
-        const heading = item.group && item.group !== items[i - 1]?.group ? GROUP_LABEL[item.group] : null;
+    <nav className="flex flex-col gap-0.5" aria-label={t("nav.dashboard")} data-testid="side-nav">
+      {sections.map((sec, i) => {
+        if (!sec.group) return <Fragment key={`top-${i}`}>{sec.items.map(link)}</Fragment>;
+        const g = sec.group;
+        const [ar, en] = GROUP_LABEL[g];
+        const holdsPage = sec.items.some((item) => isActive(loc, item));
+        const open = holdsPage || !folded.has(g);
+        const id = `nav-sec-${ws}-${g}`;
         return (
-          <Fragment key={item.to}>
-          {heading && <p className={cn("px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide", i > 0 && "mt-3", dark ? "text-sidebar-foreground/50" : "text-muted-foreground")}>{L(heading[0], heading[1])}</p>}
-          <Link
-            key={item.to}
-            href={item.to}
-            data-nav={item.to}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              dark ? (active ? "bg-sidebar-accent text-white" : "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-white") : active ? "relative bg-accent font-semibold text-accent-foreground before:absolute before:inset-y-1.5 before:start-0 before:w-[3px] before:rounded-full before:bg-[var(--acc)]" : "text-foreground/80 hover:bg-muted",
-            )}
-          >
-            <I className={cn("size-4.5 shrink-0", active && "text-teal")} aria-hidden />
-            <span className="truncate">{t(item.labelKey)}</span>
-            {item.badge && pending > 0 && <span className="num ms-auto rounded-full bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-slate-950" aria-label={`${pending}`}>{pending > 99 ? "99+" : pending}</span>}
-          </Link>
-          </Fragment>
+          <div key={g} className="mt-3" data-nav-group={g}>
+            <button type="button" onClick={() => { if (!holdsPage) toggle(g); }} aria-expanded={open} aria-controls={id} aria-disabled={holdsPage || undefined}
+              className={cn("flex w-full items-center gap-1 rounded-md px-3 pb-1 pt-0.5 text-start text-[11px] font-semibold uppercase tracking-wide", dark ? "text-sidebar-foreground/50" : "text-muted-foreground", !holdsPage && "hover:text-foreground")}>
+              <span className="flex-1 truncate">{L(ar, en)}</span>
+              <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90 rtl:rotate-90")} aria-hidden />
+            </button>
+            {open && <div id={id} className="flex flex-col gap-0.5">{sec.items.map(link)}</div>}
+          </div>
         );
       })}
     </nav>
@@ -252,6 +335,7 @@ function FootList({ ws, loc, onNavigate }: { ws: Exclude<Workspace, "admin">; lo
 
 function SignInCard({ next }: { next: string }) {
   const { t, L } = useI18n();
+  const methods = useSignInMethods();
   return (
     <div className="mx-auto max-w-md py-16">
       <div className="surface p-6 text-center sm:p-8">
@@ -259,7 +343,7 @@ function SignInCard({ next }: { next: string }) {
           <Wordmark />
         </div>
         <h1 className="text-xl font-bold">{t("auth.title")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("auth.subtitle")}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{methods.loading ? t("auth.subtitle") : signInMethodsText(L, methods)}</p>
         <Button className="mt-6 w-full" size="lg" asChild>
           <Link href={`/login?next=${encodeURIComponent(next)}`}><LogIn className="size-4" aria-hidden /> {t("nav.login")}</Link>
         </Button>
@@ -360,7 +444,7 @@ function WorkspaceGate({ ws, children, path }: { ws: Workspace; children: ReactN
     : cur && (cur as { pausedAt?: unknown }).pausedAt ? "paused"
     : null;
   if (stopped) return <>
-    <Note tone="warn" className="mb-6" title={stopped === "paused" ? L("هذا الحساب موقوف مؤقتاً من المالك", "This account is paused by its owner") : L("هذا الحساب موقوف من إدارة labbio", "labbio staff suspended this account")}>
+    <Note tone="warn" className="mb-6" title={stopped === "paused" ? L("هذا الحساب موقوف مؤقتاً من المالك", "This account is paused by its owner") : L("هذا الحساب موقوف من إدارة لبيبد", "LabiBid staff suspended this account")}>
       {stopped === "paused"
         ? L("لا طلبات أو عروض أو ترسيات جديدة باسمه حتى يستأنفه المالك من الإعدادات. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد.", "No new requests, offers or awards in its name until the owner resumes it from settings. You can still view its records, and your other accounts keep working as usual.")
         : L("لا طلبات أو عروض أو ترسيات جديدة فيه. يمكنك الاطلاع على السجلات، وحساباتك الأخرى تعمل كالمعتاد. لطلب مراجعة افتح تذكرة دعم.", "No new requests, offers or awards in it. You can still view its records, and your other accounts keep working as usual. Open a support ticket to ask for a review.")}
@@ -381,13 +465,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   // /account pages (the person's own settings) stay inside the account they were opened from
   const ws: Workspace = path.startsWith("/account") ? accountPageWs(search) : workspaceOf(path);
   const curAccount = useCurrentAccount(ws);
+  useClaimInvite(Boolean(me.data));
   // the pages quick search offers: the menu, settings and help of the account in use
+  const navOfWs = useGatedNav(NAV[ws]);
   const searchPages = useMemo<SearchPage[]>(() => {
     if (ws === "admin") return [];
-    const nav = [...NAV[ws], ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
+    const nav = [...navOfWs, ...FOOT[ws]].map((i) => ({ to: i.to.startsWith("/account") ? accountHref(i.to, ws) : i.to, label: t(i.labelKey), icon: i.icon }));
     const settings = [...SETTINGS[ws], ...MY_SETTINGS].map((s) => ({ to: s.to.startsWith("/account") ? accountHref(s.to, ws) : s.to, label: `${L("الإعدادات", "Settings")} · ${L(s.ar, s.en)}`, icon: s.icon ?? Settings }));
-    return [...nav, ...settings];
-  }, [ws, t, L]);
+    const tabs = hubTabs(ws).map((h) => ({ to: h.to, label: L(h.ar, h.en), icon: FileText }));
+    return [...nav, ...tabs, ...settings];
+  }, [ws, t, L, navOfWs]);
   // provider and merchant pages act as their own account's competition profile (sent with every call)
   const accountKey = useAccountKey();
   syncRequestAccount(ws === "provider" ? "provider" : ws === "supplier" ? accountKey : undefined, useQueryClient());
@@ -423,14 +510,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!me.data) {
     return (
       <div className="min-h-screen bg-background">
-        <SignInCard next={path} />
+        <SignInCard next={search ? `${path}?${search}` : path} />
       </div>
     );
   }
 
   // each account's own main tabs; an account without marks (admin) keeps its first four
-  const marked = NAV[ws].filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
-  const bottom = marked.length ? marked : NAV[ws].slice(0, 4);
+  const marked = navOfWs.filter((item) => item.mobile).sort((a, b) => a.mobile! - b.mobile!);
+  const bottom = marked.length ? marked : navOfWs.slice(0, 4);
   const moreActive = !bottom.some((item) => isActive(path, item));
 
   return (
@@ -443,7 +530,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* desktop sidebar */}
       <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
         <div className="flex h-16 items-center px-5">
-          <Link href="/" aria-label="labbio">
+          <Link href="/" aria-label="LabiBid">
             <Wordmark />
           </Link>
         </div>
@@ -466,6 +553,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-h-screen min-w-0 flex-col lg:ps-64">
         {/* the account's colour: a thin line above every page, so you always know which account you are in */}
         <div aria-hidden className="h-[3px] shrink-0 bg-[var(--acc)]" data-testid="account-line" />
+        <ViewAsBanner />
         <AnnouncementBanner />
         <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur sm:px-6">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">
@@ -481,7 +569,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <UserMenu name={me.data.user.name} email={me.data.user.email ?? me.data.user.phone} tour={Boolean(TOURS[ws])} ws={ws} />
           </div>
         </header>
-        <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-10">
+        <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-36 pt-6 sm:px-6 lg:px-8 lg:pb-24">
           <WorkspaceGate ws={ws} path={path}>
             {isSettingsPath(ws, path) ? (
               <SettingsFrame ws={ws} path={path} accountTitle={ws === "buyer" ? undefined : curAccount?.title}>{children}</SettingsFrame>
@@ -493,7 +581,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* the first-visit tour waits until the terms are accepted, so the two never cover each other */}
-      {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} />}
+      {(me.data.staff || !me.data.pendingTerms?.length) && <WorkspaceTour ws={ws} path={path} userId={me.data.user.id} seenOnAccount={(me.data.settings as { seenTours?: string[] | null } | null)?.seenTours} />}
+
+      {/* «اسأل لبيبد»: the assistant of the account in use (not on staff pages) */}
+      <AskLabiBid ws={ws} />
 
       {/* mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">
@@ -540,4 +631,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Sheet>
     </div>
   );
+}
+
+/** After a first sign-in, count the invite link the visitor came from (the server checks it is a new account). */
+function useClaimInvite(signedIn: boolean) {
+  const claim = trpc.invite.claim.useMutation({ onSettled: () => clearInvite() });
+  const { mutate } = claim;
+  useEffect(() => {
+    if (!signedIn) return;
+    const code = pendingInvite();
+    if (code) mutate({ code });
+  }, [signedIn, mutate]);
 }

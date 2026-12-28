@@ -3,8 +3,7 @@ import express from "express";
 import compression from "compression";
 import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { registerOAuthRoutes } from "./oauth";
-import { publicPlatformScript } from "./publicConfig";
+import { registerLegacyLoginRedirect } from "./legacyLogin";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -22,11 +21,8 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
-  app.get("/api/platform/config.js", (_req, res) => {
-    res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
-  });
-  registerOAuthRoutes(app);
+  app.get("/api/health", (_req, res) => res.json({ status: "ok", commit: (process.env.RAILWAY_GIT_COMMIT_SHA ?? "").slice(0, 7) || undefined }));
+  registerLegacyLoginRedirect(app);
   registerAppRoutes(app);
   registerStorageProxy(app);
   registerDevRoutes(app);

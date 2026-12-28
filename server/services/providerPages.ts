@@ -12,7 +12,7 @@ import * as s from "../../drizzle/schema";
 import { router, publicProcedure } from "../_core/trpc";
 import { db, type DbOrTx } from "./core";
 import { allCategories } from "./catalog";
-import { indexingOn, type PageHead } from "./servicePages";
+import { breadcrumbJsonLd, indexingOn, type PageHead } from "./servicePages";
 import { responseStatsFor } from "./responseTime";
 import { EMIRATE_PLACES } from "../../shared/places";
 
@@ -67,8 +67,12 @@ export async function loadPublicProvider(id: string) {
   const order: string[] = EMIRATE_PLACES.map((e) => e.code);
   const emirates = areas.map((a) => a.e).filter((e) => order.includes(e)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const sp = speed.get(p.userId);
+  // the page's image (company logo, else the independent provider's own logo), served by /api/providers/<id>/image
+  const logo = p.orgId ? (await d.select({ k: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, p.orgId)).limit(1))[0]?.k : null;
+  const own = p.orgId ? null : p.logoKey;
   return {
     id: p.id, ...identity(p, org), headline: p.headline, businessType: p.businessType,
+    image: logo || own ? `/api/providers/${p.id}/image` : null,
     experienceYears: p.experienceYears, memberSince: (p.onboardedAt ?? p.createdAt).getFullYear(),
     completedCount: p.completedCount, rating: ratingOf(p), reviewCount: p.reviewCount,
     response: { replyHours: sp?.replyHours ?? null, offerHours: sp?.offerHours ?? null },
@@ -107,9 +111,19 @@ export async function providerHead(pathname: string, base: string): Promise<Page
   if (!p) return null;
   const servicesAr = p.services.slice(0, 3).map((x) => x.nameAr).join("، ");
   const servicesEn = p.services.slice(0, 3).map((x) => x.nameEn).join(", ");
-  const title = `${p.nameAr} — مزود موثّق | ${p.nameEn} — verified provider | labbio`;
-  const description = `${p.nameAr}: مزود موثّق على labbio${servicesAr ? ` في ${servicesAr}` : ""}. اطلب عروض أسعار وقارن بينها. ${p.nameEn}: verified provider on labbio${servicesEn ? ` for ${servicesEn}` : ""}.`;
-  return { title, description, canonical: `${base}${providerPagePath(p.id)}`, index: indexingOn() };
+  const title = `${p.nameAr} — مزود موثّق | ${p.nameEn} — verified provider | LabiBid`;
+  const description = `${p.nameAr}: مزود موثّق على لبيبد${servicesAr ? ` في ${servicesAr}` : ""}. اطلب عروض أسعار وقارن بينها. ${p.nameEn}: verified provider on لبيبد${servicesEn ? ` for ${servicesEn}` : ""}.`;
+  const canonical = `${base}${providerPagePath(p.id)}`;
+  const org: Record<string, unknown> = {
+    "@context": "https://schema.org", "@type": "Organization", name: p.nameAr, alternateName: p.nameEn, url: canonical,
+    description: p.aboutAr || p.aboutEn || p.headline || undefined,
+    areaServed: p.emirates.map((code) => { const pl = EMIRATE_PLACES.find((e) => e.code === code)!; return { "@type": "AdministrativeArea", name: pl.en, alternateName: pl.ar }; }),
+    knowsAbout: p.services.map((x) => x.nameEn),
+    // only ratings people really left on LabiBid, and only when there is at least one
+    ...(p.rating != null && p.reviewCount > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: p.rating, reviewCount: p.reviewCount, bestRating: 5, worstRating: 1 } } : {}),
+  };
+  const crumbs = breadcrumbJsonLd([{ name: "LabiBid", url: `${base}/` }, { name: p.nameAr, url: canonical }]);
+  return { title, description, canonical, index: indexingOn(), jsonLd: [org, crumbs] };
 }
 
 export async function sitemapProviderPaths(): Promise<string[]> {

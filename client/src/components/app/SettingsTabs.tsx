@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
-  BellRing, Building2, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
+  BellRing, Building2, Gift, Camera, Laptop, Network, Phone, Search, ShieldCheck, Store, Tags, UserCog, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -16,7 +16,8 @@ type Tab = { to: string; ar: string; en: string; icon?: LucideIcon; hintAr?: str
  * keeps its own address, so older links still open the same page, now inside this frame.
  */
 export const SETTINGS: Record<Exclude<Workspace, "admin">, Tab[]> = {
-  buyer: [],
+  // the personal account photo; company, merchant and provider accounts set their logo in their own profile
+  buyer: [{ to: "/account/photo", ar: "اسمك وصورتك", en: "Your name and photo", icon: Camera, hintAr: "لحسابك الشخصي فقط", hintEn: "Your personal account only" }],
   provider: [
     { to: "/provider/profile", ar: "الملف التعريفي", en: "Public profile", icon: Store, hintAr: "ما يراه العملاء عنك", hintEn: "What clients see about you" },
     { to: "/provider/specialties", ar: "التخصصات والتغطية", en: "Specialties & coverage", icon: Tags, hintAr: "ما تقدّمه وأين", hintEn: "What you offer and where" },
@@ -44,6 +45,7 @@ export const MY_SETTINGS: Tab[] = [
   { to: "/account/devices", ar: "الأجهزة المسجّلة", en: "Signed-in devices", icon: Laptop, hintAr: "أين أنت مسجّل الدخول", hintEn: "Where you are signed in" },
   { to: "/account/privacy", ar: "بياناتي وحذف الحساب", en: "My data & deletion", icon: UserCog, hintAr: "تنزيل نسخة أو طلب حذف", hintEn: "Download a copy or ask to delete" },
   { to: "/account/types", ar: "حساباتي", en: "My accounts", icon: UserPlus, hintAr: "إضافة حساب جديد", hintEn: "Add a new account" },
+  { to: "/account/invite", ar: "ادعُ غيرك", en: "Invite others", icon: Gift, hintAr: "رابطك ومن انضم عبره", hintEn: "Your link and who joined" },
 ];
 
 type Ws = Exclude<Workspace, "admin">;
@@ -77,28 +79,32 @@ export function isSettingsPath(ws: Workspace, path: string) {
  */
 const HUBS: Record<Ws, Tab[][]> = {
   buyer: [
-    [{ to: "/app/contracts", ar: "العقود", en: "Contracts" }, { to: "/app/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/app/support", ar: "الدعم", en: "Support" }, { to: "/app/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   provider: [
+    // WF-3: auctions are a way of competing, so they sit with the opportunities, not as a section of their own
     [{ to: "/provider/opportunities", ar: "الفرص", en: "Opportunities" }, { to: "/provider/auctions", ar: "المزادات", en: "Auctions" }],
-    [{ to: "/provider/contracts", ar: "العقود", en: "Contracts" }, { to: "/provider/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/provider/support", ar: "الدعم", en: "Support" }, { to: "/provider/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   company: [
+    // WF-3: tenders are one way of buying: one «purchasing» section with its tabs
+    [{ to: "/company/requests", ar: "طلبات الشراء", en: "Purchase requests" }, { to: "/company/tenders", ar: "المناقصات", en: "Tenders" }],
     [{ to: "/company/approvals", ar: "الموافقات", en: "Approvals" }, { to: "/company/members", ar: "الأعضاء", en: "Members" }],
-    [{ to: "/company/contracts", ar: "العقود وأوامر الشراء", en: "Contracts & LPOs" }, { to: "/company/invoices", ar: "الفواتير", en: "Invoices" }, { to: "/company/reports", ar: "تقرير الإنفاق", en: "Spend report" }],
+    [{ to: "/company/invoices", ar: "الفواتير", en: "Invoices" }, { to: "/company/reports", ar: "تقرير الإنفاق", en: "Spend report" }],
     [{ to: "/company/support", ar: "الدعم", en: "Support" }, { to: "/company/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
   supplier: [
     [{ to: "/supplier/opportunities", ar: "الفرص", en: "Opportunities" }, { to: "/supplier/auctions", ar: "المزادات", en: "Auctions" }],
-    [{ to: "/supplier/quotes", ar: "عروضي", en: "My quotes" }, { to: "/supplier/projects", ar: "المشاريع", en: "Projects" }],
     [{ to: "/supplier/catalog", ar: "المنتجات", en: "Products" }, { to: "/supplier/inventory", ar: "المخزون", en: "Inventory" }, { to: "/supplier/reports", ar: "التقارير", en: "Reports" }],
     [{ to: "/supplier/orders", ar: "الطلبات", en: "Orders" }, { to: "/supplier/returns", ar: "المرتجعات", en: "Returns" }],
-    [{ to: "/supplier/contracts", ar: "العقود", en: "Contracts" }, { to: "/supplier/invoices", ar: "الفواتير", en: "Invoices" }],
     [{ to: "/supplier/support", ar: "الدعم", en: "Support" }, { to: "/supplier/disputes", ar: "النزاعات", en: "Disputes" }],
   ],
 };
+/** Every page reached only through a section's tabs (for quick search). */
+export function hubTabs(ws: Workspace): Tab[] {
+  if (ws === "admin") return [];
+  return HUBS[ws].flatMap((h) => h.slice(1));
+}
 /** The other pages that a menu item stands for (its hub), so the item stays marked on all of them. */
 export function hubOf(ws: Workspace, to: string): string[] {
   if (ws === "admin") return [];

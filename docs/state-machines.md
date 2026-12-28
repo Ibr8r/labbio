@@ -1,6 +1,270 @@
 # State machines
 
-Primary source: `server/domain/statemachine.ts` (`REQUEST_SM`, `QUOTE_SM`, `PROJECT_SM`, `canTransition`, `assertTransition`). Actor types are `buyer`, `provider`, `admin`, `system`. **`system` bypasses the domain actor-list guard**; API handlers still need their own eligibility, timing, quantities, ownership and transaction guards. The document below separates the pure machine from actual service behavior; a diagram is not a promise that every arrow has an API.
+Primary source: `server/domain/statemachine.ts` (16 machines, `canTransition`, `assertTransition`) and `server/services/transitions.ts` (`moveStatus`, `moveAll`, `followRequest`). The generated section below is the exact current rule set; the hand-written sections after it explain behaviour. Actor types are `buyer`, `provider`, `admin`, `system`. **`system` bypasses the domain actor-list guard**; API handlers still need their own eligibility, timing, quantities, ownership and transaction guards. The document below separates the pure machine from actual service behavior; a diagram is not a promise that every arrow has an API.
+
+<!-- generated:state-machines:start -->
+
+## Machines in code (generated)
+
+Generated from `server/domain/statemachine.ts` by `scripts/gen-state-machines-doc.ts`; a unit test fails when this section is behind the code.
+Every status write listed here goes through `moveStatus` / `moveAll` (`server/services/transitions.ts`): it checks the move, updates only `WHERE status = from` (a lost race is a CONFLICT) and writes an `<entity>.status` audit entry. `system` may take any listed move; the API checks who the caller is before it acts as system.
+
+### REQUEST_SM
+
+Column and services: service_requests.status — requests, quotes (award), deals, admin (`followRequest` for system moves).
+
+| From | To | By |
+|---|---|---|
+| `draft` | `pending_approval`, `published`, `cancelled` | buyer |
+| `pending_approval` | `published`, `draft`, `cancelled` | buyer, system |
+| `published` | `closed`, `awarded`, `partially_awarded`, `no_award`, `cancelled`, `expired`, `disputed` | buyer, system, admin |
+| `closed` | `awarded`, `partially_awarded`, `no_award`, `cancelled`, `expired`, `published` | buyer, system |
+| `awarded` | `in_progress`, `completed`, `cancelled`, `disputed`, `partially_awarded`, `closed` | buyer, system |
+| `partially_awarded` | `awarded`, `partially_awarded`, `in_progress`, `completed`, `cancelled`, `disputed`, `closed` | buyer, system |
+| `no_award` | `published`, `closed`, `cancelled` | buyer |
+| `in_progress` | `completed`, `disputed`, `cancelled`, `partially_awarded` | buyer, system |
+| `completed` | `disputed` | buyer, provider, system |
+| `cancelled` | — (final) | — |
+| `expired` | `published`, `no_award`, `cancelled` | buyer, system |
+| `disputed` | `in_progress`, `completed`, `cancelled`, `partially_awarded`, `awarded` | admin, system |
+
+### QUOTE_SM
+
+Column and services: quotations.status — quotes, auction, requests (award, cancel).
+
+| From | To | By |
+|---|---|---|
+| `draft` | `submitted`, `withdrawn`, `rejected` | provider |
+| `submitted` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
+| `withdrawn` | — (final) | — |
+| `accepted` | — (final) | — |
+| `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
+| `expired` | `submitted`, `revised`, `shortlisted` | provider |
+
+### CONTRACT_SM
+
+Column and services: contracts.status — deals (signing, award cancel).
+
+| From | To | By |
+|---|---|---|
+| `draft` | `issued`, `cancelled` | system |
+| `issued` | `signed_buyer`, `signed_provider`, `cancelled`, `disputed` | buyer, provider, admin |
+| `signed_buyer` | `active`, `disputed` | buyer, provider, admin |
+| `signed_provider` | `active`, `disputed` | buyer, provider, admin |
+| `active` | `completed`, `disputed` | buyer, provider, admin |
+| `completed` | `disputed` | buyer, provider |
+| `disputed` | `active`, `completed`, `cancelled` | admin |
+| `cancelled` | — (final) | — |
+
+### PROJECT_SM
+
+Column and services: projects.status — deals (`setProjectStatus`), disputes.
+
+| From | To | By |
+|---|---|---|
+| `awaiting_confirmation` | `scheduled`, `cancelled` | provider, buyer, admin |
+| `scheduled` | `in_progress`, `cancelled` | provider, buyer |
+| `in_progress` | `awaiting_acceptance`, `disputed`, `cancelled` | provider, buyer |
+| `awaiting_acceptance` | `completed`, `in_progress`, `disputed` | buyer |
+| `completed` | `disputed` | buyer, provider |
+| `cancelled` | — (final) | — |
+| `disputed` | `in_progress`, `completed`, `cancelled` | admin, system |
+
+### MILESTONE_SM
+
+Column and services: milestones.status — deals.
+
+| From | To | By |
+|---|---|---|
+| `pending` | `in_progress`, `completed` | provider |
+| `in_progress` | `completed` | provider |
+| `completed` | `accepted`, `in_progress` | buyer |
+| `accepted` | — (final) | — |
+| `rejected` | — (final) | — |
+
+### CHANGE_ORDER_SM
+
+Column and services: change_orders.status — deals.
+
+| From | To | By |
+|---|---|---|
+| `pending` | `buyer_approved`, `provider_approved`, `approved`, `rejected`, `cancelled` | buyer, provider |
+| `buyer_approved` | `approved`, `rejected`, `cancelled` | buyer, provider |
+| `provider_approved` | `approved`, `rejected`, `cancelled` | buyer, provider |
+| `approved` | — (final) | — |
+| `rejected` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+### DELIVERY_RECEIPT_SM
+
+Column and services: delivery_receipts.status — deals.
+
+| From | To | By |
+|---|---|---|
+| `draft` | `submitted` | provider |
+| `submitted` | `accepted`, `rejected` | buyer |
+| `accepted` | — (final) | — |
+| `rejected` | — (final) | — |
+
+### PAYMENT_STAGE_SM
+
+Column and services: payment_stages.status — paymentStages.
+
+| From | To | By |
+|---|---|---|
+| `active` | `cancelled` | system |
+| `cancelled` | — (final) | — |
+
+### INVOICE_SM
+
+Column and services: invoices.status — billing.
+
+| From | To | By |
+|---|---|---|
+| `draft` | `issued`, `cancelled` | provider |
+| `issued` | `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider |
+| `pending` | `issued`, `partially_paid`, `paid`, `overdue`, `refunded`, `cancelled` | buyer, provider |
+| `partially_paid` | `issued`, `paid`, `overdue`, `refunded` | buyer, provider |
+| `overdue` | `issued`, `partially_paid`, `paid`, `refunded` | buyer, provider |
+| `paid` | `issued`, `partially_paid`, `overdue`, `refunded` | buyer, provider |
+| `refunded` | `issued`, `partially_paid`, `paid` | buyer, provider |
+| `failed` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+### PAYMENT_SM
+
+Column and services: payments.status — billing.
+
+| From | To | By |
+|---|---|---|
+| `reported` | `confirmed`, `failed` | buyer, provider |
+| `pending_confirmation` | `confirmed`, `failed` | buyer, provider |
+| `confirmed` | `refunded` | buyer |
+| `failed` | — (final) | — |
+| `refunded` | — (final) | — |
+
+### REFUND_SM
+
+Column and services: refunds.status — billing.
+
+| From | To | By |
+|---|---|---|
+| `pending` | `processed`, `rejected` | buyer |
+| `processed` | — (final) | — |
+| `rejected` | — (final) | — |
+
+### DISPUTE_SM
+
+Column and services: disputes.status — disputes.
+
+| From | To | By |
+|---|---|---|
+| `open` | `under_review`, `awaiting_response`, `escalated`, `resolved_buyer`, `resolved_provider`, `resolved_split`, `cancelled` | buyer, provider, admin |
+| `under_review` | `awaiting_response`, `escalated`, `resolved_buyer`, `resolved_provider`, `resolved_split`, `cancelled` | buyer, provider, admin |
+| `awaiting_response` | `under_review`, `escalated`, `resolved_buyer`, `resolved_provider`, `resolved_split`, `cancelled` | buyer, provider, admin |
+| `escalated` | `under_review`, `resolved_buyer`, `resolved_provider`, `resolved_split`, `cancelled` | buyer, provider, admin |
+| `resolved_buyer` | — (final) | — |
+| `resolved_provider` | — (final) | — |
+| `resolved_split` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+### WARRANTY_CLAIM_SM
+
+Column and services: warranty_claims.status — warranty.
+
+| From | To | By |
+|---|---|---|
+| `open` | `accepted`, `declined`, `fixed` | provider |
+| `accepted` | `fixed` | provider |
+| `fixed` | `closed`, `accepted` | buyer |
+| `declined` | — (final) | — |
+| `closed` | — (final) | — |
+
+### SUPPLIER_RETURN_SM
+
+Column and services: supplier_returns.status — supplier.
+
+| From | To | By |
+|---|---|---|
+| `requested` | `approved`, `rejected` | provider |
+| `approved` | `received` | provider |
+| `received` | `closed` | provider |
+| `rejected` | — (final) | — |
+| `closed` | — (final) | — |
+
+### MAINTENANCE_PLAN_SM
+
+Column and services: maintenance_plans.status — maintenance.
+
+| From | To | By |
+|---|---|---|
+| `proposed` | `active`, `declined` | buyer |
+| `active` | `ended`, `cancelled` | system |
+| `declined` | — (final) | — |
+| `ended` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+### MAINTENANCE_VISIT_SM
+
+Column and services: maintenance_visits.status — maintenance.
+
+| From | To | By |
+|---|---|---|
+| `scheduled` | `done`, `missed`, `cancelled` | provider |
+| `missed` | `done` | provider |
+| `done` | `confirmed`, `scheduled` | buyer |
+| `confirmed` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+### AUCTION_QUOTE_SM
+
+Column and services: quotations.status of an auction offer — auction (a new bid after an approved withdrawal).
+
+| From | To | By |
+|---|---|---|
+| `draft` | `submitted`, `withdrawn`, `rejected` | provider |
+| `submitted` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
+| `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
+| `withdrawn` | `revised` | provider |
+| `accepted` | — (final) | — |
+| `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
+| `expired` | `submitted`, `revised`, `shortlisted` | provider |
+
+### BID_SM
+
+Column and services: bids.status — auction (new bid, approved withdrawal).
+
+| From | To | By |
+|---|---|---|
+| `active` | `invalid`, `withdrawn` | provider, admin |
+| `withdrawn` | — (final) | — |
+| `invalid` | — (final) | — |
+
+### AUCTION_WITHDRAWAL_SM
+
+Column and services: auction_withdrawals.status — auction (staff decision).
+
+| From | To | By |
+|---|---|---|
+| `requested` | `approved`, `rejected` | admin |
+| `approved` | — (final) | — |
+| `rejected` | — (final) | — |
+
+### APPROVAL_REQUEST_SM
+
+Column and services: approval_requests.status — requests (internal approvals).
+
+| From | To | By |
+|---|---|---|
+| `pending` | `approved`, `rejected`, `cancelled` | buyer |
+| `approved` | — (final) | — |
+| `rejected` | — (final) | — |
+| `cancelled` | — (final) | — |
+
+<!-- generated:state-machines:end -->
 
 ## Request lifecycle
 
@@ -289,6 +553,8 @@ Arrows are separate row lifecycles, not a single shared state transition. `refun
 - Request lock serializes award/bid/publish/close critical paths. Auction provider/idempotency uniqueness, active award checks and quote uniqueness enforce important invariants.
 - `document_counters` uses `SELECT ... FOR UPDATE` to allocate document numbers.
 - **No FKs, cascades, triggers or database CHECK constraints** implement these lifecycles. A query missing state guards can violate pure domain invariants; domain/service mismatch is not repaired by DDL.
-- `assertTransition` is used selectively, not by every status column write. Some service handlers perform explicit current-state checks instead. This is not “every transition goes through `assertTransition`” despite the old source comment.
+- Since R5 (Dec 2026) the transaction entities in the generated section above change status only through `moveStatus` / `moveAll` (check, `WHERE status = from`, audit entry). Moves a request makes on its own (award cancel, project start, completion, disputes, admin cancel, final-offer close, package publish, approval rejection) use `followRequest`; a move the machine does not list is kept and logged as `service_request.status_unlisted` (0 in the full integration run).
+- Direct status writes that remain on purpose, with their own guards: auction bids and the bid's quotation (`revised` on a new bid, `withdrawn` on an approved withdrawal, both under the auction lock), auction withdrawal requests, internal approval requests, and the request version edit (`closed` back to `published`). They are listed for the final round in `docs/review/hub-final-review-ar.md`.
+- `scripts/integrity-check.mjs` (`pnpm integrity:check`) proves the links, parties and paid amounts on a database without writing to it (A2).
 - Generic `system` actor bypass must not be used to weaken actor/timing/tenant checks. API authorization remains separate from the pure state machine.
 - Some domain arrows/tables are aspirational or legacy and not all reachable through APIs. Current acceptance coverage is listed in `docs/feature-matrix.md`; tests present are not automatically passing tests.

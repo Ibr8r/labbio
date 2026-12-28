@@ -18,7 +18,9 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, newId, notFound, notify, type DbOrTx } from "./core";
-import { D, round2 } from "../domain/money";
+import { MAINTENANCE_VISIT_SM, type MaintenanceVisitStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
+import { allocate, D, round2 } from "../domain/money";
 import { filterContactInfo } from "../domain/privacy";
 import { partyAccess } from "./deals";
 
@@ -48,13 +50,12 @@ export function visitDates(start: Date, termMonths: number, freq: keyof typeof M
 export function billingSchedule(plan: Pick<Plan, "startDate" | "termMonths" | "billingCycle">, total: string | number) {
   const step = plan.billingCycle === "upfront" ? plan.termMonths : MONTHS[plan.billingCycle];
   const n = Math.max(1, Math.ceil(plan.termMonths / step));
-  const share = D(round2(D(total).div(n)));
+  const amounts = allocate(total, Array.from({ length: n }, () => 1)); // equal shares, the last takes the remainder
   const rows = [];
   for (let i = 0; i < n; i++) {
     const from = addMonths(plan.startDate, i * step);
     const to = addMonths(plan.startDate, Math.min((i + 1) * step, plan.termMonths));
-    const amount = i === n - 1 ? D(total).minus(share.times(n - 1)) : share;
-    rows.push({ period: i + 1, from, to, amount: round2(amount) });
+    rows.push({ period: i + 1, from, to, amount: amounts[i] });
   }
   return rows;
 }
@@ -165,6 +166,9 @@ export const maintenanceRouter = router({
       if (!contract || ["cancelled", "draft"].includes(contract.status)) throw badRequest("The project needs a contract");
       const live = await tx.select({ id: s.maintenancePlans.id }).from(s.maintenancePlans).where(and(eq(s.maintenancePlans.projectId, project.id), inArray(s.maintenancePlans.status, [...LIVE_PLAN])));
       if (live.length) throw badRequest("This project already has a proposed or active maintenance plan");
+      // the contract's agreed payment schedule already says how it is billed; a maintenance plan would bill it twice
+      const agreed = await tx.select({ id: s.paymentStages.id }).from(s.paymentStages).where(and(eq(s.paymentStages.projectId, project.id), eq(s.paymentStages.status, "active"))).limit(1);
+      if (agreed.length) throw badRequest("This contract has an agreed payment schedule; a maintenance plan cannot bill it again");
       if (input.startDate.getTime() < Date.now() - 30 * 86400_000) throw badRequest("The start date cannot be more than 30 days in the past");
       if (MONTHS[input.visitFrequency] > input.termMonths) throw badRequest("The visit interval is longer than the term");
       if (input.billingCycle !== "upfront" && MONTHS[input.billingCycle] > input.termMonths) throw badRequest("The billing cycle is longer than the term");
@@ -209,7 +213,7 @@ export const maintenanceRouter = router({
       if (!["scheduled", "missed"].includes(visit.status)) throw badRequest(`Visit is ${visit.status}`);
       if (visit.kind === "planned" && visit.dueDate.getTime() > Date.now() + 14 * 86400_000) throw badRequest("This visit is not due yet");
       if (filterContactInfo(input.report).blocked) throw badRequest("Remove contact details from the report");
-      await tx.update(s.maintenanceVisits).set({ status: "done", report: input.report, doneAt: new Date(), buyerNote: null }).where(eq(s.maintenanceVisits.id, visit.id));
+      await moveStatus(tx, { sm: MAINTENANCE_VISIT_SM, table: s.maintenanceVisits, entityType: "maintenance_visit", id: visit.id, from: visit.status as MaintenanceVisitStatus, to: "done", by: "provider", actorUserId: a.user.id, requestId: project.requestId, set: { report: input.report, doneAt: new Date(), buyerNote: null } });
       await notify(tx, [project.buyerUserId], { type: "maintenance.visit_done", titleAr: "تمت زيارة صيانة — أكّدها", titleEn: "Maintenance visit done — please confirm", bodyAr: `الزيارة رقم ${visit.seq} للمشروع ${project.projectNo}.`, bodyEn: `Visit #${visit.seq} for ${project.projectNo}.`, link: projLink(project, "buyer"), dedupeKey: `amc-done:${visit.id}:${Date.now()}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "maintenance.visit.complete", entityType: "project", entityId: project.id, after: { visitId: visit.id, seq: visit.seq, late: visit.status === "missed" } });
       return { ok: true };
@@ -225,7 +229,7 @@ export const maintenanceRouter = router({
       partyAccess(a, parties(project), "buyer", "project.accept");
       if (visit.status !== "done") throw badRequest(`Visit is ${visit.status}`);
       if (!input.ok && (!input.note || input.note.length < 3)) throw badRequest("Say what is missing");
-      await tx.update(s.maintenanceVisits).set(input.ok ? { status: "confirmed", confirmedAt: new Date(), buyerNote: input.note || null } : { status: "scheduled", buyerNote: input.note!, dueDate: new Date(Date.now() + 3 * 86400_000) }).where(eq(s.maintenanceVisits.id, visit.id));
+      await moveStatus(tx, { sm: MAINTENANCE_VISIT_SM, table: s.maintenanceVisits, entityType: "maintenance_visit", id: visit.id, from: "done", to: input.ok ? "confirmed" : "scheduled", by: "buyer", actorUserId: a.user.id, requestId: project.requestId, reason: input.note || null, set: input.ok ? { confirmedAt: new Date(), buyerNote: input.note || null } : { buyerNote: input.note!, dueDate: new Date(Date.now() + 3 * 86400_000) } });
       if (!input.ok) await notify(tx, [project.providerUserId], { type: "maintenance.visit_returned", titleAr: "أعاد العميل زيارة الصيانة", titleEn: "The client sent a visit back", bodyAr: `الزيارة رقم ${visit.seq}: ${input.note}`, bodyEn: `Visit #${visit.seq}: ${input.note}`, link: projLink(project, "provider"), priority: "high", dedupeKey: `amc-ret:${visit.id}:${Date.now()}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.ok ? "maintenance.visit.confirm" : "maintenance.visit.return", entityType: "project", entityId: project.id, reason: input.note, after: { visitId: visit.id } });
       return { ok: true };

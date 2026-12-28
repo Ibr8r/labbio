@@ -1,13 +1,17 @@
 import { useState } from "react";
-import { AlertTriangle, Ban, ClipboardList, Gavel, Search } from "lucide-react";
+import { AlertTriangle, Ban, ClipboardList, FolderInput, Gavel, Search, StickyNote, UserPlus } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { StaffNotes } from "./StaffNotes";
 import { toast } from "sonner";
 import { useI18n } from "@/i18n";
 import { trpc } from "@/lib/trpc";
 import { errMsg, fmtDateTime, fmtNum } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTable, type Column } from "@/components/app/DataTable";
-import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag, RefNo } from "@/components/app/ui";
+import { ErrorState, Money, Note, Num, PageHeader, Section, SimpleSelect, StatCard, StatusBadge, Tag, RefNo, Spinner } from "@/components/app/ui";
+import { CategoryBrowser, type PickedCategory } from "@/components/app/CategoryBrowser";
 import { CapGate, ReasonDialog, RequiredSearch, ServerPager, useCan, type PagedRow } from "./_shared";
 
 type AdminReqRow = PagedRow<"requests">;
@@ -28,6 +32,19 @@ function RequestsContent() {
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [target, setTarget] = useState<AdminReqRow | null>(null);
   const [reason, setReason] = useState("");
+  const [moveTarget, setMoveTarget] = useState<AdminReqRow | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<AdminReqRow | null>(null);
+  const [notesTarget, setNotesTarget] = useState<AdminReqRow | null>(null);
+  const [moveTo, setMoveTo] = useState<PickedCategory | null>(null);
+  const [moveReason, setMoveReason] = useState("");
+  const moveMut = trpc.admin.recategorizeRequest.useMutation({
+    onSuccess: async (res) => {
+      toast.success(L(`نُقل الطلب. أُبلغ ${res.newlyMatched} مزوداً جديداً مطابقاً، وأُبلغ صاحب الطلب.`, `Request moved. ${res.newlyMatched} newly matching providers and the buyer were told.`));
+      setMoveTarget(null); setMoveTo(null); setMoveReason("");
+      await utils.admin.requests.invalidate();
+    },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
 
   const regions = trpc.catalog.regions.useQuery();
   const query = trpc.admin.requests.useQuery({
@@ -128,6 +145,21 @@ function RequestsContent() {
       header: t("a.actions"),
       cell: (r) => (
         <div className="flex flex-wrap gap-1.5">
+          {canModerate && ["draft", "pending_approval", "published"].includes(r.status) && (
+            <Button size="sm" variant="outline" onClick={() => { setMoveTarget(r); setMoveTo(null); setMoveReason(""); }}>
+              <FolderInput className="size-3.5" aria-hidden />
+              {L("تغيير التصنيف", "Change category")}
+            </Button>
+          )}
+          {canModerate && r.status === "published" && (
+            <Button size="sm" variant="outline" onClick={() => setInviteTarget(r)} data-testid="admin-invite-open">
+              <UserPlus className="size-3.5" aria-hidden />
+              {L("دعوة مزودين", "Invite providers")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setNotesTarget(r)} aria-label={L("ملاحظات الفريق", "Staff notes")}>
+            <StickyNote className="size-3.5" aria-hidden />
+          </Button>
           {canModerate && r.status !== "cancelled" && r.status !== "completed" ? (
             <Button
               size="sm"
@@ -160,7 +192,7 @@ function RequestsContent() {
 
       {sum && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label={L("إجمالي الطلبات المحمّلة", "Total tracked requests")} value={<Num>{fmtNum(sum.totalAll)}</Num>} icon={<ClipboardList className="size-5" />} />
+          <StatCard label={L("إجمالي الطلبات", "Total requests")} value={<Num>{fmtNum(sum.totalAll)}</Num>} icon={<ClipboardList className="size-5" />} />
           <StatCard label={L("طلبات منشورة الآن", "Published now")} value={<Num>{fmtNum(sum.published)}</Num>} icon={<Search className="size-5" />} tone="teal" />
           <StatCard label={L("منشورة بلا عروض", "Published with 0 offers")} value={<Num>{fmtNum(sum.zeroQuotesPublished)}</Num>} icon={<AlertTriangle className="size-5" />} tone={sum.zeroQuotesPublished > 0 ? "gold" : "default"} />
           <StatCard label={L("منشورة بلا مزودين مطابقين", "Published with 0 matched providers")} value={<Num>{fmtNum(sum.zeroMatchesPublished)}</Num>} icon={<Gavel className="size-5" />} tone={sum.zeroMatchesPublished > 0 ? "danger" : "default"} />
@@ -225,7 +257,7 @@ function RequestsContent() {
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <>
-            <DataTable
+            <DataTable mobileCards
               data={query.data?.items}
               columns={columns}
               rowKey={(r) => r.id}
@@ -245,6 +277,33 @@ function RequestsContent() {
           {L("صلاحيتك تتيح المراقبة فقط؛ يلزم دور إشراف أو مدير منصة لإيقاف طلب مخالف.", "Your role allows read-only monitoring; moderation capability is required to cancel a request.")}
         </Note>
       )}
+
+      {inviteTarget && <InviteProvidersDialog request={inviteTarget} onClose={() => setInviteTarget(null)} />}
+      <Dialog open={Boolean(notesTarget)} onOpenChange={(v) => { if (!v) setNotesTarget(null); }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader><DialogTitle>{L("ملاحظات الفريق على الطلب", "Staff notes on the request")}</DialogTitle><DialogDescription>{notesTarget ? `${notesTarget.requestNo} — ${notesTarget.title}` : ""}</DialogDescription></DialogHeader>
+          {notesTarget && <StaffNotes entityType="request" entityId={notesTarget.id} />}
+        </DialogContent>
+      </Dialog>
+
+      <ReasonDialog
+        open={Boolean(moveTarget)}
+        onOpenChange={(open) => { if (!open) setMoveTarget(null); }}
+        title={L("نقل الطلب إلى تصنيف آخر", "Move the request to another category")}
+        description={moveTarget ? `${moveTarget.requestNo} — ${moveTarget.title} · ${L("الحالي:", "Now:")} ${(locale === "ar" ? moveTarget.categoryNameAr : moveTarget.categoryNameEn) ?? "—"}` : undefined}
+        reason={moveReason}
+        setReason={setMoveReason}
+        pending={moveMut.isPending}
+        disabledReason={moveTo ? undefined : L("اختر التصنيف الجديد أولاً", "Choose the new category first")}
+        confirmLabel={L("نقل الطلب", "Move request")}
+        onConfirm={() => { if (moveTarget && moveTo) moveMut.mutate({ requestId: moveTarget.id, categoryId: moveTo.id, reason: moveReason.trim() }); }}
+      >
+        <div className="space-y-2">
+          {moveTo && <p className="text-sm">{L("التصنيف الجديد:", "New category:")} <strong>{moveTo.breadcrumb.map((c) => (locale === "ar" ? c.nameAr : c.nameEn)).join(" › ")}</strong></p>}
+          <div className="max-h-72 overflow-y-auto rounded-lg border border-border p-2"><CategoryBrowser onPick={setMoveTo} selected={moveTo ? new Set([moveTo.id]) : undefined} excludeRegulated /></div>
+          <p className="text-xs text-muted-foreground">{L("تبقى العروض الحالية. يُبلَّغ المزودون المطابقون للتصنيف الجديد فقط إن لم يكونوا مطابقين من قبل، ويُبلَّغ صاحب الطلب بالسبب.", "Existing offers stay. Providers who match the new category are told only if they did not match before; the buyer is told the reason.")}</p>
+        </div>
+      </ReasonDialog>
 
       <ReasonDialog
         open={Boolean(target)}
@@ -272,5 +331,51 @@ export default function AdminRequests() {
     <CapGate cap="reports.view">
       <RequestsContent />
     </CapGate>
+  );
+}
+
+/** Staff pick providers (in the request's category first, or by name/number) and invite them; each is told once. */
+function InviteProvidersDialog({ request, onClose }: { request: AdminReqRow; onClose: () => void }) {
+  const { t, L } = useI18n();
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [reason, setReason] = useState("");
+  const cand = trpc.adminTools.inviteCandidates.useQuery({ requestId: request.id, ...(q.trim().length >= 2 ? { q: q.trim() } : {}) });
+  const invite = trpc.adminTools.inviteProviders.useMutation({
+    onSuccess: (r) => { toast.success(L(`أُرسلت ${r.invited} دعوة${r.skipped ? `، وتُرك ${r.skipped} مدعوّ من قبل` : ""}.`, `${r.invited} invited${r.skipped ? `, ${r.skipped} already invited` : ""}.`)); onClose(); },
+    onError: (e) => toast.error(errMsg(e, t)),
+  });
+  const toggle = (id: number) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <ReasonDialog
+      open onOpenChange={(v) => { if (!v) onClose(); }}
+      title={L("دعوة مزودين إلى الطلب", "Invite providers to the request")}
+      description={`${request.requestNo} — ${request.title}`}
+      reason={reason} setReason={setReason}
+      pending={invite.isPending}
+      disabledReason={picked.size ? undefined : L("اختر مزوداً واحداً على الأقل", "Choose at least one provider")}
+      confirmLabel={L(`دعوة (${picked.size})`, `Invite (${picked.size})`)}
+      onConfirm={() => invite.mutate({ requestId: request.id, providerUserIds: [...picked], reason: reason.trim() })}
+    >
+      <div className="space-y-2" data-testid="admin-invite-dialog">
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={L("ابحث باسم المزود أو رقمه، أو اترك فارغاً لمزودي نفس التصنيف", "Search by provider name or number, or leave empty for providers in this category")} />
+        <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+          {cand.isLoading ? <div className="p-3"><Spinner /></div> : cand.error ? <ErrorState error={cand.error} onRetry={() => void cand.refetch()} /> : (
+            <ul className="divide-y">
+              {(cand.data?.candidates ?? []).map((p) => (
+                <li key={p.userId}>
+                  <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm">
+                    <Checkbox checked={picked.has(p.userId) || p.invited} disabled={p.invited} onCheckedChange={() => toggle(p.userId)} />
+                    <span className="min-w-0 flex-1"><span className="block truncate font-medium">{p.name}</span><span className="text-xs text-muted-foreground">{p.providerNo ?? ""}{p.inCategory ? ` · ${L("في نفس التصنيف", "Same category")}` : ""}{p.invited ? ` · ${L("مدعوّ", "Invited")}` : ""}</span></span>
+                    <StatusBadge kind="verif" status={p.verificationStatus} />
+                  </label>
+                </li>
+              ))}
+              {!cand.data?.candidates.length && <li className="p-3 text-sm text-muted-foreground">{L("لا مزودين مطابقين.", "No matching providers.")}</li>}
+            </ul>
+          )}
+        </div>
+      </div>
+    </ReasonDialog>
   );
 }

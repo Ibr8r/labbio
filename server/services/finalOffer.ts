@@ -15,7 +15,8 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorLabel, actorProcedure, audit, badRequest, db, forbidden, newId, notFound, notify, rateLimit, type DbOrTx } from "./core";
-import { computeQuote, D, round2 } from "../domain/money";
+import { followRequest } from "./transitions";
+import { computeQuote, D, round2, storedFeeSplit } from "../domain/money";
 import { containsIdentityLeak, filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderViewer, tenderHidesPrice } from "./tenderCore";
 import { assertBuyerAccess, ownsQuote } from "./quotes";
@@ -110,7 +111,7 @@ export const finalOfferRouter = router({
         if (qs.some((q) => !(ACTIVE_QUOTE as readonly string[]).includes(q.status))) throw badRequest("Only active (submitted, revised or shortlisted) offers can be invited");
         // stale rounds left "open" past their deadline are closed now
         await tx.update(s.finalOfferRounds).set({ status: "closed", closedAt: new Date() }).where(and(eq(s.finalOfferRounds.requestId, r!.id), eq(s.finalOfferRounds.status, "open")));
-        if (r!.status === "published") await tx.update(s.serviceRequests).set({ status: "closed", closedAt: new Date() }).where(eq(s.serviceRequests.id, r!.id));
+        if (r!.status === "published") await followRequest(tx, r!, "closed", a.user.id, { closedAt: new Date() });
         const id = newId();
         const roundNo = existing.length + 1;
         await tx.insert(s.finalOfferRounds).values({ id, requestId: r!.id, roundNo, quotationIds: ids, deadline: input.deadline, message: input.message || null, createdByUserId: a.user.id });
@@ -195,9 +196,9 @@ export const finalOfferRouter = router({
         try { computed = computeQuote({ items: lines, taxInclusive: q.taxInclusive }); } catch (e) { throw badRequest((e as Error).message); }
         // fees and their tax are fixed by the original offer
         const oldLineTax = items.reduce((acc, i) => acc.plus(i.taxAmount), D(0));
-        const feeTax = D(q.taxTotal).minus(oldLineTax);
-        const taxTotal = D(computed.taxTotal).plus(feeTax);
-        const grandTotal = D(computed.subtotal).plus(q.transportFee).plus(q.installationFee).plus(taxTotal);
+        const fees = storedFeeSplit(q, oldLineTax);
+        const taxTotal = D(computed.taxTotal).plus(fees.tax);
+        const grandTotal = D(computed.subtotal).plus(fees.net).plus(taxTotal);
         if (grandTotal.gt(D(q.grandTotal))) throw badRequest(`A final offer cannot be higher than your current offer (${round2(q.grandTotal)} ${q.currency})`);
         if (grandTotal.lte(0)) throw badRequest("Total must be greater than zero");
 

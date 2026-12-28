@@ -1,0 +1,1 @@
+ALTER TABLE `quotation_items` ADD `catalogUnitPrice` decimal(18,4);

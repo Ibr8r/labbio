@@ -17,7 +17,7 @@ export default function SupplierJoin() {
     { icon: PackageCheck, title: L("أوامر وشحنات", "Orders & dispatch"), body: L("كل ترسية تصبح أمر بيع، مع شحن جزئي ومتابعة التسليم.", "Each award becomes a sales order, with partial dispatch and delivery tracking.") },
     { icon: Receipt, title: L("فواتير ومدفوعات", "Invoices & payments"), body: L("فواتير وإثبات دفع ضمن نفس مسار المشروع.", "Invoices and payment confirmation within the same project flow.") },
     { icon: Undo2, title: L("مرتجعات", "Returns"), body: L("طلب إرجاع، قرار، استلام وإعادة للمخزون بخطوات واضحة.", "Return request, decision, receipt and restocking in clear steps.") },
-    { icon: Users, title: L("فريق وصلاحيات", "Team & permissions"), body: L("مبيعات ومخازن ومالية، لكل دور صلاحياته على الخادم.", "Sales, warehouse and finance staff, each with server-enforced permissions.") },
+    { icon: Users, title: L("فريق وصلاحيات", "Team & permissions"), body: L("مبيعات ومخازن ومالية، لكل دور صلاحياته.", "Sales, warehouse and finance staff, each with their own permissions.") },
   ];
   const steps: Step[] = [
     { title: L("سجّل نشاطك كمورد", "Register as a supplier"), description: L("أنشئ حساب المورد والتاجر: الاسم التجاري والرخصة والتصنيفات ومناطق التوريد. يُنشأ مخزنك الرئيسي تلقائياً.", "Create your merchant & supplier account: trading name, license, categories and supply areas. Your main warehouse is created for you.") },
@@ -36,8 +36,8 @@ export default function SupplierJoin() {
           <div className="mt-7 flex flex-wrap gap-3"><SessionLink next="/supplier/register" size="lg">{L("سجّل كمورد", "Register as a supplier")}</SessionLink><CtaLink href="/how-it-works">{t("nav.howItWorks")}</CtaLink></div>
           <p className="mt-5 flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-4 text-teal" aria-hidden />{t("flags.free")}</p>
         </div>
-        <div className="relative overflow-hidden rounded-2xl bg-navy p-6 text-white sm:p-8" aria-label={L("مثال توضيحي لأمر توريد", "Illustrative supply order")}>
-          <div className="pointer-events-none absolute -end-12 -top-12 size-48 rounded-full border border-teal/25" aria-hidden />
+        <div className="hero-gradient relative overflow-hidden rounded-2xl p-6 text-white sm:p-8" aria-label={L("مثال توضيحي لأمر توريد", "Illustrative supply order")}>
+          
           <div className="relative">
             <div className="mb-5 flex items-center justify-between gap-3"><span className="grid size-12 place-items-center rounded-xl bg-white/5"><Boxes className="size-6 text-teal-300" aria-hidden /></span><span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] text-slate-300">{L("مثال توضيحي", "Illustration")}</span></div>
             <h2 className="text-lg font-bold">{L("أمر توريد — مواد تكييف", "Supply order — HVAC materials")}</h2>
@@ -75,7 +75,7 @@ export default function SupplierJoin() {
       <section className="mb-14 sm:mb-20"><Heading title={L("من التسجيل إلى أول أمر توريد", "From sign-up to your first supply order")} /><ProcessSteps steps={steps} /></section>
 
       <section className="grid gap-5 lg:grid-cols-2">
-        <Note tone="privacy" title={L("المنافسة مجهولة الهوية", "Anonymous competition")}><p>{t("p.anonymous")}</p><p className="mt-3">{L("لا تضع اسم متجرك أو وسيلة اتصال في نص العرض قبل الترسية؛ يتحقق الخادم من النص ويحجبه عند وجود تسريب.", "Do not put your store name or contact details in offer text before award; the server checks and blocks identity leaks.")}</p></Note>
+        <Note tone="privacy" title={L("المنافسة مجهولة الهوية", "Anonymous competition")}><p>{t("p.anonymous")}</p><p className="mt-3">{L("لا تضع اسم متجرك أو وسيلة اتصال في نص العرض قبل الترسية؛ تتحقق المنصة من النص ويحجبه عند وجود تسريب.", "Do not put your store name or contact details in offer text before award; the platform checks and blocks identity leaks.")}</p></Note>
         <Note tone="legal"><p>{t("m.noFunds")}</p><p className="mt-3">{t("m.noTaxInvoice")}</p></Note>
       </section>
 

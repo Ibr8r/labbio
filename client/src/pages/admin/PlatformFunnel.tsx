@@ -17,7 +17,7 @@ export function PlatformFunnel() {
   const q = trpc.admin.funnel.useQuery({ days });
   const label: Record<Key, { t: string; hint: string }> = {
     signedUp: { t: L("سجّلوا", "Signed up"), hint: L("حسابات جديدة (بدون موظفي المنصة)", "New accounts (staff excluded)") },
-    active: { t: L("استخدموا المنصة", "Used labbio"), hint: L("من المسجّلين: نشروا طلباً أو قدّموا عرضاً", "Of those: posted a request or sent an offer") },
+    active: { t: L("استخدموا المنصة", "Used LabiBid"), hint: L("من المسجّلين: نشروا طلباً أو قدّموا عرضاً", "Of those: posted a request or sent an offer") },
     posted: { t: L("طلبات منشورة", "Requests posted"), hint: L("نُشرت خلال الفترة", "Published in the period") },
     gotOffer: { t: L("وصلها عرض", "Got an offer"), hint: L("من الطلبات المنشورة", "Of the posted requests") },
     awarded: { t: L("تمت الترسية", "Awarded"), hint: L("من الطلبات التي وصلها عرض", "Of those with an offer") },

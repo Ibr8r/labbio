@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ErrorState, Field, Note, PageSkeleton, Section, Spinner, Tag, Num, ConfirmDialog } from "@/components/app/ui";
+import { ErrorState, Field, Note, PageSkeleton, Section, Spinner, Tag, Num, ConfirmDialog, SimpleSelect } from "@/components/app/ui";
 import { fileUrl } from "@/lib/upload";
 
 export type AdminOutputs = inferRouterOutputs<AppRouter>;
@@ -144,7 +144,27 @@ export function accountTypeLabel(value: string, L: (ar: string, en: string) => s
 }
 
 export function appRoleLabel(role: string, L: (ar: string, en: string) => string): string {
-  return L({ user: "مستخدم", admin: "مدير قديم", buyer_individual: "مشترٍ فرد", company_employee: "موظف شركة", provider_individual: "مزود فرد", provider_company: "مزود شركة", supplier: "مورد", support: "دعم", supervisor: "مشرف", super_admin: "مدير المنصة" }[role] ?? role, { user: "User", admin: "Legacy admin", buyer_individual: "Individual buyer", company_employee: "Company employee", provider_individual: "Individual provider", provider_company: "Company provider", supplier: "Supplier", support: "Support", supervisor: "Supervisor", super_admin: "Super admin" }[role] ?? role);
+  return L({ user: "مستخدم", admin: "مدير (صلاحية سابقة)", buyer_individual: "مشترٍ فرد", company_employee: "موظف شركة", provider_individual: "مزود فرد", provider_company: "مزود شركة", supplier: "مورد", support: "دعم", supervisor: "مشرف", super_admin: "مدير المنصة" }[role] ?? role, { user: "User", admin: "Legacy admin", buyer_individual: "Individual buyer", company_employee: "Company employee", provider_individual: "Individual provider", provider_company: "Company provider", supplier: "Supplier", support: "Support", supervisor: "Supervisor", super_admin: "Super admin" }[role] ?? role);
+}
+
+/** A stored role list ("buyer_individual,company_employee,company_employee,+5") as distinct readable names. */
+export function roleListLabel(roles: string, L: (ar: string, en: string) => string): string {
+  const parts = roles.split(",").map((r) => r.trim()).filter(Boolean);
+  const more = parts.filter((p) => /^\+\d+$/.test(p));
+  const names = [...new Set(parts.filter((p) => !/^\+\d+$/.test(p)).map((p) => appRoleLabel(p, L)))];
+  return [...names, ...more].join("، ");
+}
+
+/** Ticket categories from every place a ticket is opened (support form, Ask LabiBid hand-off, account deletion). */
+export const TICKET_CATEGORIES = ["account", "account_deletion", "assistant", "billing", "payment", "project", "offers", "opportunities", "messages", "privacy", "technical", "other"] as const;
+export function ticketCategoryLabel(c: string | null | undefined, L: (ar: string, en: string) => string): string {
+  if (!c) return L("غير مصنّفة", "Uncategorized");
+  const m: Record<string, [string, string]> = {
+    account: ["الحساب", "Account"], account_deletion: ["حذف الحساب", "Account deletion"], assistant: ["من «اسأل لبيبد»", "From Ask LabiBid"],
+    billing: ["الفواتير والدفع", "Billing & payments"], payment: ["الفواتير والدفع", "Billing & payments"], project: ["مشروع", "Project"], offers: ["العروض", "Offers"],
+    opportunities: ["الفرص", "Opportunities"], messages: ["الرسائل", "Messages"], privacy: ["الخصوصية", "Privacy"], technical: ["مشكلة تقنية", "Technical issue"], other: ["موضوع آخر", "Other"],
+  };
+  return m[c] ? L(m[c][0], m[c][1]) : c;
 }
 
 export function accountStatusLabel(status: string, L: (ar: string, en: string) => string): string {
@@ -166,6 +186,17 @@ export function ExtraStatus({ status }: { status: string }) {
   return <Tag tone={tone}>{label}</Tag>;
 }
 
+/** Expiry date printed on a document, entered by staff when approving it: required for insurance, optional for others. */
+export function DocExpiryField({ type, value, onChange, id }: { type: string; value: string; onChange: (v: string) => void; id: string }) {
+  const { L } = useI18n();
+  const insurance = type === "insurance";
+  const today = new Date().toISOString().slice(0, 10);
+  return <Field label={L("تاريخ انتهاء المستند", "Document expiry date")} htmlFor={id} required={insurance}
+    hint={type === "trade_license" ? L("تاريخ الرخصة نفسه يُحفظ عند اعتماد الحساب. هذا التاريخ للمستند فقط.", "The licence date itself is saved when the account is approved. This one is for the document only.") : L("كما يظهر على المستند. يصل تذكير لصاحب الحساب قبل الانتهاء بشهر وبأسبوع، ثم إشعار يوم الانتهاء.", "As printed on the document. The account is reminded a month and a week before, then told on the day it lapses.")}>
+    <Input id={id} type="date" dir="ltr" className="text-start" min={today} value={value} onChange={(e) => onChange(e.target.value)} data-testid="doc-expiry" />
+  </Field>;
+}
+
 export function docTypeLabel(type: string, L: (ar: string, en: string) => string): string {
   return L({ trade_license: "الرخصة التجارية", identity: "إثبات الهوية", insurance: "التأمين", certification: "الشهادة", other: "مستند آخر" }[type] ?? type, { trade_license: "Trade licence", identity: "Identity", insurance: "Insurance", certification: "Certification", other: "Other document" }[type] ?? type);
 }
@@ -175,13 +206,24 @@ export function cmsKindLabel(kind: string, L: (ar: string, en: string) => string
 }
 
 export function moderationTargetLabel(type: string, L: (ar: string, en: string) => string): string {
-  return L({ message: "رسالة", review: "تقييم", quotation: "عرض سعر", request: "طلب خدمة", attachment: "مرفق", user: "مستخدم" }[type] ?? type, { message: "Message", review: "Review", quotation: "Quotation", request: "Request", attachment: "Attachment", user: "User" }[type] ?? type);
+  return L({ message: "رسالة", review: "تقييم", quotation: "عرض سعر", request: "طلب خدمة", attachment: "مرفق", user: "مستخدم", hood_listing: "إعلان في سوق الحارة", hood_question: "سؤال للجيران", hood_answer: "ردّ على سؤال جيران" }[type] ?? type, { message: "Message", review: "Review", quotation: "Quotation", request: "Request", attachment: "Attachment", user: "User", hood_listing: "Neighbourhood market listing", hood_question: "Neighbours' question", hood_answer: "Answer to a neighbours' question" }[type] ?? type);
 }
 
-export function FileDownload({ id, name, mime, note }: { id: string; name: string; mime?: string | null; note?: string | null }) {
+/** Upload security check result (server/services/fileScan.ts), for staff. */
+export function ScanTag({ status }: { status?: string | null }) {
+  const { locale } = useI18n();
+  const L = (ar: string, en: string) => locale === "ar" ? ar : en;
+  if (!status) return null;
+  if (status === "clean") return <Tag tone="green">{L("فُحص: سليم","Scanned: clean")}</Tag>;
+  if (status === "quarantined") return <Tag tone="amber">{L("محجوز للمراجعة (فحص الأمان)","Held for review (security check)")}</Tag>;
+  if (status === "rejected") return <Tag tone="red">{L("مرفوض بفحص الأمان","Refused by security check")}</Tag>;
+  return <Tag tone="neutral" title={L("اجتاز الفحص المدمج؛ لا يوجد محرك مكافحة فيروسات مفعّل","Passed the built-in checks; no antivirus engine is set up")}>{L("فحص مدمج فقط","Built-in check only")}</Tag>;
+}
+
+export function FileDownload({ id, name, mime, note, scanStatus }: { id: string; name: string; mime?: string | null; note?: string | null; scanStatus?: string | null }) {
   const { t, locale } = useI18n();
   return <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
-    <div className="min-w-0 space-y-1"><p className="flex items-center gap-2 break-words text-sm font-medium"><FileText className="size-4 shrink-0 text-teal" /><span>{name}</span></p>{mime && <p className="text-xs text-muted-foreground" dir="ltr">{mime}</p>}{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>
+    <div className="min-w-0 space-y-1"><p className="flex items-center gap-2 break-words text-sm font-medium"><FileText className="size-4 shrink-0 text-teal" /><span>{name}</span></p>{scanStatus && <ScanTag status={scanStatus} />}{mime && <p className="text-xs text-muted-foreground" dir="ltr">{mime}</p>}{note && <p className="text-xs text-muted-foreground">{note}</p>}</div>
     <Button asChild variant="outline" size="sm"><a href={fileUrl(id)} target="_blank" rel="noopener noreferrer" title={t("a.download")}>{t("a.download")}<ArrowUpRight className="size-3.5" /></a></Button>
   </div>;
 }
@@ -276,7 +318,7 @@ export function StaffMessageThread({ target, closed, allowed = true, onSent }: {
         <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{L("المحادثة المفتوحة","Opened conversation")} · <Num>{conversationId}</Num></p><Button variant="ghost" size="sm" disabled={thread.isFetching} onClick={() => void thread.refetch()}>{t("a.retry")}</Button></div>
         {thread.error ? <ErrorState error={thread.error} onRetry={() => void thread.refetch()} /> : thread.isLoading ? <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Spinner />{t("a.loading")}</div> : !thread.data?.items.length ? <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">{t("a.noData")}</p> : <ol className="max-h-[28rem] space-y-3 overflow-y-auto rounded-lg bg-canvas/70 p-3 dark:bg-navy-900/40" aria-label={L("رسائل المحادثة","Conversation messages")}>{thread.data.items.map((m) => <li key={m.id} className={cn("rounded-xl border border-border p-3", m.mine ? "ms-auto max-w-[90%] bg-teal/10" : "me-auto max-w-[95%] bg-card")}><div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{m.mine ? L("أنت","You") : m.type === "system" ? L("النظام","System") : <>{L("المستخدم","User")} <Num>{m.senderUserId ?? "—"}</Num></>}</span><span>{fmtDateTime(m.createdAt, locale)}</span></div><p dir="auto" className="whitespace-pre-wrap break-words text-sm leading-6">{m.body}</p>{m.contactBlocked && <p className="mt-2 text-xs text-destructive">{L("حُجب محتوى من الرسالة بسبب معلومات اتصال قبل الترسية.","Content was blocked because it contained contact information before award.")}</p>}</li>)}</ol>}
         {pages > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{L("الأحدث أولاً في هذه الصفحة.","Newest first within this page.")} <Num>{total}</Num></span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page <= 1 || thread.isFetching} onClick={() => setPage(page - 1)}>{L("أحدث","Newer")}</Button><Button size="sm" variant="outline" disabled={page >= pages || thread.isFetching} onClick={() => setPage(page + 1)}>{L("أقدم","Older")}</Button></div></div>}
-        <div className="space-y-2 border-t border-border pt-4"><Field label={L("رد الموظف","Staff reply")} htmlFor={inputId} hint={closed ? L("التذكرة أو النزاع مغلق؛ لا يمكن إرسال رد جديد.","This ticket or dispute is closed; no new reply can be sent.") : L("الإرسال من حسابك الموظفي. قد يحجب الخادم بيانات الاتصال قبل الترسية.","Sent from your staff account. The server may remove contact information before award.")}><Textarea id={inputId} value={body} minLength={1} maxLength={4000} onChange={(e) => setBody(e.target.value)} disabled={closed || send.isPending || thread.isLoading} /></Field><div className="flex flex-wrap items-center gap-3"><Button disabled={closed || !body.trim() || send.isPending || thread.isLoading || !allowed} title={closed ? L("التذكرة أو النزاع مغلق.","The ticket or dispute is closed.") : !allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : undefined} onClick={() => { if (!closed && allowed && body.trim()) send.mutate({ conversationId: conversationId, body: body.trim() }); }}>{send.isPending && <Spinner />}{t("a.send")}</Button>{!me.data && <span className="text-xs text-muted-foreground">{t("a.loading")}</span>}</div></div>
+        <div className="space-y-2 border-t border-border pt-4"><Field label={L("رد الموظف","Staff reply")} htmlFor={inputId} hint={closed ? L("التذكرة أو النزاع مغلق؛ لا يمكن إرسال رد جديد.","This ticket or dispute is closed; no new reply can be sent.") : L("الإرسال من حسابك الموظفي. قد يحجب الخادم بيانات الاتصال قبل الترسية.","Sent from your staff account. The server may remove contact information before award.")}><Textarea id={inputId} value={body} minLength={1} maxLength={4000} onChange={(e) => setBody(e.target.value)} disabled={closed || send.isPending || thread.isLoading} /></Field><div className="flex flex-wrap items-center gap-3">{"ticketId" in target && !closed && <CannedReplyPicker onPick={(text) => setBody((b) => (b.trim() ? `${b.trim()}\n\n${text}` : text))} />}<Button disabled={closed || !body.trim() || send.isPending || thread.isLoading || !allowed} title={closed ? L("التذكرة أو النزاع مغلق.","The ticket or dispute is closed.") : !allowed ? L("دور موظفك لا يسمح بهذا الإجراء.","Your staff role cannot perform this action.") : undefined} onClick={() => { if (!closed && allowed && body.trim()) send.mutate({ conversationId: conversationId, body: body.trim() }); }}>{send.isPending && <Spinner />}{t("a.send")}</Button>{!me.data && <span className="text-xs text-muted-foreground">{t("a.loading")}</span>}</div></div>
       </>}
     </div>
   </Section>;
@@ -339,6 +381,25 @@ export function VerificationWaitSummary({ className }: { className?: string }) {
       {item(L("أطول انتظار", "Longest wait"), w.oldestHours == null ? "—" : fmt(w.oldestHours), w.oldestHours != null && w.oldestHours >= w.lateHours ? "late" : undefined)}
       {item(L(`متأخر (أكثر من ${w.lateHours} ساعة)`, `Overdue (over ${w.lateHours} h)`), <Link href="/admin/verification?late=1" className="hover:underline" data-testid="wait-late-link"><Num>{w.late}</Num></Link>, w.late ? "late" : undefined)}
       {item(L("مدة المراجعة المعتادة (30 يوماً)", "Usual review time (30 days)"), w.typicalHours == null ? <span className="text-sm font-medium text-muted-foreground">{L(`مراجعات غير كافية (${w.samples})`, `Too few reviews (${w.samples})`)}</span> : fmt(w.typicalHours))}
+    </div>
+  );
+}
+
+/** Saved replies for tickets: inserts the reply in the conversation's language (the staff member can edit it before sending). */
+export function CannedReplyPicker({ onPick }: { onPick: (text: string) => void }) {
+  const { L, locale } = useI18n();
+  const q = trpc.adminTools.cannedReplies.useQuery(undefined, { staleTime: 60_000 });
+  const list = q.data ?? [];
+  if (!list.length) return null;
+  return (
+    <div className="w-56" data-testid="canned-reply-picker">
+      <SimpleSelect
+        value=""
+        onChange={(id) => { const r = list.find((x) => x.id === id); if (r) onPick(locale === "ar" ? r.bodyAr : r.bodyEn); }}
+        ariaLabel={L("ردود جاهزة", "Saved replies")}
+        placeholder={L("إدراج رد جاهز…", "Insert a saved reply…")}
+        options={list.map((r) => ({ value: r.id, label: locale === "ar" ? r.titleAr : r.titleEn }))}
+      />
     </div>
   );
 }

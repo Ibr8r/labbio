@@ -1,5 +1,13 @@
 import { routeError } from "../services/monitoring";
+import { TRPCError } from "@trpc/server";
+import { partyAccess } from "../services/deals";
+import { canReadAttachment, isBuyerOf, isProviderOf, isConversationMember, type Att } from "../services/attachmentAccess";
+import type { OrgCapability } from "../domain/permissions";
+import { registerCompanyApi } from "../services/companyApi";
+import { TRIGGER_LABEL } from "../../shared/paymentPlan";
+import { invoiceLineText } from "../../shared/invoiceLine";
 import { partyProfileIs } from "../services/partyProfile";
+import { canSeeOrgLogo, canSeeUserAvatar, providerImageKeyFor } from "../services/profileImages";
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -21,6 +29,7 @@ import { buildTenderReportPdf, buildTenderReportXlsx } from "../pdf/tenderReport
 import { tenderReportData } from "../services/tender";
 import { afterVerificationUpload } from "../services/verification";
 import { uploadsLocked } from "../../shared/verificationLock";
+import { scanUpload, type ScanResult } from "../services/fileScan";
 import { sitemapServicePaths } from "../services/servicePages";
 import { sitemapProviderPaths } from "../services/providerPages";
 
@@ -64,7 +73,7 @@ export function sniffFile(buf: Buffer, originalName: string): { kind: Kind; warn
   if ((ext === "csv" || ext === "txt") && !buf.includes(0) && buf.length < MAX_FILE) {
     const txt = buf.toString("utf8");
     if (/\uFFFD/.test(txt)) return { error: "Text file is not valid UTF-8" };
-    return { kind: { mime: ext === "csv" ? "text/csv" : "text/plain", ext, family: "text" }, warning: "No malware scanner is configured; attachments are stored unopened and are never rendered in the browser." };
+    return { kind: { mime: ext === "csv" ? "text/csv" : "text/plain", ext, family: "text" }, warning: "Text files are stored unopened and are never rendered in the browser." };
   }
   return { error: "Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, DOCX, XLSX, PPTX, ZIP, CSV, TXT" };
 }
@@ -75,7 +84,7 @@ const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex"
 async function reqActor(req: Request): Promise<Actor | null> {
   try {
     const user = await sdk.authenticateRequest(req);
-    if (!user || user.isCron || user.status !== "active") return null;
+    if (!user || user.status !== "active") return null;
     if (!(await (await import("../services/auth/sessions")).sessionAllowed(req, user)).ok) return null;
     return await loadActor(user, accountHeader(req as never));
   } catch {
@@ -100,75 +109,38 @@ export function hasValidCronSecret(req: Request): boolean {
   return expectedBytes.length === suppliedBytes.length && crypto.timingSafeEqual(expectedBytes, suppliedBytes);
 }
 
+/** Express write routes that rely on the session cookie (the others use a signed link, a secret or an API key). */
+export const COOKIE_WRITE_PATHS = ["/api/files", "/api/intake/transcribe", "/api/users/me/avatar", "/api/providers/mine/logo"];
+
+/**
+ * True when a browser sent this write from another site. A browser always sends Origin on a cross-site POST or DELETE;
+ * no Origin means a non-browser client (it holds the cookie itself), and "null" (sandboxed frames, some redirects) is refused.
+ */
+export function crossSiteWrite(origin: string | undefined, allowedHosts: string[]): boolean {
+  if (origin === undefined || origin === "") return false;
+  let host: string;
+  try { host = new URL(origin).host.toLowerCase(); } catch { return true; }
+  return !allowedHosts.includes(host);
+}
+
+function allowedWriteHosts(req: Request): string[] {
+  const hosts = [req.get("host"), req.get("x-forwarded-host")?.split(",")[0]?.trim()];
+  try { if (ENV.appBaseUrl) hosts.push(new URL(ENV.appBaseUrl).host); } catch { /* not a URL: ignored */ }
+  return hosts.filter((h): h is string => Boolean(h)).map((h) => h.toLowerCase());
+}
+
 /* ---------------------------------------------------------------- authorization */
 
-type Att = typeof s.attachments.$inferSelect;
-
-async function isBuyerOf(a: Actor, buyerUserId: number, buyerOrgId: string | null) {
-  if (buyerUserId === a.user.id) return true;
-  return Boolean(buyerOrgId && orgMembership(a, buyerOrgId));
+/**
+ * The same party rule the pages use (partyAccess in deals): the owner, or a company member whose role has the capability.
+ * "deny" for a company member without it (403), "none" for anyone outside the deal (404, nothing is confirmed).
+ */
+function dealAccess(a: Actor, x: { buyerUserId: number; buyerOrgId: string | null; providerUserId: number; providerOrgId?: string | null }, cap: OrgCapability): "ok" | "deny" | "none" {
+  try { partyAccess(a, x, "either", cap); return "ok"; } catch (e) {
+    return e instanceof TRPCError && e.code === "FORBIDDEN" ? "deny" : "none";
+  }
 }
-async function isProviderOf(a: Actor, providerUserId: number, providerOrgId: string | null) {
-  if (providerUserId === a.user.id) return true;
-  return Boolean(providerOrgId && orgMembership(a, providerOrgId));
-}
-async function isConversationMember(a: Actor, conversationId: string) {
-  const m = await db().select({ id: s.conversationMembers.id }).from(s.conversationMembers).where(and(eq(s.conversationMembers.conversationId, conversationId), eq(s.conversationMembers.userId, a.user.id))).limit(1);
-  return m.length > 0;
-}
-
-async function canReadAttachment(a: Actor, att: Att): Promise<"ok" | "owner" | "denied"> {
-  if (att.ownerUserId === a.user.id) return "owner";
-  if (att.context === "verification") return a.staff && (a.platformAdmin || staffCan(a.roles.map((r) => r.role), "verification.review")) ? "ok" : "denied";
-  if (att.context === "dispute") {
-    if (isStaffFor(a, "disputes.manage")) return "ok";
-    if (!att.disputeId) return "denied";
-    const d = await db().select().from(s.disputes).where(eq(s.disputes.id, att.disputeId)).limit(1);
-    return d[0] && (d[0].openedByUserId === a.user.id || d[0].againstUserId === a.user.id) ? "ok" : "denied";
-  }
-  if (att.context === "message" && att.messageId) {
-    const m = await db().select().from(s.messages).where(eq(s.messages.id, att.messageId)).limit(1);
-    if (!m[0]) return "denied";
-    // staff read private messages only to moderate them (capability-gated and audited on download)
-    return (await isConversationMember(a, m[0].conversationId)) || isStaffFor(a, "moderation.manage") ? "ok" : "denied";
-  }
-  if (att.context === "request" && att.requestId) {
-    const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, att.requestId)).limit(1);
-    if (!r[0]) return "denied";
-    if (await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId)) return "ok";
-    // tender qualification documents and bid bond copies: the provider who uploaded them and the company only
-    if (att.visibility === "buyer_only") return "denied";
-    if (a.staff) return "denied"; // staff have no implicit access to commercial documents
-    const q = await db().select({ id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, r[0].id), eq(s.quotations.providerUserId, a.user.id))).limit(1);
-    if (q.length) return "ok";
-    if (!a.provider) return "denied";
-    const inv = await db().select({ id: s.requestInvitations.id }).from(s.requestInvitations).where(and(eq(s.requestInvitations.requestId, r[0].id), eq(s.requestInvitations.providerUserId, a.user.id))).limit(1);
-    if (inv.length) return "ok";
-    if (r[0].status === "published") {
-      const matches = await matchProviders(db(), r[0]);
-      if (matches.some((m) => m.userId === a.user.id)) return "ok";
-    }
-    return "denied";
-  }
-  if (att.context === "quotation" && att.quotationId) {
-    const q = await db().select().from(s.quotations).where(eq(s.quotations.id, att.quotationId)).limit(1);
-    if (!q[0]) return "denied";
-    if (q[0].providerUserId === a.user.id) return "ok";
-    if (q[0].status === "draft") return "denied";
-    const r = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.id, q[0].requestId)).limit(1);
-    if (!r[0] || !(await isBuyerOf(a, r[0].buyerUserId, r[0].buyerOrgId))) return "denied";
-    if (!sealedBidsOpen(r[0])) return "denied";
-    // tender offers: only the committee (or declared viewers) read them
-    try { await assertTenderViewer(db(), a, r[0]); } catch { return "denied"; }
-    return "ok";
-  }
-  if (att.context === "delivery" && att.requestId) {
-    const p = await db().select().from(s.projects).where(eq(s.projects.requestId, att.requestId)).limit(1);
-    if (!p[0]) return "denied";
-    return (await isBuyerOf(a, p[0].buyerUserId, p[0].buyerOrgId)) || (await isProviderOf(a, p[0].providerUserId, p[0].providerOrgId)) ? "ok" : "denied";
-  }
-  return "denied";
-}
+function sendDealDenied(res: Response, v: "deny" | "none") { return v === "deny" ? deny(res, 403) : deny(res, 404); }
 
 /* ---------------------------------------------------------------- handlers */
 
@@ -188,6 +160,50 @@ async function uploadOrgLogo(req: Request, res: Response, actor: Actor, files: E
   return res.json({ files: [{ id: orgId, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
 }
 
+async function uploadUserAvatar(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  if (files.length !== 1) return res.status(400).json({ error: "Upload one image" });
+  const f = files[0];
+  const sniff = sniffFile(f.buffer, f.originalname);
+  if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "The photo must be a PNG, JPEG or WebP image" });
+  if (f.buffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: "The photo must be 2 MB or smaller" });
+  const stored = await storagePutPrivate(`avatar/${actor.user.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+  await db().update(s.users).set({ avatarKey: stored.key }).where(eq(s.users.id, actor.user.id));
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "user.avatar", entityType: "user", entityId: String(actor.user.id), after: { mime: sniff.kind.mime, size: f.buffer.length } });
+  return res.json({ files: [{ id: String(actor.user.id), name: "avatar", mime: sniff.kind.mime, size: f.buffer.length }] });
+}
+
+/** «سوق الحارة»: one listing photo (images only), kept under the uploader's prefix until a listing names it. */
+async function uploadHoodPhoto(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  if (files.length > 4) return res.status(400).json({ error: "Upload up to 4 photos" });
+  const out: Array<{ id: string; name: string; mime: string; size: number }> = [];
+  for (const f of files) {
+    const sniff = sniffFile(f.buffer, f.originalname);
+    if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "The photo must be a PNG, JPEG or WebP image" });
+    if (f.buffer.length > 5 * 1024 * 1024) return res.status(400).json({ error: "Each photo must be 5 MB or smaller" });
+  }
+  for (const f of files) {
+    const sniff = sniffFile(f.buffer, f.originalname) as { kind: Kind };
+    const stored = await storagePutPrivate(`hood/${actor.user.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+    out.push({ id: stored.key, name: "photo", mime: sniff.kind.mime, size: f.buffer.length });
+  }
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "hood.photo.upload", entityType: "user", entityId: String(actor.user.id), after: { count: files.length } });
+  return res.json({ files: out });
+}
+
+async function uploadProviderLogo(res: Response, actor: Actor, files: Express.Multer.File[]) {
+  const p = actor.serviceProvider;
+  if (!p || p.orgId) return deny(res, 404);
+  if (files.length !== 1) return res.status(400).json({ error: "Upload one image" });
+  const f = files[0];
+  const sniff = sniffFile(f.buffer, f.originalname);
+  if ("error" in sniff || !LOGO_MIMES.includes(sniff.kind.mime)) return res.status(400).json({ error: "Logo must be a PNG, JPEG or WebP image" });
+  if (f.buffer.length > 2 * 1024 * 1024) return res.status(400).json({ error: "Logo must be 2 MB or smaller" });
+  const stored = await storagePutPrivate(`provider-logo/${p.id}/${newId()}.${sniff.kind.ext}`, f.buffer, sniff.kind.mime);
+  await db().update(s.providerProfiles).set({ logoKey: stored.key }).where(eq(s.providerProfiles.id, p.id));
+  await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "provider.logo", entityType: "provider_profile", entityId: p.id, after: { mime: sniff.kind.mime, size: f.buffer.length } });
+  return res.json({ files: [{ id: p.id, name: "logo", mime: sniff.kind.mime, size: f.buffer.length }] });
+}
+
 /** Browser recordings: WebM/Ogg (Opus), MP4/M4A (Safari) or WAV, checked by their first bytes. */
 export function sniffAudio(b: Buffer): string | null {
   if (b.length < 12) return null;
@@ -200,10 +216,28 @@ export function sniffAudio(b: Buffer): string | null {
 const transcribeBuckets = new Map<number, { n: number; reset: number }>();
 
 export function registerAppRoutes(app: Express) {
+  // maintenance (read-only) mode: uploads, unsubscribes and scheduled jobs wait too (tRPC has its own guard)
+  app.use("/api", async (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method) || /^\/(trpc|dev|oauth)\b/.test(req.path) || req.path === "/intake/transcribe") return next();
+    const { writeAllowed, READ_ONLY_ERROR } = await import("../services/readOnly");
+    if (await writeAllowed(null)) return next();
+    res.setHeader("Retry-After", "300");
+    if (req.accepts(["json", "html"]) === "html") return res.status(503).type("text/plain; charset=utf-8").send("الموقع في وضع الصيانة ولا يمكن حفظ التغيير الآن. حاول لاحقاً.\nThe site is under maintenance: the change cannot be saved now. Please try again later.");
+    return res.status(503).json({ error: READ_ONLY_ERROR });
+  });
+  // S4: the session cookie is SameSite=None outside localhost, so a form on another site could upload in the signed-in
+  // person's name. Writes that authenticate with the cookie outside tRPC (tRPC only accepts JSON) must come from this site.
+  app.use(COOKIE_WRITE_PATHS, (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method) || !crossSiteWrite(req.get("origin"), allowedWriteHosts(req))) return next();
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(403).json({ error: "Cross-site request refused" });
+  });
+  // «ربط الأنظمة»: read-only company API with company keys (services/companyApi)
+  registerCompanyApi(app);
   /**
    * Smart request voice note → text. Signed-in people only, only when a transcription service is configured, and only
    * with the person's consent (sent by the client when they press "convert to text"). The audio is sent to the
-   * transcription service in memory and is not stored by Labbio.
+   * transcription service in memory and is not stored by LabiBid.
    */
   app.post("/api/intake/transcribe", (req, res) => {
     multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 4 } }).single("audio")(req, res, async (err) => {
@@ -236,13 +270,13 @@ export function registerAppRoutes(app: Express) {
     });
   });
 
-  /** A company's logo: its members and platform staff only (identity stays hidden from counterparties before award). */
+  /** A company's logo: its members, platform staff, and the other party once there is an award (identity stays hidden before award). */
   app.get("/api/orgs/:id/logo", async (req, res) => {
     try {
       const actor = await reqActor(req);
       if (!actor) return deny(res);
       const id = String(req.params.id).slice(0, 26);
-      if (!orgMembership(actor, id) && !actor.staff) return deny(res, 404);
+      if (!(await canSeeOrgLogo(actor, id))) return deny(res, 404);
       const o = (await db().select({ logoKey: s.organizations.logoKey }).from(s.organizations).where(eq(s.organizations.id, id)).limit(1))[0];
       if (!o?.logoKey) return notFoundRes(res);
       res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
@@ -250,6 +284,87 @@ export function registerAppRoutes(app: Express) {
     } catch (e) {
       console.error("[logo] failed", (e as Error).message); void routeError(req, e, "logo");
       return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** A person's photo ("me" = the signed-in person): themselves, staff, and the other party once there is an award. */
+  app.get("/api/users/:id/avatar", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const raw = String(req.params.id);
+      const id = raw === "me" ? actor.user.id : Number(raw);
+      if (!Number.isInteger(id) || id <= 0) return notFoundRes(res);
+      if (!(await canSeeUserAvatar(actor, id))) return deny(res, 404);
+      const u = (await db().select({ avatarKey: s.users.avatarKey }).from(s.users).where(eq(s.users.id, id)).limit(1))[0];
+      if (!u?.avatarKey) return notFoundRes(res);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(u.avatarKey, 300));
+    } catch (e) {
+      console.error("[avatar] failed", (e as Error).message); void routeError(req, e, "avatar");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** «سوق الحارة» listing photos: any signed-in user while the listing is up; its owner and moderators always. */
+  app.get("/api/hood-photos/:id/:idx", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const l = (await db().select().from(s.hoodListings).where(eq(s.hoodListings.id, String(req.params.id).slice(0, 26))).limit(1))[0];
+      const key = l?.photoKeys?.[Number(req.params.idx)];
+      if (!l || !key) return notFoundRes(res);
+      const live = ["active", "reserved"].includes(l.status) && l.expiresAt > new Date();
+      if (!live && l.userId !== actor.user.id && !isStaffFor(actor, "moderation.manage")) return deny(res, 404);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(key, 300));
+    } catch (e) {
+      console.error("[hood-photo] failed", (e as Error).message); void routeError(req, e, "hood-photo");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** The person removes their own photo (the stored file is kept, as for every other upload; only the link is cleared). */
+  app.delete("/api/users/me/avatar", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      await db().update(s.users).set({ avatarKey: null }).where(eq(s.users.id, actor.user.id));
+      await audit(db(), { actorUserId: actor.user.id, actorRole: "user", action: "user.avatar.removed", entityType: "user", entityId: String(actor.user.id) });
+      return res.json({ ok: true });
+    } catch (e) {
+      console.error("[avatar] remove failed", (e as Error).message); void routeError(req, e, "avatar");
+      return res.status(500).json({ error: "Remove failed" });
+    }
+  });
+
+  /** A provider / merchant profile's image: public with its published page; else its own people, staff, and a client after award. */
+  app.get("/api/providers/:id/image", async (req, res) => {
+    try {
+      const actor = await reqActor(req).catch(() => null);
+      const key = await providerImageKeyFor(actor ?? null, String(req.params.id).slice(0, 26));
+      if (!key) return notFoundRes(res);
+      res.setHeader("Cache-Control", "private, max-age=60").setHeader("X-Content-Type-Options", "nosniff");
+      return res.redirect(302, await storageGetSignedUrl(key, 300));
+    } catch (e) {
+      console.error("[provider image] failed", (e as Error).message); void routeError(req, e, "provider-image");
+      return res.status(500).json({ error: "Download failed" });
+    }
+  });
+
+  /** An independent provider removes its own logo (a company profile manages its company logo instead). */
+  app.delete("/api/providers/mine/logo", async (req, res) => {
+    try {
+      const actor = await reqActor(req);
+      if (!actor) return deny(res);
+      const p = actor.serviceProvider;
+      if (!p || p.orgId) return deny(res, 404);
+      await db().update(s.providerProfiles).set({ logoKey: null }).where(eq(s.providerProfiles.id, p.id));
+      await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "provider.logo.removed", entityType: "provider_profile", entityId: p.id });
+      return res.json({ ok: true });
+    } catch (e) {
+      console.error("[provider logo] remove failed", (e as Error).message); void routeError(req, e, "provider-logo");
+      return res.status(500).json({ error: "Remove failed" });
     }
   });
 
@@ -265,17 +380,31 @@ export function registerAppRoutes(app: Express) {
         const files = (req.files as Express.Multer.File[] | undefined) ?? [];
         if (!files.length) return res.status(400).json({ error: "No files" });
         const context = String((req.body?.context ?? "message")) as Att["context"];
-        // "delivery" is not accepted: there is no project-scoped attachment link yet, so a request-wide link would be readable/listable by the wrong parties.
+        // "delivery": proof for a milestone or a warranty claim, linked to one project (never request-wide); either party of the project
         // "logo" is a company logo (owner/manager, images only), stored on the organization, not as an attachment
         if ((context as string) === "logo") return await uploadOrgLogo(req, res, actor, files);
+        // "avatar" is the person's own photo (images only), stored on the user, not as an attachment
+        if ((context as string) === "avatar") return await uploadUserAvatar(res, actor, files);
+        // "provider_logo" is an independent provider's own logo, stored on its profile
+        if ((context as string) === "provider_logo") return await uploadProviderLogo(res, actor, files);
+        // "hood_photo" is a «سوق الحارة» listing photo, kept under the uploader's own prefix
+        if ((context as string) === "hood_photo") return await uploadHoodPhoto(res, actor, files);
         // "tender": a provider's qualification document or bid bond copy, stored on the tender request and readable by the company only
         const tenderUpload = (context as string) === "tender";
-        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio"];
+        const allowed: Att["context"][] = ["request", "quotation", "message", "verification", "dispute", "portfolio", "delivery"];
         if (!tenderUpload && !allowed.includes(context)) return res.status(400).json({ error: "Invalid context" });
         const bodyId = (k: string) => String(req.body?.[k] ?? "").slice(0, 26) || null;
         // Link ids are never copied from the request body as-is: each one is the id of a row the actor was just authorized for,
         // and every id that does not belong to the context stays null (otherwise any user could attach a file to someone else's request).
-        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null };
+        const ids: { requestId: string | null; quotationId: string | null; conversationId: string | null; disputeId: string | null; projectId: string | null } = { requestId: null, quotationId: null, conversationId: null, disputeId: null, projectId: null };
+        if (context === "delivery") {
+          const projectId = bodyId("projectId");
+          if (!projectId) return res.status(400).json({ error: "projectId required" });
+          const p = (await db().select().from(s.projects).where(eq(s.projects.id, projectId)).limit(1))[0];
+          if (!p || !((await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) || (await isProviderOf(actor, p.providerUserId, p.providerOrgId)))) return deny(res, 404);
+          if (!["scheduled", "in_progress", "awaiting_acceptance", "completed"].includes(p.status)) return res.status(400).json({ error: "Files can be added once the work is scheduled" });
+          ids.projectId = p.id;
+        }
         if (context === "request") {
           const requestId = bodyId("requestId");
           if (!requestId) return res.status(400).json({ error: "requestId required" });
@@ -339,15 +468,18 @@ export function registerAppRoutes(app: Express) {
         if (context === "verification" && !DOC_TYPES.includes(docType)) return res.status(400).json({ error: "Invalid document type" });
 
         // Validate every file before storing any, so a rejected file in a batch leaves no orphaned objects in storage.
-        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string }> = [];
+        const checked: Array<{ f: Express.Multer.File; kind: Kind; warning?: string; scan: ScanResult }> = [];
         for (const f of files) {
           const sniff = sniffFile(f.buffer, f.originalname);
           if ("error" in sniff) return res.status(400).json({ error: `${safeName(f.originalname)}: ${sniff.error}` });
-          checked.push({ f, kind: sniff.kind, warning: sniff.warning });
+          // a file that runs code (PDF scripts, macros, programs in an archive) or that the antivirus flags is never stored
+          const scan = await scanUpload(f.buffer, sniff.kind.family);
+          if (scan.status === "rejected") return res.status(400).json({ error: `${safeName(f.originalname)}: The file was refused by the security check (${scan.note})` });
+          checked.push({ f, kind: sniff.kind, warning: sniff.warning, scan });
         }
 
         const out: Array<{ id: string; name: string; mime: string; size: number; warning?: string }> = [];
-        for (const { f, kind, warning } of checked) {
+        for (const { f, kind, warning, scan } of checked) {
           const keyBase = `att/${new Date().getUTCFullYear()}/${newId()}`;
           const stored = await storagePutPrivate(`${keyBase}.${kind.ext}`, f.buffer, kind.mime);
           const id = newId();
@@ -367,13 +499,13 @@ export function registerAppRoutes(app: Express) {
           }
           if (context === "verification") {
             const forOrgOnly = Boolean(verifOrgId && actor.provider?.orgId !== verifOrgId);
-            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending" });
+            await db().insert(s.verificationDocuments).values({ id, ownerUserId: actor.user.id, providerProfileId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null, type: docType, storageKey: stored.key, displayName: `document-${id.slice(-6)}.${kind.ext}`, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), status: "pending", scanStatus: scan.status === "rejected" ? "quarantined" : scan.status, scanNote: scan.note });
             // back to review and onto the reviewers' queue, whichever account (provider, company, merchant) uploaded it
             await afterVerificationUpload(db(), { providerId: forOrgOnly ? null : actor.provider?.id ?? null, orgId: verifOrgId ?? actor.provider?.orgId ?? null });
             await audit(db(), { actorUserId: actor.user.id, actorRole: "provider", action: "verification.upload", entityType: "verification_document", entityId: id, after: { mime: kind.mime, size: f.buffer.length } });
           } else {
             try {
-              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: "pending", scanNote: "No malware scanner is configured. Files are stored unopened; open at your own risk.", visibility: tenderUpload ? "buyer_only" : "participants" });
+              await db().insert(s.attachments).values({ id, ownerUserId: actor.user.id, requestId: ids.requestId, quotationId: ids.quotationId, messageId: null, conversationId: ids.conversationId, disputeId: ids.disputeId, projectId: ids.projectId, context: tenderUpload ? "request" : context, storageKey: stored.key, displayName: display, mime: kind.mime, size: f.buffer.length, sha256: sha256(f.buffer), scanStatus: scan.status === "rejected" ? "quarantined" : scan.status, scanNote: scan.note, visibility: tenderUpload ? "buyer_only" : "participants" });
             } catch (e) {
               if (isDup(e)) continue;
               throw e;
@@ -410,6 +542,8 @@ export function registerAppRoutes(app: Express) {
         const staff = actor.staff && (actor.platformAdmin || staffCan(actor.roles.map((r) => r.role), "verification.review"));
         if (vd.ownerUserId !== actor.user.id && !staff) return deny(res, 403);
         if (vd.status === "quarantined") return res.status(451).json({ error: "File quarantined" });
+        // held by the upload security check: only staff can open it (to review), never the public or other users
+        if (vd.scanStatus === "quarantined" && !staff) return res.status(451).json({ error: "File quarantined" });
         if (staff) await audit(db(), { actorUserId: actor.user.id, actorRole: "staff", action: "verification.document_access", entityType: "verification_document", entityId: vd.id });
         res.setHeader("Cache-Control", "no-store").setHeader("X-Content-Type-Options", "nosniff");
         return sendSignedLink(req, res, await storageGetSignedUrl(vd.storageKey, 300));
@@ -439,7 +573,7 @@ function pdfRes(res: Response, buffer: Buffer, filename: string) {
 
 function registerPdfRoutes(app: Express) {
   const localeOf = (q: unknown): "ar" | "en" => (String(q ?? "ar").startsWith("en") ? "en" : "ar");
-  const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "labbio");
+  const brandOf = async () => String(((await getSettings()).brand?.name as string | undefined) ?? "LabiBid");
 
   // tender evaluation report: PDF or Excel, committee only (see tenderReportData)
   app.get("/api/tender/:requestId/report.:ext", async (req, res) => {
@@ -514,7 +648,8 @@ function registerPdfRoutes(app: Express) {
       const d = db();
       const c = (await d.select().from(s.contracts).where(eq(s.contracts.id, String(req.params.id))).limit(1))[0];
       if (!c) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, c.buyerUserId, c.buyerOrgId)) && !(await isProviderOf(actor, c.providerUserId, c.providerOrgId))) return deny(res, 404);
+      const okC = dealAccess(actor, c, "quote.view");
+      if (okC !== "ok") return sendDealDenied(res, okC);
       const r = (await d.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, c.requestId)).limit(1))[0];
       const p = (await d.select().from(s.projects).where(eq(s.projects.contractId, c.id)).limit(1))[0];
       const signatures = await d.select().from(s.contractSignatures).where(eq(s.contractSignatures.contractId, c.id));
@@ -540,6 +675,17 @@ function registerPdfRoutes(app: Express) {
             provider: signatures.find((x) => x.side === "provider") ? { typedName: signatures.find((x) => x.side === "provider")!.typedName, signedAt: signatures.find((x) => x.side === "provider")!.signedAt, documentHash: signatures.find((x) => x.side === "provider")!.documentHash } : null,
           },
           partial: Boolean(snap.partial),
+          paymentStages: await (async () => {
+            const loc = localeOf(req.query.locale);
+            const st = await d.select().from(s.paymentStages).where(and(eq(s.paymentStages.contractId, c.id), eq(s.paymentStages.status, "active"))).orderBy(s.paymentStages.seq);
+            if (!st.length) return undefined;
+            const ms = p ? await d.select({ id: s.milestones.id, title: s.milestones.title }).from(s.milestones).where(eq(s.milestones.projectId, p.id)) : [];
+            return st.map((x) => {
+              const w = TRIGGER_LABEL[x.trigger][loc === "ar" ? "ar" : "en"];
+              const when = x.trigger === "milestone" ? `${w}: ${ms.find((m) => m.id === x.milestoneId)?.title ?? ""}` : x.trigger === "date" && x.dueDate ? `${loc === "ar" ? "في" : "on"} ${x.dueDate.toISOString().slice(0, 10)}` : w;
+              return { seq: x.seq, label: x.label, pct: x.pct, amount: x.amount, when };
+            });
+          })(),
         },
         await brandOf(),
       );
@@ -558,7 +704,9 @@ function registerPdfRoutes(app: Express) {
       const d = db();
       const inv = (await d.select().from(s.invoices).where(eq(s.invoices.id, String(req.params.id))).limit(1))[0];
       if (!inv) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, inv.buyerUserId, inv.buyerOrgId)) && !(await isProviderOf(actor, inv.providerUserId, inv.providerOrgId))) return deny(res, 404);
+      // the same rule as the invoice page: company members need invoice.view (finance, procurement, manager, owner)
+      const okI = dealAccess(actor, { buyerUserId: inv.buyerUserId, buyerOrgId: inv.buyerOrgId, providerUserId: inv.providerUserId, providerOrgId: inv.providerOrgId }, "invoice.view");
+      if (okI !== "ok") return sendDealDenied(res, okI);
       const items = await d.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, inv.id));
       const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(inv.providerUserId, inv.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, inv.buyerUserId)).limit(1))[0];
@@ -569,7 +717,7 @@ function registerPdfRoutes(app: Express) {
         {
           locale: localeOf(req.query.locale),
           invoice: { invoiceNo: inv.invoiceNo, type: inv.type, status: inv.status, currency: inv.currency, subtotal: inv.subtotal, taxTotal: inv.taxTotal, total: inv.total, amountPaid: inv.amountPaid, issuedAt: inv.issuedAt, dueDate: inv.dueDate, notes: inv.notes },
-          items: items.map((i) => ({ description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
+          items: items.map((i) => ({ description: invoiceLineText(i.description, localeOf(req.query.locale)), quantity: i.quantity, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
           projectNo: proj?.projectNo ?? null,
           buyer: { name: buyer?.name, orgName: buyerOrg?.name ?? null },
           provider: { displayName: prov?.displayName ?? "", legalName: prov?.legalName, licenseNo: prov?.licenseNo },
@@ -594,7 +742,8 @@ function registerPdfRoutes(app: Express) {
       if (!rc) return notFoundRes(res);
       const p = (await d.select().from(s.projects).where(eq(s.projects.id, rc.projectId)).limit(1))[0];
       if (!p) return notFoundRes(res);
-      if (!(await isBuyerOf(actor, p.buyerUserId, p.buyerOrgId)) && !(await isProviderOf(actor, p.providerUserId, p.providerOrgId))) return deny(res, 404);
+      const okR = dealAccess(actor, p, "quote.view");
+      if (okR !== "ok") return sendDealDenied(res, okR);
       const prov = (await d.select().from(s.providerProfiles).where(partyProfileIs(p.providerUserId, p.providerOrgId)).limit(1))[0];
       const buyer = (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, p.buyerUserId)).limit(1))[0];
       const buyerOrg = p.buyerOrgId ? (await d.select({ name: s.organizations.name }).from(s.organizations).where(eq(s.organizations.id, p.buyerOrgId)).limit(1))[0] : null;
@@ -676,7 +825,8 @@ function registerScheduledRoutes(app: Express) {
 /* ----------------------------------------------------------------- SEO files */
 
 async function registerSeoRoutes(app: Express) {
-  const base = () => "https://labbio.app";
+  // the configured public origin (APP_BASE_URL), else the planned domain
+  const base = () => ENV.appBaseUrl || "https://labibid.com";
   app.get("/robots.txt", (_req, res) => {
     res.type("text/plain").send(`User-agent: *\nDisallow: /app\nDisallow: /provider\nDisallow: /company\nDisallow: /admin\nDisallow: /account\nDisallow: /support\nDisallow: /api\nAllow: /\nSitemap: ${base()}/sitemap.xml\n`);
   });

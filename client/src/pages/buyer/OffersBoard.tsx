@@ -1,4 +1,6 @@
+import { sumMoney } from "@shared/money";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { weekSummary } from "@shared/workSchedule";
 import { Award, Ban, Check, ChevronDown, Clock, Columns3, Eye, FileText, LayoutGrid, List, MessageSquare, Paperclip, RotateCcw, ShieldCheck, Star, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum } from "@/lib/format";
@@ -10,6 +12,10 @@ import { Switch } from "@/components/ui/switch";
 import { EmptyState, Money, Note, Num, Section, SimpleSelect, Spinner, Tag } from "@/components/app/ui";
 import { ResponseSpeed, responseText } from "@/components/app/ResponseSpeed";
 import { TrackRecord, trackText } from "@/components/app/TrackRecord";
+import { PaymentPlanView } from "@/components/app/PaymentPlan";
+import { TRIGGER_LABEL, type PaymentPlan } from "@shared/paymentPlan";
+import { trpc } from "@/lib/trpc";
+import { DemoBadge, NotEnoughData, PriceRangeBar, SourceLine, bandText, basisText, kindText, useMarketStatus } from "@/components/market/MarketUi";
 import { aliasText, evaluationLabel, pricingLabel, type Compare, type RequestFull } from "./_shared";
 
 type Data = Extract<Compare, { sealed: false }>;
@@ -21,7 +27,7 @@ const MAX_COMPARE = 4;
 
 /** Transport and installation are charged on top of the item lines, so the card shows them on their own line. */
 function offerFees(o: { transportFee?: string | null; installationFee?: string | null }) {
-  return Number(o.transportFee ?? 0) + Number(o.installationFee ?? 0);
+  return Number(sumMoney([o.transportFee || 0, o.installationFee || 0])); // shared/money: exact to the fils
 }
 
 export type OfferActions = {
@@ -35,6 +41,8 @@ export type OfferActions = {
   onMessage: (id: string) => void;
   onAward: (id: string) => void;
   onExclude: (o: Offer) => void;
+  /** ask the provider to keep the offer valid for longer (optional: hidden when not passed) */
+  onExtend?: (o: Offer) => void;
   pendingId: string | null;
 };
 
@@ -121,7 +129,7 @@ function CoverageMeter({ o, compact }: { o: Offer; compact?: boolean }) {
 
 /* ------------------------------------------------------------------ card */
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-0.5 break-words text-sm font-medium text-foreground">{children}</dd></div>;
 }
 
@@ -148,6 +156,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
             <ResponseSpeed speed={o.response} />
           </p>
           <TrackRecord track={o.track} className="mt-1" />
+          <WorkHours availability={o.availability} />
         </div>
       </div>
       <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted" title={selectDisabled && !selected ? L(`حتى ${MAX_COMPARE} عروض للمقارنة`, `Up to ${MAX_COMPARE} offers`) : undefined}>
@@ -170,8 +179,9 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <Fact label={L("مدة التنفيذ", "Timeline")}>{o.timelineDays == null ? notGiven(L) : <><Num>{o.timelineDays}</Num> {L("يوم", "days")}</>}</Fact>
         <Fact label={L("الضمان", "Warranty")}>{o.warrantyMonths == null ? notGiven(L) : o.warrantyMonths === 0 ? L("بدون ضمان", "None") : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>}</Fact>
         <Fact label={L("مطابقة البنود", "Item match")}><CoverageMeter o={o} compact /></Fact>
-        <Fact label={L("صالح حتى", "Valid until")}>{o.validUntil ? <span className={cn("num", o.expired && "text-destructive")}>{fmtDate(o.validUntil, locale)}</span> : notGiven(L)}</Fact>
+        <Fact label={L("صالح حتى", "Valid until")}>{o.validUntil ? <span className={cn("num", o.expired && "text-destructive")}>{fmtDate(o.validUntil, locale)}</span> : notGiven(L)}{o.extensionRequestedAt ? <span className="block text-xs font-normal text-muted-foreground" data-testid="extension-asked">{L("طلبتَ التمديد", "Extension asked")} · {fmtDate(o.extensionRequestedAt, locale)}</span> : null}</Fact>
         <Fact label={L("شروط الدفع", "Payment terms")}>{o.paymentTerms || notGiven(L)}</Fact>
+        <div className="col-span-2" data-testid="offer-plan"><Fact label={<span className="inline-flex flex-wrap items-center gap-1.5">{L("خطة الدفعات", "Payment schedule")}{o.paymentPlanDiffers && <Tag tone="amber">{L("تختلف عن خطتك", "Differs from your plan")}</Tag>}</span>}><PaymentPlanView plan={o.paymentPlan as PaymentPlan | null} total={String(o.total)} currency={o.currency} /></Fact></div>
         <Fact label={L("المرفقات", "Attachments")}><span className="inline-flex items-center gap-1"><Paperclip className="size-3.5" aria-hidden /><Num>{o.attachmentsCount}</Num></span></Fact>
       </dl>
       {open && <div className="space-y-3 border-t border-border pt-3 text-sm">
@@ -192,6 +202,7 @@ function OfferCard({ o, data, a, selected, onSelect, selectDisabled }: { o: Offe
         <Button size="sm" variant="ghost" disabled={!a.canDecide || !a.openForChanges || !editable(o) || Boolean(o.excluded)} onClick={() => a.onRevision(o.id)}><RotateCcw className="size-4" aria-hidden />{L("طلب تعديل", "Request revision")}</Button>
         <Button size="sm" variant="ghost" disabled={!a.canDecide || !a.openForChanges || !editable(o)} onClick={() => a.onExclude(o)}>{o.excluded ? <><RotateCcw className="size-4" aria-hidden />{L("إعادة النظر", "Reconsider")}</> : <><Ban className="size-4" aria-hidden />{L("استبعاد", "Exclude")}</>}</Button>
       </div>
+      {a.onExtend && a.canDecide && o.canAskExtension && <Button size="sm" variant="outline" className="w-full" onClick={() => a.onExtend!(o)} data-testid="ask-extension"><Clock className="size-4" aria-hidden />{o.expired ? L("اطلب من المزود تجديد صلاحية العرض", "Ask the provider to renew this offer") : L("اطلب تمديد صلاحية العرض", "Ask to extend the offer's validity")}</Button>}
       <Button className="w-full" disabled={!eligible} title={eligible ? undefined : a.blockReason(o)} onClick={() => a.onAward(o.id)}><Award className="size-4" aria-hidden />{L("اختيار هذا العرض والترسية", "Choose & award this offer")}</Button>
       {!eligible && a.canDecide && <p className="text-xs text-muted-foreground">{a.blockReason(o)}</p>}
     </footer>
@@ -248,6 +259,7 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
   const bCov = bestOf(offers.map((o) => o.coverage.pct), "max");
   const bVal = bestOf(offers.map((o) => o.valueScore), "max");
   const txt = (v: string | null | undefined) => v?.trim() || "—";
+  const planRaw = (p: PaymentPlan | null) => (p?.stages?.length ? p.stages.map((x) => `${x.label} ${Number(x.pct)}% (${L(TRIGGER_LABEL[x.trigger].ar, TRIGGER_LABEL[x.trigger].en)})`).join(" / ") : L("دفعة واحدة", "Single payment"));
   const rows: Row[] = [
     { key: "total", label: L("السعر النهائي", "Final price"), values: offers.map((o) => ({ node: <span className="text-base font-bold"><Money value={o.total} currency={o.currency} /></span>, raw: String(o.total), best: o.total === bTotal })) },
     { key: "diff", label: L("الفرق عن الأقل", "Difference from lowest"), values: offers.map((o) => { const d = o.total - minTotal; return { node: d === 0 ? L("الأقل", "Lowest") : <>+{fmtMoney(d, o.currency)} <span className="text-muted-foreground">({fmtNum(Math.round((d / minTotal) * 1000) / 10)}%)</span></>, raw: String(d) }; }) },
@@ -258,9 +270,10 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
     { key: "warranty", label: L("الضمان", "Warranty"), values: offers.map((o) => ({ node: o.warrantyMonths == null ? "—" : <><Num>{o.warrantyMonths}</Num> {L("شهر", "months")}</>, raw: String(o.warrantyMonths), best: o.warrantyMonths === bWar })) },
     { key: "coverage", label: L("مطابقة البنود والمواصفات", "Item & spec match"), values: offers.map((o) => ({ node: <CoverageMeter o={o} compact />, raw: String(o.coverage.pct), best: o.coverage.pct === bCov })) },
     { key: "rating", label: L("التقييم والخبرة", "Rating & experience"), values: offers.map((o) => ({ node: <>{o.reviewCount ? <>★ <Num>{o.rating}</Num> (<Num>{o.reviewCount}</Num>)</> : L("لا تقييمات", "No reviews")}<br /><span className="text-xs text-muted-foreground"><Num>{o.experienceYears ?? "—"}</Num> {L("سنة خبرة", "yrs")} · <Num>{o.completedCount}</Num> {L("مكتمل", "done")}</span></>, raw: `${o.rating}-${o.experienceYears}-${o.completedCount}`, best: o.reviewCount > 0 && o.rating === bRate })) },
-    { key: "track", label: L("سجل التنفيذ على labbio", "labbio track record"), values: offers.map((o) => ({ node: <span className="text-xs">{trackText(o.track, L)}</span>, raw: trackText(o.track, L), best: o.track.completionPct != null && o.track.completionPct === bTrack })) },
+    { key: "track", label: L("سجل التنفيذ على لبيبد", "LabiBid track record"), values: offers.map((o) => ({ node: <span className="text-xs">{trackText(o.track, L)}</span>, raw: trackText(o.track, L), best: o.track.completionPct != null && o.track.completionPct === bTrack })) },
     { key: "speed", label: L("سرعة الاستجابة", "Responsiveness"), values: offers.map((o) => ({ node: <span className="text-xs">{responseText(o.response, L, locale)}</span>, raw: responseText(o.response, L, locale) })) },
     { key: "value", label: L("درجة القيمة (أوزانك)", "Value score (your weights)"), values: offers.map((o) => ({ node: <><Num>{o.valueScore.toFixed(1)}</Num> / 100</>, raw: String(o.valueScore), best: o.valueScore === bVal })) },
+    { key: "plan", label: L("خطة الدفعات", "Payment schedule"), values: offers.map((o) => ({ node: <div className="space-y-1">{o.paymentPlanDiffers && <Tag tone="amber">{L("تختلف عن خطتك", "Differs from your plan")}</Tag>}<PaymentPlanView plan={o.paymentPlan as PaymentPlan | null} total={String(o.total)} currency={o.currency} /></div>, raw: planRaw(o.paymentPlan as PaymentPlan | null) })) },
     { key: "payment", label: L("شروط الدفع", "Payment terms"), values: offers.map((o) => ({ node: txt(o.paymentTerms), raw: txt(o.paymentTerms) })) },
     { key: "inclusions", label: L("البنود المشمولة", "Included"), values: offers.map((o) => ({ node: <span className="whitespace-pre-line">{txt(o.inclusions)}</span>, raw: txt(o.inclusions) })) },
     { key: "exclusions", label: L("البنود المستثناة", "Excluded"), values: offers.map((o) => ({ node: <span className="whitespace-pre-line">{txt(o.exclusions)}</span>, raw: txt(o.exclusions) })) },
@@ -305,6 +318,49 @@ function CompareView({ offers, data, a, onRemove }: { offers: Offer[]; data: Dat
 }
 
 /* ------------------------------------------------------------------ board */
+
+/* ------------------------------------------------------------------ best fit (personal buyers) */
+
+/**
+ * «الأنسب لك»: for a person (not a company), the offer with the highest value score is set apart with the plain
+ * facts behind it, so choosing does not need the comparison table. Facts only; the person decides.
+ */
+export function bestFitReasons(o: Offer, data: Data, L: (a: string, b: string) => string): string[] {
+  const out: string[] = [];
+  const minT = data.summary.min;
+  if (o.flags.cheapest) out.push(L("الأقل سعراً بين العروض", "The lowest price of the offers"));
+  if (o.reviewCount > 0 && o.rating != null) out.push(L(`تقييمه ${fmtNum(o.rating)} من 5 (عدد التقييمات: ${fmtNum(o.reviewCount)})`, `Rated ${fmtNum(o.rating)} of 5 in ${fmtNum(o.reviewCount)} reviews`));
+  if (o.verification === "verified") out.push(L("مزوّد موثّق", "Verified provider"));
+  if (o.timelineDays != null) out.push(o.flags.fastest && data.summary.active > 1 ? L(`الأسرع تنفيذاً (مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)})`, `Fastest: done in ${fmtNum(o.timelineDays)} days`) : L(`مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)}`, `Done in ${fmtNum(o.timelineDays)} days`));
+  if (o.warrantyMonths) out.push(L(`مدة الضمان بالأشهر: ${fmtNum(o.warrantyMonths)}`, `${fmtNum(o.warrantyMonths)}-month warranty`));
+  if (o.coverage.complete) out.push(L("يغطي كل بنود طلبك", "Covers every line of your request"));
+  if (o.completedCount > 0) out.push(L(`المشاريع المنجزة على المنصة: ${fmtNum(o.completedCount)}`, `${fmtNum(o.completedCount)} projects completed here`));
+  return out.slice(0, 5);
+}
+
+function BestFit({ data, a }: { data: Data; a: OfferActions }) {
+  const { L } = useI18n();
+  const o = data.offers.find((x) => x.id === data.bestValueId && !x.excluded && !x.expired);
+  if (!o || data.summary.active < 2) return null;
+  const eligible = a.eligible(o);
+  const min = data.summary.min;
+  const above = min != null && o.total > min ? Math.round(((o.total - min) / min) * 1000) / 10 : null;
+  return <section data-testid="best-fit" className="surface border-teal/40 bg-teal/5 p-4" aria-label={L("الأنسب لك", "Best fit for you")}>
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="flex items-center gap-2 text-sm font-semibold text-teal-700 dark:text-teal-300"><Award className="size-4" aria-hidden />{L("الأنسب لك", "Best fit for you")}</p>
+        <p className="mt-1 text-base font-semibold">{aliasText(o.alias, L)} · <Money value={o.total} currency={o.currency} /></p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => a.onDetails(o.id)} data-testid="best-fit-details"><Eye className="size-4" aria-hidden />{L("التفاصيل", "Details")}</Button>
+        {a.canDecide && <Button size="sm" disabled={!eligible} title={eligible ? undefined : a.blockReason(o)} onClick={() => a.onAward(o.id)} data-testid="best-fit-award"><Check className="size-4" aria-hidden />{L("اختر هذا العرض", "Choose this offer")}</Button>}
+      </div>
+    </div>
+    <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-2">{bestFitReasons(o, data, L).map((t) => <li key={t} className="flex items-start gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden />{t}</li>)}</ul>
+    {above != null && <p className="mt-2 text-sm font-medium" data-testid="best-fit-above">{L(`ليس الأقل سعراً: أعلى من أقل عرض بنسبة ${fmtNum(above)}%`, `Not the lowest price: ${fmtNum(above)}% above the lowest offer`)}{!o.warrantyMonths && L("، ولم يذكر مدة ضمان", ", and it states no warranty")}</p>}
+    <p className="mt-2 text-xs text-muted-foreground">{L("نال أعلى مجموع نقاط في المقارنة: السعر والمدة والتقييم والتوثيق والضمان. هذه حقائق من العروض نفسها، والقرار لك: قد يناسبك عرض آخر.", "It has the highest combined score for price, timeline, rating, verification and warranty. These are facts from the offers; the choice is yours, and another offer may suit you better.")}</p>
+  </section>;
+}
 
 export function OffersBoard({ data, request, actions }: { data: Data; request: RequestFull; actions: OfferActions }) {
   const { L } = useI18n();
@@ -355,6 +411,8 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
 
   return <div className="min-w-0 max-w-full space-y-5" data-testid="offers-board">
     <OffersSummary data={data} request={request} />
+    <MarketContext request={request} />
+    {!request.buyerOrgId && <BestFit data={data} a={actions} />}
     <Section className="!p-3 sm:!p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div role="group" aria-label={L("طريقة العرض", "View")} className="flex gap-1 rounded-lg bg-muted p-1" data-testid="offers-view">
@@ -390,6 +448,61 @@ export function OffersBoard({ data, request, actions }: { data: Data; request: R
       <p className="text-sm"><Num>{selected.length}</Num> / <Num>{MAX_COMPARE}</Num> {L("للمقارنة", "selected")}</p>
       <div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setSelected([])}>{L("مسح", "Clear")}</Button><Button size="sm" disabled={selected.length < 2} onClick={() => { setView("compare"); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Columns3 className="size-4" aria-hidden />{L("قارن الآن", "Compare now")}</Button></div>
     </div>}
-    <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية على الخادم. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed on the server from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
+    <p className="flex items-start gap-2 text-xs text-muted-foreground"><FileText className="mt-0.5 size-3.5 shrink-0" aria-hidden />{L("الأرقام محسوبة من العروض الفعلية. الشارات حقائق من البيانات وليست توصية، والقرار لك وحدك.", "Figures are computed from the actual offers. Badges are facts from the data, not recommendations; the decision is yours.")}</p>
   </div>;
+}
+
+/**
+ * «سياق السوق» (reference image 2): the published market range for this request's category with the buyer's OWN offers on
+ * it. Side information only: the offer cards, order and actions stay as they are. The server returns it only to the
+ * request's owner in the account in use, never during a live auction or while prices are sealed; hidden when the part is off.
+ */
+function MarketContext({ request }: { request: RequestFull }) {
+  const { L, locale: lang } = useI18n();
+  const account = request.buyerOrgId ? `company:${request.buyerOrgId}` : "buyer";
+  const status = useMarketStatus(account);
+  const q = trpc.marketView.offerContext.useQuery({ account, requestId: request.id }, { enabled: !!status.data?.offer_context, retry: false, staleTime: 120_000 });
+  if (!status.data?.offer_context || !q.data) return null;
+  const c = q.data;
+  if (c.state === "live_auction" || c.state === "sealed" || c.state === "no_offers") return null;
+  return (
+    <Section title={<span className="flex flex-wrap items-center gap-2">{L("سياق السوق", "Market context")}<DemoBadge show={"demo" in c ? c.demo : false} /></span>}
+      description={L("موقع عروضك من الأسعار المنشورة لهذا التصنيف. معلومة إضافية فقط؛ لا تغيّر ترتيب العروض ولا تلزمك باختيار الأرخص.", "Where your offers sit against the published prices for this category. Extra information only; it does not reorder offers or oblige you to choose the cheapest.")}>
+      <div data-testid="market-context">
+        {c.state === "no_comparable" ? <NotEnoughData hint={L("هذا الطلب لا يُقارن بسعر السوق (طلب جماعي أو باقة أو طلب معلومات، أو بنود بأسس تسعير مختلفة).", "This request is not compared with market prices (group, package or information request, or lines on different pricing bases).")} />
+          : c.state === "not_enough" ? <NotEnoughData />
+          : (
+            <>
+              <PriceRangeBar low={c.cell.typicalLow} median={c.cell.median} high={c.cell.typicalHigh}
+                markers={c.offers.filter((o) => o.value !== null).map((o) => ({ key: o.id, label: aliasText(o.alias, L).replace(/^.*?(\S+)$/, "$1"), value: o.value! }))} testId="market-context-range" />
+              <ul className="mt-3 grid gap-1 text-xs sm:grid-cols-2" data-testid="market-context-offers">
+                {c.offers.map((o) => (
+                  <li key={o.id} className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1">
+                    <span>{aliasText(o.alias, L)}</span>
+                    {o.value === null ? <span className="text-muted-foreground">{L("غير قابل للمقارنة", "Not comparable")}</span>
+                      : <span><Num>{fmtNum(o.value)}</Num> · {o.value < c.cell.typicalLow ? L("أقل من النطاق المعتاد", "Below the typical range") : o.value > c.cell.typicalHigh ? L("أعلى من النطاق المعتاد", "Above the typical range") : L("ضمن النطاق المعتاد", "Within the typical range")}</span>}
+                  </li>
+                ))}
+              </ul>
+              {c.fellBack && <p className="mt-2 text-[11px] text-muted-foreground">{L("لا تكفي بيانات إمارة الطلب، فهذا نطاق جميع الإمارات.", "Not enough data for the request's emirate, so this is the all-emirates range.")}</p>}
+              <p className="mt-2 text-[11px] text-muted-foreground">{L("قيم عروضك هنا لكل وحدة، صافية من الضريبة وبعد الخصم ودون النقل والتركيب، لتُقارن بالأساس نفسه. السعر الأقل من النطاق ليس بالضرورة أفضل: راجع النطاق والضمان والمدة.", "Your offers here are per unit, net of VAT, after discount and without transport and installation, to compare on the same basis. A price below the range is not necessarily better: check scope, warranty and timeline.")}</p>
+              <SourceLine className="mt-2" series="award" period={c.cell.period} basis={c.cell.basis as "unit" | "lump"} unit={c.cell.unit} builtAt={c.release?.builtAt} version={c.release?.version} />
+              <p className="mt-1 text-[11px] text-muted-foreground">{L(`${bandText(c.cell.transactions, "award", L)} · ${kindText(c.cell.kind, L)} · ${basisText(c.cell.basis as "unit" | "lump", c.cell.unit, L, lang)}`, `${bandText(c.cell.transactions, "award", L)} · ${kindText(c.cell.kind, L)} · ${basisText(c.cell.basis as "unit" | "lump", c.cell.unit, L, lang)}`)}</p>
+            </>
+          )}
+      </div>
+    </Section>
+  );
+}
+
+/** Stated working days and hours, and a day off running now (from the provider's «ساعات العمل والإجازات»). */
+function WorkHours({ availability }: { availability: { week: Array<{ day: number; open: string; close: string }>; offUntil: string | null; workingNow: boolean } | null | undefined }) {
+  const { L, locale } = useI18n();
+  if (!availability) return null;
+  const week = weekSummary({ week: availability.week, off: [] }, locale);
+  return <p data-testid="offer-hours" className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+    <Clock className="size-3.5" aria-hidden />
+    {availability.offUntil ? <span className="text-amber-700 dark:text-amber-300">{L(`في إجازة حتى ${fmtDate(availability.offUntil, locale)}`, `On leave until ${fmtDate(availability.offUntil, locale)}`)}</span> : week ? <span className={availability.workingNow ? "text-teal-700 dark:text-teal-300" : undefined}>{availability.workingNow ? L("يعمل الآن", "Working now") : L("خارج ساعات العمل الآن", "Outside working hours now")}</span> : null}
+    {week && <span>{week}</span>}
+  </p>;
 }

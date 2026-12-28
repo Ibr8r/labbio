@@ -10,6 +10,7 @@
  * This module adds what a merchant needs on top: catalog with prices and quantity breaks, warehouses,
  * an append-only stock ledger, dispatch of goods against orders, goods returns, and sales reports.
  */
+import { withOwner } from "./projectOwner";
 import { LOSS_INSIGHT_DAYS, tallyLossReasons } from "../../shared/lossReasons";
 import { canonicalIds } from "./catalogLinks";
 import { TRPCError } from "@trpc/server";
@@ -18,15 +19,19 @@ import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, badRequest, db, forbidden, isDup, merchantSlot, newId, notFound, notify, rateLimit, type Actor, type DbOrTx, textMatch } from "./core";
+import { SUPPLIER_RETURN_SM, type SupplierReturnStatus } from "../domain/statemachine";
+import { moveStatus } from "./transitions";
 import { assertMayOwn, businessFrom } from "./accountLimits";
 import { syncDerivedVerification } from "./verification";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues } from "./companyProfile";
+import Dec from "decimal.js";
 import { D, round2, round4 } from "../domain/money";
 import { nextAccountNo, nextDocNo } from "../domain/docnum";
 import { supplierCan, SUPPLIER_CAPABILITIES, type SupplierCapability } from "../domain/permissions";
 import type { OrgRole } from "../domain/constants";
 import { invalidateMatchCache } from "./requests";
 import { partyAccess } from "./deals";
+import { issueReturnCredits } from "./credits";
 
 const decimalInput = z.string().trim().regex(/^\d{1,14}(\.\d{1,4})?$/, "Must be a non-negative decimal with up to 4 places");
 const signedDecimal = z.string().trim().regex(/^-?\d{1,14}(\.\d{1,4})?$/, "Must be a decimal with up to 4 places");
@@ -105,6 +110,8 @@ export async function applyStock(tx: DbOrTx, c: StockChange) {
   if (reserved.lt(0)) throw badRequest("Cannot release more than is reserved");
   if (reserved.gt(qty)) throw badRequest(`Not enough free stock in ${w.name}: ${round4(D(inv.quantity).minus(inv.reservedQuantity))} available`);
   await tx.update(s.supplierInventory).set({ quantity: round4(qty), reservedQuantity: round4(reserved) }).where(eq(s.supplierInventory.id, inv.id));
+  // a change of nothing is not a movement: the stock ledger lists only real changes (B16)
+  if (D(c.quantityDelta ?? 0).isZero() && D(c.reservedDelta ?? 0).isZero()) return { inventoryId: inv.id, quantity: round4(qty), reserved: round4(reserved) };
   await tx.insert(s.supplierStockMovements).values({ id: newId(), orgId: c.orgId, productId: c.productId, inventoryId: inv.id, warehouseId: w.id, type: c.type, quantityDelta: round4(c.quantityDelta ?? 0), reservedDelta: round4(c.reservedDelta ?? 0), balanceAfter: round4(qty), reason: c.reason ?? null, refType: c.refType ?? null, refId: c.refId ?? null, userId: c.userId });
   return { inventoryId: inv.id, quantity: round4(qty), reserved: round4(reserved) };
 }
@@ -180,13 +187,42 @@ async function assertCategory(tx: DbOrTx, categoryId?: string): Promise<string |
 const ORDER_OPEN = ["awaiting_confirmation", "scheduled", "in_progress", "awaiting_acceptance"] as const;
 
 /** Ordered lines of a supplier order (the awarded quotation's items) with dispatched and returned quantities. */
-async function orderLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
+export async function orderLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
   const award = (await tx.select().from(s.awards).where(eq(s.awards.id, project.awardId)).limit(1))[0];
   if (!award) return [];
   const items = await tx.select().from(s.quotationItems).where(and(eq(s.quotationItems.quotationId, award.quotationId), eq(s.quotationItems.isAlternative, false))).orderBy(asc(s.quotationItems.sortOrder));
   const moves = await tx.select({ productId: s.supplierStockMovements.productId, type: s.supplierStockMovements.type, q: sql<string>`SUM(${s.supplierStockMovements.quantityDelta})` }).from(s.supplierStockMovements).where(and(eq(s.supplierStockMovements.refType, "project"), eq(s.supplierStockMovements.refId, project.id))).groupBy(s.supplierStockMovements.productId, s.supplierStockMovements.type);
   const dispatched = (pid: string | null) => (pid ? D(moves.filter((m) => m.productId === pid && m.type === "shipment").reduce((a, m) => a.plus(m.q ?? 0), D(0))).abs() : D(0));
   return items.map((i) => ({ id: i.id, supplierProductId: i.supplierProductId, description: i.description, unit: i.unit, quantity: round4(i.quantity), unitPrice: round4(i.unitPrice), lineNet: round2(i.lineNet), lineTotal: round2(i.lineTotal), dispatched: round4(dispatched(i.supplierProductId)) }));
+}
+
+/**
+ * W1 (owner rules, 26 Dec 2026): what each order line may still be returned, decided in the server only.
+ * received = what was dispatched from stock for the line, or the whole ordered quantity once the buyer accepted a
+ * full delivery receipt (the only receipt source there is; no new table). returnable = received − every earlier
+ * return of the line that is still requested, approved, received or closed (rejected ones free the quantity again).
+ * Text lines (no catalog product) follow the same rules: without an accepted full delivery nothing is received.
+ */
+type ReturnItem = { lineId?: string | null; productId?: string | null; description: string; quantity: string; unitPrice?: string | null };
+export async function returnableLines(tx: DbOrTx, project: typeof s.projects.$inferSelect) {
+  const lines = await orderLines(tx, project);
+  const fullDelivery = (await tx.select({ id: s.deliveryReceipts.id }).from(s.deliveryReceipts)
+    .where(and(eq(s.deliveryReceipts.projectId, project.id), eq(s.deliveryReceipts.status, "accepted"), sql`${s.deliveryReceipts.type} <> 'partial_delivery'`)).limit(1)).length > 0;
+  const prior = await tx.select({ items: s.supplierReturns.items }).from(s.supplierReturns)
+    .where(and(eq(s.supplierReturns.projectId, project.id), inArray(s.supplierReturns.status, ["requested", "approved", "received", "closed"])));
+  const norm = (t: string) => t.trim().toLowerCase();
+  const lineOf = (it: ReturnItem) => (it.lineId ? lines.find((l) => l.id === it.lineId) : it.productId ? lines.find((l) => l.supplierProductId === it.productId) : lines.find((l) => !l.supplierProductId && norm(l.description) === norm(it.description))) ?? null;
+  const used = new Map<string, Dec>();
+  for (const r of prior) for (const it of (r.items ?? []) as ReturnItem[]) { const l = lineOf(it); if (l) used.set(l.id, (used.get(l.id) ?? D(0)).plus(it.quantity)); }
+  return {
+    lineOf,
+    lines: lines.map((l) => {
+      const received = fullDelivery ? D(l.quantity) : D(l.dispatched);
+      const returned = used.get(l.id) ?? D(0);
+      const returnable = Dec.max(received.minus(returned), 0);
+      return { ...l, received: round4(received), returned: round4(returned), returnable: round4(returnable) };
+    }),
+  };
 }
 
 /* ---------------------------------------------------------------- router */
@@ -271,7 +307,7 @@ export const supplierRouter = router({
       WHERE i.orgId=${orgId} AND p.status<>'archived'`));
     const [quotes] = rows<{ active: number; won: number; lost: number }>(await d.execute(sql`SELECT SUM(CASE WHEN status IN ('submitted','revised','shortlisted') THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN status IN ('rejected','expired') THEN 1 ELSE 0 END) AS lost FROM quotations WHERE providerOrgId=${orgId}`));
     const [orders] = rows<{ open: number; completed: number }>(await d.execute(sql`SELECT SUM(CASE WHEN status IN ('awaiting_confirmation','scheduled','in_progress','awaiting_acceptance') THEN 1 ELSE 0 END) AS open, SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed FROM projects WHERE providerOrgId=${orgId}`));
-    const [money] = rows<{ revenue: string; outstanding: string }>(await d.execute(sql`SELECT COALESCE(SUM(amountPaid),0) AS revenue, COALESCE(SUM(CASE WHEN status IN ('issued','pending','partially_paid','overdue') THEN total - amountPaid ELSE 0 END),0) AS outstanding FROM invoices WHERE providerOrgId=${orgId} AND type IN ('invoice','payment_claim') AND status NOT IN ('draft','cancelled')`));
+    const [money] = rows<{ revenue: string; outstanding: string }>(await d.execute(sql`SELECT COALESCE(SUM(amountPaid),0) AS revenue, COALESCE(SUM(CASE WHEN status IN ('issued','pending','partially_paid','overdue') THEN GREATEST(total - amountPaid - COALESCE((SELECT SUM(c.total) FROM invoices c WHERE c.creditForInvoiceId = invoices.id AND c.type = 'credit_note' AND c.status <> 'cancelled'),0), 0) ELSE 0 END),0) AS outstanding FROM invoices WHERE providerOrgId=${orgId} AND type IN ('invoice','payment_claim') AND status NOT IN ('draft','cancelled')`));
     const [rets] = rows<{ open: number }>(await d.execute(sql`SELECT COUNT(*) AS open FROM supplier_returns WHERE orgId=${orgId} AND status IN ('requested','approved')`));
     const lowList = rows<{ productId: string; name: string; warehouse: string; available: string; reorderPoint: string }>(await d.execute(sql`
       SELECT p.id AS productId, p.name, i.warehouseLabel AS warehouse, (i.quantity - i.reservedQuantity) AS available, i.reorderPoint
@@ -559,7 +595,7 @@ export const supplierRouter = router({
         if (D(ordered.dispatched).plus(l.quantity).gt(ordered.quantity)) throw badRequest(`Cannot dispatch more than ordered for ${ordered.description}`);
         await applyStock(tx, { orgId, productId: l.productId, warehouseId: input.warehouseId, type: "shipment", quantityDelta: round4(D(l.quantity).neg()), reason: input.note ?? `Dispatch for ${p.projectNo}`, refType: "project", refId: p.id, userId: ctx.actor.user.id });
       }
-      await notify(tx, [p.buyerUserId], { type: "delivery.dispatched", titleAr: "تم شحن جزء من طلبك", titleEn: "Goods dispatched for your order", bodyAr: `شُحنت بضائع للطلب ${p.projectNo}.`, bodyEn: `Goods were dispatched for ${p.projectNo}.`, link: `/app/projects/${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "delivery.dispatched", titleAr: "تم شحن جزء من طلبك", titleEn: "Goods dispatched for your order", bodyAr: `شُحنت بضائع للطلب ${p.projectNo}.`, bodyEn: `Goods were dispatched for ${p.projectNo}.`, link: `/app/projects/${p.id}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "supplier.order.dispatch", entityType: "project", entityId: p.id, after: { warehouseId: input.warehouseId, lines: input.lines } });
       return { ok: true };
     });
@@ -575,35 +611,42 @@ export const supplierRouter = router({
     partyAccess(ctx.actor, { buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId }, "buyer");
     const org = p.providerOrgId ? (await d.select({ type: s.organizations.type }).from(s.organizations).where(eq(s.organizations.id, p.providerOrgId)).limit(1))[0] : null;
     if (org?.type !== "supplier") return { isSupplierOrder: false as const, canReturn: false, lines: [] };
-    const lines = (await orderLines(d, p)).map((l) => ({ productId: l.supplierProductId, description: l.description, unit: l.unit, quantity: l.quantity, dispatched: l.dispatched }));
-    return { isSupplierOrder: true as const, canReturn: ["in_progress", "awaiting_acceptance", "completed"].includes(p.status), lines };
+    const rl = await returnableLines(d, p);
+    const lines = rl.lines.map((l) => ({ lineId: l.id, productId: l.supplierProductId, description: l.description, unit: l.unit, quantity: l.quantity, dispatched: l.dispatched, received: l.received, returned: l.returned, returnable: l.returnable }));
+    // the button shows only when some quantity is eligible (W1)
+    return { isSupplierOrder: true as const, canReturn: ["in_progress", "awaiting_acceptance", "completed"].includes(p.status) && lines.some((l) => D(l.returnable).gt(0)), lines };
   }),
 
   /** Buyer side: request a goods return on a supplier order. */
-  requestReturn: actorProcedure.input(z.object({ projectId: id26, items: z.array(z.object({ productId: id26.optional(), description: z.string().trim().min(2).max(300), quantity: decimalInput })).min(1).max(50), reason: z.string().trim().min(5).max(500) })).mutation(async ({ ctx, input }) => {
+  requestReturn: actorProcedure.input(z.object({ projectId: id26, items: z.array(z.object({ lineId: id26.optional(), productId: id26.optional(), description: z.string().trim().min(2).max(300), quantity: decimalInput })).min(1).max(50), reason: z.string().trim().min(5).max(500) })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     rateLimit(`return-request:${a.user.id}`, 20, 3600_000);
     const d = db();
     return d.transaction(async (tx) => {
-      const p = (await tx.select().from(s.projects).where(eq(s.projects.id, input.projectId)).limit(1))[0];
+      // the project row is locked so two return requests for the same order are counted one after the other (W1)
+      const p = (await tx.select().from(s.projects).where(eq(s.projects.id, input.projectId)).for("update").limit(1))[0];
       if (!p) throw notFound("Order");
       partyAccess(a, { buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId, providerUserId: p.providerUserId, providerOrgId: p.providerOrgId }, "buyer", "project.accept");
       const org = p.providerOrgId ? (await tx.select().from(s.organizations).where(eq(s.organizations.id, p.providerOrgId)).limit(1))[0] : null;
       if (!org || org.type !== "supplier") throw badRequest("Returns apply to goods bought from a supplier");
       if (!["in_progress", "awaiting_acceptance", "completed"].includes(p.status)) throw badRequest(`The order is ${p.status}`);
-      const lines = await orderLines(tx, p);
+      const rl = await returnableLines(tx, p);
+      const asked = new Map<string, Dec>();
       const items = input.items.map((it) => {
-        const line = it.productId ? lines.find((l) => l.supplierProductId === it.productId) : null;
-        if (it.productId && !line) throw badRequest("This product is not on the order");
-        if (line && D(it.quantity).gt(line.dispatched)) throw badRequest(`You can return at most what was dispatched for ${line.description}`);
         if (D(it.quantity).lte(0)) throw badRequest("Quantity must be above zero");
-        return { productId: it.productId ?? null, description: it.description, quantity: round4(it.quantity), unitPrice: line?.unitPrice ?? null };
+        const line = rl.lineOf(it);
+        if (!line) throw badRequest(it.productId ? "This product is not on the order" : "This item is not on the order");
+        const info = rl.lines.find((l) => l.id === line.id)!;
+        const total = (asked.get(line.id) ?? D(0)).plus(it.quantity);
+        asked.set(line.id, total);
+        if (total.gt(info.returnable)) throw badRequest(D(info.received).lte(0) ? `Nothing was received yet for ${line.description}` : `You can return at most ${info.returnable} of ${line.description}`);
+        return { lineId: line.id, productId: line.supplierProductId ?? null, description: line.description, quantity: round4(it.quantity), unitPrice: line.unitPrice ?? null };
       });
       const id = newId();
       const returnNo = await nextDocNo(tx as never, "LAB-RMA");
       const priced = (p.priceSnapshot ?? {}) as { currency?: string };
       await tx.insert(s.supplierReturns).values({ id, returnNo, orgId: org.id, projectId: p.id, buyerUserId: p.buyerUserId, buyerOrgId: p.buyerOrgId ?? null, items: items as object, reason: input.reason, currency: priced.currency ?? "AED", requestedByUserId: a.user.id });
-      await notify(tx, [p.providerUserId], { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: `/supplier/returns?org=${encodeURIComponent(org.id)}`, priority: "high" });
+      await notify(tx, withOwner(p, "provider"), { type: "return.requested", titleAr: "طلب إرجاع جديد", titleEn: "New return request", bodyAr: `طلب المشتري إرجاع بضائع من ${p.projectNo}.`, bodyEn: `The buyer requested a return on ${p.projectNo}.`, link: `/supplier/returns?org=${encodeURIComponent(org.id)}`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "return.request", entityType: "supplier_return", entityId: id, after: { projectId: p.id, items: items.length } });
       return { id, returnNo };
     });
@@ -631,16 +674,24 @@ export const supplierRouter = router({
       if (!r) throw notFound("Return");
       if (r.status !== "requested") throw badRequest(`The return is ${r.status}`);
       if (!input.approve && (!input.note || input.note.length < 3)) throw badRequest("Give the buyer a reason");
-      const p = (await tx.select().from(s.projects).where(eq(s.projects.id, r.projectId)).limit(1))[0]!;
+      const p = (await tx.select().from(s.projects).where(eq(s.projects.id, r.projectId)).for("update").limit(1))[0]!;
       const total = D(((p.priceSnapshot ?? {}) as { total?: string }).total ?? 0);
+      // W1: all approved returns of the order together never exceed its total
+      const before = D((await tx.select({ t: sql<string>`COALESCE(SUM(${s.supplierReturns.amount}), 0)` }).from(s.supplierReturns)
+        .where(and(eq(s.supplierReturns.projectId, r.projectId), inArray(s.supplierReturns.status, ["approved", "received", "closed"]), sql`${s.supplierReturns.id} <> ${r.id}`)))[0]?.t ?? 0);
+      const left = Dec.max(total.minus(before), 0);
       const items = r.items as Array<{ quantity: string; unitPrice: string | null }>;
-      const suggested = items.reduce((acc, i) => acc.plus(D(i.quantity).times(i.unitPrice ?? 0)), D(0));
+      const suggested = Dec.min(items.reduce((acc, i) => acc.plus(D(i.quantity).times(i.unitPrice ?? 0)), D(0)), left);
       const amount = input.approve ? D(input.amount ?? suggested) : D(0);
+      if (amount.lt(0)) throw badRequest("Amount cannot be negative");
       if (amount.gt(total)) throw badRequest("The refund amount cannot exceed the order total");
-      await tx.update(s.supplierReturns).set({ status: input.approve ? "approved" : "rejected", amount: round2(amount), decisionNote: input.note ?? null, decidedByUserId: ctx.actor.user.id, decidedAt: new Date() }).where(eq(s.supplierReturns.id, r.id));
+      if (amount.gt(left)) throw badRequest(`The refund amount cannot exceed what is left of the order after earlier returns (${round2(left)})`);
+      await moveStatus(tx, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: r.status as SupplierReturnStatus, to: input.approve ? "approved" : "rejected", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier", reason: input.note ?? null, set: { amount: round2(amount), decisionNote: input.note ?? null, decidedByUserId: ctx.actor.user.id, decidedAt: new Date() } });
       await notify(tx, [r.buyerUserId], { type: input.approve ? "return.approved" : "return.rejected", titleAr: input.approve ? "تمت الموافقة على الإرجاع" : "رُفض طلب الإرجاع", titleEn: input.approve ? "Return approved" : "Return rejected", bodyAr: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, bodyEn: `${r.returnNo}${input.note ? `: ${input.note.slice(0, 140)}` : ""}`, link: `/app/projects/${r.projectId}` });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: input.approve ? "return.approve" : "return.reject", entityType: "supplier_return", entityId: r.id, after: { amount: round2(amount) }, reason: input.note ?? null });
-      return { ok: true, amount: round2(amount) };
+      // B8: an approved return is credited against the order's invoice (or against the invoice once it is issued)
+      const creditNotes = input.approve ? await issueReturnCredits(tx, r.projectId, ctx.actor.user.id) : [];
+      return { ok: true, amount: round2(amount), creditNotes };
     });
   }),
 
@@ -659,7 +710,7 @@ export const supplierRouter = router({
           await applyStock(tx, { orgId, productId: it.productId, warehouseId: input.restockWarehouseId, type: "return", quantityDelta: round4(it.quantity), reason: `Return ${r.returnNo}`, refType: "return", refId: r.id, userId: ctx.actor.user.id });
         }
       }
-      await tx.update(s.supplierReturns).set({ status: "received", receivedAt: new Date(), restockWarehouseId: input.restockWarehouseId ?? null }).where(eq(s.supplierReturns.id, r.id));
+      await moveStatus(tx, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: "approved", to: "received", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier", set: { receivedAt: new Date(), restockWarehouseId: input.restockWarehouseId ?? null } });
       await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "return.receive", entityType: "supplier_return", entityId: r.id, after: { restocked: Boolean(input.restockWarehouseId) } });
       return { ok: true };
     });
@@ -671,7 +722,7 @@ export const supplierRouter = router({
     const r = (await d.select().from(s.supplierReturns).where(and(eq(s.supplierReturns.id, input.id), eq(s.supplierReturns.orgId, orgId))).limit(1))[0];
     if (!r) throw notFound("Return");
     if (r.status !== "received") throw badRequest(`The return is ${r.status}`);
-    await d.update(s.supplierReturns).set({ status: "closed" }).where(eq(s.supplierReturns.id, r.id));
+    await moveStatus(d, { sm: SUPPLIER_RETURN_SM, table: s.supplierReturns, entityType: "supplier_return", id: r.id, from: "received", to: "closed", by: "provider", actorUserId: ctx.actor.user.id, auditRole: "supplier" });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: "supplier", action: "return.close", entityType: "supplier_return", entityId: r.id });
     return { ok: true };
   }),

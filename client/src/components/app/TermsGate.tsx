@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 
 /**
  * A bar at the bottom of the page asking a signed-in person to accept the current terms and privacy policy
- * (first sign-in, or after labbio publishes a version that needs consent again). It does not block the page;
+ * (first sign-in, or after LabiBid publishes a version that needs consent again). It does not block the page;
  * it stays until accepted, and the first-visit tour waits for it.
  */
 export function TermsGate() {
@@ -37,7 +37,7 @@ export function TermsGate() {
       <div className="mx-auto flex max-w-5xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm leading-6 text-foreground">
           {updated ? L("حدّثنا ", "We updated ") : null}
-          {updated ? links : <>{L("باستخدامك labbio توافق على ", "By using labbio you agree to ")}{links}</>}
+          {updated ? links : <>{L("باستخدامك لبيبد توافق على ", "By using LabiBid you agree to ")}{links}</>}
           {updated ? L(". بالضغط على «موافق» توافق على النسخة الجديدة.", ". Press “Accept” to agree to the new version.") : L(".", ".")}
         </p>
         <Button

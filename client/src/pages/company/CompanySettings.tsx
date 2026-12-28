@@ -8,6 +8,8 @@ import { errMsg, fmtDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ErrorState, KV, Note, PageSkeleton, Section, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { CompanyLogo } from "./CompanyFiles";
+import { ExcludedProvidersSection } from "../shared/Warranty";
+import { CompanyApiSection } from "./CompanyApi";
 import { CompanyHeader, OrgProfileForm, orgCan, orgFormFrom, orgPayload, roleLabel, useOrg, useRegions, validateOrgForm, type OrgDetail } from "./_shared";
 
 /** The owner pauses the company or merchant for a while and resumes it; staff suspension is separate and only staff lift it. */
@@ -18,7 +20,7 @@ function PauseControl({ org, isOwner }: { org: OrgDetail; isOwner: boolean }) {
     onSuccess: async (_r, v) => { await Promise.all([utils.org.get.invalidate({ orgId: org.id }), utils.me.bootstrap.invalidate()]); toast.success(v.paused ? L("أُوقف الحساب مؤقتاً. حساباتك الأخرى تعمل كالمعتاد.", "Paused. Your other accounts keep working as usual.") : L("استُؤنف النشاط", "Resumed")); },
     onError: (e) => toast.error(errMsg(e, t)),
   });
-  if (org.status !== "active") return <Note tone="warn" className="mt-4">{L("أوقفت إدارة labbio هذا الحساب، ولا يستطيع المالك إعادة تفعيله. لطلب مراجعة افتح تذكرة دعم. حساباتك الأخرى لا تتأثر.", "labbio staff suspended this account; the owner cannot reactivate it. Open a support ticket to ask for a review. Your other accounts are not affected.")}</Note>;
+  if (org.status !== "active") return <Note tone="warn" className="mt-4">{L("أوقفت إدارة لبيبد هذا الحساب، ولا يستطيع المالك إعادة تفعيله. لطلب مراجعة افتح تذكرة دعم. حساباتك الأخرى لا تتأثر.", "LabiBid staff suspended this account; the owner cannot reactivate it. Open a support ticket to ask for a review. Your other accounts are not affected.")}</Note>;
   return <div className="mt-4 rounded-lg border border-border p-3">
     <p className="text-sm font-medium">{org.pausedAt ? L("هذا الحساب موقوف مؤقتاً", "This account is paused") : L("إيقاف مؤقت", "Pause for a while")}</p>
     <p className="mt-1 text-xs text-muted-foreground">{L("الإيقاف المؤقت يمنع الطلبات والعروض والترسيات الجديدة باسم هذا الحساب فقط. العمل القائم والسجلات وحساباتك الأخرى (الشخصي والشركات الأخرى والمزوّد) تبقى كما هي.", "A pause blocks new requests, offers and awards in this account's name only. Open work, records and your other accounts (personal, other companies, provider) stay as they are.")}</p>
@@ -71,7 +73,7 @@ function ProfileEditor({ org, canManage }: { org: OrgDetail; canManage: boolean 
       ]} />
         <PauseControl org={org} isOwner={role === "owner"} />
       </Section>
-      <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات الشركة والدعوات والصلاحيات والموافقات في سجل التدقيق. ينقّح الخادم الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The server redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل الشركة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات الشركة غير مهيأة؛ إرسال البريد وSMS والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
+      <div className="space-y-5"><CompanyLogo orgId={orgId} canManage={canManage} hasLogo={Boolean(org.logoKey)} /><Section title={L("التدقيق والموافقة", "Audit and consent")}><Note icon={<LockKeyhole className="size-4" />}>{L("تُسجّل تغييرات الشركة والدعوات والصلاحيات والموافقات في سجل التدقيق. تنقّح المنصة الحقول الحساسة مثل البريد والهاتف والاسم القانوني والرقم الضريبي قبل تسجيلها.", "Organization updates, invitations, role changes and approval decisions are audited. The platform redacts sensitive fields such as email, phone, legal name and TRN before storing audit details.")}</Note><Note icon={<ShieldCheck className="size-4" />} className="mt-3">{L("تفاصيل الشركة لا تُستخدم لعرضها للمزودين قبل الترسية. إدارة الموافقات المباشرة على بيانات الشركة غير مهيأة؛ إرسال البريد والرسائل النصية والإشعارات الفورية عبر مزودين خارجيين غير مفعّل في هذه النسخة.", "Organization details are not disclosed to providers before award. Organization-data consent management is not configured; external email, SMS and push providers are not enabled in this build.")}</Note></Section><Note tone="legal">{t("legal.draft")} {t("m.noTaxInvoice")} {t("flags.free")}</Note></div>
     </div>
   </>;
 }
@@ -83,5 +85,5 @@ export default function CompanySettings() {
   if (me.isLoading || query.isLoading) return <PageSkeleton />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return null;
-  return <><CompanyHeader tabs title={L("ملف المنشأة", "Company profile")} subtitle={L("بيانات المنشأة بالعربية والإنجليزية والرخصة والشعار. المستندات في تبويب «التوثيق».", "Company details in Arabic and English, licence and logo. Documents are in the “Verification” tab.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /></>;
+  return <><CompanyHeader tabs title={L("ملف المنشأة", "Company profile")} subtitle={L("بيانات المنشأة بالعربية والإنجليزية والرخصة والشعار. المستندات في تبويب «التوثيق».", "Company details in Arabic and English, licence and logo. Documents are in the “Verification” tab.")} /><ProfileEditor key={orgId} org={query.data} canManage={orgCan(role, "manage")} /><ExcludedProvidersSection orgId={orgId} canManage={role === "owner" || role === "manager"} />{query.data.type === "buyer_company" && orgCan(role, "manage") ? <CompanyApiSection orgId={orgId} /> : null}</>;
 }

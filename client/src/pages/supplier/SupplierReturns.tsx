@@ -17,7 +17,7 @@ type Ret = SupplierOutputs["returns"][number];
 type Item = { productId: string | null; description: string; quantity: string; unitPrice: string | null };
 
 export default function SupplierReturns() {
-  const { L, locale } = useI18n();
+  const { L, locale, sys } = useI18n();
   const org = useSupplierOrg();
   const utils = trpc.useUtils();
   const list = trpc.supplier.returns.useQuery({ ...org.input, side: "supplier" }, { enabled: Boolean(org.orgId) });
@@ -28,7 +28,7 @@ export default function SupplierReturns() {
   const [receive, setReceive] = useState<Ret | null>(null);
   const [wh, setWh] = useState("");
   const done = () => { void utils.supplier.returns.invalidate(); void utils.supplier.dashboard.invalidate(); void utils.supplier.list.invalidate(); };
-  const decideM = trpc.supplier.decideReturn.useMutation({ onSuccess: () => { toast.success(L("تم حفظ القرار وإبلاغ المشتري", "Decision saved and buyer notified")); setDecide(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
+  const decideM = trpc.supplier.decideReturn.useMutation({ onSuccess: (r) => { void utils.pending.invalidate(); const cn = r.creditNotes?.[0]; toast.success(cn ? L(`تم الاعتماد وصدر الإشعار الدائن ${cn.invoiceNo} على ${cn.forInvoiceNo}`, `Approved; credit note ${cn.invoiceNo} issued against ${cn.forInvoiceNo}`) : L("تم حفظ القرار وإبلاغ المشتري", "Decision saved and buyer notified")); setDecide(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const receiveM = trpc.supplier.receiveReturn.useMutation({ onSuccess: () => { toast.success(L("تم استلام المرتجع", "Return received")); setReceive(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const closeM = trpc.supplier.closeReturn.useMutation({ onSuccess: done, onError: (e) => toast.error(errMsg(e)) });
   if (org.orgs.isLoading) return <PageSkeleton />;
@@ -58,7 +58,7 @@ export default function SupplierReturns() {
       <Dialog open={Boolean(decide)} onOpenChange={(v) => { if (!v && !decideM.isPending) setDecide(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{decide?.approve ? L("الموافقة على الإرجاع", "Approve return") : L("رفض الإرجاع", "Reject return")} — <Num>{decide?.r.returnNo ?? ""}</Num></DialogTitle></DialogHeader>
-          {decide?.approve && <Field label={L("مبلغ الاسترداد", "Refund amount")} htmlFor="r-amt" hint={L("مقترح من أسعار البنود؛ لا يتجاوز إجمالي الطلب.", "Suggested from line prices; cannot exceed the order total.")}><Input id="r-amt" dir="ltr" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} /></Field>}
+          {decide?.approve && <Field label={L("مبلغ الاسترداد قبل الضريبة", "Refund amount before tax")} htmlFor="r-amt" hint={L("قيمة البضاعة قبل الضريبة، مقترحة من أسعار البنود ولا تتجاوز إجمالي الطلب. عند الاعتماد يصدر إشعار دائن مرتبط بفاتورة الطلب (أو عند إصدارها) يضيف ضريبة البنود ويخفض المستحق دون تعديل الفاتورة.", "Value of the goods before tax, suggested from line prices and no more than the order total. On approval a credit note linked to the order's invoice (or issued with it) adds the lines' tax and reduces what is due without editing the invoice.")}><Input id="r-amt" dir="ltr" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} /></Field>}
           <Field label={L("ملاحظة للمشتري", "Note to buyer")} htmlFor="r-note" required={!decide?.approve}><Textarea id="r-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} /></Field>
           <DialogFooter><Button variant="outline" onClick={() => setDecide(null)}>{L("إلغاء", "Cancel")}</Button><Button variant={decide?.approve ? "default" : "destructive"} disabled={decideM.isPending || (!decide?.approve && note.trim().length < 3)} onClick={() => decide && decideM.mutate({ ...org.input, id: decide.r.id, approve: decide.approve, amount: decide.approve && amount ? amount : undefined, note: note.trim() || undefined })}>{decideM.isPending && <Spinner />}{L("تأكيد", "Confirm")}</Button></DialogFooter>
         </DialogContent>
@@ -67,7 +67,7 @@ export default function SupplierReturns() {
       <Dialog open={Boolean(receive)} onOpenChange={(v) => { if (!v && !receiveM.isPending) setReceive(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{L("استلام المرتجع", "Receive return")} — <Num>{receive?.returnNo ?? ""}</Num></DialogTitle></DialogHeader>
-          <Field label={L("إعادة للمخزون في", "Restock into")} htmlFor="r-wh" hint={L("اختر «بدون إعادة» إذا كانت البضاعة تالفة.", "Choose “no restock” if the goods are damaged.")}><SimpleSelect id="r-wh" value={wh} onChange={setWh} options={[{ value: "", label: L("بدون إعادة للمخزون", "No restock") }, ...(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${w.name}` }))]} /></Field>
+          <Field label={L("إعادة للمخزون في", "Restock into")} htmlFor="r-wh" hint={L("اختر «بدون إعادة» إذا كانت البضاعة تالفة.", "Choose “no restock” if the goods are damaged.")}><SimpleSelect id="r-wh" value={wh} onChange={setWh} options={[{ value: "", label: L("بدون إعادة للمخزون", "No restock") }, ...(warehouses.data ?? []).filter((w) => w.isActive).map((w) => ({ value: w.id, label: `${w.code} · ${sys(w.name)}` }))]} /></Field>
           <DialogFooter><Button variant="outline" onClick={() => setReceive(null)}>{L("إلغاء", "Cancel")}</Button><Button disabled={receiveM.isPending} onClick={() => receive && receiveM.mutate({ ...org.input, id: receive.id, restockWarehouseId: wh || undefined })}>{receiveM.isPending && <Spinner />}{L("تأكيد الاستلام", "Confirm receipt")}</Button></DialogFooter>
         </DialogContent>
       </Dialog>

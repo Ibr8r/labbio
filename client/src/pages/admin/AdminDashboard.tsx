@@ -7,7 +7,9 @@ import { trpc } from "@/lib/trpc";
 import { fmtNum } from "@/lib/format";
 import { DataTable, type Column } from "@/components/app/DataTable";
 import { ErrorState, Money, Note, Num, RefNo, PageHeader, PageSkeleton, Section, StatCard, StatusBadge, Tag } from "@/components/app/ui";
-import { CapGate, Age, StaffSectionLink, VerificationWaitSummary, WaitBadge, accountTypeLabel, appRoleLabel, compactTime, useCan, type PagedRow } from "./_shared";
+import { WeeklyTrends } from "./WeeklyTrends";
+import { CapGate, Age, StaffSectionLink, VerificationWaitSummary, WaitBadge, accountTypeLabel, roleListLabel, compactTime, useCan, type PagedRow } from "./_shared";
+import { auditActionLabel } from "./auditLabels";
 
 const INTEGRATION_KEYS = ["paymentsOnline", "aiAssistant", "emailNotifications", "pushNotifications", "smsWhatsApp", "twoFactor"] as const;
 
@@ -43,8 +45,9 @@ function FindByNumber() {
 }
 
 function DashboardContent() {
-  const { t, L } = useI18n();
+  const { t, L, sys } = useI18n();
   const canReview = useCan("verification.review");
+  const canReports = useCan("reports.view");
   const canDisputes = useCan("disputes.manage");
   const canSupport = useCan("support.manage");
   const canAudit = useCan("audit.view");
@@ -77,14 +80,14 @@ function DashboardContent() {
   ];
   const ticketColumns : Column<PagedRow<"tickets">>[] = [
     { key: "number", header: L("رقم التذكرة", "Ticket number"), cell: (r: PagedRow<"tickets">) => <Num className="font-medium">{r.ticketNo}</Num> },
-    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: PagedRow<"tickets">) => r.subject },
+    { key: "subject", header: L("الموضوع", "Subject"), cell: (r: PagedRow<"tickets">) => sys(r.subject) },
     { key: "user", header: L("المستخدم", "User"), cell: (r: PagedRow<"tickets">) => r.user?.name ?? <>{L("المستخدم", "User")} <Num>{r.userId}</Num></> },
     { key: "status", header: t("a.status"), cell: (r: PagedRow<"tickets">) => <StatusBadge kind="ticket" status={r.status} /> },
   ];
   const auditColumns : Column<PagedRow<"audit">>[] = [
     { key: "time", header: L("الوقت", "Time"), cell: (r: PagedRow<"audit">) => compactTime(r.createdAt) },
-    { key: "action", header: L("الإجراء", "Action"), cell: (r: PagedRow<"audit">) => <code className="text-xs" dir="ltr">{r.action}</code> },
-    { key: "actor", header: L("منفّذ الإجراء", "Actor"), cell: (r: PagedRow<"audit">) => <span>{r.actorUserId ?? "—"} · {r.actorRole ? appRoleLabel(r.actorRole, L) : L("النظام", "System")}</span> },
+    { key: "action", header: L("الإجراء", "Action"), cell: (r: PagedRow<"audit">) => <span title={r.action}>{auditActionLabel(r.action, L)}</span> },
+    { key: "actor", header: L("منفّذ الإجراء", "Actor"), cell: (r: PagedRow<"audit">) => <span>{r.actorUserId ? (r.actorName ?? `#${r.actorUserId}`) : L("النظام", "System")}{r.actorRole ? <span className="text-xs text-muted-foreground"> · {roleListLabel(r.actorRole, L)}</span> : null}</span> },
     { key: "entity", header: L("السجل", "Entity"), cell: (r: PagedRow<"audit">) => <span>{r.entityType} <Num>{r.entityId ?? "—"}</Num></span> },
   ];
 
@@ -106,6 +109,7 @@ function DashboardContent() {
       <StatCard label={L("ملفات انتظار توثيق", "Verification profiles waiting")} value={<Num>{fmtNum(d.pendingVerif)}</Num>} hint={L("بانتظار المراجعة أو معلومات إضافية.","Pending review or additional information.")} icon={<ShieldCheck className="size-5" />} tone="gold" />
       <StatCard label={L("أحداث إشعارات فاشلة", "Failed notification events")} value={<Num>{fmtNum(d.outboxFailed)}</Num>} hint={L("أحداث صندوق الإرسال ذات الحالة failed. ليست تأكيداً بأن قناة الإرسال مفعّلة.","Outbox events with status failed, not proof that a notification channel is enabled.")} icon={<Flag className="size-5" />} tone={d.outboxFailed ? "danger" : "default"} />
     </div>
+    {canReports && <WeeklyTrends />}
     <div className="grid min-w-0 gap-6 xl:grid-cols-2">
       <Section title={L("قائمة انتظار التوثيق", "Verification queue")} actions={canReview && <StaffSectionLink href="/admin/verification">{t("nav.verification")}</StaffSectionLink>}>
         {canReview && <VerificationWaitSummary className="mb-4" />}
@@ -123,7 +127,7 @@ function DashboardContent() {
       </Section>
     </div>
     <Section title={L("حالة تكاملات الميزات", "Feature integration status")} description={L("تُعرض الحالات الفعلية من معلومات المنصة العامة، وليست توصيات للتفعيل.","Actual statuses from public platform information, not recommendations to enable features.")} actions={canFlags && <StaffSectionLink href="/admin/flags">{t("nav.flags")}</StaffSectionLink>}>
-      {info.error ? <ErrorState error={info.error} onRetry={() => void info.refetch()} /> : info.isLoading ? <p className="text-sm text-muted-foreground">{t("a.loading")}</p> : info.data && <div className="space-y-4"><div className="flex flex-wrap gap-2">{INTEGRATION_KEYS.map((key) => <Tag key={key} tone={info.data.integrations[key] ? "teal" : "neutral"}>{L({ paymentsOnline: "المدفوعات الإلكترونية", aiAssistant: "قراءة الطلب الذكي بالذكاء الاصطناعي", emailNotifications: "إشعارات البريد", pushNotifications: "الإشعارات المنبثقة", smsWhatsApp: "SMS / WhatsApp", twoFactor: "التحقق الثنائي" }[key], { paymentsOnline: "Online payments", aiAssistant: "AI reading of smart requests", emailNotifications: "Email notifications", pushNotifications: "Push notifications", smsWhatsApp: "SMS / WhatsApp", twoFactor: "Two-factor authentication" }[key])}: {info.data.integrations[key] ? t("flags.on") : t("flags.off")}</Tag>)}</div><Note tone="warn" title={t("ad.externalReq")}><p>{L("الدفع الإلكتروني يحتاج مزود دفع مرخص ومفاتيح بيئة اختبار ثم إنتاج وWebhooks. قراءة الطلب الذكي بالذكاء الاصطناعي تحتاج نموذجاً مهيأً ويظل خلف علم. البريد وPush وSMS/WhatsApp والتحقق الثنائي تحتاج مزودي تكامل وإعدادات حقيقية. تفعيل علم لا يثبت أن التكامل جاهز.","Online payments need a licensed PSP, sandbox and production keys, and webhooks. AI needs a configured model and remains flag-gated. Email, push, SMS/WhatsApp, and two-factor authentication need real providers and configuration. Enabling a flag does not prove an integration is ready.")}</p></Note><p className="text-xs text-muted-foreground">{L("تبقى خطط الاشتراك والإيرادات والتوسع معطلة عند الإطلاق.","Subscription plans, revenue features, and expansion remain off at launch.")}</p>{!canFlags && <p className="text-xs text-muted-foreground">{L("عرض الحالة فقط؛ دور موظفك لا يسمح بتغيير الأعلام.","Status only; your staff role cannot change flags.")}</p>}</div>}
+      {info.error ? <ErrorState error={info.error} onRetry={() => void info.refetch()} /> : info.isLoading ? <p className="text-sm text-muted-foreground">{t("a.loading")}</p> : info.data && <div className="space-y-4"><div className="flex flex-wrap gap-2">{INTEGRATION_KEYS.map((key) => <Tag key={key} tone={info.data.integrations[key] ? "teal" : "neutral"}>{L({ paymentsOnline: "المدفوعات الإلكترونية", aiAssistant: "قراءة الطلب الذكي بالذكاء الاصطناعي", emailNotifications: "إشعارات البريد", pushNotifications: "الإشعارات المنبثقة", smsWhatsApp: "SMS / WhatsApp", twoFactor: "التحقق الثنائي" }[key], { paymentsOnline: "Online payments", aiAssistant: "AI reading of smart requests", emailNotifications: "Email notifications", pushNotifications: "Push notifications", smsWhatsApp: "SMS / WhatsApp", twoFactor: "Two-factor authentication" }[key])}: {info.data.integrations[key] ? t("flags.on") : t("flags.off")}</Tag>)}</div><Note tone="warn" title={t("ad.externalReq")}><p>{L("الدفع الإلكتروني يحتاج مزود دفع مرخصاً، ومفاتيح لبيئة الاختبار ثم الإنتاج، وروابط إشعارات من مزود الدفع. قراءة الطلب الذكي بالذكاء الاصطناعي تحتاج مفتاح نموذج مهيأً وتبقى خلف علم. البريد، وإشعارات الهاتف والمتصفح، والرسائل النصية وواتساب، والتحقق الثنائي تحتاج مزودي تكامل وإعدادات حقيقية. تفعيل علم لا يثبت أن التكامل جاهز.","Online payments need a licensed PSP, sandbox and production keys, and webhooks. AI needs a configured model and remains flag-gated. Email, push, SMS/WhatsApp, and two-factor authentication need real providers and configuration. Enabling a flag does not prove an integration is ready.")}</p></Note><p className="text-xs text-muted-foreground">{L("تبقى خطط الاشتراك والإيرادات والتوسع معطلة عند الإطلاق.","Subscription plans, revenue features, and expansion remain off at launch.")}</p>{!canFlags && <p className="text-xs text-muted-foreground">{L("عرض الحالة فقط؛ دور موظفك لا يسمح بتغيير الأعلام.","Status only; your staff role cannot change flags.")}</p>}</div>}
     </Section>
   </div>;
 }

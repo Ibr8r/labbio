@@ -4,6 +4,9 @@ import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n";
 import { errMsg } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
+import { Link } from "wouter";
+import { MessageCircle, MessageSquareText, BellOff } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 type Category = "opportunities" | "offers" | "auctions" | "messages" | "deals" | "account";
 
@@ -65,6 +68,62 @@ export default function NotificationSettings() {
           })}
         </ul>
       </Section>
+      <TextAlerts />
     </div>
+  );
+}
+
+/** «التنبيه بالرسائل»: important events by SMS or WhatsApp. */
+function TextAlerts() {
+  const { L } = useI18n();
+  const utils = trpc.useUtils();
+  const q = trpc.notification.textPrefs.useQuery();
+  const save = trpc.notification.setTextChannel.useMutation({
+    onSuccess: () => { void utils.notification.textPrefs.invalidate(); toast.success(L("حُفظ التفضيل", "Preference saved")); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  if (!q.data) return null;
+  const d = q.data;
+  const options = [
+    { value: null, ar: "لا شيء", en: "None", icon: BellOff },
+    { value: "sms" as const, ar: "رسالة نصية", en: "Text message (SMS)", icon: MessageSquareText },
+    { value: "whatsapp" as const, ar: "واتساب", en: "WhatsApp", icon: MessageCircle },
+  ];
+  const notReady = d.channel && !d.ready[d.channel];
+  return (
+    <Section
+      title={L("التنبيه بالرسائل", "Text alerts")}
+      description={L("للأحداث المهمة فقط، تصلك برسالة نصية أو واتساب على رقمك الموثّق.", "For important events only, sent by text or WhatsApp to your verified number.")}
+    >
+      <div data-testid="text-alerts" className="space-y-4">
+        {!d.phone ? (
+          <Note tone="info">{L("أضف رقم هاتفك ووثّقه أولاً لتفعيل التنبيه بالرسائل.", "Add and verify your phone number first to turn on text alerts.")} <Link href="/account/phone" className="font-medium underline">{L("رقم الهاتف", "Phone number")}</Link></Note>
+        ) : (
+          <p className="text-sm text-muted-foreground">{L("تُرسل إلى", "Sent to")} <span dir="ltr" className="font-medium text-foreground">{d.phone}</span></p>
+        )}
+        <div role="radiogroup" aria-label={L("قناة التنبيه", "Alert channel")} className="grid gap-2 sm:grid-cols-3">
+          {options.map((o) => {
+            const on = d.channel === o.value;
+            const Icon = o.icon;
+            return (
+              <button key={o.value ?? "none"} type="button" role="radio" aria-checked={on} data-testid={`text-channel-${o.value ?? "none"}`}
+                disabled={save.isPending || (!!o.value && !d.phone)}
+                onClick={() => save.mutate({ channel: o.value })}
+                className={cn("flex items-center gap-2 rounded-xl border px-3 py-2.5 text-start text-sm transition disabled:opacity-50", on ? "border-primary bg-primary/5 font-medium" : "border-border hover:bg-muted")}>
+                <Icon className="size-4 shrink-0" aria-hidden />{L(o.ar, o.en)}
+              </button>
+            );
+          })}
+        </div>
+        {notReady && <Note tone="warn">{L("هذه القناة غير مفعّلة على المنصة حالياً. حُفظ اختيارك ويبدأ الإرسال عند تفعيلها.", "This channel is not active on the platform yet. Your choice is saved and sending starts once it is.")}</Note>}
+        <div>
+          <p className="text-sm font-medium">{L("الأحداث التي تصلك بالرسائل", "Events sent by text")}</p>
+          <ul className="mt-2 list-disc space-y-1 ps-5 text-sm text-muted-foreground">
+            {d.events.map((e) => <li key={e.type}>{L(e.ar, e.en)}</li>)}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">{L(`لا تُرسل رسائل بين 10 مساءً و8 صباحاً بتوقيت الإمارات، بل تنتظر حتى الصباح. وبحد أقصى ${d.dailyCap} رسائل في اليوم.`, `No texts between 10 pm and 8 am UAE time; they wait until morning. At most ${d.dailyCap} a day.`)}</p>
+        </div>
+      </div>
+    </Section>
   );
 }

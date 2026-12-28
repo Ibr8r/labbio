@@ -20,7 +20,7 @@ The smoke pass also found and led to fixes for the Radix empty-select crash, pro
 - The `0003_message_attachments.sql` migration was applied to the managed development database and the new `attachments.conversationId` column was verified.
 - Demo purge was exercised in an isolated database: demo seed created 11 labelled users, 22 top categories, 112 subcategories, 502 services, 6 countries, 14 CMS pages, 9 memberships, 5 requests and 6 quotations; purge deleted 197 demo-linked rows and 11 demo users. Categories, countries and CMS rows remained intact. A second purge was idempotent, and `APP_ENV=production pnpm demo:purge` refused to run.
 - Duplicate demo organization memberships in the managed development database were repaired, retaining the earliest row for each `orgId + userId`; a follow-up query found zero duplicates.
-- `GET /api/health` returned HTTP 200. `GET /manus-routes.json` returned the route manifest.
+- `GET /api/health` returned HTTP 200. `GET /manus-routes.json` returned the route manifest (moved to deploy/manus/ later; no longer served).
 
 ## Not run or not proven here
 

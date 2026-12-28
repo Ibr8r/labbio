@@ -1,3 +1,12 @@
+import { sweepWarrantyEnding } from "./warranty";
+import { bumpDataEpoch } from "../_core/dataEpoch";
+import { deliverTextAlert, TEXT_EVENT } from "./textAlerts";
+import { deliverWebhook, WEBHOOK_EVENT } from "./companyApi";
+import { sweepSiteVisitReminders } from "./siteVisits";
+import { withOwner } from "./projectOwner";
+import { creditedFor, invoiceBalance } from "./credits";
+import { INVOICE_OPEN, dueStage } from "../../shared/invoiceDue";
+import { writeAllowed } from "./readOnly";
 import { isLate, loadQueue, syncDerivedVerification, verificationReviewers } from "./verification";
 import { assignRecordNumbers } from "./recordNumbers";
 import { VERIF_LATE_HOURS, formatWait, waitHours } from "../../shared/verificationWait";
@@ -14,19 +23,23 @@ const verificationLink = (slot: string) => { const { base, org } = profileBase(s
 import { noOfferAlertDue } from "../../shared/noOffers";
 import { QUOTE_REMIND_BEFORE_MS, hoursLeft, quoteReminderWindow, viewerIsDue } from "../../shared/quoteReminder";
 import { EMAIL_EVENT, deliverNotificationEmail } from "./email/send";
+import { sweepPaymentStages } from "./paymentStages";
+import { sweepGroupAutoPublish } from "./groupAutoPublish";
 
 /**
  * In-process worker: outbox dispatcher + deadline sweeper.
  * Single-instance limitation: the sweeper is idempotent (all updates are guarded by status predicates), but the
  * interval runner is not coordinated across replicas. Move to a queue/scheduler when running more than one instance
- * (see architecture.md). Email is delivered over SMTP (services/email); SMS/WhatsApp/push are not implemented.
+ * (see architecture.md). Email is delivered over SMTP (services/email); important events also go by SMS/WhatsApp to those who choose it (services/textAlerts); push is not implemented.
  */
 
 type OutboxRow = typeof s.outboxEvents.$inferSelect;
-type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean };
+type HandleResult = { ok: true; note?: string } | { ok: false; reason: string; permanent?: boolean } | { deferUntil: Date; note: string };
 
 async function handleEvent(ev: OutboxRow): Promise<HandleResult> {
   if (ev.type === EMAIL_EVENT) return deliverNotificationEmail((ev.payload ?? {}) as Record<string, unknown>);
+  if (ev.type === TEXT_EVENT) return deliverTextAlert(db(), (ev.payload ?? {}) as Record<string, unknown>);
+  if (ev.type === WEBHOOK_EVENT) return deliverWebhook((ev.payload ?? {}) as Record<string, unknown>);
   // Pre-SMTP builds queued template-only events without a recipient; email now follows each in-app notification.
   if (ev.type === "notify.email") return { ok: true, note: "superseded: email is sent from the in-app notification (email.notification)" };
   return { ok: false, reason: `unknown_event_type:${ev.type}`, permanent: true };
@@ -48,6 +61,11 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
     if (Number((res as { affectedRows?: number }).affectedRows ?? 0) === 0) continue;
     try {
       const out = await handleEvent(ev);
+      if ("deferUntil" in out) {
+        // not a failure (e.g. no texts at night): back to the queue for later, without using up an attempt
+        await d.update(s.outboxEvents).set({ status: "pending", lockedUntil: null, attempts: ev.attempts, availableAt: out.deferUntil, lastError: out.note.slice(0, 500) }).where(eq(s.outboxEvents.id, ev.id));
+        continue;
+      }
       if (out.ok) {
         await d.update(s.outboxEvents).set({ status: "done", processedAt: new Date(), lockedUntil: null, lastError: out.note?.slice(0, 500) ?? null }).where(eq(s.outboxEvents.id, ev.id));
         processed++;
@@ -67,7 +85,9 @@ export async function processOutbox(limit = 20): Promise<{ processed: number; fa
   return { processed, failed };
 }
 
-export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number };
+export type SweepResult = { auctionsStarted: number; auctionsClosed: number; requestsClosed: number; quotesExpired: number; verificationsExpired: number; disputesEscalated: number; nearDeadline: number; finalRoundsClosed: number; visitsMissed: number; siteVisitReminders: number; maintenancePlansEnded: number; licencesExpired: number; expiryReminders: number; noOfferAlerts: number; verificationLate: number; quoteReminders: number; tenderReminders: number; warrantyEnding: number; invoicesDue: number; paymentStagesDue: number; groupsPublished: number; broadcastsSent?: number; ticketsLate?: number; digestsSent?: number };
+
+const EMPTY_SWEEP: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, siteVisitReminders: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0, paymentStagesDue: 0, groupsPublished: 0 };
 
 const DAY = 86_400_000;
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
@@ -111,6 +131,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
     out.providersExpired++;
     await notify(d, [p.userId], { type: "verification.expired", titleAr: "انتهى توثيق حسابك", titleEn: "Your verification has expired", bodyAr: "لا يمكنك تقديم عروض جديدة حتى تُجدّد المستندات ويعتمدها الفريق.", bodyEn: "You cannot submit new offers until renewed documents are approved.", link: verificationLink(p.slot), priority: "high", dedupeKey: `vexpired:${p.id}` });
   }
+  out.reminders += await sweepDocumentExpiry(now);
   await d.execute(sql`UPDATE verification_documents SET status='expired' WHERE status='approved' AND expiresAt IS NOT NULL AND expiresAt < ${now}`);
 
   // companies: trade licence reminders (owners and managers), then expiry of a verified company
@@ -127,7 +148,7 @@ export async function sweepVerificationExpiry(now = new Date()) {
     const derived = (await d.select({ n: sql<number>`count(*)` }).from(s.organizations).where(and(eq(s.organizations.sourceOrgId, o.id), eq(s.organizations.status, "active"))))[0]?.n ?? 0;
     const alsoAr = Number(derived) ? ` يتبعها توثيق ${Number(derived) === 1 ? "حساب آخر مفتوح منها" : `${derived} حسابات مفتوحة منها`} (مزوّد خدمة أو تاجر).` : "";
     const alsoEn = Number(derived) ? ` ${derived} account(s) opened from it (service provider or merchant) follow this verification.` : "";
-    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${within(n, true)}`, titleEn: `Trade licence expires within ${within(n, false)}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. رفع الرخصة المجدّدة مفتوح الآن في صفحة التوثيق، ويحدّث فريق labbio تاريخها الجديد عند اعتمادها.${alsoAr}`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Uploading the renewed licence is open now on the verification page; labbio staff set its new date when they approve it.${alsoEn}`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
+    await notify(d, await managersOf(o.id), { type: "org.licence_expiring", titleAr: `الرخصة التجارية تنتهي خلال ${within(n, true)}`, titleEn: `Trade licence expires within ${within(n, false)}`, bodyAr: `تنتهي رخصة ${o.name} في ${fmtDay(at, "ar")}. رفع الرخصة المجدّدة مفتوح الآن في صفحة التوثيق، ويحدّث فريق لبيبد تاريخها الجديد عند اعتمادها.${alsoAr}`, bodyEn: `${o.name}'s licence ends on ${fmtDay(at, "en")}. Uploading the renewed licence is open now on the verification page; LabiBid staff set its new date when they approve it.${alsoEn}`, link: orgLink(o), priority: n === 7 ? "high" : "normal", dedupeKey: `licexp${n}:${o.id}:${dayKey(at)}` });
     out.reminders++;
   }
   const lapsedOrgs = await d.select({ id: s.organizations.id, type: s.organizations.type, name: s.organizations.name, at: s.organizations.licenseExpiresAt }).from(s.organizations)
@@ -144,10 +165,56 @@ export async function sweepVerificationExpiry(now = new Date()) {
   return out;
 }
 
+/** Documents with their own expiry date that are not the trade licence (that one is followed above). */
+const DATED_DOCS = ["insurance", "certification"] as const;
+const DOC_NAME = { insurance: { ar: "وثيقة التأمين", en: "insurance certificate" }, certification: { ar: "الشهادة المهنية", en: "professional certificate" } } as const;
+
+/**
+ * Insurance and certificates: reminders 30 and 7 days before the date staff recorded on approval, and a notice on
+ * the day it lapses (the document then reads "expired"). Nothing is suspended: verification itself follows the trade
+ * licence; this keeps the provider and the company informed. No reminder once a newer document of the same kind
+ * was sent. Idempotent through dedupe keys and the status guard.
+ */
+export async function sweepDocumentExpiry(now = new Date()): Promise<number> {
+  const d = db();
+  let sent = 0;
+  const docs = await d.select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, owner: s.verificationDocuments.ownerUserId, providerId: s.verificationDocuments.providerProfileId, orgId: s.verificationDocuments.orgId, at: s.verificationDocuments.expiresAt, status: s.verificationDocuments.status, createdAt: s.verificationDocuments.createdAt })
+    .from(s.verificationDocuments)
+    .where(and(inArray(s.verificationDocuments.type, [...DATED_DOCS]), eq(s.verificationDocuments.status, "approved"), isNotNull(s.verificationDocuments.expiresAt), lte(s.verificationDocuments.expiresAt, new Date(now.getTime() + 30 * DAY))));
+  for (const doc of docs) {
+    const at = doc.at!;
+    const renewed = (await d.select({ id: s.verificationDocuments.id }).from(s.verificationDocuments).where(and(
+      eq(s.verificationDocuments.type, doc.type), gt(s.verificationDocuments.createdAt, doc.createdAt), inArray(s.verificationDocuments.status, ["pending", "approved"]),
+      doc.providerId ? eq(s.verificationDocuments.providerProfileId, doc.providerId) : doc.orgId ? eq(s.verificationDocuments.orgId, doc.orgId) : eq(s.verificationDocuments.ownerUserId, doc.owner),
+    )).limit(1))[0];
+    if (renewed) continue;
+    // who hears about it: the provider account it belongs to, the company's owners and managers, and whoever uploaded it
+    const prof = doc.providerId ? (await d.select({ userId: s.providerProfiles.userId, slot: s.providerProfiles.slot, orgId: s.providerProfiles.orgId }).from(s.providerProfiles).where(eq(s.providerProfiles.id, doc.providerId)).limit(1))[0] : undefined;
+    // an account opened from a company keeps its documents on that company: send people there
+    const viaOrg = !doc.orgId && prof?.orgId ? (await d.select({ src: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, prof.orgId)).limit(1))[0]?.src ?? null : null;
+    const orgId = doc.orgId ?? viaOrg;
+    const org = orgId ? (await d.select({ id: s.organizations.id, type: s.organizations.type }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0] : undefined;
+    const managers = org ? (await d.select({ userId: s.organizationMembers.userId }).from(s.organizationMembers)
+      .where(and(eq(s.organizationMembers.orgId, org.id), eq(s.organizationMembers.status, "active"), inArray(s.organizationMembers.orgRole, ["owner", "manager"])))).map((m) => m.userId) : [];
+    const to = [...new Set([doc.owner, ...(prof ? [prof.userId] : []), ...managers])];
+    const link = org ? (org.type === "supplier" ? `/supplier/verification?org=${org.id}` : `/company/verification?org=${org.id}`) : prof ? verificationLink(prof.slot) : "/provider/verification";
+    const name = DOC_NAME[doc.type as keyof typeof DOC_NAME];
+    if (at.getTime() < now.getTime()) {
+      await notify(d, to, { type: "verification.document_expired", titleAr: `انتهت صلاحية ${name.ar}`, titleEn: `Your ${name.en} has expired`, bodyAr: `انتهت في ${fmtDay(at, "ar")}. ارفع النسخة المجدّدة من صفحة التوثيق ليراجعها الفريق.`, bodyEn: `It expired on ${fmtDay(at, "en")}. Upload the renewed one on the verification page for review.`, link, priority: "high", dedupeKey: `dexp0:${doc.id}:${dayKey(at)}` });
+      sent++;
+      continue;
+    }
+    const n = at.getTime() - now.getTime() <= 7 * DAY ? 7 : 30;
+    await notify(d, to, { type: "verification.document_expiring", titleAr: `${name.ar} تنتهي خلال ${n === 7 ? "أسبوع" : "شهر"}`, titleEn: `Your ${name.en} expires within ${n === 7 ? "a week" : "a month"}`, bodyAr: `تنتهي في ${fmtDay(at, "ar")}. ارفع النسخة المجدّدة من صفحة التوثيق قبل ذلك.`, bodyEn: `It ends on ${fmtDay(at, "en")}. Upload the renewed one on the verification page before then.`, link, priority: n === 7 ? "high" : "normal", dedupeKey: `dexp${n}:${doc.id}:${dayKey(at)}` });
+    sent++;
+  }
+  return sent;
+}
+
 /** Idempotent deadline sweeper. Safe to call repeatedly (guards every write by current status). */
 export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   const d = db();
-  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0 };
+  const out: SweepResult = { auctionsStarted: 0, auctionsClosed: 0, requestsClosed: 0, quotesExpired: 0, verificationsExpired: 0, disputesEscalated: 0, nearDeadline: 0, finalRoundsClosed: 0, visitsMissed: 0, siteVisitReminders: 0, maintenancePlansEnded: 0, licencesExpired: 0, expiryReminders: 0, noOfferAlerts: 0, verificationLate: 0, quoteReminders: 0, tenderReminders: 0, warrantyEnding: 0, invoicesDue: 0, paymentStagesDue: 0, groupsPublished: 0 };
 
   // 1. auctions that reached their start time
   const toStart = await d.select().from(s.auctions).where(and(eq(s.auctions.status, "scheduled"), lte(s.auctions.startAt, now)));
@@ -229,6 +296,27 @@ export async function sweepDeadlines(now = new Date()): Promise<SweepResult> {
   out.verificationsExpired = ver.providersExpired;
   out.licencesExpired = ver.licencesExpired;
   out.expiryReminders = ver.reminders;
+
+  // 5b. warranties ending within a month: the buyer hears once, while defects can still be reported
+  out.warrantyEnding = await sweepWarrantyEnding(d, now);
+
+  // 5b2. booked site visits: both sides hear a day before (once per booking)
+  out.siteVisitReminders = await sweepSiteVisitReminders(d, now);
+
+  // 5c. invoices: a reminder before the due date, overdue once it passes (both sides hear), later reminders to the buyer
+  out.invoicesDue = await sweepInvoiceDue(now);
+
+  // 5d. agreed payment stages whose date (or moment) has come: both sides hear once
+  out.paymentStagesDue = await sweepPaymentStages(d, now);
+
+  // 5e. group requests whose wait for neighbours has ended publish by themselves
+  out.groupsPublished = await sweepGroupAutoPublish(now);
+
+  // 5f. admin tools: scheduled broadcasts that are due, tickets past their reply deadline, the staff digest
+  const tools = await import("./adminTools");
+  out.broadcastsSent = await tools.sweepScheduledBroadcasts(now);
+  out.ticketsLate = await tools.sweepTicketSla(now);
+  out.digestsSent = await tools.sweepAdminDigest(now);
 
   // 6. disputes past due → escalated
   const dsp = await d.execute(sql`UPDATE disputes SET status='escalated' WHERE status IN ('open','awaiting_response') AND dueAt IS NOT NULL AND dueAt < ${now}`);
@@ -319,7 +407,7 @@ export async function sweepQuoteReminders(now = new Date()): Promise<number> {
     const h = hoursLeft(r.deadline!, now);
     const withDraft = targets.filter((u) => drafts.has(u));
     const without = targets.filter((u) => !drafts.has(u));
-    const base = { type: "request.quote_reminder", link: `/provider/opportunities/${r.id}`, priority: "high" as const, dedupeKey: `quote-remind:${r.id}` };
+    const base = { type: "request.quote_reminder" as const, link: `/provider/opportunities/${r.id}`, priority: "high" as const, dedupeKey: `quote-remind:${r.id}` };
     if (without.length) await notify(d, without, { ...base,
       titleAr: `يُغلق خلال ${h} ساعة ولم ترسل عرضك`, titleEn: `Closes in ${h}h and you have not sent an offer`,
       bodyAr: `${r.no}: ${r.title.slice(0, 120)}. أرسل عرضك قبل الإغلاق إن كان يناسبك.`, bodyEn: `${r.no}: ${r.title.slice(0, 120)}. Send your offer before it closes if it suits you.` });
@@ -432,10 +520,17 @@ export async function sweepVerificationLate(now = new Date()): Promise<number> {
   return n;
 }
 
+/** WF-N7: a sweep that changed records (closed a request, expired an offer…) makes cached heavy reads stale. */
+function noteSweep(sw: SweepResult): SweepResult {
+  if (Object.values(sw).some((n) => Number(n) > 0)) bumpDataEpoch();
+  return sw;
+}
+
 export async function runSweep(reason: string): Promise<SweepResult> {
   const t0 = Date.now();
+  if (!(await writeAllowed(null))) return { ...EMPTY_SWEEP };
   const ob = await processOutbox(50);
-  const sw = await sweepDeadlines();
+  const sw = noteSweep(await sweepDeadlines());
   if (ob.processed || ob.failed || sw.requestsClosed || sw.auctionsClosed) console.log(`[worker:${reason}] outbox=${ob.processed}/${ob.failed} sweep=${JSON.stringify(sw)} ${Date.now() - t0}ms`);
   return sw;
 }
@@ -448,9 +543,12 @@ export function startWorkers() {
     if (running) return;
     running = true;
     try {
+      // maintenance (read-only) mode: deadlines, emails and numbering wait until it is switched off
+      if (!(await writeAllowed(null))) return;
       await processOutbox(50);
-      await sweepDeadlines();
+      noteSweep(await sweepDeadlines());
       await assignRecordNumbers();
+      void maybeScheduledMarketBuild();
     } catch (e) {
       console.error("[worker] sweep failed", (e as Error).message);
     } finally {
@@ -462,7 +560,74 @@ export function startWorkers() {
   void assignRecordNumbers().then((n) => { if (n) console.log(`[worker] numbered ${n} records`); }).catch((e) => console.error("[worker] numbering failed", (e as Error).message));
   console.log("[worker] deadline sweeper + outbox dispatcher started (30s interval; single-instance)");
 }
+/**
+ * Market index: one internal build a day, inside 03:00–06:00 UAE time (P13), when enabled in the market settings.
+ * A failed build is retried after 15 minutes, at most three tries a day; the last good build stays meanwhile.
+ * Runs in the background so the 30-second sweep is never held up.
+ */
+let marketBusy = false;
+export async function maybeScheduledMarketBuild(now = new Date()): Promise<"ran" | "skipped"> {
+  if (marketBusy) return "skipped";
+  marketBusy = true;
+  try {
+    const { getMarketSettings, scheduleDecision, windowStart } = await import("./marketIndex/settings");
+    const d = db();
+    const today = await d.select({ status: s.marketIndexBuilds.status, startedAt: s.marketIndexBuilds.startedAt }).from(s.marketIndexBuilds)
+      .where(and(eq(s.marketIndexBuilds.trigger, "schedule"), sql`${s.marketIndexBuilds.startedAt} >= ${windowStart(now)}`));
+    if (!scheduleDecision(now, today, (await getMarketSettings(d)).buildEnabled).run) return "skipped";
+    const { runBuild } = await import("./marketIndex/build");
+    const r = await runBuild(d, { trigger: "schedule", now });
+    console.log(`[worker] market index build: ${r.status}${r.durationMs ? ` ${r.durationMs}ms` : ""}${r.reason ? ` (${r.reason})` : ""}`);
+    return r.status === "ok" || r.status === "failed" ? "ran" : "skipped";
+  } catch (e) {
+    console.error("[worker] market index schedule failed", (e as Error).message);
+    return "skipped";
+  } finally {
+    marketBusy = false;
+  }
+}
+
 export function stopWorkers() {
   if (timer) clearInterval(timer);
   timer = null;
+}
+
+/**
+ * Invoice due dates (LabiBid holds no money; this only reminds the parties). Each step is sent at most once per
+ * invoice (notification de-duplication keys): the buyer 3 days before; on the day after it passes the invoice turns
+ * "overdue" and the buyer and the provider hear; then the buyer again 7, 14 and 30 days late. A confirmed part
+ * payment returns it to "partially paid" and the next run marks it overdue again while a balance is left.
+ */
+export async function sweepInvoiceDue(now = new Date()): Promise<number> {
+  const d = db();
+  const rows = await d.select({ inv: s.invoices, p: s.projects }).from(s.invoices).leftJoin(s.projects, eq(s.projects.id, s.invoices.projectId))
+    .where(and(inArray(s.invoices.type, ["invoice", "payment_claim"]), inArray(s.invoices.status, [...INVOICE_OPEN]), isNotNull(s.invoices.dueDate), lte(s.invoices.dueDate, new Date(now.getTime() + 4 * 86_400_000)))).limit(1000);
+  const credited = await creditedFor(d, rows.map((r) => r.inv.id));
+  let n = 0;
+  for (const { inv, p } of rows) {
+    const stage = dueStage(inv.dueDate, now);
+    if (!stage) continue;
+    const balance = invoiceBalance(inv, credited.get(inv.id)).balanceDue;
+    if (Number(balance) <= 0) continue;
+    const buyers = p ? withOwner(p, "buyer") : [inv.buyerUserId];
+    const providers = p ? withOwner(p, "provider") : [inv.providerUserId];
+    const what = `${inv.invoiceNo}${p ? ` · ${p.projectNo}` : ""} · ${inv.currency} ${balance}`;
+    const link = `/app/invoices/${inv.id}`;
+    if (stage.kind === "soon") {
+      await notify(d, buyers, { type: "invoice.due_soon", titleAr: `فاتورة مستحقة خلال ${stage.daysLeft} يوم`, titleEn: `Invoice due in ${stage.daysLeft} day${stage.daysLeft === 1 ? "" : "s"}`, bodyAr: `${what}. الدفع يتم مباشرة بينك وبين المزود، ثم سجّل الدفعة في الفاتورة.`, bodyEn: `${what}. Payment is made directly to the provider; then record it on the invoice.`, link, dedupeKey: `inv-due-soon:${inv.id}` });
+      n++;
+      continue;
+    }
+    if (inv.status !== "overdue") {
+      await d.update(s.invoices).set({ status: "overdue" }).where(and(eq(s.invoices.id, inv.id), inArray(s.invoices.status, ["issued", "pending", "partially_paid"])));
+      await audit(d, { actorUserId: null, actorRole: "system", action: "invoice.overdue", entityType: "invoice", entityId: inv.id, before: { status: inv.status }, after: { status: "overdue", balance } });
+    }
+    await notify(d, buyers, { type: "invoice.overdue", titleAr: "فاتورة متأخرة السداد", titleEn: "Invoice overdue", bodyAr: `${what}. تجاوزت تاريخ الاستحقاق. إن دفعتها فسجّل الدفعة ليؤكدها المزود.`, bodyEn: `${what}. It is past its due date. If you have paid, record the payment for the provider to confirm.`, link, priority: "high", dedupeKey: `inv-overdue:${inv.id}` });
+    await notify(d, providers, { type: "invoice.overdue", titleAr: "فاتورتك تجاوزت تاريخ الاستحقاق", titleEn: "Your invoice is past due", bodyAr: `${what}. أرسلنا تذكيراً للعميل. إن استلمت المبلغ فأكّد الدفعة أو سجّلها.`, bodyEn: `${what}. We reminded the client. If you have received it, confirm or record the payment.`, link, dedupeKey: `inv-overdue:${inv.id}` });
+    if (stage.kind === "late") {
+      await notify(d, buyers, { type: "invoice.overdue", titleAr: `فاتورة متأخرة ${stage.days} يوماً`, titleEn: `Invoice ${stage.days} days overdue`, bodyAr: `${what}. ما زال الرصيد غير مسجّل كمدفوع.`, bodyEn: `${what}. The balance is still not recorded as paid.`, link, priority: "high", dedupeKey: `inv-late:${inv.id}:${stage.days}` });
+    }
+    n++;
+  }
+  return n;
 }

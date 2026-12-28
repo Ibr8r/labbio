@@ -12,6 +12,8 @@ import * as s from "../../drizzle/schema";
 import { publicProcedure, router } from "../_core/trpc";
 import { ENV } from "../_core/env";
 import { db, flagEnabled, rateLimit } from "./core";
+import { isBuildWorkPath, isGoodsPath } from "../../shared/taxonomyKinds";
+import { fieldsForCategory } from "./categoryFields";
 import { allCategories, breadcrumb, categoryAliases, type CatLite } from "./catalog";
 import { clientIp } from "./auth/phoneOtp";
 import { intakeFacts, isUrgent, type IntakeFacts, type IntakeKind } from "../domain/intake";
@@ -41,11 +43,9 @@ export type IntakeQuestion = {
 const opt = (value: string, labelAr: string, labelEn: string): ChoiceOption => ({ value, labelAr, labelEn });
 const START_CHIPS = [opt("today", "اليوم", "Today"), opt("week", "خلال أسبوع", "Within a week"), opt("month", "خلال شهر", "Within a month"), opt("flexible", "مرن", "Flexible")];
 
-/** Categories whose path starts with these are building / finishing work, where materials matter. */
-const BUILD_PATHS = ["01", "02"];
 
 export function capabilities() {
-  const forge = Boolean(ENV.forgeApiUrl.trim() && ENV.forgeApiKey.trim());
+  const forge = Boolean(ENV.aiApiUrl.trim() && ENV.aiApiKey.trim());
   return { transcription: forge && process.env.LABBIO_TRANSCRIPTION !== "off", emirates: UAE_EMIRATES.map((e) => ({ code: e.code, ar: e.ar, en: e.en })) };
 }
 
@@ -62,7 +62,7 @@ export function candidatesFrom(facts: IntakeFacts, all: CatLite[]): Candidate[] 
     // only a subcategory or a service can carry a request (a main category cannot)
     if (!c || c.level < 2 || seen.has(c.id)) continue;
     seen.add(c.id);
-    const supplyCat = c.path === "15" || c.path.startsWith("15.");
+    const supplyCat = isGoodsPath(c.path);
     // a supply request prefers supply categories; a service request prefers the rest (already ranked by classifier)
     const fit = facts.requestType === "supply" ? (supplyCat ? 1.25 : 0.9) : 1;
     out.push({ id: c.id, slug: c.slug, nameAr: c.nameAr, nameEn: c.nameEn, path: c.path, level: c.level, score: Math.round(x.score * fit * 100) / 100, matched: x.matched, breadcrumb: breadcrumb(all, c.id).map((b) => ({ id: b.id, slug: b.slug, nameAr: b.nameAr, nameEn: b.nameEn, level: b.level })) });
@@ -124,7 +124,7 @@ export function questionsFor(facts: IntakeFacts & { urgent: boolean }, category:
   } else if (facts.requestType === "rental") {
     if (!firstQty && !askedQty) q.push({ key: "quantity", labelAr: "كم الكمية؟ (واحدة إن لم تحدد)", labelEn: "How many? (one if not set)", type: "number", unit: "pcs", required: false, allowUnknown: true, target: { kind: "form", field: "quantity" } });
   } else {
-    const build = category && BUILD_PATHS.some((p) => category.path === p || category.path.startsWith(`${p}.`));
+    const build = Boolean(category && isBuildWorkPath(category.path));
     if (build && !area) q.push({ key: "area", labelAr: "المساحة التقريبية (م²)", labelEn: "Approximate area (m²)", type: "number", unit: "m2", required: false, allowUnknown: true, target: { kind: "form", field: "area" } });
     if (build) q.push({ key: "materials", labelAr: "من يوفّر المواد؟", labelEn: "Who supplies the materials?", type: "chips", options: [opt("provider", "مقدم الخدمة", "The provider"), opt("me", "أنا", "Me"), opt("unsure", "لم أقرر", "Not decided")], required: false, allowUnknown: true, target: { kind: "form", field: "description" } });
   }
@@ -237,8 +237,7 @@ export async function understand(input: z.infer<typeof understandInput>, opts: {
 
   const category = categoryId ? all.find((c) => c.id === categoryId) ?? null : null;
   const fields: FieldRow[] = category
-    ? await db().select({ id: s.categoryFields.id, key: s.categoryFields.key, type: s.categoryFields.type, labelAr: s.categoryFields.labelAr, labelEn: s.categoryFields.labelEn, required: s.categoryFields.required, options: s.categoryFields.options, sortOrder: s.categoryFields.sortOrder })
-        .from(s.categoryFields).where(and(eq(s.categoryFields.categoryId, category.id), eq(s.categoryFields.isActive, true))).orderBy(asc(s.categoryFields.sortOrder))
+    ? (await fieldsForCategory(db(), category.id)).map((f) => ({ id: f.id, key: f.key, type: f.type, labelAr: f.labelAr, labelEn: f.labelEn, required: f.required, options: f.options, sortOrder: f.sortOrder }))
     : [];
   const questions = questionsFor({ ...facts, urgent }, category, fields);
 

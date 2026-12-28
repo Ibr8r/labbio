@@ -32,7 +32,7 @@ services:
     environment:
       DATABASE_URL: mysql://labbio:demo-only@db:3306/labbio_demo
       PORT: "3000"
-      MANUS_JWT_SECRET: local-demo-session-key-change-me-0123456789
+      SESSION_SECRET: local-demo-session-key-change-me-0123456789
     ports:
       - "${LABBIO_PORT:-3000}:3000"
 

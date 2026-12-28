@@ -1,6 +1,16 @@
 # Demo image only (local docker-compose.demo.yml and the hosted Railway demo).
 # Keeps dev tools (drizzle-kit, tsx) to migrate and load demo data at start. Production uses ./Dockerfile.
+# The MySQL server binary of the demo database's version, for the restore check on an isolated server inside this
+# container (scripts/lib/backup-check.mjs). Only the server and its private libraries are copied; it is started on
+# demand in a temporary directory and never serves the site. Keep the tag equal to the demo database's version:
+# the check refuses a different version.
+FROM mysql:9.7.4 AS mysql
+
 FROM node:22-bookworm-slim
+COPY --from=mysql /usr/sbin/mysqld /opt/mysql/sbin/mysqld
+COPY --from=mysql /usr/lib64/mysql/private /opt/mysql/lib64/mysql/private
+COPY --from=mysql /usr/lib64/libaio.so.1* /usr/lib64/libssl.so.3* /usr/lib64/libcrypto.so.3* /opt/mysql/lib64/mysql/private/
+COPY --from=mysql /usr/share/mysql-9.7 /opt/mysql/share
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.18.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

@@ -2,7 +2,7 @@
 //   APP_ENV=development pnpm seed && pnpm seed:demo   (local database only)
 //   LABBIO_ENABLE_DEMO_LOGIN=true pnpm dev
 //   BASE=http://localhost:3000 SHOTS=/tmp/shots VIDEO=/tmp/video node scripts/e2e/full-cycle.mjs
-// Steps: quick request from the form → 5 offers from 5 providers → private clarification → offers board →
+// Steps: smart request (/request) → 5 offers from 5 providers → private clarification → offers board →
 // award (best value, not cheapest) → contract signed by both → milestone → delivery → project completed →
 // invoice → payment reported and confirmed (records only; no money moves) → review → final states per side.
 // It creates a new request each run, so never point it at production.
@@ -29,36 +29,28 @@ const VIDEO = process.env.VIDEO ? { video: process.env.VIDEO } : {};
 const SHOTS = process.env.SHOTS;
 const shot = (p, n) => (SHOTS ? p.screenshot({ path: `${SHOTS}/${n}.png` }) : Promise.resolve());
 const buyer = await session(b, "maryam.buyer@demo.labbio.test", "en", VIDEO);
-await buyer.goto("/app/requests/new", { waitUntil: "networkidle" });
-await buyer.getByRole("button", { name: "Start a quick request" }).click();
+// the smart request (/request): type → describe → understood (category, type, emirate) → missing questions → review → publish
+await buyer.goto("/request?for=me", { waitUntil: "networkidle" });
+await buyer.getByTestId("type-service").click();
+// letters only: digits in the tag would be read as a quantity ("439x")
+const TAG = Array.from(Date.now().toString(36).slice(-5), (c) => String.fromCharCode(97 + (parseInt(c, 36) % 26))).join("");
+const TITLE = `E2E ${TAG} AC installation for an office, four 1.5-ton split units`;
+await buyer.locator("main textarea").first().fill(`${TITLE}. Supply and install in a small office in Business Bay, Dubai, with copper piping, insulation and a test run; old units removed.`);
+await buyer.getByRole("button", { name: "Start your request" }).click();
+await buyer.getByRole("button", { name: /^Air Conditioning( Installation| & Refrigeration)/ }).first().click();
+await buyer.getByRole("button", { name: "One-off service", exact: true }).click();
+await buyer.getByRole("textbox", { name: "Quantity" }).or(buyer.getByRole("spinbutton", { name: "Quantity" })).first().fill("4").catch(() => {});
+await buyer.getByRole("button", { name: /^(Continue|Quick optional questions)$/ }).first().click(); // the name says whether required questions remain
 await buyer.waitForTimeout(800);
-await buyer.getByRole("textbox", { name: "Search categories" }).fill("air conditioning installation");
-await buyer.waitForTimeout(600);
-await buyer.getByRole("button", { name: /^Air Conditioning Installation/ }).first().click();
-await buyer.waitForTimeout(600);
-const TAG = Date.now().toString(36).slice(-5);
-const TITLE = `E2E ${TAG} — AC installation for an office, 4 split units`;
-await buyer.getByRole("textbox", { name: "Number of units" }).fill("4");
-async function pickName(p, name, opt) { await p.getByRole("combobox", { name }).click(); await p.waitForTimeout(250); await p.getByRole("option", { name: opt }).first().click(); await p.waitForTimeout(300); }
-async function pick(p, name, nth = 1) { const c = p.getByRole("combobox", { name }); if (await c.evaluate((e) => e.tagName === "SELECT")) await c.selectOption({ index: nth }); else { await c.click(); await p.waitForTimeout(250); await p.getByRole("option").nth(nth).click(); } await p.waitForTimeout(250); }
-await pick(buyer, "Type");
-await pick(buyer, "Capacity");
-await buyer.getByRole("textbox", { name: "Location" }).fill("Business Bay office, 12th floor");
-await buyer.getByRole("textbox", { name: "Title" }).fill(TITLE);
-await buyer.getByRole("textbox", { name: "Description" }).fill("Supply and install four 1.5-ton inverter split units in a small office in Business Bay, with copper piping, insulation and a test run. Old units must be removed.");
-await buyer.getByRole("button", { name: "Next" }).click();
-await buyer.waitForTimeout(800);
-await pickName(buyer, "Emirate", /^Dubai/);
-const city = buyer.getByRole("combobox", { name: "City" });
-if (await city.evaluate((e) => e.tagName === "INPUT")) await city.fill("Dubai"); else await pickName(buyer, "City", /Dubai/);
-await buyer.getByRole("textbox", { name: "Public area" }).fill("Business Bay");
-await buyer.getByRole("textbox", { name: /Private address/ }).fill("Office 1204, Bay Tower");
-await buyer.getByRole("spinbutton", { name: "Warranty (months)" }).fill("12");
-await buyer.getByRole("button", { name: "Next" }).click();
+// only the questions the text left open; numbers first, then the chips
+const nums = buyer.locator("main input[type=number]");
+for (let i = 0; i < (await nums.count()); i++) await nums.nth(i).fill("4"); // four units, whatever the reading suggested
+for (const chip of ["Split", "1.5 tons"]) await buyer.getByRole("button", { name: chip, exact: true }).click().catch(() => {});
+await buyer.getByRole("button", { name: "Review the request" }).click();
 await buyer.waitForTimeout(800);
 await shot(buyer, "01-review");
-await buyer.getByRole("button", { name: "Publish request" }).click();
-await buyer.getByRole("button", { name: "Confirm publish" }).click();
+await buyer.getByRole("button", { name: "Publish my request" }).click();
+await buyer.getByRole("button", { name: /^Confirm publish/ }).click({ timeout: 3000 }).catch(() => {}); // one confirmation, when shown
 await buyer.waitForURL(/\/app\/requests\/[0-9A-Z]{26}/, { timeout: 20000 });
 const REQ = buyer.url().match(/[0-9A-Z]{26}/)[0];
 console.log("published", REQ, TITLE);
@@ -86,9 +78,8 @@ async function fillOffer(p, o) {
 }
 for (let i = 0; i < pv.length; i++) {
   const p = pv[i];
-  await p.goto("/provider/opportunities", { waitUntil: "networkidle" });
-  await p.getByRole("link", { name: TITLE }).click();
-  await p.getByRole("link", { name: "Submit your offer" }).click();
+  await p.goto(`/provider/opportunities/${REQ}`, { waitUntil: "networkidle" });
+  await p.getByTestId("opp-quote-cta").click();
   await p.getByRole("textbox", { name: "Unit price" }).first().waitFor();
   await fillOffer(p, OFFERS[i]);
   if (i === 0) await shot(p, "03-offer-form");
@@ -154,7 +145,7 @@ for (const loser of [pv[0], pv[1], pv[3], pv[4]]) {
   const r = await loser.evaluate(async (id) => (await fetch(`/api/trpc/project.get?input=${encodeURIComponent(JSON.stringify({ json: { id } }))}`)).status, PRJ);
   if (r === 200) throw new Error("a losing provider can open the project");
 }
-await buyer.locator("main").getByRole("link", { name: "Contract", exact: true }).click();
+await buyer.getByTestId("related-records").locator('a[data-rel="contract"]').click(); // the records bar above the hub
 await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(800);
 const ctrText = await buyer.locator("main").textContent();
 if (!ctrText.includes(TITLE)) throw new Error("contract page does not show the request title");
@@ -176,37 +167,44 @@ await prov.goto(`/provider/contracts/${CTR}`, { waitUntil: "networkidle" });
 await sign(prov, "Arctic Pro Technical Services LLC");
 await buyer.reload({ waitUntil: "networkidle" }); await buyer.waitForTimeout(600);
 const sigs = await buyer.locator("main").textContent();
-console.log("contract status:", (sigs.match(/LAB-CTR-\d{4}-\d+\s*(\w+)/) || [])[1], "| buyer signed:", /Client · Signed/.test(sigs), "| provider signed:", /Provider · Signed/.test(sigs));
+console.log("contract status:", (sigs.match(/LAB-CTR-\d{4}-\d+\s*([A-Za-z]+)/) || [])[1], "| buyer signed:", /Client · Signed/.test(sigs), "| provider signed:", /Provider · Signed/.test(sigs));
 await shot(buyer, "11-contract-signed");
 await prov.goto(`/provider/projects/${PRJ}`, { waitUntil: "networkidle" }); await prov.waitForTimeout(600);
 await prov.getByRole("button", { name: "Start work" }).click();
 await prov.waitForTimeout(400);
 if (await prov.getByRole("dialog").count()) await prov.getByRole("dialog").getByRole("button").filter({ hasText: /Start|Confirm/ }).last().click();
 await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(600);
-await prov.getByRole("tab", { name: "Milestones" }).click(); await prov.waitForTimeout(400);
+await prov.locator('[data-testid="hub-card-milestones"]').click(); await prov.waitForTimeout(400);
 async function confirmIfDialog(p, re = /Confirm|Accept|Submit|Send|Report|Yes|Start/) { await p.waitForTimeout(400); const d = p.getByRole("dialog"); if (await d.count()) { const tb = d.getByRole("textbox"); if (await tb.count()) await tb.first().fill("Work done as agreed; four units installed and tested."); await d.getByRole("button").filter({ hasText: re }).last().click(); await d.waitFor({ state: "hidden" }); } await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); }
 await prov.getByRole("button", { name: "Report complete" }).click();
 await confirmIfDialog(prov);
 await buyer.goto(`/app/projects/${PRJ}`, { waitUntil: "networkidle" });
-await buyer.getByRole("tab", { name: "Milestones" }).click(); await buyer.waitForTimeout(400);
-await buyer.getByRole("button", { name: "Review milestone" }).click();
+await buyer.locator('[data-testid="hub-card-milestones"]').click(); await buyer.waitForTimeout(400);
+await buyer.getByRole("button", { name: "Review milestone", exact: true }).click(); // the milestone's own button (the next-step card above has a longer name)
 await buyer.getByRole("dialog").getByRole("button", { name: "Accept milestone" }).click();
 await buyer.getByRole("dialog").waitFor({ state: "hidden" }); await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(500);
 await shot(buyer, "12-milestone-accepted");
 await prov.reload({ waitUntil: "networkidle" });
-await prov.getByRole("tab", { name: "Delivery & changes" }).click(); await prov.waitForTimeout(400);
+await prov.locator('[data-testid="hub-card-deliveries"], [data-testid="hub-card-changes"]').first().click(); await prov.waitForTimeout(400);
 await prov.getByRole("button", { name: "Submit delivery document" }).click();
 await prov.getByRole("dialog").getByRole("textbox", { name: "Delivery notes" }).fill("Four split units installed, piping insulated, old units removed, test run passed.");
 await prov.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
 await prov.getByRole("dialog").waitFor({ state: "hidden" }); await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(500);
 await buyer.reload({ waitUntil: "networkidle" });
-await buyer.getByRole("tab", { name: "Delivery & changes" }).click(); await buyer.waitForTimeout(500);
+await buyer.locator('[data-testid="hub-card-deliveries"], [data-testid="hub-card-changes"]').first().click(); await buyer.waitForTimeout(500);
 if (await buyer.getByRole("button", { name: "Submit delivery document" }).count()) throw new Error("buyer sees the provider's delivery button");
 await buyer.getByRole("button", { name: "Accept / reject" }).click();
+// nothing is preselected: pressing the button without a decision must not accept the work
 await buyer.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
+await buyer.getByRole("dialog").getByRole("alert").waitFor();
+await buyer.locator("#delivery-decision").click();
+await buyer.getByRole("option", { name: "Accept delivery and complete project" }).click();
+await buyer.getByRole("dialog").getByRole("button", { name: "Accept delivery" }).click();
 await buyer.getByRole("dialog").waitFor({ state: "hidden" }); await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(700);
-const prjStatus = (await buyer.locator("main").textContent()).match(/LAB-PRJ-\d{4}-\d+\s*([A-Za-z ]+?)E2E/)?.[1]?.trim();
-console.log("project status after delivery acceptance:", prjStatus);
+const prjStatus = (await buyer.locator("main").textContent()).match(/LAB-PRJ-\d{4}-\d+\s*([A-Za-z ]+?)(?:E2E|\s{2}|$)/)?.[1]?.trim();
+const trpcGet = (p, path, input) => p.evaluate(async ([path, input]) => (await (await fetch(`/api/trpc/${path}?input=${encodeURIComponent(JSON.stringify({ json: input }))}`)).json())?.result?.data?.json, [path, input]);
+const prjNow = await trpcGet(buyer, "project.get", { id: PRJ });
+console.log("project status after delivery acceptance:", prjNow?.status ?? prjNow?.project?.status ?? prjStatus);
 await shot(buyer, "13-project-completed");
 // provider invoices the contract value (labbio records it; no money moves)
 await prov.reload({ waitUntil: "networkidle" });
@@ -216,7 +214,7 @@ await prov.getByRole("dialog").waitFor({ state: "hidden" }); await prov.waitForL
 console.log("after invoice ->", prov.url().replace(/^https?:\/\/[^/]+/, ""));
 const INV = prov.url().match(/[0-9A-Z]{26}/)[0];
 await buyer.goto("/app/invoices", { waitUntil: "networkidle" }); await buyer.waitForTimeout(500);
-await buyer.getByRole("row", { name: /LAB-INV/ }).first().click(); await buyer.waitForTimeout(800);
+await buyer.locator(`main a[href*="${INV}"]`).first().click(); await buyer.waitForTimeout(800); // the invoice card in the list opens it
 console.log("invoice row opens ->", buyer.url().replace(/^https?:\/\/[^/]+/, ""));
 if (!buyer.url().includes(INV)) await buyer.goto(`/app/invoices/${INV}`, { waitUntil: "networkidle" });
 await buyer.waitForTimeout(500);
@@ -226,15 +224,15 @@ await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(500);
 await prov.goto(`/provider/invoices/${INV}`, { waitUntil: "networkidle" }); await prov.waitForTimeout(600);
 if (await prov.getByRole("button", { name: "Report a payment" }).count()) throw new Error("provider sees the buyer's report-payment button");
 await prov.getByRole("button", { name: "Confirm / reject" }).click(); await prov.waitForTimeout(500);
-{ const d = prov.getByRole("dialog"); await d.getByRole("button", { name: "Confirm" }).click(); await d.waitFor({ state: "hidden" }); }
+{ const d = prov.getByRole("dialog"); await prov.locator("#payment-decision").click(); await prov.getByRole("option", { name: "Confirm payment receipt" }).click(); await d.getByRole("button", { name: "Confirm" }).click(); await d.waitFor({ state: "hidden" }); }
 await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(500);
 const invTxt = await prov.locator("main").textContent();
 console.log("invoice paid:", /Paid/.test(invTxt), "| payment confirmed:", /Confirmed/.test(invTxt));
 await shot(prov, "14-invoice-paid");
 await buyer.goto(`/app/projects/${PRJ}`, { waitUntil: "networkidle" });
-await buyer.getByRole("tab", { name: "Invoices & reviews" }).click(); await buyer.waitForTimeout(500);
+await buyer.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await buyer.waitForTimeout(500);
 async function review(p, stars, comment) {
-  await p.getByRole("tab", { name: "Invoices & reviews" }).click(); await p.waitForTimeout(300);
+  await p.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await p.waitForTimeout(300);
   await p.getByRole("button", { name: "Leave a review" }).click();
   const d = p.getByRole("dialog", { name: "Leave a review" });
   await d.getByRole("button", { name: `${stars} out of 5` }).click();
@@ -254,15 +252,24 @@ const reqHead = (await buyer.locator("main").textContent()).slice(0, 400);
 const loserView = [];
 for (const i of [0, 1, 3, 4]) {
   await pv[i].goto("/provider/quotes", { waitUntil: "networkidle" }); await pv[i].waitForTimeout(400);
-  const row = pv[i].getByRole("row", { name: new RegExp(TAG) }).first();
+  const row = pv[i].locator("main a, main tr, main li").filter({ hasText: TAG }).first();
   loserView.push((await row.textContent()).match(/(Submitted|Not selected|Rejected|Lost|Closed|Awarded|Expired|Unsuccessful)[^A]*/)?.[0] ?? (await row.textContent()).slice(0, 120));
 }
 await prov.goto("/provider/quotes", { waitUntil: "networkidle" }); await prov.waitForTimeout(400);
-const winnerView = (await prov.getByRole("row", { name: new RegExp(TAG) }).first().textContent()).slice(0, 160);
+const winnerView = (await prov.locator("main a, main tr, main li").filter({ hasText: TAG }).first().textContent()).slice(0, 160);
 console.log("request page head:", reqHead.replace(/\s+/g, " ").slice(0, 200));
 console.log("losing providers see:", JSON.stringify(loserView));
 console.log("winner sees:", winnerView);
+// 4 units × AED 3,900, no installation line, plus 5% VAT = AED 16,380.00
+if (!winnerView.includes("16,380.00")) throw new Error("the accepted offer should total AED 16,380.00 (4 × 3,900 + VAT)");
 console.log("provider could review the buyer:", provHasReview > 0);
+// the four closing levels, as the central stage engine gives them to each side (one source for «معاملاتي», hub and counters)
+for (const [side, p, account] of [["buyer", buyer, "buyer"], ["provider", prov, "provider"]]) {
+  const st = await trpcGet(p, "transaction.state", { requestId: REQ, account });
+  const c = st?.parts?.[0]?.closing ?? st?.closing;
+  console.log(`${side} closing levels:`, JSON.stringify(c), "| reasons:", JSON.stringify(st?.parts?.[0]?.reasons ?? []));
+  if (!c || c.executionDone !== "yes" || c.acceptanceDone !== "yes" || c.financialClosed !== "yes") throw new Error(`${side}: execution, acceptance and money should all be closed after the confirmed payment`);
+}
 const errs = [buyer, ...pv].flatMap((p) => p.errs);
 console.log("page errors / 5xx during the run:", errs.length, JSON.stringify(errs.slice(0, 5)));
 console.log("E2E OK");

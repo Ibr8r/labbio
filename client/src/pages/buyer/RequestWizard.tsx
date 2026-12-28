@@ -121,8 +121,8 @@ export default function RequestWizard() {
             "The request is in another lifecycle stage"
           )}
           error={L(
-            "التعديل غير مسموح في هذه الحالة وفق الخادم.",
-            "Editing is not allowed in this lifecycle state under server rules."
+            "التعديل غير مسموح في هذه الحالة وفق المنصة.",
+            "Editing is not allowed in this lifecycle state under rules."
           )}
         />
       </>
@@ -252,6 +252,8 @@ function FormEditor({
     )
       base.categoryId = initialCategory;
     if (!initial && initialFlow === "professional" && query.get("invite") === "favorites") base.visibility = "invited";
+    // «مزاد عكسي» chosen in the quick request: the saved draft opens here with the auction settings to fill in
+    if (initial?.status === "draft" && query.get("mode") === "auction" && base.competitionMode === "rfq") base.competitionMode = "auction";
     return base;
   });
   const [savedAttachments, setSavedAttachments] = useState<
@@ -333,12 +335,12 @@ function FormEditor({
   );
   const policyHint = policyApplicable
     ? L(
-        "تنطبق سياسة موافقة على الشركة والميزانية الحالية. سيتحقق الخادم عند الإرسال.",
-        "An organization approval policy applies to this budget. The server checks it on submission."
+        "تنطبق سياسة موافقة على الشركة والميزانية الحالية. ستتحقق المنصة عند الإرسال.",
+        "An organization approval policy applies to this budget. The platform checks it on submission."
       )
     : L(
-        "يقرر الخادم ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
-        "The server decides whether internal approval is required under the organization policy and budget."
+        "تقرر المنصة ما إذا كان الطلب يحتاج موافقة داخلية وفق سياسة الشركة والميزانية.",
+        "The platform decides whether internal approval is required under the organization policy and budget."
       );
   const steps =
     flow === "quick"
@@ -624,6 +626,7 @@ function FormEditor({
       quotesDeadline: fromLocalInput(f.quotesDeadline)!,
       warrantyMonths: f.warrantyMonths ? Number(f.warrantyMonths) : undefined,
       paymentTerms: f.paymentTerms || undefined,
+      paymentPlan: f.paymentPlan,
       siteVisitRequired: f.siteVisitRequired,
       visitWindow: f.visitWindow || undefined,
       allowPartialAward: f.allowPartialAward,
@@ -996,8 +999,8 @@ function FormEditor({
             : L("نشر هذا الطلب؟", "Publish this request?")
         }
         description={L(
-          "سيطبق الخادم سياسات الصلاحيات والموافقات قبل النشر.",
-          "The server will apply permissions and approval policies before publishing."
+          "ستطبق المنصة سياسات الصلاحيات والموافقات قبل النشر.",
+          "The platform will apply permissions and approval policies before publishing."
         )}
         confirmLabel={L("تأكيد النشر", "Confirm publish")}
         onConfirm={() => handleSave("publish")}
@@ -1023,8 +1026,8 @@ function FormEditor({
         pending={action === "publish"}
         title={L("حفظ تعديلات الطلب", "Save request changes")}
         description={L(
-          "ستُنشأ نسخة جديدة وفق قواعد الخادم.",
-          "A new version will be created under server rules."
+          "ستُنشأ نسخة جديدة وفق قواعد المنصة.",
+          "A new version will be created under rules."
         )}
         confirmLabel={L("حفظ التعديلات", "Save changes")}
         onConfirm={() => {

@@ -36,6 +36,20 @@ export type DocLocale = "ar" | "en";
 
 export type BuiltDoc = { buffer: Buffer; filename: string };
 
+let logoPath: string | null | undefined;
+/** The brand lockup for document headers (server/assets/brand), or null to fall back to the name in text. */
+export function brandLogoFile(): string | null {
+  if (logoPath !== undefined) return logoPath;
+  const candidates = [
+    path.resolve(process.cwd(), "server/assets/brand/labibid-logo.png"),
+    path.resolve(process.cwd(), "assets/brand/labibid-logo.png"),
+    path.resolve(import.meta.dirname ?? "", "../assets/brand/labibid-logo.png"),
+    path.resolve(import.meta.dirname ?? "", "../../assets/brand/labibid-logo.png"),
+  ];
+  logoPath = candidates.find((c) => fs.existsSync(c)) ?? null;
+  return logoPath;
+}
+
 export function registerFonts(doc: Doc): void {
   doc.registerFont("Cairo", staticFont("Cairo-Regular.ttf"));
   doc.registerFont("CairoSemiBold", staticFont("Cairo-SemiBold.ttf"));
@@ -98,12 +112,15 @@ export function docHeader(
   doc.save();
   doc.fillColor("#10243D");
   // wordmark
-  doc.font(rtl ? "CairoBold" : "InterBold").fontSize(20);
-  const wm = ctx.brandName.toLowerCase();
-  doc.text(wm, left, left, { width, align: rtl ? "right" : "left", lineBreak: false });
-  const wmW = doc.widthOfString(wm);
-  const tealX = rtl ? left + width - wmW - 12 : left + wmW + 6;
-  doc.fillColor("#0D9488").circle(tealX, left + 9, 3).fill();
+  const logo = brandLogoFile();
+  if (logo) {
+    // the LabiBid lockup (2000x821), 24pt high, on the reading side
+    const h = 24, w = (h * 2000) / 821;
+    doc.image(logo, rtl ? left + width - w : left, left - 2, { width: w, height: h });
+  } else {
+    doc.font(rtl ? "CairoBold" : "InterBold").fontSize(20);
+    doc.text(ctx.brandName, left, left, { width, align: rtl ? "right" : "left", lineBreak: false });
+  }
   doc.fillColor("#10243D");
   let y = left + 30;
   const h1 = drawParagraph(doc, p.title, left, y, width, { font, bold: true, size: 16, color: "#10243D", align, rtl });

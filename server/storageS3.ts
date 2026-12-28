@@ -1,6 +1,6 @@
 /**
  * Direct S3 storage (AWS S3, or any S3-compatible store such as Cloudflare R2 or MinIO).
- * Used instead of the Manus Forge gateway when S3_BUCKET is set. Objects keep the same keys
+ * Used when S3_BUCKET is set. Objects keep the same keys
  * (public/..., private/...), so files copied from the old store keep working.
  *
  *   S3_BUCKET        bucket name (required to enable)

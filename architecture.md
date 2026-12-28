@@ -1,7 +1,7 @@
 # labbio — Architecture
 
-## Stack (template `web-db-user`, Manus-managed)
-React 19 + Vite + Tailwind CSS 4 + wouter 3 + tRPC 11 (superjson, httpBatchLink `/api/trpc`) + Express 4 server (`server/_core/index.ts`) + Drizzle ORM on MySQL/TiDB (ULID ids, decimal money strings, no FKs — application-level integrity + row locks). Manus OAuth login (`startLogin()` from `client/src/const.ts`). Private object storage for files. PDF via pdfkit + bidi-js + fontkit with Cairo/Inter fonts in `server/assets/fonts`.
+## Stack
+React 19 + Vite + Tailwind CSS 4 + wouter 3 + tRPC 11 (superjson, httpBatchLink `/api/trpc`) + Express 4 server (`server/_core/index.ts`) + Drizzle ORM on MySQL/TiDB (ULID ids, decimal money strings, no FKs — application-level integrity + row locks). Sign-in by one-time email or SMS code (`/login`). Private object storage for files. PDF via pdfkit + bidi-js + fontkit with Cairo/Inter fonts in `server/assets/fonts`.
 
 ## Folders
 ```
@@ -62,4 +62,4 @@ Candidate styles (sampled): (1) "Civic ledger" — institutional editorial, rule
 - Signature brand color: teal #0D9488.
 
 ## Key decisions (see docs/decisions.md)
-Manus OAuth only (no passwords/SMS/UAE PASS). Manual payment reporting + confirmation instead of PSP. Contact filter + alias pre-award. Sealed data masked in server responses. Auction bids row-locked + idempotency key. AI assistant OFF by default. Public provider directory not built (anonymity). Regulated categories flagged from seed, contracting disabled until reviewed.
+Sign-in by one-time email or SMS code (no passwords; UAE PASS not connected). Manual payment reporting + confirmation instead of PSP. Contact filter + alias pre-award. Sealed data masked in server responses. Auction bids row-locked + idempotency key. AI assistant OFF by default. Public provider directory not built (anonymity). Regulated categories flagged from seed, contracting disabled until reviewed.

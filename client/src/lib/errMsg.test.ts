@@ -21,4 +21,10 @@ describe("errMsg in Arabic", () => {
     expect(errMsg(trpcErr("Some message nobody translated", "BAD_REQUEST"))).not.toMatch(/[A-Za-z]{3}/);
     expect(errMsg(new Error("Upload failed"))).toBe("تعذّر رفع الملف");
   });
+  it("an input check with its own message says what to fix (payment stage without a name)", () => {
+    const list = JSON.stringify([{ code: "too_small", path: ["paymentPlan", "stages", 1, "label"], message: "Each payment stage needs a name of at least 2 characters" }]);
+    expect(errMsg(trpcErr(list, "BAD_REQUEST"))).toBe("اكتب اسماً لكل دفعة، من حرفين على الأقل");
+    // a default check message still gives the general "check the fields" text
+    expect(errMsg(trpcErr(JSON.stringify([{ code: "too_small", message: "String must contain at least 2 character(s)" }]), "BAD_REQUEST"))).not.toMatch(/[A-Za-z]{3}/);
+  });
 });

@@ -108,7 +108,8 @@ describe("reverse auction rules", () => {
   it("never lets a confirmed bid be raised", () => {
     const prev = { providerUserId: 1, amount: "5000" };
     expect(checkBid(base, prev, "5100", t("10:30:00"))).toMatchObject({ ok: false, code: "SAME_PROVIDER_HIGHER" });
-    expect(checkBid(base, prev, "5000", t("10:30:00"))).toMatchObject({ ok: false });
+    // the same amount again gets its own message, not "cannot be raised"
+    expect(checkBid(base, prev, "5000", t("10:30:00"))).toMatchObject({ ok: false, code: "SAME_AS_CURRENT" });
   });
   it("enforces min/max bid on first bid", () => {
     expect(checkBid({ ...base, maxBid: "4000" }, null, "4500", t("10:30:00"))).toMatchObject({ ok: false, code: "ABOVE_MAX_BID" });

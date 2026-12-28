@@ -48,3 +48,8 @@ export function tallyLossReasons(stored: ReadonlyArray<string | null | undefined
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || LOSS_REASONS.indexOf(a[0]) - LOSS_REASONS.indexOf(b[0])).map(([code, count]) => ({ code, count }));
   return { lost: stored.length, explained, top };
 }
+
+/** The reasons shown to one losing offer: "price" is not a reason for the offer that had the lowest price of all. */
+export function lossReasonsFor(codes: LossReason[], position: { priceRank: number } | null): LossReason[] {
+  return position?.priceRank === 1 ? codes.filter((c) => c !== "price") : codes;
+}

@@ -298,7 +298,7 @@ function OrganizationsContent() {
               <ErrorState error={orgsQ.error} onRetry={() => void orgsQ.refetch()} />
             ) : (
               <>
-                <DataTable
+                <DataTable mobileCards
                   data={orgsQ.data?.items}
                   columns={orgColumns}
                   rowKey={(o) => o.id}
@@ -337,7 +337,7 @@ function OrganizationsContent() {
             ) : expiryQ.error ? (
               <ErrorState error={expiryQ.error} onRetry={() => void expiryQ.refetch()} />
             ) : (
-              <DataTable
+              <DataTable mobileCards
                 data={expiryQ.data}
                 columns={expiryColumns}
                 rowKey={(p) => p.id}

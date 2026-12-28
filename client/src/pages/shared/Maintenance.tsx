@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AddToCalendar } from "@/components/app/CalendarShare";
 import { Link } from "wouter";
 import { CalendarClock, ClipboardCheck, Siren, Wrench } from "lucide-react";
 import { toast } from "sonner";
@@ -68,7 +69,9 @@ export function MaintenancePanel({ projectId, base }: { projectId: string; base:
       : <Note className="mt-4">{L("بانتظار موافقة العميل. تُجدول الزيارات بعد القبول.", "Awaiting the client's approval. Visits are scheduled once accepted.")}</Note>)}
 
     {d.visits.length > 0 && <div className="mt-6">
-      <h3 className="mb-2 flex items-center gap-2 font-semibold"><CalendarClock className="size-4" aria-hidden />{L("الزيارات", "Visits")}</h3>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 font-semibold"><CalendarClock className="size-4" aria-hidden />{L("الزيارات", "Visits")}</h3>
+        <AddToCalendar testId="visits-calendar" filename={`maintenance-${plan.id}`} calName={L("زيارات الصيانة", "Maintenance visits")} label={L("أضف الزيارات إلى تقويمي", "Add visits to my calendar")}
+          events={d.visits.filter((v) => v.status === "scheduled" && new Date(v.dueDate).getTime() > Date.now() - 86400_000).map((v) => ({ uid: `mv-${v.id}`, title: `${v.kind === "callout" ? L("زيارة طوارئ", "Call-out visit") : L("زيارة صيانة", "Maintenance visit")} #${v.seq}`, start: new Date(v.dueDate), allDay: v.kind !== "callout", url: window.location.href }))} /></div>
       <ul className="divide-y divide-border rounded-xl border border-border text-sm">
         {d.visits.map((v) => <li key={v.id} className="flex flex-wrap items-center gap-2 p-3">
           <Num className="w-8 text-muted-foreground">#{v.seq}</Num>

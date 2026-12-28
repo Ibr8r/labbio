@@ -1,5 +1,6 @@
 import { trpc } from "@/lib/trpc";
-import { COOKIE_NAME, UNAUTHED_ERR_MSG } from "@shared/const";
+import { UNAUTHED_ERR_MSG } from "@shared/const";
+import { onSignOutElsewhere } from "@/lib/authSync";
 import { reauthLink } from "./lib/reauth";
 import { ReauthDialog } from "./components/app/ReauthDialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { getQueryKey } from "@trpc/react-query";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
-import { startLogin } from "./const";
+import { viewAsHeader } from "./lib/viewAs";
 import { I18nProvider, useI18n } from "./i18n";
 import { Toaster } from "./components/ui/sonner";
 import "./index.css";
@@ -63,21 +64,8 @@ const trpcClient = trpc.createClient({
       url: "/api/trpc",
       transformer: superjson,
       headers() {
-        // Preview fallback: when the browser blocks iframe cookies (Safari ITP / private mode / WebView)
-        // the runtime mirrors the session into sessionStorage; forward it as a Bearer token.
         const acc = requestAccountHeader();
-        try {
-          const raw = sessionStorage.getItem("manus-cookie");
-          if (raw) {
-            const prefix = `${COOKIE_NAME}=`;
-            const pair = raw.split(";").find((s) => s.trim().startsWith(prefix));
-            const token = pair?.trim().slice(prefix.length);
-            if (token) return { ...acc, Authorization: `Bearer ${token}` };
-          }
-        } catch {
-          /* sessionStorage unavailable */
-        }
-        return acc;
+        return { ...acc, ...viewAsHeader() };
       },
       fetch(input, init) {
         return globalThis.fetch(input, { ...(init ?? {}), credentials: "include" });
@@ -89,8 +77,18 @@ const trpcClient = trpc.createClient({
 function Toasts() {
   const { theme } = { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" } as { theme: "light" | "dark" };
   const { dir, locale } = useI18n();
-  return <Toaster theme={theme} dir={dir} position={dir === "rtl" ? "bottom-left" : "bottom-right"} richColors closeButton toastOptions={{ duration: 5000, className: locale === "ar" ? "font-arabic" : "" }} />;
+  // under the header: the bottom of the page holds the save and submit buttons, which a message must not cover
+  return <Toaster theme={theme} dir={dir} position="top-center" offset={72} mobileOffset={72} richColors closeButton toastOptions={{ duration: 5000, className: locale === "ar" ? "font-arabic" : "" }} />;
 }
+
+// older builds copied the signed-in person's details into browser storage: remove that copy
+try { localStorage.removeItem("manus-runtime-user-info"); } catch { /* storage unavailable */ }
+
+// another tab signed out: drop this tab's cached data and reload, so it shows the signed-out page (or the public page) at once
+onSignOutElsewhere(() => {
+  queryClient.clear();
+  window.location.reload();
+});
 
 createRoot(document.getElementById("root")!).render(
   <I18nProvider>

@@ -1,5 +1,8 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { orgState } from "./accountStatus";
+import { assertRecentlyConfirmed } from "./auth/reauth";
+import { resetTotpFor, totpEnabledUserIds } from "./auth/totp";
+import { dayToStored } from "../../shared/dateOnly";
 import { catalogNameKey, normalizeSearch } from "./catalogLinks";
 import { z } from "zod";
 import { normalizeRegNo } from "./companyProfile";
@@ -8,16 +11,16 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { boardSummary, loadAccountsBoard, remindAccount } from "./accountsBoard";
 import { privacyAdminProcedures } from "./privacy";
-import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
+import { actorProcedure, audit, actorLabel, badRequest, db, getSettings, invalidateFlags, invalidateSettings, newId, notFound, notify, pageInput, paged, rateLimit, staffProcedure, staffUserIds, type AnnouncementBanner, type DbOrTx, textMatch, likeTerm } from "./core";
+import { followRequest } from "./transitions";
 import { FLAG_EXTERNAL_REQUIREMENTS, FLAGS } from "../domain/constants";
 import { emailSendingConfigured, missingEmailSettings } from "./email/send";
 import { missingSmsSettings, smsSendingConfigured } from "./sms/send";
 import { normalizeUaeMobile } from "./auth/phoneNumber";
 import { invalidateCatalog } from "./catalog";
-import { evaluateMatches, invalidateMatchCache, loadMatchData, loadMatchRules } from "./requests";
+import { evaluateMatches, invalidateMatchCache, loadCategoryChain, loadMatchData, loadMatchRules, matchProviders, notifyMatched, snapshotRequest } from "./requests";
 import { DEFAULT_MATCH_RULES } from "../domain/matching";
 import { sweepDeadlines } from "./workers";
-import { listLLMModels } from "../_core/llm";
 import { getAiProvider } from "./ai/provider";
 import { loadQueue, providerDocsWhere, syncDerivedVerification, verificationSourceOf, waitSummary } from "./verification";
 
@@ -26,7 +29,7 @@ const num = (r: unknown, i = 0) => Number((r as unknown as [Array<Record<string,
 const BROADCAST_SEGMENTS = ["all_active", "buyers", "providers_all", "providers_verified", "providers_unverified", "suppliers"] as const;
 type BroadcastSegment = (typeof BROADCAST_SEGMENTS)[number];
 
-async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: BroadcastSegment, emirateCode?: string): Promise<number[]> {
+export async function resolveBroadcastRecipients(d: ReturnType<typeof db>, segment: BroadcastSegment, emirateCode?: string): Promise<number[]> {
   const activeUsers = await d.select({ id: s.users.id }).from(s.users).where(eq(s.users.status, "active"));
   const activeSet = new Set(activeUsers.map((u) => u.id));
   if (!activeSet.size) return [];
@@ -112,16 +115,89 @@ async function sameLicence(d: ReturnType<typeof db>, licenseNo: string | null | 
   ];
 }
 
+const auditFilter = {
+  entityType: z.string().max(40).optional(), entityId: z.string().max(60).optional(), action: z.string().max(80).optional(),
+  actorUserId: z.number().int().optional(), from: z.date().optional(), to: z.date().optional(),
+};
+function auditWhere(input: { entityType?: string; entityId?: string; action?: string; actorUserId?: number; from?: Date; to?: Date }) {
+  const conds = [];
+  if (input.entityType) conds.push(eq(s.auditLogs.entityType, input.entityType));
+  if (input.entityId) conds.push(eq(s.auditLogs.entityId, input.entityId));
+  if (input.action) conds.push(sql`${s.auditLogs.action} LIKE ${input.action + "%"}`);
+  if (input.actorUserId) conds.push(eq(s.auditLogs.actorUserId, input.actorUserId));
+  if (input.from) conds.push(gte(s.auditLogs.createdAt, input.from));
+  if (input.to) conds.push(lt(s.auditLogs.createdAt, input.to));
+  return conds.length ? and(...conds) : undefined;
+}
+/** The actor's name and account number beside each audit row, so staff read people, not ids. */
+async function withActorNames<T extends { actorUserId: number | null }>(rows: T[]) {
+  const ids = [...new Set(rows.map((r) => r.actorUserId).filter((v): v is number => typeof v === "number"))];
+  const people = ids.length ? await db().select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, ids)) : [];
+  const byId = new Map(people.map((p) => [p.id, p]));
+  return rows.map((r) => ({ ...r, actorName: r.actorUserId ? byId.get(r.actorUserId)?.name ?? null : null, actorAccountNo: r.actorUserId ? byId.get(r.actorUserId)?.accountNo ?? null : null }));
+}
+
+/**
+ * What was reported, so staff judge without hunting for it: a short excerpt, its owner, and where it lives
+ * (request number, conversation). Only staff with moderation rights read this list.
+ */
+async function withModerationTargets<T extends { reporterUserId: number; targetType: string; targetId: string; subjectType?: string | null; subjectId?: string | null }>(rows: T[]) {
+  const d = db();
+  // «حارتي» items (reported as their author, with the item named in subjectType/subjectId)
+  const sub = (k: string) => [...new Set(rows.filter((r) => r.subjectType === k && r.subjectId).map((r) => r.subjectId!))];
+  const [hl, hq, ha] = await Promise.all([
+    sub("hood_listing").length ? d.select({ id: s.hoodListings.id, body: s.hoodListings.title, more: s.hoodListings.description, status: s.hoodListings.status }).from(s.hoodListings).where(inArray(s.hoodListings.id, sub("hood_listing"))) : [],
+    sub("hood_question").length ? d.select({ id: s.hoodQuestions.id, body: s.hoodQuestions.body, status: s.hoodQuestions.status }).from(s.hoodQuestions).where(inArray(s.hoodQuestions.id, sub("hood_question"))) : [],
+    sub("hood_answer").length ? d.select({ id: s.hoodAnswers.id, body: s.hoodAnswers.body, status: s.hoodAnswers.status }).from(s.hoodAnswers).where(inArray(s.hoodAnswers.id, sub("hood_answer"))) : [],
+  ]);
+  const subject = (r: T) => {
+    if (!r.subjectType || !r.subjectId) return null;
+    const x = (r.subjectType === "hood_listing" ? hl : r.subjectType === "hood_question" ? hq : ha).find((y) => y.id === r.subjectId) as { body: string; more?: string | null; status: string } | undefined;
+    return { type: r.subjectType, id: r.subjectId, found: Boolean(x), excerpt: x ? [x.body, x.more].filter(Boolean).join(" — ").slice(0, 280) : null, status: x?.status ?? null };
+  };
+  const ids = (t: string) => [...new Set(rows.filter((r) => r.targetType === t).map((r) => r.targetId))];
+  const [msgs, revs, quotes, reqs, files] = await Promise.all([
+    ids("message").length ? d.select({ id: s.messages.id, body: s.messages.body, owner: s.messages.senderUserId, conversationId: s.messages.conversationId }).from(s.messages).where(inArray(s.messages.id, ids("message"))) : [],
+    ids("review").length ? d.select({ id: s.reviews.id, body: s.reviews.comment, owner: s.reviews.authorUserId, rating: s.reviews.rating, requestId: s.reviews.requestId }).from(s.reviews).where(inArray(s.reviews.id, ids("review"))) : [],
+    ids("quotation").length ? d.select({ id: s.quotations.id, ref: s.quotations.quoteNo, owner: s.quotations.providerUserId, requestId: s.quotations.requestId }).from(s.quotations).where(inArray(s.quotations.id, ids("quotation"))) : [],
+    ids("request").length ? d.select({ id: s.serviceRequests.id, ref: s.serviceRequests.requestNo, body: s.serviceRequests.title, owner: s.serviceRequests.buyerUserId }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, ids("request"))) : [],
+    ids("attachment").length ? d.select({ id: s.attachments.id, body: s.attachments.displayName, owner: s.attachments.ownerUserId, requestId: s.attachments.requestId }).from(s.attachments).where(inArray(s.attachments.id, ids("attachment"))) : [],
+  ]);
+  const userTargets = rows.filter((r) => r.targetType === "user").map((r) => Number(r.targetId)).filter(Number.isFinite);
+  const owners = [...msgs, ...revs, ...quotes, ...reqs, ...files].map((x) => x.owner).filter((v): v is number => typeof v === "number");
+  const uids = [...new Set([...rows.map((r) => r.reporterUserId), ...userTargets, ...owners])];
+  const people = uids.length ? await d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, uids)) : [];
+  const person = (id: number | null | undefined) => (id ? people.find((p) => p.id === id) ?? { id, name: null, accountNo: null } : null);
+  const reqIds = [...new Set([...revs, ...quotes, ...files].map((x) => x.requestId).filter((v): v is string => !!v))];
+  const reqNos = reqIds.length ? await d.select({ id: s.serviceRequests.id, ref: s.serviceRequests.requestNo }).from(s.serviceRequests).where(inArray(s.serviceRequests.id, reqIds)) : [];
+  const reqNo = (id: string | null | undefined) => (id ? reqNos.find((r) => r.id === id)?.ref ?? null : null);
+  const clip = (v: string | null | undefined) => (v ? (v.length > 280 ? `${v.slice(0, 280)}…` : v) : null);
+  return rows.map((r) => {
+    let target: { excerpt: string | null; owner: ReturnType<typeof person>; requestNo: string | null; conversationId: string | null; rating: number | null; found: boolean };
+    const none = { excerpt: null, owner: null, requestNo: null, conversationId: null, rating: null, found: false };
+    if (r.targetType === "message") { const m = msgs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), conversationId: m.conversationId } : none; }
+    else if (r.targetType === "review") { const m = revs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), rating: m.rating, requestNo: reqNo(m.requestId) } : none; }
+    else if (r.targetType === "quotation") { const m = quotes.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: m.ref, owner: person(m.owner), requestNo: reqNo(m.requestId) } : none; }
+    else if (r.targetType === "request") { const m = reqs.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: clip(m.body), owner: person(m.owner), requestNo: m.ref } : none; }
+    else if (r.targetType === "attachment") { const m = files.find((x) => x.id === r.targetId); target = m ? { ...none, found: true, excerpt: m.body, owner: person(m.owner), requestNo: reqNo(m.requestId) } : none; }
+    else { const u = person(Number(r.targetId)); target = u ? { ...none, found: true, owner: u } : none; }
+    const subj = subject(r);
+    if (subj?.excerpt) target = { ...target, excerpt: subj.excerpt };
+    return { ...r, reporter: person(r.reporterUserId), target, subject: subj };
+  });
+}
+
 export const adminRouter = router({
   ...privacyAdminProcedures,
   aiStatus: staffProcedure("ai.manage").query(async () => {
     const configured = getAiProvider();
-    try {
-      const catalog = await listLLMModels();
-      return { provider: configured.name, model: configured.model, available: catalog.data.some((model) => model.id === configured.model), checkedAt: new Date().toISOString() };
-    } catch {
-      return { provider: configured.name, model: configured.model, available: false, checkedAt: new Date().toISOString() };
-    }
+    const { askClaudeEnabled, askClaudeModel } = await import("./askClaude");
+    // no paid call just to check: "available" means a provider and key are set, not that a request succeeded
+    return {
+      provider: configured.name, model: configured.model || null, available: configured.configured,
+      askLabiBid: { enabled: askClaudeEnabled(), model: askClaudeEnabled() ? askClaudeModel() : null },
+      checkedAt: new Date().toISOString(),
+    };
   }),
 
   /** Real-data dashboard (no fabricated numbers). */
@@ -230,12 +306,27 @@ export const adminRouter = router({
     });
   }),
 
-  reviewDocument: staffProcedure("verification.review").input(z.object({ documentId: z.string().max(26), decision: z.enum(["approved", "rejected", "quarantined"]), note: z.string().max(500).optional() })).mutation(async ({ ctx, input }) => {
+  /**
+   * One document: approve, reject or quarantine. On approval staff record the expiry date printed on the document
+   * (required for insurance; optional for the rest) so reminders go out before it lapses. Approving an approved
+   * document again only corrects its date.
+   */
+  reviewDocument: staffProcedure("verification.review").input(z.object({ documentId: z.string().max(26), decision: z.enum(["approved", "rejected", "quarantined"]), note: z.string().max(500).optional(), expiresOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable() })).mutation(async ({ ctx, input }) => {
     const d = db();
     const doc = (await d.select().from(s.verificationDocuments).where(eq(s.verificationDocuments.id, input.documentId)).limit(1))[0];
     if (!doc) throw notFound("Document");
-    await d.update(s.verificationDocuments).set({ status: input.decision, reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.note ?? null }).where(eq(s.verificationDocuments.id, doc.id));
-    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `verification_document.${input.decision}`, entityType: "verification_document", entityId: doc.id, reason: input.note ?? null });
+    let expiresAt: Date | null | undefined;
+    if (input.decision === "approved") {
+      if (input.expiresOn) {
+        // end of that day in the UAE
+        expiresAt = new Date(`${input.expiresOn}T23:59:59+04:00`);
+        if (Number.isNaN(expiresAt.getTime())) throw badRequest("Invalid expiry date");
+        if (expiresAt.getTime() <= Date.now()) throw badRequest("The document has already expired: ask for a valid one instead of approving it");
+        if (expiresAt.getTime() > Date.now() + 10 * 366 * 86400_000) throw badRequest("Check the expiry date: it is more than ten years away");
+      } else if (doc.type === "insurance" && !doc.expiresAt) throw badRequest("Enter the insurance expiry date shown on the document");
+    }
+    await d.update(s.verificationDocuments).set({ status: input.decision, reviewedByUserId: ctx.actor.user.id, reviewedAt: new Date(), reviewNote: input.note ?? null, ...(expiresAt !== undefined ? { expiresAt } : {}) }).where(eq(s.verificationDocuments.id, doc.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: `verification_document.${input.decision}`, entityType: "verification_document", entityId: doc.id, reason: input.note ?? null, ...(expiresAt !== undefined ? { before: { expiresAt: doc.expiresAt }, after: { expiresAt } } : {}) });
     return { ok: true };
   }),
 
@@ -263,6 +354,7 @@ export const adminRouter = router({
   }),
 
   setUserStatus: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), status: z.enum(["active", "suspended", "closed"]), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (input.userId === a.user.id) throw badRequest("You cannot change your own status");
     const d = db();
@@ -312,6 +404,7 @@ export const adminRouter = router({
   setAccountStatus: staffProcedure("users.manage")
     .input(z.object({ userId: z.number().int().positive(), account: z.string().regex(/^(buyer|provider|org:[0-9A-Z]{26})$/), status: z.enum(["active", "suspended"]), reason: z.string().trim().min(3).max(400) }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       const a = ctx.actor;
       const d = db();
       return d.transaction(async (tx) => {
@@ -360,6 +453,7 @@ export const adminRouter = router({
     }),
 
   grantStaffRole: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), role: z.enum(["support", "supervisor", "super_admin"]), grant: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (!a.platformAdmin) throw badRequest("Only a platform admin can change staff roles");
     if (input.userId === a.user.id) throw badRequest("You cannot change your own staff role");
@@ -370,6 +464,44 @@ export const adminRouter = router({
       await d.execute(sql`UPDATE user_roles SET status='suspended' WHERE userId=${input.userId} AND role=${input.role} AND orgId IS NULL`);
     }
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.grant ? "staff.grant" : "staff.revoke", entityType: "user", entityId: String(input.userId), reason: input.reason, after: { role: input.role } });
+    return { ok: true };
+  }),
+
+  /* ------------------------------------------------- staff two-step verification */
+  /** Staff and whether each has two-step verification on (names and roles only). */
+  staffSecurity: staffProcedure("users.manage").query(async () => {
+    const d = db();
+    const ids = await staffUserIds(d, ["support", "supervisor", "super_admin"]);
+    if (!ids.length) return { staff: [] };
+    const [users, roles, on] = await Promise.all([
+      d.select({ id: s.users.id, name: s.users.name, accountNo: s.users.accountNo, role: s.users.role, lastSignedIn: s.users.lastSignedIn }).from(s.users).where(inArray(s.users.id, ids)),
+      d.select({ userId: s.userRoles.userId, role: s.userRoles.role }).from(s.userRoles).where(and(inArray(s.userRoles.userId, ids), eq(s.userRoles.status, "active"), inArray(s.userRoles.role, ["support", "supervisor", "super_admin"]))),
+      totpEnabledUserIds(),
+    ]);
+    return { staff: users.map((u) => ({ ...u, staffRoles: [...roles.filter((r) => r.userId === u.id).map((r) => String(r.role)), ...(u.role === "admin" ? ["admin"] : [])], totp: on.has(u.id) })) };
+  }),
+
+  /** A platform admin resets another staff member's two-step verification (lost phone). */
+  resetStaffTotp: staffProcedure("users.manage").input(z.object({ userId: z.number().int().positive(), reason: z.string().trim().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
+    if (!ctx.actor.platformAdmin) throw badRequest("Only a platform admin can reset another staff member's two-step verification");
+    if (input.userId === ctx.actor.user.id) throw badRequest("Turn your own verification off from your security page");
+    await resetTotpFor(input.userId);
+    await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "auth.totp_reset", entityType: "user", entityId: String(input.userId), reason: input.reason });
+    return { ok: true };
+  }),
+
+  /** Makes two-step verification compulsory for all staff (or not). Only someone who has it on can turn it on,
+   *  so the platform admin cannot lock themselves out. */
+  setStaffTotpRequired: staffProcedure("settings.manage").input(z.object({ required: z.boolean(), reason: z.string().trim().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx);
+    if (!ctx.actor.platformAdmin) throw badRequest("Only a platform admin can change this");
+    if (input.required && !(await totpEnabledUserIds()).has(ctx.actor.user.id)) throw badRequest("Turn on your own two-step verification first");
+    const d = db();
+    const before = (await getSettings()).platform as { requireStaffTotp?: boolean };
+    await d.execute(sql`UPDATE system_settings SET value = JSON_SET(value, '$.requireStaffTotp', ${input.required ? sql`true` : sql`false`}) WHERE \`key\` = 'platform' AND JSON_VALID(value)`);
+    invalidateSettings();
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "settings.staff_totp_required", entityType: "system_setting", entityId: "platform", before: { requireStaffTotp: before.requireStaffTotp === true }, after: { requireStaffTotp: input.required }, reason: input.reason });
     return { ok: true };
   }),
 
@@ -391,11 +523,11 @@ export const adminRouter = router({
       grab(sql`SELECT c.path, COUNT(*) c FROM service_requests x JOIN categories c ON c.id = x.categoryId WHERE x.status IN ('pending_approval','published','closed','in_progress') GROUP BY c.path`),
       grab(sql`SELECT c.path, COUNT(*) c FROM supplier_products x JOIN categories c ON c.id = x.categoryId GROUP BY c.path`),
     ]) : [[], [], [], []];
-    const under = (list: Array<{ path: string; c: number }>, path: string) => list.reduce((n, r) => (r.path === path || r.path.startsWith(`${path}/`) ? n + Number(r.c) : n), 0);
+    const under = (list: Array<{ path: string; c: number }>, path: string) => list.reduce((n, r) => (r.path === path || r.path.startsWith(`${path}/`) || r.path.startsWith(`${path}.`) ? n + Number(r.c) : n), 0);
     return rows.map((c) => ({ ...c, childCount: cm.get(c.id) ?? 0, providerCount: under(prov, c.path), requestCount: under(reqAll, c.path), openRequestCount: under(reqOpen, c.path), productCount: under(prod, c.path) }));
   }),
 
-  saveCategory: staffProcedure("catalog.manage").input(z.object({ canonicalId: z.string().max(26).nullable().optional(), allowSimilarName: z.boolean().default(false), id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0) })).mutation(async ({ ctx, input }) => {
+  saveCategory: staffProcedure("catalog.manage").input(z.object({ canonicalId: z.string().max(26).nullable().optional(), allowSimilarName: z.boolean().default(false), id: z.string().max(26).optional(), parentId: z.string().max(26).nullable().optional(), slug: z.string().min(2).max(160).regex(/^[a-z0-9-]+$/), nameAr: z.string().min(2).max(200), nameEn: z.string().min(2).max(200), descriptionAr: z.string().max(4000).optional(), descriptionEn: z.string().max(4000).optional(), icon: z.string().max(60).optional(), requiresLicense: z.boolean().default(false), isRegulated: z.boolean().default(false), regulatedReason: z.string().max(300).optional(), isActive: z.boolean().default(true), sortOrder: z.number().int().default(0), licenceAr: z.string().max(400).nullable().optional(), licenceEn: z.string().max(400).nullable().optional(), groupId: z.string().max(26).nullable().optional(), aliases: z.array(z.string().trim().min(1).max(80)).max(40).optional() })).mutation(async ({ ctx, input }) => {
     const a = ctx.actor;
     const d = db();
     return d.transaction(async (tx) => {
@@ -408,11 +540,17 @@ export const adminRouter = router({
         if (input.id) {
           const current = (await tx.select({ path: s.categories.path }).from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
           if (!current) throw notFound("Category");
-          if (parent.id === input.id || parent.path === current.path || parent.path.startsWith(`${current.path}/`)) throw badRequest("A category cannot be moved below itself or its descendant");
+          if (parent.id === input.id || parent.path === current.path || parent.path.startsWith(`${current.path}/`) || parent.path.startsWith(`${current.path}.`)) throw badRequest("A category cannot be moved below itself or its descendant");
         }
         level = parent.level + 1;
         path = `${parent.path}/${input.slug}`;
       }
+      // editing in place (same parent): the category keeps its path (taxonomy paths such as 01.05.01 stay stable)
+      if (input.id) {
+        const current = (await tx.select({ path: s.categories.path, parentId: s.categories.parentId }).from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+        if (current && (current.parentId ?? null) === (input.parentId ?? null)) path = current.path;
+      }
+      if (input.requiresLicense && !(input.licenceAr?.trim() && input.licenceEn?.trim())) throw badRequest("Say which licence is needed, in Arabic and English");
       // duplicates: the same service name twice is refused unless it is saved as a link to the existing service,
       // or staff confirm the scope is different
       if (input.canonicalId) {
@@ -426,7 +564,9 @@ export const adminRouter = router({
         const dup = others.find((o) => o.id !== input.id && !o.canonicalId && (catalogNameKey(o.nameAr) === keyAr || catalogNameKey(o.nameEn) === keyEn));
         if (dup) throw badRequest(`DUPLICATE_SERVICE:${dup.id}: "${dup.nameEn}" already exists (${dup.path}). Link to it, or confirm that the scope is different.`);
       }
-      const vals = { ...(input.canonicalId !== undefined ? { canonicalId: input.canonicalId } : {}), parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder };
+      const vals = { ...(input.canonicalId !== undefined ? { canonicalId: input.canonicalId } : {}), parentId: input.parentId ?? null, level, path, slug: input.slug, nameAr: input.nameAr, nameEn: input.nameEn, descriptionAr: input.descriptionAr ?? null, descriptionEn: input.descriptionEn ?? null, icon: input.icon ?? null, requiresLicense: input.requiresLicense, isRegulated: input.isRegulated, regulatedReason: input.isRegulated ? input.regulatedReason ?? null : null, isActive: input.isActive, sortOrder: input.sortOrder,
+        ...(input.licenceAr !== undefined ? { licenceAr: input.requiresLicense ? input.licenceAr : null } : {}), ...(input.licenceEn !== undefined ? { licenceEn: input.requiresLicense ? input.licenceEn : null } : {}),
+        ...(input.groupId !== undefined ? { groupId: level === 1 ? input.groupId : null } : {}), ...(input.aliases !== undefined ? { aliases: input.aliases.length ? [...new Set(input.aliases)] : null } : {}) };
       let id = input.id;
       if (id) {
         const before = (await tx.select().from(s.categories).where(eq(s.categories.id, id)).limit(1))[0];
@@ -478,6 +618,85 @@ export const adminRouter = router({
     return { ok: true };
   }),
 
+  /**
+   * Archive a category: hidden from every new choice (requests, specialties, search) and kept, with the records that
+   * use it, for history. Never deleted. Restoring brings it back as it was.
+   */
+  archiveCategory: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), archived: z.boolean(), reason: z.string().trim().max(300).optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const cat = (await d.select().from(s.categories).where(eq(s.categories.id, input.id)).limit(1))[0];
+    if (!cat) throw notFound("Category");
+    if (input.archived && (!input.reason || input.reason.length < 3)) throw badRequest("Say why the category is archived");
+    const after = input.archived ? { isActive: false, archivedAt: new Date(), archivedReason: input.reason ?? null } : { isActive: true, archivedAt: null, archivedReason: null };
+    await d.update(s.categories).set(after).where(eq(s.categories.id, cat.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.archived ? "catalog.archive" : "catalog.unarchive", entityType: "category", entityId: cat.id, before: { isActive: cat.isActive, archivedAt: cat.archivedAt }, after });
+    invalidateCatalog();
+    invalidateMatchCache();
+    return { ok: true };
+  }),
+
+  /** The 12 display groups (names, icon, order, on/off) and the sections in each. */
+  categoryGroups: staffProcedure("catalog.manage").query(async () => {
+    const d = db();
+    const groups = await d.select().from(s.categoryGroups).orderBy(asc(s.categoryGroups.sortOrder));
+    const sections = await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, groupId: s.categories.groupId, isActive: s.categories.isActive }).from(s.categories).where(eq(s.categories.level, 1));
+    return groups.map((g) => ({ ...g, sections: sections.filter((c) => c.groupId === g.id) })).concat(
+      [{ id: "", key: "", nameAr: "بلا مجموعة", nameEn: "No group", icon: null, sortOrder: 999, isActive: true, createdAt: new Date(0), updatedAt: new Date(0), sections: sections.filter((c) => !c.groupId || !groups.some((g) => g.id === c.groupId)) }].filter((x) => x.sections.length),
+    );
+  }),
+  saveCategoryGroup: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26).optional(), key: z.string().trim().min(2).max(40).regex(/^[a-z0-9_-]+$/).optional(), nameAr: z.string().trim().min(2).max(200), nameEn: z.string().trim().min(2).max(200), icon: z.string().max(60).nullable().optional(), sortOrder: z.number().int().min(0).max(999).default(0), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    let id = input.id;
+    const vals = { nameAr: input.nameAr, nameEn: input.nameEn, icon: input.icon ?? null, sortOrder: input.sortOrder, isActive: input.isActive };
+    if (id) {
+      const before = (await d.select().from(s.categoryGroups).where(eq(s.categoryGroups.id, id)).limit(1))[0];
+      if (!before) throw notFound("Group");
+      await d.update(s.categoryGroups).set(vals).where(eq(s.categoryGroups.id, id));
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.group_update", entityType: "category_group", entityId: id, before, after: vals });
+    } else {
+      if (!input.key) throw badRequest("Give the group a short key");
+      id = newId();
+      await d.insert(s.categoryGroups).values({ id, key: input.key, ...vals });
+      await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.group_create", entityType: "category_group", entityId: id, after: vals });
+    }
+    invalidateCatalog();
+    return { id };
+  }),
+  /** Put a section in a display group. */
+  setSectionGroup: staffProcedure("catalog.manage").input(z.object({ categoryId: z.string().max(26), groupId: z.string().max(26).nullable() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const cat = (await d.select().from(s.categories).where(eq(s.categories.id, input.categoryId)).limit(1))[0];
+    if (!cat) throw notFound("Category");
+    if (cat.level !== 1) throw badRequest("Only a main section belongs to a group");
+    if (input.groupId && !(await d.select({ id: s.categoryGroups.id }).from(s.categoryGroups).where(eq(s.categoryGroups.id, input.groupId)).limit(1)).length) throw notFound("Group");
+    await d.update(s.categories).set({ groupId: input.groupId }).where(eq(s.categories.id, cat.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.section_group", entityType: "category", entityId: cat.id, before: { groupId: cat.groupId }, after: { groupId: input.groupId } });
+    invalidateCatalog();
+    return { ok: true };
+  }),
+
+  /** «Didn't find it?» descriptions and the category the platform suggested, for staff to review. */
+  categorySuggestions: staffProcedure("catalog.manage").input(z.object({ status: z.enum(["pending", "accepted", "added", "rejected"]).default("pending") })).query(async ({ input }) => {
+    const d = db();
+    const rows = await d.select().from(s.categorySuggestions).where(eq(s.categorySuggestions.status, input.status)).orderBy(desc(s.categorySuggestions.createdAt)).limit(200);
+    const ids = [...new Set(rows.flatMap((r) => [r.suggestedCategoryId, r.resolvedCategoryId]).filter((x): x is string => Boolean(x)))];
+    const cats = ids.length ? await d.select({ id: s.categories.id, nameAr: s.categories.nameAr, nameEn: s.categories.nameEn, path: s.categories.path }).from(s.categories).where(inArray(s.categories.id, ids)) : [];
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const [counts] = (await d.execute(sql`SELECT status, COUNT(*) c FROM category_suggestions GROUP BY status`)) as unknown as [Array<{ status: string; c: number }>];
+    return { counts: Object.fromEntries(counts.map((r) => [r.status, Number(r.c)])), items: rows.map((r) => ({ ...r, suggested: r.suggestedCategoryId ? byId.get(r.suggestedCategoryId) ?? null : null, resolved: r.resolvedCategoryId ? byId.get(r.resolvedCategoryId) ?? null : null })) };
+  }),
+  /** accepted: the suggested (or another existing) category fits; added: staff added a specialty for it; rejected: not a need for the platform. */
+  resolveCategorySuggestion: staffProcedure("catalog.manage").input(z.object({ id: z.string().max(26), status: z.enum(["accepted", "added", "rejected"]), categoryId: z.string().max(26).nullable().optional() })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const row = (await d.select().from(s.categorySuggestions).where(eq(s.categorySuggestions.id, input.id)).limit(1))[0];
+    if (!row) throw notFound("Suggestion");
+    const categoryId = input.status === "rejected" ? null : input.categoryId ?? row.suggestedCategoryId;
+    if (input.status !== "rejected" && !categoryId) throw badRequest("Choose the category that fits");
+    await d.update(s.categorySuggestions).set({ status: input.status, resolvedCategoryId: categoryId, reviewedBy: ctx.actor.user.id, reviewedAt: new Date() }).where(eq(s.categorySuggestions.id, row.id));
+    await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "catalog.suggestion_" + input.status, entityType: "category_suggestion", entityId: row.id, after: { categoryId } });
+    return { ok: true };
+  }),
+
   /** Smart-matching rules (system_settings "matching.rules"). */
   matchingRules: staffProcedure("catalog.manage").query(async () => ({ ...DEFAULT_MATCH_RULES, ...(await loadMatchRules(db())) })),
   saveMatchingRules: staffProcedure("catalog.manage").input(z.object({ requireVerified: z.boolean(), keywordWeight: z.number().int().min(0).max(50), primaryWeight: z.number().int().min(0).max(50), capacityPenalty: z.number().int().min(0).max(50) })).mutation(async ({ ctx, input }) => {
@@ -492,6 +711,7 @@ export const adminRouter = router({
 
   /** Merge: move all children of `fromId` under `intoId` and deactivate the source. Leaves become children of the target. */
   mergeCategory: staffProcedure("catalog.manage").input(z.object({ fromId: z.string().max(26), intoId: z.string().max(26), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     if (input.fromId === input.intoId) throw badRequest("Choose a different target");
     const a = ctx.actor;
     const d = db();
@@ -529,12 +749,13 @@ export const adminRouter = router({
   }),
 
   setFlag: staffProcedure("flags.manage").input(z.object({ key: z.string().max(60), enabled: z.boolean(), reason: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     if (!a.platformAdmin) throw badRequest("Only a platform admin can toggle feature flags");
     const d = db();
     const f = (await d.select().from(s.featureFlags).where(eq(s.featureFlags.key, input.key)).limit(1))[0];
     if (!f) throw notFound("Flag");
-    if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: labbio does not hold funds");
+    if (input.enabled && f.key === FLAGS.paymentsEscrow) throw badRequest("Escrow is not available: LabiBid does not hold funds");
     if (input.enabled && f.key === FLAGS.phoneLogin && !smsSendingConfigured()) throw badRequest(`Phone sign-in cannot be enabled until the server is configured: missing ${missingSmsSettings().join(", ")}`);
     if (input.enabled && f.key === FLAGS.emailProvider && !emailSendingConfigured()) throw badRequest(`Email cannot be enabled until the server is configured: missing ${missingEmailSettings().join(", ")}`);
     await d.update(s.featureFlags).set({ enabled: input.enabled, updatedByUserId: a.user.id }).where(eq(s.featureFlags.key, f.key));
@@ -550,6 +771,7 @@ export const adminRouter = router({
 
   /** Raise or lower how many buyer companies / merchants one person may own (null = platform defaults). */
   setAccountLimits: staffProcedure("users.manage").input(z.object({ userId: z.number().int(), buyerCompanies: z.number().int().min(0).max(50).nullable(), merchants: z.number().int().min(0).max(50).nullable() })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const d = db();
     const u = (await d.select({ id: s.users.id, accountLimits: s.users.accountLimits }).from(s.users).where(eq(s.users.id, input.userId)).limit(1))[0];
     if (!u) throw notFound("User");
@@ -560,11 +782,18 @@ export const adminRouter = router({
   }),
 
   saveSettings: staffProcedure("settings.manage").input(z.object({ key: z.enum(["brand", "platform"]), value: z.record(z.string(), z.unknown()) })).mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
     const a = ctx.actor;
     const d = db();
     const before = (await d.select().from(s.systemSettings).where(eq(s.systemSettings.key, input.key)).limit(1))[0];
     const value = JSON.stringify(input.value).length > 8000 ? (() => { throw badRequest("Settings value is too large"); })() : input.value;
     await d.execute(sql`INSERT INTO system_settings (\`key\`, value, updatedByUserId) VALUES (${input.key}, ${JSON.stringify(value)}, ${a.user.id}) ON DUPLICATE KEY UPDATE value=VALUES(value), updatedByUserId=VALUES(updatedByUserId)`);
+    // one default language for the whole platform: the brand and platform settings never disagree
+    const loc = (value as Record<string, unknown>).defaultLocale;
+    if (loc === "ar" || loc === "en") {
+      const other = input.key === "brand" ? "platform" : "brand";
+      await d.execute(sql`UPDATE system_settings SET value = JSON_SET(value, '$.defaultLocale', ${loc}) WHERE \`key\` = ${other} AND JSON_VALID(value)`);
+    }
     invalidateSettings();
     await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "settings.save", entityType: "settings", entityId: input.key, before: before?.value ?? null, after: value });
     return { ok: true };
@@ -604,17 +833,18 @@ export const adminRouter = router({
   }),
 
   /* ----------------------------------------------------------------- audit */
-  audit: staffProcedure("audit.view").input(pageInput.extend({ entityType: z.string().max(40).optional(), entityId: z.string().max(60).optional(), action: z.string().max(80).optional(), actorUserId: z.number().int().optional() })).query(async ({ input }) => {
+  audit: staffProcedure("audit.view").input(pageInput.extend(auditFilter)).query(async ({ input }) => {
     const d = db();
-    const conds = [];
-    if (input.entityType) conds.push(eq(s.auditLogs.entityType, input.entityType));
-    if (input.entityId) conds.push(eq(s.auditLogs.entityId, input.entityId));
-    if (input.action) conds.push(sql`${s.auditLogs.action} LIKE ${input.action + "%"}`);
-    if (input.actorUserId) conds.push(eq(s.auditLogs.actorUserId, input.actorUserId));
-    const where = conds.length ? and(...conds) : undefined;
+    const where = auditWhere(input);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM audit_logs WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.auditLogs).where(where).orderBy(desc(s.auditLogs.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return paged(rows, total, input);
+    return paged(await withActorNames(rows), total, input);
+  }),
+
+  /** Every row that matches the filters (up to 5,000, newest first), for a full export instead of one page. */
+  auditExport: staffProcedure("audit.view").input(z.object(auditFilter)).query(async ({ input }) => {
+    const rows = await db().select().from(s.auditLogs).where(auditWhere(input)).orderBy(desc(s.auditLogs.createdAt)).limit(5000);
+    return { items: await withActorNames(rows), capped: rows.length >= 5000 };
   }),
 
   /**
@@ -664,7 +894,7 @@ export const adminRouter = router({
     const where = input.status === "all" ? undefined : eq(s.moderationReports.status, input.status);
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM moderation_reports WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.moderationReports).where(where).orderBy(desc(s.moderationReports.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    return paged(rows, total, input);
+    return paged(await withModerationTargets(rows), total, input);
   }),
 
   resolveModeration: staffProcedure("moderation.manage").input(z.object({ reportId: z.string().max(26), action: z.enum(["dismiss", "hide", "remove", "warn"]), resolution: z.string().min(3).max(400) })).mutation(async ({ ctx, input }) => {
@@ -682,6 +912,17 @@ export const adminRouter = router({
           }
           targetUserId = rv.authorUserId;
         }
+      } else if (r.subjectType && r.subjectId && (input.action === "hide" || input.action === "remove")) {
+        // a «حارتي» item: taken down (its author is the report's target user)
+        if (r.subjectType === "hood_listing") await tx.update(s.hoodListings).set({ status: "removed", removedReason: input.resolution.slice(0, 200) }).where(eq(s.hoodListings.id, r.subjectId));
+        else if (r.subjectType === "hood_question") await tx.update(s.hoodQuestions).set({ status: "removed", removedReason: input.resolution.slice(0, 200) }).where(eq(s.hoodQuestions.id, r.subjectId));
+        else if (r.subjectType === "hood_answer") await tx.update(s.hoodAnswers).set({ status: "removed" }).where(eq(s.hoodAnswers.id, r.subjectId));
+        targetUserId = Number(r.targetId) || null;
+      } else if (r.subjectType && r.subjectId && input.action === "dismiss") {
+        // reports dismissed: an item hidden only because of reports comes back
+        const AUTO = "Hidden after neighbours' reports, until the team reviews it";
+        if (r.subjectType === "hood_listing") await tx.update(s.hoodListings).set({ status: "active", removedReason: null }).where(and(eq(s.hoodListings.id, r.subjectId), eq(s.hoodListings.removedReason, AUTO)));
+        else if (r.subjectType === "hood_question") await tx.update(s.hoodQuestions).set({ status: "open", removedReason: null }).where(and(eq(s.hoodQuestions.id, r.subjectId), eq(s.hoodQuestions.removedReason, AUTO)));
       } else if (r.targetType === "message") {
         const m = (await tx.select().from(s.messages).where(eq(s.messages.id, r.targetId)).limit(1))[0];
         if (m) {
@@ -696,17 +937,34 @@ export const adminRouter = router({
     });
   }),
 
-  tickets: staffProcedure("support.manage").input(pageInput.extend({ status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed", "all"]).default("all"), priority: z.enum(["low", "normal", "high", "urgent"]).optional() })).query(async ({ input }) => {
+  tickets: staffProcedure("support.manage").input(pageInput.extend({
+    status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed", "all"]).default("all"), priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+    q: z.string().trim().max(120).optional(), assigned: z.enum(["any", "mine", "unassigned"]).default("any"), overdue: z.boolean().optional(), category: z.string().max(60).optional(),
+  })).query(async ({ ctx, input }) => {
     const d = db();
     const conds = [];
     if (input.status !== "all") conds.push(eq(s.supportTickets.status, input.status));
     if (input.priority) conds.push(eq(s.supportTickets.priority, input.priority));
+    if (input.category) conds.push(eq(s.supportTickets.category, input.category));
+    if (input.assigned === "mine") conds.push(eq(s.supportTickets.assignedToUserId, ctx.actor.user.id));
+    if (input.assigned === "unassigned") conds.push(isNull(s.supportTickets.assignedToUserId));
+    // past its response deadline and still waiting on staff
+    if (input.overdue) conds.push(sql`${s.supportTickets.slaDueAt} < NOW() AND ${s.supportTickets.status} IN ('open','in_progress')`);
+    if (input.q) {
+      // the whole table, not one page: ticket number, subject, or the person's name / email / account number
+      const like = `%${input.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      conds.push(sql`(${s.supportTickets.ticketNo} LIKE ${like} OR ${s.supportTickets.subject} LIKE ${like} OR ${s.supportTickets.userId} IN (SELECT ${s.users.id} FROM ${s.users} WHERE ${s.users.name} LIKE ${like} OR ${s.users.email} LIKE ${like} OR ${s.users.accountNo} LIKE ${like}))`);
+    }
     const where = conds.length ? and(...conds) : undefined;
     const total = Number(((await d.execute(sql`SELECT COUNT(*) c FROM support_tickets WHERE ${where ?? sql`1=1`}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
     const rows = await d.select().from(s.supportTickets).where(where).orderBy(desc(s.supportTickets.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    const uids = [...new Set(rows.map((r) => r.userId))];
-    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(inArray(s.users.id, uids)) : [];
-    return paged(rows.map((t) => ({ ...t, user: users.find((u) => u.id === t.userId) ?? null })), total, input);
+    const uids = [...new Set(rows.flatMap((r) => [r.userId, r.assignedToUserId]).filter((v): v is number => typeof v === "number"))];
+    const users = uids.length ? await d.select({ id: s.users.id, name: s.users.name, email: s.users.email, accountNo: s.users.accountNo }).from(s.users).where(inArray(s.users.id, uids)) : [];
+    const now = Date.now();
+    return paged(rows.map((t) => ({
+      ...t, user: users.find((u) => u.id === t.userId) ?? null, assignee: t.assignedToUserId ? users.find((u) => u.id === t.assignedToUserId) ?? null : null,
+      overdue: !!t.slaDueAt && t.slaDueAt.getTime() < now && (t.status === "open" || t.status === "in_progress"),
+    })), total, input);
   }),
 
   updateTicket: staffProcedure("support.manage").input(z.object({ ticketId: z.string().max(26), status: z.enum(["open", "in_progress", "pending_user", "resolved", "closed"]).optional(), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), assignedToUserId: z.number().int().positive().nullable().optional() })).mutation(async ({ ctx, input }) => {
@@ -737,7 +995,30 @@ export const adminRouter = router({
     }))
     .query(async ({ input }) => {
       const d = db();
-      const allRows = await d.select().from(s.serviceRequests).orderBy(desc(s.serviceRequests.createdAt)).limit(500);
+      // filters run in the database over every request; the search finds matches in any request, not only recent ones (B17)
+      const conds = [];
+      if (input.status !== "all") conds.push(eq(s.serviceRequests.status, input.status));
+      if (input.mode !== "all") conds.push(eq(s.serviceRequests.competitionMode, input.mode));
+      if (input.emirateCode) conds.push(eq(s.serviceRequests.emirateCode, input.emirateCode));
+      const term = (input.q ?? "").trim();
+      if (term) {
+        const [userIds, orgIds, aucReq, tenReq, catIds] = await Promise.all([
+          d.select({ id: s.users.id }).from(s.users).where(textMatch(term, s.users.name, s.users.email, s.users.accountNo)).limit(500),
+          d.select({ id: s.organizations.id }).from(s.organizations).where(textMatch(term, s.organizations.name, s.organizations.nameAr, s.organizations.nameEn, s.organizations.orgNo)).limit(500),
+          d.select({ id: s.auctions.requestId }).from(s.auctions).where(textMatch(term, s.auctions.auctionNo)).limit(500),
+          d.select({ id: s.tenders.requestId }).from(s.tenders).where(textMatch(term, s.tenders.tenderNo)).limit(500),
+          d.select({ id: s.categories.id }).from(s.categories).where(textMatch(term, s.categories.nameAr, s.categories.nameEn)).limit(200),
+        ]);
+        const ors = [textMatch(term, s.serviceRequests.requestNo, s.serviceRequests.title, s.serviceRequests.city)];
+        if (userIds.length) ors.push(inArray(s.serviceRequests.buyerUserId, userIds.map((x) => x.id)));
+        if (orgIds.length) ors.push(inArray(s.serviceRequests.buyerOrgId, orgIds.map((x) => x.id)));
+        const reqIdHits = [...aucReq, ...tenReq].map((x) => x.id);
+        if (reqIdHits.length) ors.push(inArray(s.serviceRequests.id, reqIdHits));
+        if (catIds.length) ors.push(inArray(s.serviceRequests.categoryId, catIds.map((x) => x.id)));
+        conds.push(sql`(${sql.join(ors, sql` OR `)})`);
+      }
+      const where = conds.length ? and(...conds) : undefined;
+      const allRows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.createdAt)).limit(2000);
       const reqIds = allRows.map((r) => r.id);
       const buyerIds = [...new Set(allRows.map((r) => r.buyerUserId))];
       const [quoteRows, auctionRows, buyers, matchData] = await Promise.all([
@@ -805,12 +1086,20 @@ export const adminRouter = router({
         };
       });
 
-      const publishedRows = enriched.filter((r) => r.status === "published");
+      // the summary counts every request on the platform, whatever the filters
+      const [[{ n: totalAll }], publishedAll] = await Promise.all([
+        d.select({ n: sql<number>`COUNT(*)` }).from(s.serviceRequests),
+        d.select().from(s.serviceRequests).where(eq(s.serviceRequests.status, "published")),
+      ]);
+      const pubIds = publishedAll.map((r) => r.id);
+      const withOffers = pubIds.length
+        ? new Set((await d.select({ requestId: s.quotations.requestId }).from(s.quotations).where(and(inArray(s.quotations.requestId, pubIds), sql`${s.quotations.status} NOT IN ('draft','withdrawn')`))).map((x) => x.requestId))
+        : new Set<string>();
       const summary = {
-        totalAll: enriched.length,
-        published: publishedRows.length,
-        zeroQuotesPublished: publishedRows.filter((r) => r.quotesCount === 0).length,
-        zeroMatchesPublished: publishedRows.filter((r) => r.matchingCount === 0).length,
+        totalAll: Number(totalAll),
+        published: publishedAll.length,
+        zeroQuotesPublished: publishedAll.filter((r) => !withOffers.has(r.id)).length,
+        zeroMatchesPublished: publishedAll.filter((r) => evaluateMatches(matchData, r).length === 0).length,
       };
 
       const needle = normalizeSearch(input.q ?? "");
@@ -839,7 +1128,7 @@ export const adminRouter = router({
         const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).limit(1))[0];
         if (!r) throw notFound("Request");
         if (r.status === "cancelled" || r.status === "completed") throw badRequest("Request cannot be cancelled in its current status");
-        await tx.update(s.serviceRequests).set({ status: "cancelled" }).where(eq(s.serviceRequests.id, r.id));
+        await followRequest(tx, r, "cancelled", ctx.user.id); // R5: checked and logged (staff cancel from any open state stays as before)
         await tx.update(s.auctions).set({ status: "cancelled" }).where(and(eq(s.auctions.requestId, r.id), inArray(s.auctions.status, ["scheduled", "running"])));
         await notify(tx, [r.buyerUserId], {
           type: "request.moderated",
@@ -863,6 +1152,55 @@ export const adminRouter = router({
         invalidateMatchCache();
         return { ok: true, status: "cancelled" as const };
       });
+    }),
+
+  /**
+   * Staff move a request to the right category (a buyer picked the wrong one). The request keeps its offers; a new
+   * version is recorded; providers who match the new category and did not match before are told of the
+   * opportunity, and the buyer is told why it moved.
+   */
+  recategorizeRequest: staffProcedure("moderation.manage")
+    .input(z.object({ requestId: z.string().max(26), categoryId: z.string().max(26), reason: z.string().trim().min(3).max(400) }))
+    .mutation(async ({ ctx, input }) => {
+      const d = db();
+      const out = await d.transaction(async (tx) => {
+        const r = (await tx.select().from(s.serviceRequests).where(eq(s.serviceRequests.id, input.requestId)).limit(1))[0];
+        if (!r) throw notFound("Request");
+        if (!["draft", "pending_approval", "published"].includes(r.status)) throw badRequest("Only a draft, waiting or open request can change category");
+        if (r.categoryId === input.categoryId) throw badRequest("The request is already in this category");
+        const { cat } = await loadCategoryChain(tx, input.categoryId);
+        const before = r.status === "published" ? await matchProviders(tx, r as never) : [];
+        const version = r.version + 1;
+        await tx.update(s.serviceRequests).set({ categoryId: cat.id, version }).where(eq(s.serviceRequests.id, r.id));
+        await tx.insert(s.requestVersions).values({ id: newId(), requestId: r.id, version, snapshot: await snapshotRequest(tx, r.id), changedByUserId: ctx.actor.user.id, changeSummary: `Category changed by platform staff: ${input.reason}`.slice(0, 500), isMaterial: true });
+        const oldCat = r.categoryId ? (await tx.select({ nameAr: s.categories.nameAr, nameEn: s.categories.nameEn }).from(s.categories).where(eq(s.categories.id, r.categoryId)).limit(1))[0] : undefined;
+        let newlyMatched = 0;
+        if (r.status === "published") {
+          const fresh = await matchProviders(tx, { ...r, categoryId: cat.id } as never);
+          const had = new Set(before.map((m) => m.userId));
+          const added = fresh.filter((m) => !had.has(m.userId) && m.userId !== r.buyerUserId);
+          newlyMatched = added.length;
+          if (added.length) await notifyMatched(tx, added, r.id, {
+            type: "request.matched",
+            titleAr: "فرصة جديدة مطابقة لتخصصك", titleEn: "A new opportunity matches your work",
+            bodyAr: `${r.title.slice(0, 120)} · ${cat.nameAr}`, bodyEn: `${r.title.slice(0, 120)} · ${cat.nameEn}`,
+            dedupeKey: `recat:${r.id}:${version}`,
+          });
+        }
+        await notify(tx, [r.buyerUserId], {
+          type: "request.recategorized",
+          titleAr: `نقلت الإدارة طلبك ${r.requestNo} إلى تصنيف أنسب`,
+          titleEn: `Platform staff moved your request ${r.requestNo} to a better category`,
+          bodyAr: `${oldCat?.nameAr ?? "—"} ← ${cat.nameAr}. ${input.reason}`,
+          bodyEn: `${oldCat?.nameEn ?? "—"} → ${cat.nameEn}. ${input.reason}`,
+          link: `/app/requests/${r.id}`,
+          dedupeKey: `recat-buyer:${r.id}:${version}`,
+        });
+        await audit(tx, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "request.recategorize", entityType: "service_request", entityId: r.id, requestId: r.id, reason: input.reason, before: { categoryId: r.categoryId, matched: before.length }, after: { categoryId: cat.id, newlyMatched } });
+        return { ok: true, newlyMatched };
+      });
+      invalidateMatchCache();
+      return out;
     }),
 
   /* ---------------------------------------------- organizations & expiry */
@@ -961,7 +1299,7 @@ export const adminRouter = router({
   }),
 
   organizationDocuments: staffProcedure("verification.review").input(z.object({ orgId: z.string().max(26) })).query(async ({ input }) =>
-    db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
+    db().select({ id: s.verificationDocuments.id, type: s.verificationDocuments.type, displayName: s.verificationDocuments.displayName, mime: s.verificationDocuments.mime, size: s.verificationDocuments.size, status: s.verificationDocuments.status, scanStatus: s.verificationDocuments.scanStatus, scanNote: s.verificationDocuments.scanNote, expiresAt: s.verificationDocuments.expiresAt, createdAt: s.verificationDocuments.createdAt })
       .from(s.verificationDocuments).where(eq(s.verificationDocuments.orgId, input.orgId)).orderBy(desc(s.verificationDocuments.createdAt))),
 
   /** A company reviewed on its own (no provider profile linked to it): its details, documents and the people who manage it. */
@@ -990,9 +1328,10 @@ export const adminRouter = router({
     .input(z.object({
       orgId: z.string().max(26), decision: z.enum(["approve", "suspend", "reinstate", "reject", "request_info"]), reason: z.string().min(3).max(400),
       /** The trade licence expiry as read on the document. Required to approve a renewal (a verified or expired company). */
-      licenseExpiresAt: z.coerce.date().optional(),
+      licenseExpiresAt: z.coerce.date().transform((d) => dayToStored(d)).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       const d = db();
       return d.transaction(async (tx) => {
         const org = (await tx.select().from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
@@ -1108,6 +1447,12 @@ export const adminRouter = router({
     }),
 
   /* -------------------------------------- operations, gaps, anti-leak */
+  /** Supply and demand per category × emirate for 30 / 90 days or since launch (0): where requests lack providers. */
+  supplyDemand: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(30), z.literal(90), z.literal(0)]).default(90) })).query(async ({ input }) => {
+    const { supplyDemand } = await import("./supplyDemand");
+    return supplyDemand(db(), input.days);
+  }),
+
   /** The conversion funnel for 7 / 30 / 90 days or since launch (0): sign-ups → active, requests → offer → award → completed. */
   funnel: staffProcedure("reports.view").input(z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(0)]).default(30) })).query(async ({ input }) => {
     const { platformFunnel } = await import("./funnel");
@@ -1306,6 +1651,7 @@ export const adminRouter = router({
       priority: z.enum(["normal", "high"]).default("normal"),
     }))
     .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
       rateLimit(`admin-broadcast:${ctx.actor.user.id}`, 10, 600_000);
       const link = input.link?.trim() || undefined;
       if (link && (!link.startsWith("/") || link.startsWith("//"))) {
@@ -1380,6 +1726,24 @@ export const adminRouter = router({
       };
     });
   }),
+
+  /* ------------------------------------------ maintenance (read-only) mode */
+  getReadOnly: staffProcedure("settings.manage").query(async () => {
+    const { readOnlyState, envReadOnly } = await import("./readOnly");
+    return { ...(await readOnlyState()), lockedByServer: envReadOnly() };
+  }),
+
+  setReadOnly: staffProcedure("settings.manage")
+    .input(z.object({ enabled: z.boolean(), messageAr: z.string().trim().max(300).optional(), messageEn: z.string().trim().max(300).optional() }))
+    .mutation(async ({ ctx, input }) => {
+    await assertRecentlyConfirmed(ctx); // a sensitive staff action: confirm it is you (10 minutes)
+      const { saveReadOnly, readOnlyState, envReadOnly } = await import("./readOnly");
+      if (envReadOnly() && !input.enabled) throw badRequest("Maintenance mode is set on the server (LABBIO_READ_ONLY) and can only be switched off there");
+      const before = await readOnlyState();
+      const after = await saveReadOnly(input, ctx.actor.user.id);
+      await audit(db(), { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: input.enabled ? "read_only.on" : "read_only.off", entityType: "system_setting", entityId: "read_only", before: { enabled: before.enabled }, after });
+      return { ...(await readOnlyState()), lockedByServer: envReadOnly() };
+    }),
 
   getAnnouncement: staffProcedure("settings.manage").query(async () => {
     const settings = await getSettings();

@@ -1,16 +1,21 @@
+import { SITE_KINDS, siteDetailsInput } from "./sites";
 import { TRPCError } from "@trpc/server";
+import { decidesAs } from "./approvalDelegation";
+import { demoMailboxOn, emailSendingConfigured, sendTransactionalEmail } from "./email/send";
+import { ENV } from "../_core/env";
 import { assertRecentlyConfirmed } from "./auth/reauth";
 import { nextAccountNo } from "../domain/docnum";
 import { canonicalIds } from "./catalogLinks";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
+import { parseAccount, partyFilter } from "./accountScope";
 import { responseStatsFor } from "./responseTime";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, db, forbidden, getSettings, merchantSlot, newId, notFound, notify, orgMembership, rateLimit, requireOrgCap } from "./core";
 import { newToken, tokenHash } from "../domain/ids";
 import type { OrgRole } from "../domain/constants";
-import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, invalidateMatchCache } from "./requests";
+import { DEFAULT_UNVERIFIED_ORG_OPEN_REQUESTS, OPEN_REQUEST_STATUSES, approvalActions, invalidateMatchCache } from "./requests";
 import { setupChecklistProcedure } from "./setupChecklist";
 import { accountAllowance, assertMayOwn, businessFrom } from "./accountLimits";
 import { assertNewBusinessRequirements, assertNoDuplicateOrg, companyProfileFields, companyProfileValues, normalizeRegNo } from "./companyProfile";
@@ -42,12 +47,13 @@ export const meRouter = router({
       status: m.org.status,
       pausedAt: m.org.pausedAt,
       verificationStatus: m.org.verificationStatus,
+      hasLogo: Boolean(m.org.logoKey),
       countryCode: m.org.countryCode,
       emirateCode: m.org.emirateCode,
     }));
     const pendingInvites = await d.select({ id: s.organizationMembers.id, orgId: s.organizationMembers.orgId, orgRole: s.organizationMembers.orgRole }).from(s.organizationMembers).where(and(eq(s.organizationMembers.userId, a.user.id), eq(s.organizationMembers.status, "invited")));
     return {
-      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status },
+      user: { id: a.user.id, accountNo: a.user.accountNo ?? null, name: a.user.name, email: a.user.email, phone: a.user.phone ?? null, role: a.user.role, status: a.user.status, hasAvatar: Boolean(a.user.avatarKey) },
       roles: a.roles,
       staff: a.staff,
       platformAdmin: a.platformAdmin,
@@ -61,7 +67,7 @@ export const meRouter = router({
       pendingInvites,
       /** Terms / privacy versions still to accept: the app asks before going on. */
       pendingTerms: a.user.id > 0 ? await (await import("./legal")).pendingTerms(d, a.user.id) : [],
-      settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer" },
+      settings: a.settings ?? { locale: "ar", theme: "light", activeWorkspace: "buyer", seenTours: null },
       capabilities: {
         canBuy: true,
         canProvide: Boolean(a.serviceProvider && a.serviceProvider.status === "active"),
@@ -88,6 +94,17 @@ export const meRouter = router({
 
   /** "Complete your account": what a provider, company or merchant workspace still needs. */
   setupChecklist: setupChecklistProcedure,
+
+  /** The first-visit tour of an account type was finished or closed: remembered on the account (every device). */
+  markTourSeen: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
+    const d = db();
+    const userId = ctx.actor.user.id;
+    const ex = (await d.select().from(s.userSettings).where(eq(s.userSettings.userId, userId)))[0];
+    const seen = Array.from(new Set([...((ex?.seenTours as string[] | null) ?? []), input.workspace]));
+    if (ex) await d.update(s.userSettings).set({ seenTours: seen }).where(eq(s.userSettings.userId, userId));
+    else await d.insert(s.userSettings).values({ userId, seenTours: seen });
+    return { ok: true, seenTours: seen };
+  }),
 
   /** Workspace switch: only allowed to a workspace the actor actually has. */
   switchWorkspace: actorProcedure.input(z.object({ workspace: z.enum(["buyer", "provider", "company", "supplier", "admin"]) })).mutation(async ({ ctx, input }) => {
@@ -151,7 +168,7 @@ const specialtiesInput = z.object({
   items: z.array(z.object({
     categoryId: z.string().max(26),
     isPrimary: z.boolean().default(false),
-    offerTypes: z.array(z.enum(["service", "sale", "rental"])).max(3).default([]),
+    offerTypes: z.array(z.enum(["service", "sale", "rental", "transport", "installation"])).max(5).default([]),
     saleMode: z.enum(["retail", "wholesale", "both"]).nullable().optional(),
     minOrderValue: z.number().min(0).max(1e12).nullable().optional(),
     capacityQty: z.number().positive().max(1e12).nullable().optional(),
@@ -371,6 +388,44 @@ export const providerRouter = router({
     return { busyUntil: until };
   }),
 
+  /**
+   * Working days, hours and days off (UAE time). Days off mute new matched opportunities like «busy»; urgent
+   * requests reach only providers working at that moment. Buyers see the hours and a current day off on offers.
+   * null clears the schedule (treated as available).
+   */
+  setWorkSchedule: actorProcedure.input(z.object({ schedule: z.object({
+    week: z.array(z.object({ day: z.number().int().min(0).max(6), open: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), close: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) })).max(7),
+    off: z.array(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(80).optional() })).max(30),
+  }).nullable() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.provider) throw forbidden("No provider profile");
+    const sc = input.schedule;
+    if (sc) {
+      if (new Set(sc.week.map((w) => w.day)).size !== sc.week.length) throw badRequest("Each day can appear only once");
+      if (sc.off.some((o) => o.from > o.to)) throw badRequest("A day off must end on or after its start");
+      const today = new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10);
+      const limit = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
+      if (sc.off.some((o) => o.to < today || o.from > limit)) throw badRequest("Days off must be between today and one year ahead");
+    }
+    const value = sc && (sc.week.length || sc.off.length) ? { week: [...sc.week].sort((x, y) => x.day - y.day), off: [...sc.off].sort((x, y) => x.from.localeCompare(y.from)) } : null;
+    const d = db();
+    await d.update(s.providerProfiles).set({ workSchedule: value }).where(eq(s.providerProfiles.id, a.provider.id));
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "provider.schedule.set", entityType: "provider_profile", entityId: a.provider.id, after: { workSchedule: value } });
+    return { workSchedule: value };
+  }),
+
+  /** Urgent requests: hear at once of urgent requests in my emirates (on by default). Service profiles only. */
+  setEmergencyAlerts: actorProcedure.input(z.object({ on: z.boolean() })).mutation(async ({ ctx, input }) => {
+    const a = ctx.actor;
+    if (!a.serviceProvider) throw forbidden("No provider profile");
+    const d = db();
+    await d.update(s.providerProfiles).set({ emergencyAlerts: input.on }).where(eq(s.providerProfiles.id, a.serviceProvider.id));
+    invalidateMatchCache();
+    await audit(d, { actorUserId: a.user.id, actorRole: actorLabel(a), action: input.on ? "provider.emergency.on" : "provider.emergency.off", entityType: "provider_profile", entityId: a.serviceProvider.id });
+    return { on: input.on };
+  }),
+
   docs: actorProcedure.query(async ({ ctx }) => {
     const a = ctx.actor;
     if (!a.provider) return [];
@@ -392,13 +447,16 @@ export const providerRouter = router({
     const d = db();
     const pid = a.provider.id;
     const one = async (q: ReturnType<typeof sql>) => Number(((await d.execute(q)) as unknown as [Array<{ c: number }>])[0]?.[0]?.c ?? 0);
+    const provScope = partyFilter(a, parseAccount(a, "provider")!, s.projects);
     const [openOpportunities, activeQuotes, won, lost, projectsActive, completed] = await Promise.all([
       one(sql`SELECT COUNT(DISTINCT r.id) as c FROM service_requests r WHERE r.status='published' AND r.quotesDeadline > NOW()`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('submitted','revised','shortlisted')`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status='accepted'`),
       one(sql`SELECT COUNT(*) as c FROM quotations WHERE providerUserId=${a.user.id} AND status IN ('rejected','expired')`),
-      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status IN ('scheduled','in_progress','awaiting_acceptance','awaiting_confirmation')`),
-      one(sql`SELECT COUNT(*) as c FROM projects WHERE providerUserId=${a.user.id} AND status='completed'`),
+      // the same projects as the provider account's «المشاريع» list (partyFilter), so the card and the list agree:
+      // «جارية» = its tabs sign + start + progress + acceptance, «مكتملة» = complete + closed
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE ${provScope} AND status IN ('scheduled','in_progress','awaiting_acceptance','awaiting_confirmation')`),
+      one(sql`SELECT COUNT(*) as c FROM projects WHERE ${provScope} AND status='completed'`),
     ]);
     const decided = won + lost;
     const p = a.provider;
@@ -511,7 +569,7 @@ export const orgRouter = router({
         nameAr: input.nameAr ?? before.nameAr ?? undefined, nameEn: input.nameEn ?? before.nameEn ?? undefined,
         aboutAr: input.aboutAr ?? before.aboutAr ?? undefined, aboutEn: input.aboutEn ?? before.aboutEn ?? undefined,
         licenseNo: input.licenseNo ?? before.licenseNo ?? undefined, licenseAuthority: input.licenseAuthority ?? before.licenseAuthority ?? undefined,
-        // once verified, the licence date is set by labbio staff when they approve the renewed licence
+        // once verified, the licence date is set by LabiBid staff when they approve the renewed licence
         licenseExpiresAt: before.verificationStatus === "verified" || before.sourceOrgId ? before.licenseExpiresAt ?? undefined : input.licenseExpiresAt ?? before.licenseExpiresAt ?? undefined,
         contactPersonName: input.contactPersonName ?? before.contactPersonName ?? undefined, contactPersonTitle: input.contactPersonTitle ?? before.contactPersonTitle ?? undefined,
         city: input.city ?? before.city ?? undefined, addressLine: input.addressLine ?? before.addressLine ?? undefined,
@@ -563,8 +621,21 @@ export const orgRouter = router({
     if (ex[0]) await d.update(s.organizationMembers).set({ orgRole: input.orgRole, status: "invited", inviteTokenHash: tokenHash(token), inviteExpiresAt: expires, email: input.email.toLowerCase(), userId: null }).where(eq(s.organizationMembers.id, id));
     else await d.insert(s.organizationMembers).values({ id, orgId: input.orgId, email: input.email.toLowerCase(), orgRole: input.orgRole, status: "invited", invitedByUserId: ctx.actor.user.id, inviteTokenHash: tokenHash(token), inviteExpiresAt: expires });
     await audit(d, { actorUserId: ctx.actor.user.id, actorRole: actorLabel(ctx.actor), action: "org.invite", entityType: "organization_member", entityId: id, reason: `role=${input.orgRole}` });
-    // Email delivery is disabled (no provider configured). The link is returned once to the inviter to share.
-    return { id, inviteUrl: `/invite/${token}`, expiresAt: expires, emailDelivery: "disabled_no_email_provider" as const };
+    // The invitation goes by email where sending is set up (the demo keeps it in its test mailbox; a real mail service
+    // is connected at launch). Either way the link is returned once to the inviter, who can share it too.
+    const inviteUrl = `/invite/${token}`;
+    let emailDelivery: "sent" | "demo_mailbox" | "failed" | "disabled_no_email_provider" = "disabled_no_email_provider";
+    if (emailSendingConfigured()) {
+      const org = (await d.select({ name: s.organizations.name, nameAr: s.organizations.nameAr, nameEn: s.organizations.nameEn }).from(s.organizations).where(eq(s.organizations.id, input.orgId)).limit(1))[0];
+      try {
+        await sendTransactionalEmail({ to: input.email.toLowerCase(), ...inviteEmail(org?.nameAr || org?.name || "", org?.nameEn || org?.name || "", new URL(inviteUrl, ENV.appBaseUrl).href, input.orgRole, expires) });
+        emailDelivery = demoMailboxOn() ? "demo_mailbox" : "sent";
+      } catch (e) {
+        console.warn("[org.invite] email not sent", e instanceof Error ? e.message : e);
+        emailDelivery = "failed";
+      }
+    }
+    return { id, inviteUrl, expiresAt: expires, emailDelivery };
   }),
 
   revokeInvite: actorProcedure.input(z.object({ orgId: z.string().max(26), memberId: z.string().max(26) })).mutation(async ({ ctx, input }) => {
@@ -624,14 +695,10 @@ export const orgRouter = router({
     if (!orgMembership(ctx.actor, input.orgId)) throw notFound("Organization");
     const d = db();
     const rows = await d.select().from(s.costCenters).where(eq(s.costCenters.orgId, input.orgId)).orderBy(asc(s.costCenters.code));
-    const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
-    const spent = rows.length ? await d.select({ cc: s.serviceRequests.costCenterId, total: sql<string>`COALESCE(SUM(${s.awards.amount}),0)`, n: sql<number>`COUNT(*)` })
-      .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
-      .where(and(eq(s.awards.buyerOrgId, input.orgId), eq(s.awards.status, "active"), eq(s.awards.currency, "AED"), sql`${s.awards.createdAt} >= ${yearStart}`, sql`${s.serviceRequests.costCenterId} IS NOT NULL`))
-      .groupBy(s.serviceRequests.costCenterId) : [];
+    const spent = rows.length ? await costCenterSpend(d, input.orgId) : new Map<string, { total: number; n: number }>();
     return rows.map((c) => {
-      const sp = spent.find((x) => x.cc === c.id);
-      return { ...c, spentThisYear: String(Number(sp?.total ?? 0).toFixed(2)), awardsThisYear: Number(sp?.n ?? 0) };
+      const sp = spent.get(c.id);
+      return { ...c, spentThisYear: String((sp?.total ?? 0).toFixed(2)), awardsThisYear: sp?.n ?? 0 };
     });
   }),
 
@@ -661,10 +728,14 @@ export const orgRouter = router({
     return { ok: true, id };
   }),
 
-  saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
+  saveBranch: actorProcedure.input(z.object({ orgId: z.string().max(26), id: z.string().max(26).optional(), name: z.string().trim().min(2).max(200), emirateCode: emirate.optional(), city: z.string().max(100).optional(), address: z.string().max(500).optional(), phone: z.string().max(40).optional(), kind: z.enum(SITE_KINDS).nullable().optional(), area: z.string().trim().max(200).nullable().optional(), details: siteDetailsInput.nullable().optional(), isActive: z.boolean().default(true) })).mutation(async ({ ctx, input }) => {
     requireOrgCap(ctx.actor, input.orgId, "org.branches.manage");
     const d = db();
-    const vals = { name: input.name, emirateCode: input.emirateCode ?? null, city: input.city ?? null, address: input.address ?? null, phone: input.phone ?? null, isActive: input.isActive };
+    const vals = {
+      name: input.name, emirateCode: input.emirateCode ?? null, city: input.city ?? null, address: input.address ?? null, phone: input.phone ?? null, isActive: input.isActive,
+      // site details (kind, area, size…) are kept when an older form does not send them
+      ...(input.kind !== undefined ? { kind: input.kind } : {}), ...(input.area !== undefined ? { area: input.area || null } : {}), ...(input.details !== undefined ? { details: (input.details ?? null) as object | null } : {}),
+    };
     if (input.id) {
       await d.update(s.branches).set(vals).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId)));
       const hit = (await d.select({ id: s.branches.id }).from(s.branches).where(and(eq(s.branches.id, input.id), eq(s.branches.orgId, input.orgId))).limit(1))[0];
@@ -698,11 +769,82 @@ export const orgRouter = router({
   /** Approvals inbox for the signed-in approver. */
   myApprovals: actorProcedure.input(z.object({ orgId: z.string().max(26) }).optional()).query(async ({ ctx, input }) => {
     const d = db();
-    const orgIds = input?.orgId ? [input.orgId] : ctx.actor.memberships.map((m) => m.orgId);
+    // only companies the person belongs to (another company's approvals, amounts and budgets stay hidden)
+    const orgIds = input?.orgId ? (orgMembership(ctx.actor, input.orgId) ? [input.orgId] : []) : ctx.actor.memberships.map((m) => m.orgId);
     if (!orgIds.length) return [];
     const rows = await d.select().from(s.approvalRequests).where(sql`${s.approvalRequests.orgId} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)}) AND ${s.approvalRequests.status}='pending'`).orderBy(asc(s.approvalRequests.createdAt));
-    return rows;
+    // the server says who decides: this member themselves, or as the stand-in of an away approver (named)
+    const policies = new Map<string, unknown>();
+    const out = [];
+    for (const r of rows) {
+      const m = ctx.actor.memberships.find((x) => x.orgId === r.orgId);
+      if (r.policyId && !policies.has(r.policyId)) policies.set(r.policyId, (await d.select({ steps: s.approvalPolicies.steps }).from(s.approvalPolicies).where(eq(s.approvalPolicies.id, r.policyId)).limit(1))[0]?.steps);
+      const as = m ? await decidesAs(d, { orgId: r.orgId, steps: r.policyId ? policies.get(r.policyId) : undefined, currentStep: r.currentStep, userId: ctx.actor.user.id, role: m.role }) : false;
+      const onBehalfOfName = typeof as === "number" ? (await d.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, as)).limit(1))[0]?.name ?? "—" : null;
+      // an award or a change order: what it is and where it opens (its stored note is internal data, not shown)
+      const action = r.entityType === "service_request" ? null : approvalActions.get(r.entityType);
+      const subject = action ? await action.describe(d, r) : null;
+      out.push({ ...r, note: action ? null : r.note, subject, onBehalfOfUserId: typeof as === "number" ? as : null, onBehalfOfName, budget: r.entityType === "service_request" ? await approvalBudget(d, r) : null });
+    }
+    return out;
   }),
 });
 
+/** What a company awarded this calendar year per cost center (AED, active awards). */
+async function costCenterSpend(d: ReturnType<typeof db>, orgId: string, ccId?: string) {
+  const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+  const rows = await d.select({ cc: s.serviceRequests.costCenterId, total: sql<string>`COALESCE(SUM(${s.awards.amount}),0)`, n: sql<number>`COUNT(*)` })
+    .from(s.awards).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.awards.requestId))
+    .where(and(eq(s.awards.buyerOrgId, orgId), eq(s.awards.status, "active"), eq(s.awards.currency, "AED"), sql`${s.awards.createdAt} >= ${yearStart}`,
+      ccId ? eq(s.serviceRequests.costCenterId, ccId) : sql`${s.serviceRequests.costCenterId} IS NOT NULL`))
+    .groupBy(s.serviceRequests.costCenterId);
+  return new Map(rows.filter((x) => x.cc).map((x) => [x.cc as string, { total: Number(x.total), n: Number(x.n) }]));
+}
+
+/**
+ * The cost center a pending request is charged to, as the approver needs it before deciding: its yearly budget,
+ * what was awarded against it this year, what other requests waiting for approval would add, and what is left
+ * after this one. Only AED amounts are counted, like the cost centers page.
+ */
+async function approvalBudget(d: ReturnType<typeof db>, a: typeof s.approvalRequests.$inferSelect) {
+  if (a.entityType !== "service_request") return null;
+  const [r] = await d.select({ costCenterId: s.serviceRequests.costCenterId, currency: s.serviceRequests.currency }).from(s.serviceRequests)
+    .where(and(eq(s.serviceRequests.id, a.entityId), eq(s.serviceRequests.buyerOrgId, a.orgId))).limit(1);
+  if (!r?.costCenterId) return null;
+  const [cc] = await d.select().from(s.costCenters).where(and(eq(s.costCenters.id, r.costCenterId), eq(s.costCenters.orgId, a.orgId))).limit(1);
+  if (!cc) return null;
+  const spent = (await costCenterSpend(d, a.orgId, cc.id)).get(cc.id)?.total ?? 0;
+  const [pend] = await d.select({ total: sql<string>`COALESCE(SUM(${s.approvalRequests.amount}),0)`, n: sql<number>`COUNT(*)` })
+    .from(s.approvalRequests).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.approvalRequests.entityId))
+    .where(and(eq(s.approvalRequests.orgId, a.orgId), eq(s.approvalRequests.status, "pending"), eq(s.approvalRequests.entityType, "service_request"),
+      sql`${s.approvalRequests.id} <> ${a.id}`, eq(s.serviceRequests.costCenterId, cc.id), eq(s.serviceRequests.currency, "AED")));
+  const budget = cc.budgetAmount == null ? null : Number(cc.budgetAmount);
+  const counted = r.currency === "AED";
+  const amount = counted && a.amount != null ? Number(a.amount) : 0;
+  const otherPending = Number(pend?.total ?? 0);
+  const after = budget == null ? null : budget - spent - otherPending - amount;
+  const state = budget == null || budget <= 0 ? "no_budget" : after! < 0 ? "over" : (spent + otherPending + amount) / budget >= 0.8 ? "near" : "within";
+  const f = (n: number | null) => (n == null ? null : n.toFixed(2));
+  return {
+    costCenterCode: cc.code, costCenterName: cc.name, budget: f(budget), spentThisYear: f(spent),
+    otherPending: f(otherPending), otherPendingCount: Number(pend?.n ?? 0), remainingAfter: f(after),
+    state: state as "no_budget" | "within" | "near" | "over",
+    /** this request is in another currency or has no amount, so it is not added */
+    amountCounted: counted && a.amount != null,
+  };
+}
+
 export { ensureRole };
+
+/** The invitation email, in both languages (the invitee's language is not known yet). Nothing in it but the company name and the link. */
+function inviteEmail(orgAr: string, orgEn: string, url: string, role: string, expires: Date) {
+  const day = expires.toISOString().slice(0, 10);
+  const roles: Record<string, [string, string]> = { manager: ["مدير", "Manager"], procurement: ["مسؤول مشتريات", "Procurement officer"], project_manager: ["مدير مشاريع", "Project manager"], finance: ["المالية", "Finance"], approver: ["معتمد", "Approver"], employee: ["موظف", "Employee"], reader: ["مطّلع", "Viewer"] };
+  const [roleAr, roleEn] = roles[role] ?? [role, role];
+  const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const subject = `دعوة للانضمام إلى ${orgAr} على لبيبد · Invitation to join ${orgEn} on لبيبد`;
+  const ar = [`دعتك ${orgAr} للانضمام إلى فريقها على لبيبد (الدور: ${roleAr}).`, `افتح الرابط لقبول الدعوة: ${url}`, `الدعوة صالحة حتى ${day}. إذا لم تتوقعها فتجاهل هذه الرسالة.`];
+  const en = [`${orgEn} invited you to join its team on LabiBid (role: ${roleEn}).`, `Open the link to accept: ${url}`, `The invitation is valid until ${day}. If you did not expect it, ignore this email.`];
+  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${ar.map((l) => `<p>${esc(l)}</p>`).join("")}</div><hr><div dir="ltr" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.7;color:#0f172a">${en.map((l) => `<p>${esc(l)}</p>`).join("")}</div><p><a href="${esc(url)}">${esc(url)}</a></p>`;
+  return { subject, text: [...ar, "", ...en].join("\n\n"), html };
+}
