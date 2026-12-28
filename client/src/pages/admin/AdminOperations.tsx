@@ -167,6 +167,7 @@ function OperationsContent() {
       <SupplyDemand />
       <Satisfaction />
       <MissingFiles />
+      <StaleAcceptedQuotes />
 
       <Section
         id="gaps"
@@ -291,5 +292,38 @@ export default function AdminOperations() {
     <CapGate cap="reports.view">
       <OperationsContent />
     </CapGate>
+  );
+}
+
+/** RQ-2 leftovers: offers still «accepted» after every award on them was cancelled before signing. */
+function StaleAcceptedQuotes() {
+  const { L } = useI18n();
+  const can = useCan("moderation.manage");
+  const q = trpc.admin.staleAcceptedQuotes.useQuery(undefined, { enabled: can });
+  const fix = trpc.admin.repairStaleAcceptedQuotes.useMutation({
+    onSuccess: (r) => { toast.success(L(`نُقل ${r.repaired} عرض إلى «غير مختار».`, `${r.repaired} offers moved to «not selected».`)); void q.refetch(); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  if (!can || q.isLoading) return null;
+  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  const items = q.data?.items ?? [];
+  return (
+    <Section
+      id="stale-accepted-quotes"
+      title={L("عروض مقبولة أُلغيت ترسيتها", "Accepted offers whose award was cancelled")}
+      description={L(
+        "عروض بقيت «مقبولة» مع أن كل ترسية عليها أُلغيت قبل التوقيع (قبل إصلاح 28 ديسمبر 2026). الإصلاح ينقلها إلى «غير مختار» مع السبب ويسجّل ذلك في سجل التدقيق، ولا يحذف شيئاً.",
+        "Offers still «accepted» although every award on them was cancelled before signing (before the 28 Dec 2026 fix). The repair moves them to «not selected» with the reason, in the audit log; nothing is deleted.",
+      )}
+    >
+      {items.length === 0 ? (
+        <Note tone="info">{L("لا توجد عروض تحتاج إصلاحاً.", "No offers need repair.")}</Note>
+      ) : (
+        <div className="space-y-3" data-testid="stale-accepted-quotes">
+          <ul className="divide-y divide-border text-sm">{items.map((x) => <li key={x.id} className="py-2 font-mono text-xs">{x.quoteNo}</li>)}</ul>
+          <Button size="sm" disabled={fix.isPending} onClick={() => fix.mutate()}><Wrench className="me-1 size-4" />{L(`إصلاح ${items.length}`, `Repair ${items.length}`)}</Button>
+        </div>
+      )}
+    </Section>
   );
 }

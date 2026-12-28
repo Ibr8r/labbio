@@ -11169,6 +11169,40 @@ suite("RQ: request-cycle audit fixes (28 Dec 2026)", () => {
     // the other line can still be awarded to the second offer
     await rqBuyer.award.accept({ quotationId: qb, itemIds: [items[1].id], confirm: true });
   });
+
+  it("RQ-2 leftovers: staff list offers left «accepted» by an award cancelled before the fix, and repair them through the state machine", async () => {
+    const cat = catIds["air-conditioning-installation"];
+    const r = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 leftover from before the fix" }));
+    const items = await reqItems(r.id);
+    const qa = await quoteFor(ac[1].c, r.id, items.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "910", requestItemId: i.id })));
+    const aw = (await rqBuyer.award.accept({ quotationId: qa, confirm: true })) as { awardId: string };
+    await rqBuyer.award.cancel({ id: aw.awardId, reason: "Cancelled before the fix" });
+    // the state a cancellation left before the RQ-2 fix: the offer stayed accepted
+    await db().update(s.quotations).set({ status: "accepted", decisionReason: null }).where(eq(s.quotations.id, qa));
+    // an offer with a live award is not listed
+    const r2 = await publish(rqBuyer, reqInput(cat, { title: "RQ-2 leftover: live award stays" }));
+    const it2 = await reqItems(r2.id);
+    const qLive = await quoteFor(ac[1].c, r2.id, it2.map((i) => ({ description: i.description, quantity: String(i.quantity), unitPrice: "915", requestItemId: i.id })));
+    await rqBuyer.award.accept({ quotationId: qLive, confirm: true });
+
+    const listed = (await adminC.admin.staleAcceptedQuotes()).items.map((x) => x.id);
+    expect(listed).toContain(qa);
+    expect(listed).not.toContain(qLive);
+    await expect(rqBuyer.admin.staleAcceptedQuotes()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(rqBuyer.admin.repairStaleAcceptedQuotes()).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const res = await adminC.admin.repairStaleAcceptedQuotes();
+    expect(res.repaired).toBeGreaterThanOrEqual(1);
+    const after = await db().select().from(s.quotations).where(inArray(s.quotations.id, [qa, qLive]));
+    expect(after.find((x) => x.id === qa)?.status).toBe("rejected");
+    expect(after.find((x) => x.id === qa)?.decisionReason).toMatch(/cancelled before signing/);
+    expect(after.find((x) => x.id === qLive)?.status).toBe("accepted");
+    expect((await adminC.admin.staleAcceptedQuotes()).items).toHaveLength(0);
+    // the move is in the audit log, and a second run changes nothing
+    const log = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityType, "quotation"), eq(s.auditLogs.entityId, qa)));
+    expect(log.some((x) => /rejected/.test(JSON.stringify(x.after ?? "")))).toBe(true);
+    expect((await adminC.admin.repairStaleAcceptedQuotes()).repaired).toBe(0);
+  });
 });
 
 suite("AUD-1: a stored image whose file is lost", () => {
