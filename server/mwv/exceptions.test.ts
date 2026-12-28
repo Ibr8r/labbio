@@ -155,6 +155,34 @@ suite("MWV exceptions — delivery, changes, invoices, payments", () => {
     actual("rejection without reason refused; rejected → back in progress; second decision on the same receipt refused; resubmitted and accepted → completed");
   });
 
+  mwvIt("EX-DISPUTE-RETURN", async ({ actual }) => {
+    // a delivered and invoiced project: the buyer disputes it, the provider answers, staff decide; the issued invoice is
+    // a historical document and stays exactly as it was (number, amounts, status), whatever the outcome
+    const dl = await dealTo(w, "dispute-done", "invoiced");
+    const invBefore = (await db().select().from(s.invoices).where(eq(s.invoices.id, dl.invoiceId!)))[0];
+    const outsider = await w.buyer("dispute-outsider");
+    await expect(outsider.c.dispute.open({ projectId: dl.projectId!, reason: "quality", description: "An outsider tries to dispute this project" } as never)).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    const dsp = (await dl.buyer.c.dispute.open({ projectId: dl.projectId!, reason: "quality", description: "One unit stopped cooling two days after acceptance" } as never)) as { id: string };
+    await expect(dl.buyer.c.dispute.open({ projectId: dl.projectId!, reason: "late", description: "A second dispute on the same project" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const pj1 = (await db().select().from(s.projects).where(eq(s.projects.id, dl.projectId!)))[0];
+    expect(pj1.status).toBe("disputed");
+    await expect(outsider.c.dispute.get({ id: dsp.id })).rejects.toMatchObject({ code: expect.stringMatching(/NOT_FOUND|FORBIDDEN/) });
+    await dl.provs[0].c.dispute.respond({ disputeId: dsp.id, message: "We will send a technician to recharge the unit" });
+    await expect(dl.buyer.c.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_buyer", resolution: "A party cannot decide its own dispute" })).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|UNAUTHORIZED/) });
+    await keepStaffConfirmed(w);
+    await w.adminC.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_split", resolution: "Provider recharges the unit at its cost; invoice stands" });
+    await expect(w.adminC.dispute.resolve({ disputeId: dsp.id, outcome: "resolved_buyer", resolution: "Deciding the same dispute twice" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const ds = (await db().select().from(s.disputes).where(eq(s.disputes.id, dsp.id)))[0];
+    const pj2 = (await db().select().from(s.projects).where(eq(s.projects.id, dl.projectId!)))[0];
+    const invAfter = (await db().select().from(s.invoices).where(eq(s.invoices.id, dl.invoiceId!)))[0];
+    expect(ds.status).toBe("resolved_split");
+    for (const k of ["invoiceNo", "subtotal", "taxTotal", "total", "status", "issuedAt"] as const) expect(String(invAfter[k]), k).toBe(String(invBefore[k]));
+    const audits = await db().select().from(s.auditLogs).where(and(eq(s.auditLogs.entityType, "dispute"), eq(s.auditLogs.entityId, dsp.id)));
+    expect(audits.map((x) => x.action)).toEqual(expect.arrayContaining(["dispute.open", "dispute.resolve"]));
+    expect(await checkInvariants([dl.reqId])).toEqual([]);
+    actual(`delivered + invoiced project disputed (outsider and second dispute refused), provider answered, a party cannot decide, staff split once; project ${pj1.status} → ${pj2.status}; invoice ${invBefore.invoiceNo} unchanged (${invAfter.total}, ${invAfter.status}); supplier return credited once: acceptance «B8: a return after the invoice is paid»`);
+  });
+
   mwvIt("EX-CHANGE-ORDER", async ({ actual }) => {
     const d = await dealTo(w, "chg", "started");
     const p = d.provs[0].c;
@@ -249,6 +277,18 @@ suite("MWV exceptions — concurrency and retries", () => {
     const mine = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.buyerUserId, buyer.u.id));
     actual(`5 publishes at once → ${mine.length} request(s), ${pubs.ok.length} answered ok`);
     expect(mine.length).toBe(1);
+  });
+
+  mwvIt("EX-DOUBLE-PUBLISH-KEY", async ({ actual }) => {
+    // the same five publishes carrying the idempotency key the app sends (clientRef): one request, the others answer it
+    const buyer = await w.buyer("dblpub-key");
+    const input = reqInput(w.cat.ac, { title: `Double publish with key ${Date.now()}`, clientRef: `mwv-key-${Date.now()}` });
+    const pubs = await together(Array.from({ length: 5 }, () => () => buyer.c.request.publish(input) as Promise<{ id: string }>));
+    const mine = await db().select().from(s.serviceRequests).where(eq(s.serviceRequests.buyerUserId, buyer.u.id));
+    const ids = new Set(pubs.ok.map((p) => p.id));
+    actual(`5 publishes at once with one clientRef → ${mine.length} request(s); ${pubs.ok.length} answered ok with ${ids.size} id(s); refused: ${pubs.codes.join(",") || "none"}`);
+    expect(mine.length).toBe(1);
+    expect([...ids].every((id) => id === mine[0].id)).toBe(true);
   });
 
   mwvIt("EX-DOUBLE-CLICK", async ({ actual }) => {
