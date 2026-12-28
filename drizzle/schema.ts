@@ -1188,7 +1188,13 @@ export const awards = mysqlTable(
     decidedByUserId: int("decidedByUserId").notNull(),
     createdAt: created(),
   },
-  (t) => ({ req: index("aw_req").on(t.requestId, t.status), uniq: uniqueIndex("aw_quote").on(t.quotationId) }),
+  (t) => ({
+    req: index("aw_req").on(t.requestId, t.status),
+    uniq: uniqueIndex("aw_quote").on(t.quotationId),
+    buyer: index("aw_buyer").on(t.buyerUserId, t.status),
+    provider: index("aw_provider").on(t.providerUserId, t.status),
+    buyerOrg: index("aw_buyer_org").on(t.buyerOrgId, t.status),
+  }),
 );
 
 export const awardItems = mysqlTable("award_items", {
@@ -1199,7 +1205,7 @@ export const awardItems = mysqlTable("award_items", {
   quantity: decimal("quantity", { precision: 18, scale: 4 }).notNull(),
   unitPrice: money("unitPrice").notNull(),
   lineTotal: money("lineTotal").notNull(),
-});
+}, (t) => ({ award: index("awi_award").on(t.awardId) }));
 
 export const contracts = mysqlTable("contracts", {
   id: id(),
@@ -1224,7 +1230,14 @@ export const contracts = mysqlTable("contracts", {
   identityRevealedAt: timestamp("identityRevealedAt"),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({
+  buyer: index("ct_buyer").on(t.buyerUserId, t.status),
+  provider: index("ct_provider").on(t.providerUserId, t.status),
+  buyerOrg: index("ct_buyer_org").on(t.buyerOrgId, t.status),
+  providerOrg: index("ct_provider_org").on(t.providerOrgId, t.status),
+  request: index("ct_request").on(t.requestId),
+  award: index("ct_award").on(t.awardId),
+}));
 
 export const contractSignatures = mysqlTable(
   "contract_signatures",
@@ -1270,7 +1283,15 @@ export const projects = mysqlTable("projects", {
   providerOwnerUserId: int("providerOwnerUserId"),
   createdAt: created(),
   updatedAt: updated(),
-});
+}, (t) => ({
+  provider: index("pj_provider").on(t.providerUserId, t.status),
+  buyer: index("pj_buyer").on(t.buyerUserId, t.status),
+  buyerOrg: index("pj_buyer_org").on(t.buyerOrgId, t.status),
+  providerOrg: index("pj_provider_org").on(t.providerOrgId, t.status),
+  contract: index("pj_contract").on(t.contractId),
+  request: index("pj_request").on(t.requestId),
+  award: index("pj_award").on(t.awardId),
+}));
 
 /** A buyer reports a defect under a completed project's warranty; the provider answers, fixes it, and the buyer confirms. */
 export const warrantyClaims = mysqlTable(
@@ -1305,7 +1326,7 @@ export const milestones = mysqlTable("milestones", {
   acceptedAt: timestamp("acceptedAt"),
   notes: text("notes"),
   sortOrder: int("sortOrder").default(0).notNull(),
-});
+}, (t) => ({ project: index("ms_project").on(t.projectId) }));
 
 export const changeOrders = mysqlTable("change_orders", {
   id: id(),
@@ -1334,7 +1355,7 @@ export const deliveryReceipts = mysqlTable("delivery_receipts", {
   acceptedAt: timestamp("acceptedAt"),
   rejectionReason: varchar("rejectionReason", { length: 400 }),
   createdAt: created(),
-});
+}, (t) => ({ project: index("dr_project").on(t.projectId) }));
 
 export const siteVisits = mysqlTable("site_visits", {
   id: id(),
@@ -1419,7 +1440,15 @@ export const invoices = mysqlTable("invoices", {
   paymentStageId: varchar("paymentStageId", { length: 26 }),
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId), byPaymentStage: index("inv_payment_stage").on(t.paymentStageId) }));
+}, (t) => ({ byCreditFor: index("inv_credit_for").on(t.creditForInvoiceId), oneCreditPerReturn: uniqueIndex("inv_source_return").on(t.sourceReturnId), byPaymentStage: index("inv_payment_stage").on(t.paymentStageId),
+  project: index("inv_project").on(t.projectId),
+  contract: index("inv_contract").on(t.contractId),
+  request: index("inv_request").on(t.requestId),
+  buyer: index("inv_buyer").on(t.buyerUserId),
+  provider: index("inv_provider").on(t.providerUserId),
+  buyerOrg: index("inv_buyer_org").on(t.buyerOrgId),
+  providerOrg: index("inv_provider_org").on(t.providerOrgId),
+}));
 
 /**
  * One stage of a contract's agreed payment schedule (from the accepted offer's plan). It becomes due when its moment
@@ -1457,7 +1486,7 @@ export const invoiceItems = mysqlTable("invoice_items", {
   unitPrice: money("unitPrice").notNull(),
   taxRatePct: decimal("taxRatePct", { precision: 6, scale: 4 }).notNull(),
   lineTotal: money("lineTotal").notNull(),
-});
+}, (t) => ({ invoice: index("ii_invoice").on(t.invoiceId) }));
 
 export const payments = mysqlTable(
   "payments",
@@ -1478,7 +1507,7 @@ export const payments = mysqlTable(
     paidAt: timestamp("paidAt"),
     createdAt: created(),
   },
-  (t) => ({ idem: uniqueIndex("pay_idem").on(t.idempotencyKey) }),
+  (t) => ({ idem: uniqueIndex("pay_idem").on(t.idempotencyKey), invoice: index("pmt_invoice").on(t.invoiceId) }),
 );
 
 export const refunds = mysqlTable("refunds", {

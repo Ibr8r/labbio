@@ -6,8 +6,8 @@
   "capped": false,
   "reached": true,
   "maxS": 900,
-  "wallS": 524.2,
-  "opsPerS": 17,
+  "wallS": 243.7,
+  "opsPerS": 37,
   "errorRatePct": 0,
   "errors": {},
   "errorSamples": [],
@@ -20,78 +20,78 @@
     "q": 257637,
     "pj": 41025,
     "inv": 16410,
-    "nt": 2223563
+    "nt": 2223571
   },
   "latencyMs": {
     "buyer request.get": {
       "n": 1000,
-      "p50": 134.6,
-      "p95": 550.1,
-      "p99": 724.1,
-      "max": 973.8
+      "p50": 67,
+      "p95": 271.7,
+      "p99": 435.5,
+      "max": 683.1
     },
     "buyer notification.list": {
       "n": 1000,
-      "p50": 172.8,
-      "p95": 697,
-      "p99": 878,
-      "max": 1095.9
+      "p50": 84.3,
+      "p95": 322.6,
+      "p99": 529.8,
+      "max": 705.5
     },
     "provider project.get": {
       "n": 1000,
-      "p50": 739,
-      "p95": 2229,
-      "p99": 2683.1,
-      "max": 3097.4
+      "p50": 255.6,
+      "p95": 860.1,
+      "p99": 1370.5,
+      "max": 1816.4
     },
     "buyer pending.list": {
       "n": 1000,
-      "p50": 1539.7,
-      "p95": 4230.9,
-      "p99": 5167.8,
-      "max": 5455
+      "p50": 701.8,
+      "p95": 1774.8,
+      "p99": 2732,
+      "max": 3309
     },
     "provider pending.list": {
       "n": 1000,
-      "p50": 1681.5,
-      "p95": 3916.6,
-      "p99": 4743.8,
-      "max": 5163
-    },
-    "buyer transaction.list all p1": {
-      "n": 1000,
-      "p50": 533.5,
-      "p95": 1503.2,
-      "p99": 3886.9,
-      "max": 12878
+      "p50": 976.7,
+      "p95": 1902.9,
+      "p99": 2928.6,
+      "max": 3270.6
     },
     "buyer transaction.list active p3": {
       "n": 1000,
-      "p50": 487.2,
-      "p95": 1376.5,
-      "p99": 3572.5,
-      "max": 12856.4
+      "p50": 125.3,
+      "p95": 519.5,
+      "p99": 1102.8,
+      "max": 11060
     },
     "buyer transaction.list closed p1": {
       "n": 1000,
-      "p50": 512.7,
-      "p95": 1495.1,
-      "p99": 3307,
-      "max": 12859
+      "p50": 138.8,
+      "p95": 580.4,
+      "p99": 1144.1,
+      "max": 11176.9
+    },
+    "buyer transaction.list all p1": {
+      "n": 1000,
+      "p50": 138.1,
+      "p95": 596.6,
+      "p99": 1203.6,
+      "max": 11175.8
     },
     "provider transaction.list all p1": {
       "n": 1000,
-      "p50": 484.5,
-      "p95": 1585,
-      "p99": 4083.6,
-      "max": 13741.7
+      "p50": 141.9,
+      "p95": 706.7,
+      "p99": 1824.9,
+      "max": 13407
     }
   },
   "node": {
-    "rssPeakMB": 1615,
-    "cpuPctOfOneCore": 57
+    "rssPeakMB": 1516,
+    "cpuPctOfOneCore": 82
   },
   "mysql": {
-    "cpuPctOfOneCore": 309
+    "cpuPctOfOneCore": 264
   }
 }
