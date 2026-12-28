@@ -4,6 +4,7 @@
 //      (read from the live /api/health; for builds older than that field, pass --live=<sha> read from Railway's
 //      deployment list, never from memory)
 //   3. pnpm check, unit tests, build, and the integration suite on a fresh database (IT_DATABASE_URL, a local test DB)
+//   4. the MWV suites on a second fresh database (IT_MWV_DATABASE_URL) and the MWV inventory check
 // Then deploy that exact commit (Railway redeploy with commitSha). Railway's pre-deploy gate (scripts/predeploy-gate.mjs)
 // checks the database disk, takes and verifies the backup, runs the restore check and the unit tests before the new
 // version starts; scripts/postdeploy-verify.mjs checks the live version afterwards.
@@ -52,4 +53,14 @@ const env = { ...process.env, DATABASE_URL: it, LABBIO_INTEGRATION: "1", APP_ENV
   LOCAL_STORAGE_DIR: process.env.IT_STORAGE_DIR || "/tmp/labbio-it-files", SESSION_SECRET: process.env.IT_SESSION_SECRET || "it-secret-0123456789abcdef0123456789" };
 if (spawnSync("pnpm", ["-s", "db:migrate"], { stdio: "inherit", env }).status !== 0) stop("migrations on the test database failed");
 if (spawnSync("npx", ["vitest", "run", "server/integration.acceptance.test.ts"], { stdio: "inherit", env }).status !== 0) stop("integration suite failed");
+// 4. Master Workflow Validation on its own fresh database (it needs DB-GLOBAL over MWV data only, and test triggers:
+//    TRIGGER privilege and log_bin_trust_function_creators=1 on that local test server)
+const mwv = process.env.IT_MWV_DATABASE_URL;
+if (!mwv) stop("IT_MWV_DATABASE_URL (a second fresh local test database for the MWV suites) is not set");
+if (mwv === it) stop("IT_MWV_DATABASE_URL must be a different database from IT_DATABASE_URL");
+say("Master Workflow Validation suites on a fresh database...");
+const envMwv = { ...env, DATABASE_URL: mwv };
+if (spawnSync("pnpm", ["-s", "db:migrate"], { stdio: "inherit", env: envMwv }).status !== 0) stop("migrations on the MWV test database failed");
+if (spawnSync("pnpm", ["-s", "test:mwv"], { stdio: "inherit", env: envMwv }).status !== 0) stop("MWV suites failed");
+if (spawnSync("pnpm", ["exec", "tsx", "scripts/mwv/inventory.ts", "--check"], { stdio: "inherit" }).status !== 0) stop("MWV inventory is behind the code (run pnpm mwv:inventory and review the change)");
 say(`all local checks passed. Deploy exactly ${head} (Railway redeploy with commitSha), then run scripts/postdeploy-verify.mjs --expect=${head.slice(0, 7)}`);

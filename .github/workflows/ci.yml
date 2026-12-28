@@ -66,3 +66,67 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: pnpm db:migrate
       - run: pnpm test:integration
+
+  inventory:
+    name: MWV inventory is up to date with the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # a new procedure, state, transition or role that docs/review/mwv/inventory.json does not list fails the build
+      - run: pnpm exec tsx scripts/mwv/inventory.ts --check
+
+  mwv:
+    name: Master Workflow Validation (MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: labbio_mwv
+          MYSQL_USER: labbio
+          MYSQL_PASSWORD: ci-pass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      # Throwaway CI database and files on the runner's disk only: no real credentials, no outside services.
+      DATABASE_URL: mysql://labbio:ci-pass@127.0.0.1:3306/labbio_mwv
+      LOCAL_STORAGE_DIR: /tmp/labbio-ci-files
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef
+      LABBIO_APP_ID: ci
+      MWV_RESULTS_FILE: /tmp/mwv-results.jsonl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # EX-ATOMIC injects failures with triggers: the labbio user owns labbio_mwv (TRIGGER included); with binary
+      # logging on, MySQL also needs log_bin_trust_function_creators on this throwaway server
+      - name: Allow test triggers on the throwaway server
+        run: mysql -h 127.0.0.1 -uroot -pci-root -e "SET GLOBAL log_bin_trust_function_creators = 1"
+      - run: pnpm db:migrate
+      # every MWV suite (workflows, exceptions, machines, security, finance), then DB-GLOBAL alone on the same database;
+      # a known bug is an expected failure (it.fails) and turns the build red the day it is fixed without its test
+      - run: pnpm test:mwv
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mwv-results
+          path: /tmp/mwv-results.jsonl
+          if-no-files-found: ignore
