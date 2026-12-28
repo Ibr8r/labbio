@@ -90,12 +90,18 @@ else try {
 } catch (e) { record("BR-CYCLE", false, "FAILED: " + String(e.stdout ?? e.message).split("\n").slice(-6).join(" · ")); }
 
 // ---------------------------------------------------------------- BR-CROSS + SEC-HTTP on one deal
-const BUYER = "maryam.buyer@demo.labbio.test", WIN = "owner.frostline@demo.labbio.test", LOSE = "owner.desertbreeze@demo.labbio.test", OUTSIDER = "buyer3@demo.labbio.test";
+const BUYER = "maryam.buyer@demo.labbio.test", WIN = "owner.frostline@demo.labbio.test", LOSE = "owner.desertbreeze@demo.labbio.test";
+/** demo accounts with no company that are not one of the deal's parties: the outsider, then the account that becomes the merchant.
+ *  The seeds name them differently (buyer3/buyer4 on the test seed, people's names on the demo seed), so they are looked up. */
+const spare = (await q1("SELECT u.email FROM users u WHERE u.loginMethod='demo' AND u.role='user' AND u.email NOT IN (?, ?, ?) AND NOT EXISTS (SELECT 1 FROM organization_members m WHERE m.userId=u.id) ORDER BY u.email='buyer3@demo.labbio.test' DESC, u.email='buyer4@demo.labbio.test' DESC, u.email", [BUYER, WIN, LOSE])).map((r) => r.email);
+const OUTSIDER = spare[0];
+// the outsider's refusals are part of BR-CROSS and SEC-HTTP: without one, those cases cannot pass
+if (!OUTSIDER) throw new Error("no demo account outside the deal for the outsider checks");
 // the category the UI cycle just used (its providers quote there); otherwise the AC category by its slug
 const cat = (await one("SELECT categoryId id FROM service_requests WHERE title LIKE 'E2E %' ORDER BY createdAt DESC LIMIT 1")) ?? (await one("SELECT id FROM categories WHERE slug IN ('air-conditioning-installation','air-conditioning-and-refrigeration') LIMIT 1"));
 if (!cat) throw new Error("no AC category on this database");
 const pb = await session(BUYER), pw = await session(WIN), pl = await session(LOSE);
-const po = (await userId(OUTSIDER)) ? await session(OUTSIDER) : null;
+const po = await session(OUTSIDER);
 const cross = { stages: [], problems: [] };
 const ids = {};
 const refs = {};
@@ -339,7 +345,8 @@ try {
 async function ensureMerchant() {
   const have = (await one("SELECT u.email FROM users u JOIN organization_members m ON m.userId=u.id JOIN organizations o ON o.id=m.orgId WHERE o.type='supplier' AND u.loginMethod='demo' LIMIT 1"))?.email;
   if (have) return have;
-  const email = "buyer4@demo.labbio.test";
+  const email = spare[1];
+  if (!email) throw new Error("no spare demo account to become the merchant");
   const pm = await session(email), ps = await session("admin.staff@demo.labbio.test");
   const lic = `MWV-TL-${tag.toUpperCase()}`;
   const org = await must(pm, "org.create", { type: "buyer_company", countryCode: "AE", name: "MWV Gulf AC Supplies", nameAr: "الخليج لمواد التكييف (اختبار)", nameEn: "MWV Gulf AC Supplies", licenseNo: lic, licenseAuthority: "Test authority", licenseExpiresAt: new Date(Date.now() + 300 * 86400_000).toISOString(), emirateCode: "SHJ" });
