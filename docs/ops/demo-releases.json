@@ -65,5 +65,12 @@
     "date": "2026-12-27T21:07Z",
     "status": "stable",
     "evidence": "Request header layout fix (UI1). Gate passed in 63 s: disk 63.6% (268.4/422 MB, ok), backup pre_b72ffff.sql.gz sha256 9cce1c71..., integrity, restore on isolated MySQL 9.7.4 (129 tables, 8360 rows, every table matched), unit tests. Start backup kept on /data/db-exports/pre_b72ffff_20261227T210712.sql.gz (sha256 d43f6a79..., restore-checked). Local: predeploy-local PASS (610 unit, 353/353 integration, build). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, Railway verifier ui-header-b72ffff (95b4e93f) VERIFIED: ok b72ffff 1 true."
+  },
+  {
+    "commit": "1bda16ab21dce83eb08d6e4851313687de826df7",
+    "deployment": "0869a94c-2605-499c-838d-3596b1c8898b",
+    "date": "2026-12-28T08:23Z",
+    "status": "stable",
+    "evidence": "Security fixes AUD-S1 (cross-site tRPC form posts refused) and AUD-S2 (browser protection headers), on top of 386299d (RC-1..RC-17 from another session). Deploy gate passed (disk, backup, integrity, isolated restore, tests). Local: predeploy-local PASS (unit, build, 355/355 integration). postdeploy-verify PASS (5 accounts), live-readonly-check PASS, live check: cross-site logout 403 and session kept, headers present. Railway verifier aud-s1-s2-1bda16a (3a632d53) VERIFIED: ok 403 true."
   }
 ]
