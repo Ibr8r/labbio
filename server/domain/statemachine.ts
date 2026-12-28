@@ -64,10 +64,11 @@ export const PROJECT_SM: SM<ProjectStatus> = {
 export type ContractStatus = "draft" | "issued" | "signed_buyer" | "signed_provider" | "active" | "completed" | "cancelled" | "disputed";
 export const CONTRACT_SM: SM<ContractStatus> = {
   draft: { to: ["issued", "cancelled"], by: ["system"] },
-  // cancelled only while nobody signed (award.cancel); a dispute can be opened at any live stage
-  issued: { to: ["signed_buyer", "signed_provider", "cancelled", "disputed"], by: ["buyer", "provider", "admin"] },
-  signed_buyer: { to: ["active", "disputed"], by: ["buyer", "provider", "admin"] },
-  signed_provider: { to: ["active", "disputed"], by: ["buyer", "provider", "admin"] },
+  // MWV-B2 (owner decision): no dispute before both signatures. The buyer (or staff) cancels the award while nobody
+  // signed, or after the signing deadline when only one side signed (award.cancel)
+  issued: { to: ["signed_buyer", "signed_provider", "cancelled"], by: ["buyer", "provider", "admin"] },
+  signed_buyer: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin"] },
+  signed_provider: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin"] },
   active: { to: ["completed", "disputed"], by: ["buyer", "provider", "admin"] },
   completed: { to: ["disputed"], by: ["buyer", "provider"] },
   disputed: { to: ["active", "completed", "cancelled"], by: ["admin"] },

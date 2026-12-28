@@ -13,6 +13,7 @@ import { AWARD_CANCELLED, awardRecoveryProcedures, LOST_TO_AWARD } from "./award
 import { activePlan, billingSchedule, periodStarted } from "./maintenance";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { signingDeadline, signingOverdue } from "../../shared/signingDeadline";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import {
@@ -397,8 +398,10 @@ export const awardRouter = router({
       const side = partyAccess(a, { buyerUserId: x.buyerUserId, buyerOrgId: x.buyerOrgId, providerUserId: x.providerUserId }, "either", "quote.decide");
       if (x.status !== "active") throw badRequest("Award is not active");
       const c = await first(tx.select().from(s.contracts).where(eq(s.contracts.awardId, x.id)));
-      // once either side signed, the award is a contract: it ends through the contract's dispute and settlement, not here
-      if (c && (c.buyerSignedAt || c.providerSignedAt)) throw badRequest("A signed contract cannot be cancelled as an award; end it through a dispute on the project, where staff settle it");
+      // MWV-B2 (owner decision): once either side signed, the award stands until the signing deadline; after it, with the
+      // contract still not signed by both, the buyer may end it here (no dispute is possible before signing)
+      if (c && c.buyerSignedAt && c.providerSignedAt) throw badRequest("A contract signed by both parties cannot be cancelled as an award; end it through a dispute on the project, where staff settle it");
+      if (c && (c.buyerSignedAt || c.providerSignedAt) && !signingOverdue(c)) throw badRequest(`One party already signed: the other has until ${signingDeadline(c.issuedAt).toISOString().slice(0, 16).replace("T", " ")} UTC to sign; after that you can cancel the award`);
       const p = await first(tx.select().from(s.projects).where(eq(s.projects.awardId, x.id)));
       if (p && p.status !== "awaiting_confirmation") throw badRequest("Work has started; use the dispute or support flow");
       if (side === "provider") throw forbidden("Only the buyer or staff can cancel an award");

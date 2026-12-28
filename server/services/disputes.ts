@@ -1,5 +1,6 @@
 /** R5 (A4): disputes on a request or project (moved from deals.ts). */
 import { groupShares } from "./groupRequests";
+import { hasAcceptedDelivery, openRefundPath } from "./disputeSettlement";
 import { ownerNames, ownerView, withOwner } from "./projectOwner";
 import { partyImagesFor } from "./profileImages";
 import { cancelStages, claimFor, createStages, stagesOf, stageView, syncStages } from "./paymentStages";
@@ -78,6 +79,10 @@ export const disputeRouter = router({
         if (!DISPUTABLE_PROJECT.includes(project.status)) throw badRequest(`Project is ${project.status}`);
         const live = await first(tx.select({ id: s.disputes.id }).from(s.disputes).where(and(eq(s.disputes.projectId, project.id), sql`${s.disputes.status} NOT IN ('resolved_buyer','resolved_provider','resolved_split','cancelled')`)));
         if (live) throw badRequest("A dispute is already open on this project");
+        // MWV-B5: a dispute that staff decided closes the matter; the same project is not disputed again
+        // (later defects go through the warranty claim)
+        const decided = await first(tx.select({ id: s.disputes.id }).from(s.disputes).where(and(eq(s.disputes.projectId, project.id), inArray(s.disputes.status, ["resolved_buyer", "resolved_provider", "resolved_split"]))));
+        if (decided) throw badRequest("A dispute on this project was already decided by LabiBid staff; use a warranty claim or contact support");
         against = side === "buyer" ? project.providerUserId : project.buyerUserId;
         requestId = project.requestId;
         contractId = project.contractId;
@@ -86,6 +91,9 @@ export const disputeRouter = router({
         const side = partyAccess(a, { buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId, providerUserId: -1 }, "buyer");
         const aw = await first(tx.select().from(s.awards).where(and(eq(s.awards.requestId, r.id), eq(s.awards.status, "active"))));
         if (!aw) throw badRequest("Only an awarded request can be disputed");
+        // MWV-B2 (owner decision): no dispute before both parties signed; an unsigned award ends at the signing deadline
+        const ac = await first(tx.select({ buyerSignedAt: s.contracts.buyerSignedAt, providerSignedAt: s.contracts.providerSignedAt }).from(s.contracts).where(eq(s.contracts.awardId, aw.id)));
+        if (!ac || !ac.buyerSignedAt || !ac.providerSignedAt) throw badRequest("A dispute can be opened only after both parties signed the contract; before that, the award can be cancelled once the signing deadline passes");
         against = aw.providerUserId;
         contractId = null;
         if (side) requestId = r.id;
@@ -174,11 +182,18 @@ export const disputeRouter = router({
       await moveStatus(tx, { sm: DISPUTE_SM, table: s.disputes, entityType: "dispute", id: x.id, from: x.status, to: input.outcome, by: "admin", actorUserId: a.user.id, requestId: x.requestId, reason: input.resolution, set: { resolution: input.resolution, resolvedByUserId: a.user.id, resolvedAt: new Date() } });
       if (x.projectId) {
         const p = await loadProject(tx, x.projectId);
-        const projectStatus = input.outcome === "cancelled" ? "cancelled" : input.outcome === "resolved_buyer" ? "completed" : "in_progress";
+        // MWV-B5 (owner decision): decided for the buyer before any accepted delivery, the deal ends as cancelled and the
+        // refund path opens; with a delivery accepted it stays completed
+        const delivered = await hasAcceptedDelivery(tx, p.id);
+        const projectStatus = input.outcome === "cancelled" ? "cancelled" : input.outcome === "resolved_buyer" ? (delivered ? "completed" : "cancelled") : "in_progress";
         if (p.status !== projectStatus) await moveStatus(tx, { sm: PROJECT_SM, table: s.projects, entityType: "project", id: p.id, from: p.status, to: projectStatus, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
         const c = await loadContract(tx, p.contractId);
-        const cTo = input.outcome === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active";
+        const cTo = projectStatus === "cancelled" ? "cancelled" : projectStatus === "completed" ? "completed" : "active";
         if (c.status !== cTo) await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: cTo, by: "admin", actorUserId: a.user.id, requestId: p.requestId });
+        if (projectStatus === "cancelled") {
+          await cancelStages(tx, c.id);
+          if (input.outcome === "resolved_buyer") await openRefundPath(tx, p, { actorUserId: a.user.id, reference: x.disputeNo });
+        }
         // WF-N6: the request from all its parts and lines, not from this one part's outcome
         await settleRequestStatus(tx, p.requestId, a.user.id);
       }

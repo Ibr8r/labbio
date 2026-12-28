@@ -180,6 +180,11 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This contract has an agreed payment schedule; a maintenance plan cannot bill it again": "لهذا العقد خطة دفعات متفق عليها؛ لا يمكن لخطة الصيانة فوترته مرة أخرى",
   "A withdrawal request for this auction is already waiting for review": "لديك طلب سحب لهذا المزاد بانتظار المراجعة",
   "This withdrawal request was already decided": "صدر قرار في طلب السحب هذا بالفعل",
+  // MWV-B2/B5/N5 (owner decisions, 28 Dec 2026)
+  "A contract signed by both parties cannot be cancelled as an award; end it through a dispute on the project, where staff settle it": "لا تُلغى ترسية عقدٍ وقّعه الطرفان؛ يُنهى عبر نزاع على المشروع يحسمه فريق لبيبد",
+  "A dispute on this project was already decided by LabiBid staff; use a warranty claim or contact support": "حسم فريق لبيبد نزاعاً على هذا المشروع من قبل؛ استخدم مطالبة الضمان أو تواصل مع الدعم",
+  "A dispute can be opened only after both parties signed the contract; before that, the award can be cancelled once the signing deadline passes": "لا يُفتح نزاع إلا بعد توقيع الطرفين على العقد؛ قبل ذلك يمكن إلغاء الترسية بعد انتهاء مهلة التوقيع",
+  "In an auction a withdrawn offer comes back through the auction room": "في المزاد يعود العرض المسحوب من خلال غرفة المزاد",
   "Write the reason for rejecting the withdrawal": "اكتب سبب رفض طلب السحب",
   "Approving after the close is an exception: record the justification, having weighed the offer validity and the other parties (at least 20 characters)": "الموافقة بعد الإغلاق استثناء: سجّل المبرر بعد مراعاة مدة صلاحية العرض وحقوق الأطراف الأخرى (20 حرفاً على الأقل)",
   "The provider has placed a newer bid since this request; it no longer applies. Reject it with a note.": "قدّم المزوّد مزايدة أحدث بعد هذا الطلب فلم يعد ينطبق. ارفضه مع ملاحظة.",
@@ -725,6 +730,9 @@ type Pattern = readonly [RegExp, (m: RegExpExecArray) => string | null];
 
 /** Messages with values filled in. Each pattern must match the whole message. */
 export const SERVER_ERROR_PATTERNS_AR: readonly Pattern[] = [
+  // MWV-B2: the signing deadline; MWV-B1: the same request still running
+  [/^One party already signed: the other has until (.+) UTC to sign; after that you can cancel the award$/, (m) => `وقّع أحد الطرفين، وللطرف الآخر حتى ${m[1]} (UTC) ليوقّع؛ بعد ذلك يمكنك إلغاء الترسية`],
+  [/^You already have this same request running \(([^)]+)\)\. Follow it, or change the request; the same request can be published again once that one is completed, cancelled or closed\.$/, (m) => `لديك الطلب نفسه قائماً (${m[1]}). تابعه أو غيّر الطلب؛ يمكن نشر الطلب نفسه من جديد بعد اكتماله أو إلغائه أو إغلاقه.`],
   // U5: input validation, one sentence naming the field (server/_core/errorShape)
   [/^Check the field "(.+)": (.+)$/, (m) => `راجع الحقل «${m[1]}»: ${serverErrorAr(m[2]) ?? "القيمة غير صالحة"}`],
   [/^A company can have up to (\d+) active keys$/, (m) => `يمكن للشركة امتلاك ${m[1]} مفاتيح فعّالة كحد أقصى`],
