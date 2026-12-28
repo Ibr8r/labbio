@@ -38,6 +38,8 @@ export function pdfUrl(kind: "quotation" | "contract" | "invoice" | "receipt", i
 
 /** Authenticated blob download (PDF endpoints need the session). Falls back to a new tab if fetch fails. */
 export async function openPdf(url: string) {
+  // inside the phone app the app itself downloads the file and hands it to the phone's viewer
+  if (document.documentElement.hasAttribute("data-in-app")) { window.location.href = url; return; }
   try {
     const res = await fetch(url, { credentials: "include", headers: authHeaders() });
     if (!res.ok) throw new Error(String(res.status));

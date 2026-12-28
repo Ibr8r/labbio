@@ -555,7 +555,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div aria-hidden className="h-[3px] shrink-0 bg-[var(--acc)]" data-testid="account-line" />
         <ViewAsBanner />
         <AnnouncementBanner />
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur sm:px-6">
+        <header data-site-chrome className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur sm:px-6">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSheet(true)} aria-label="menu">
             <Menu className="size-5" />
           </Button>
@@ -587,7 +587,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <AskLabiBid ws={ws} />
 
       {/* mobile bottom nav */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">
+      <nav data-site-chrome className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="mobile">
         {bottom.map((item) => {
           const I = item.icon;
           const active = isActive(path, item);

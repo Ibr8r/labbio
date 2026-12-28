@@ -1,0 +1,16 @@
+node_modules/
+.expo/
+.bundle-check/
+dist/
+ios/
+android/
+expo-env.d.ts
+.env*
+!.env.example
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist

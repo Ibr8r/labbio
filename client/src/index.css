@@ -452,3 +452,6 @@
   color: #7cc7bd;
 }
 
+
+/* Pages opened inside the phone app: the app draws its own title bar and tabs */
+html[data-in-app] [data-site-chrome] { display: none !important; }

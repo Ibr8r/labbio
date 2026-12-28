@@ -19,6 +19,8 @@ import { audit, badRequest, db, newId, notFound, notify } from "../core";
 import { clientIp } from "./phoneOtp";
 
 export type SessionMethod = "email_otp" | "phone_otp" | "oauth" | "demo" | "upgraded";
+/** Browsers keep the session in an httpOnly cookie; the native app gets the token in the response and keeps it in the device keychain. */
+export type SessionClient = "web" | "mobile";
 type SessionUser = { id: number; openId: string; name: string | null };
 
 /** 94.200.12.7 → 94.200.x.x · 2001:db8:1:2::5 → 2001:db8:1::/48 */
@@ -47,15 +49,19 @@ const claims = (token: string): { sid?: string; iat?: number } => {
   try { return decodeJwt(token) as { sid?: string; iat?: number }; } catch { return {}; }
 };
 
-/** Signs the person in on this device: a new device row, its id in the cookie. */
-export async function startSession(opts: { req: Request; res: Response | undefined; user: SessionUser; method: SessionMethod; tellOtherDevices?: boolean }) {
+/**
+ * Signs the person in on this device: a new device row, its id in the session token.
+ * The token goes to browsers as a cookie only; `token` is returned for the native app only.
+ */
+export async function openSession(opts: { req: Request; res: Response | undefined; user: SessionUser; method: SessionMethod; client?: SessionClient; tellOtherDevices?: boolean }) {
   const { req, res, user, method } = opts;
   const id = newId();
   const userAgent = String(req.headers?.["user-agent"] ?? "").slice(0, 300) || null;
   const d = db();
   await d.insert(s.userSessions).values({ id, userId: user.id, method, userAgent, ipMasked: maskIp(clientIp(req)), expiresAt: new Date(Date.now() + ONE_YEAR_MS) });
   const token = await sdk.createSessionToken(user.openId, { name: user.name ?? "", expiresInMs: ONE_YEAR_MS, sid: id });
-  if (typeof res?.cookie === "function") res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+  const native = opts.client === "mobile";
+  if (!native && typeof res?.cookie === "function") res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
   if (opts.tellOtherDevices !== false) {
     // a sign-in while another device is signed in: tell the person, in case it was not them
     const others = await d.select({ id: s.userSessions.id }).from(s.userSessions)
@@ -75,7 +81,12 @@ export async function startSession(opts: { req: Request; res: Response | undefin
       });
     }
   }
-  return id;
+  return { id, token: native ? token : undefined };
+}
+
+/** openSession for browser sign-ins, where only the device row's id is of interest. */
+export async function startSession(opts: Parameters<typeof openSession>[0]): Promise<string> {
+  return (await openSession(opts)).id;
 }
 
 // recently checked device rows, so a page load's parallel requests do not each read the row
@@ -184,3 +195,26 @@ export const sessionsRouter = router({
     return { ok: true as const, count: others.length };
   }),
 });
+
+/** A page of this site to go to: a plain path, never another host ("//x", "/\\x") or an API address. */
+export function sitePath(v: unknown): string {
+  const to = typeof v === "string" ? v : "";
+  return /^\/(?![/\\])[^\\\u0000-\u0020\u007f]*$/.test(to) && !/^\/api(\/|$|\?)/i.test(to) && to.length <= 600 ? to : "/app";
+}
+
+/**
+ * The phone app opens a page of the site inside itself. It sends its session token in the Authorization header
+ * (a link or another site cannot do that) and the page gets the same session as an httpOnly cookie:
+ * one device row, so signing out in the app or from another device ends both.
+ */
+export async function openSiteForApp(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  // the header is read on its own: a cookie left by someone who used the phone before must not win
+  const only = { headers: { authorization: req.headers.authorization } } as Pick<Request, "headers">;
+  const t = requestToken(only);
+  const user = t ? await sdk.authenticateRequest({ ...only, header: () => undefined } as unknown as Request).catch(() => null) : null;
+  const check = user ? await sessionAllowed(only, user) : null;
+  if (!t || !user || user.status !== "active" || !check?.ok || !check.sid) return res.status(401).json({ error: "Authentication required" });
+  res.cookie(COOKIE_NAME, t.token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+  return res.redirect(302, sitePath(req.query.to));
+}
