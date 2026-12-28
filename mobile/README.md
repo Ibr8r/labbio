@@ -42,3 +42,9 @@ cd android && APP_VARIANT=preview EXPO_PUBLIC_DEMO=1 EXPO_PUBLIC_API_URL=https:/
 - `EXPO_PUBLIC_*` قيم علنية تدخل التطبيق: لا أسرار فيها.
 - نسخ التثبيت ترفض عنوان `http`.
 - `app.labbio.mobile` معرّف مبدئي: يُثبَّت قبل أول رفع للمتاجر ولا يتغير بعده.
+
+### ملاحظات بناء APK (28 ديسمبر 2026)
+- يلزم Java 17 مع Android SDK (platform 37.0، build-tools 37.0.0، NDK 27.1.12297006).
+- عند تغيير `EXPO_PUBLIC_API_URL` احذف `/tmp/metro-cache` قبل البناء، وإلا بقي العنوان القديم داخل الملف.
+- إن كان `repo.reactnative.dev` محجوباً: `RCT_REACT_NATIVE_MAVEN_MIRROR_ENABLED=0` ومرآة Google الرسمية لـ Maven Central.
+- جُرّب على محاكي Android 14 (محاكاة برمجية بلا KVM): الدخول، العربية، الرئيسية، الشريط السفلي، الرجوع، بقاء الجلسة. لم يُثبت بعد: عرض صفحات الموقع داخل التطبيق (محرك WebView توقف عند إقلاعه في ذلك المحاكي)، ولا جهاز حقيقي.
