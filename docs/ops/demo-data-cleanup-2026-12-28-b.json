@@ -1,0 +1,115 @@
+{
+  "date": "2026-12-28T09:34:06.510Z",
+  "approvedBy": "owner (chat, 28 Dec 2026: «أبدأ ودائما نفذ الاصلاحات», after AUD-5 was listed as awaiting decision)",
+  "scope": "Live demo only, through the site's own actions (org.update as the owner, provider.saveProfile, staff re-approval). Nothing deleted, no direct database writes.",
+  "changes": [
+    {
+      "record": "ZN5FV9J",
+      "id": "01MAF09QPR3YFMTN00H1HN2B7D",
+      "type": "provider_company",
+      "account": "buyer1@demo.labbio.test (owner)",
+      "action": "org.update",
+      "before": {
+        "name": "للاللاللالب",
+        "nameAr": "للاللاللالب",
+        "nameEn": "gfdgfd",
+        "legalName": "الىتالتىال",
+        "licenseAuthority": "ىالىالىةا",
+        "verificationStatus": "not_submitted"
+      },
+      "after": {
+        "name": "الأفق للخدمات الفنية",
+        "nameAr": "الأفق للخدمات الفنية",
+        "nameEn": "Al Ofoq Technical Services",
+        "legalName": "الأفق للخدمات الفنية ذ.م.م",
+        "licenseAuthority": "دائرة التنمية الاقتصادية - أبوظبي"
+      },
+      "result": {
+        "ok": true,
+        "reverificationRequired": false
+      }
+    },
+    {
+      "record": "NASUF55",
+      "id": "01MAEZYXM4SABYNA92D2Z40PE6",
+      "type": "buyer_company",
+      "account": "buyer1@demo.labbio.test (owner)",
+      "action": "org.update",
+      "before": {
+        "name": "تغفتعغفت",
+        "nameAr": "تغفتعغفت",
+        "nameEn": "hrgtrh",
+        "legalName": "hrrthj",
+        "licenseAuthority": "jhghjh",
+        "verificationStatus": "verified"
+      },
+      "after": {
+        "name": "الريم للتجارة العامة",
+        "nameAr": "الريم للتجارة العامة",
+        "nameEn": "Al Reem General Trading",
+        "legalName": "الريم للتجارة العامة ذ.م.م",
+        "licenseAuthority": "دائرة التنمية الاقتصادية - أبوظبي"
+      },
+      "result": {
+        "ok": true,
+        "reverificationRequired": true
+      },
+      "reapproved": "admin.setOrganizationStatus approve (same licence, tax number and expiry)"
+    },
+    {
+      "record": "EQF36EN",
+      "id": "01MAF0YDFVSYXV44CWEP3KAR9C",
+      "type": "provider_profile",
+      "action": "provider.saveProfile (categories, areas and other fields sent unchanged)",
+      "before": {
+        "displayName": "التالت",
+        "legalName": "التالت",
+        "licenseAuthority": "fgnjh",
+        "categories": 2,
+        "areas": [
+          "AUH"
+        ]
+      },
+      "after": {
+        "displayName": "الأفق للخدمات الفنية",
+        "legalName": "الأفق للخدمات الفنية ذ.م.م",
+        "licenseAuthority": "دائرة التنمية الاقتصادية - أبوظبي"
+      },
+      "result": {
+        "ok": true,
+        "id": "01MAF0YDFVSYXV44CWEP3KAR9C",
+        "verificationStatus": "not_submitted"
+      }
+    }
+  ],
+  "verifiedAfter": {
+    "orgs": [
+      {
+        "id": "01MAF09QPR3YFMTN00H1HN2B7D",
+        "nameAr": "الأفق للخدمات الفنية",
+        "nameEn": "Al Ofoq Technical Services",
+        "verificationStatus": "not_submitted",
+        "licenseExpiresAt": "2027-03-23T20:00:00.000Z",
+        "taxRegNo": "131313132138525",
+        "licenseNo": "25252"
+      },
+      {
+        "id": "01MAEZYXM4SABYNA92D2Z40PE6",
+        "nameAr": "الريم للتجارة العامة",
+        "nameEn": "Al Reem General Trading",
+        "verificationStatus": "verified",
+        "licenseExpiresAt": "2027-04-28T20:00:00.000Z",
+        "taxRegNo": "562352450011111",
+        "licenseNo": "25252"
+      }
+    ],
+    "provider": {
+      "displayName": "الأفق للخدمات الفنية",
+      "categories": 2,
+      "areas": [
+        "AUH"
+      ],
+      "verificationStatus": "not_submitted"
+    }
+  }
+}
