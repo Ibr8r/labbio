@@ -43,7 +43,7 @@ import { isStaffFor, staffUserIds } from "./core";
 import { orgCan } from "../domain/permissions";
 import { CONTRACT_GROUPS, DEAL_PERIODS, INVOICE_GROUPS, groupCounts, PROJECT_TABS, type ProjectTab, type ContractGroup, type InvoiceGroup } from "../../shared/dealGroups";
 import type { OrgRole } from "../domain/constants";
-import { nextDocNo } from "../domain/docnum";
+import { assignLateNumbers, lateNo, nextDocNo, type LateNo } from "../domain/docnum";
 import { BILLABLE_TYPES, creditedFor, invoiceBalance, issueReturnCredits, settledStatus } from "./credits";
 import { D, round2, round4, computeQuote, lineAmounts, storedFeeSplit, contractTaxBasis, splitByTaxShare, type ContractMoney } from "../domain/money";
 import { assertTransition, canTransition, OPEN_QUOTE_STATES, QUOTE_SM, type QuoteStatus, type RequestStatus, CHANGE_ORDER_SM, CONTRACT_SM, DELIVERY_RECEIPT_SM, DISPUTE_SM, INVOICE_SM, MILESTONE_SM, PAYMENT_SM, PROJECT_SM, REFUND_SM, REQUEST_SM, TransitionError, type ChangeOrderStatus, type MilestoneStatus } from "../domain/statemachine";
@@ -211,7 +211,10 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   const lossReasons = packLossReasons(input.lossReasons);
   const lossList = unpackLossReasons(lossReasons);
   const awardId = newId();
-  const awardNo = await nextDocNo(tx, "LAB-AWD", now);
+  // PERF-LOAD: the award, contract and project counters are shared by every account and each lock lasts until commit;
+  // the rows are written under temporary numbers nobody can see and get their real, gap-free numbers as the last step
+  const late: LateNo[] = [];
+  let awardNo = lateNo(late, "awards", "awardNo", awardId, "LAB-AWD");
   await tx.insert(s.awards).values({ id: awardId, awardNo, requestId: r.id, quotationId: q.id, providerUserId: q.providerUserId, buyerUserId: r.buyerUserId, buyerOrgId: r.buyerOrgId ?? null, amount, currency: r.currency, status: "active", reason: input.reason ?? null, decidedByUserId: a.user.id });
   for (const li of lineItems) await tx.insert(s.awardItems).values({ id: newId(), awardId, ...li });
   for (const li of lineItems) {
@@ -235,9 +238,10 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   const group = r.groupCode ? await groupShares(tx, r.id, amount, itemsSnapshot) : null;
   const parties = group ?? [{ userId: r.buyerUserId, memberId: null as string | null, amount, items: itemsSnapshot, privateAddress: r.privateAddress, units: null as number | null }];
   let contractId = "", contractNo = "", projectId = "", projectNo = "";
+  const contractIds: string[] = [];
   for (const [pi, party] of parties.entries()) {
     const cId = newId();
-    const cNo = await nextDocNo(tx, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR", now);
+    const cNo = lateNo(late, "contracts", "contractNo", cId, cType === "purchase_order" ? "LAB-PO" : "LAB-CTR");
     const snapshot = {
       request: { requestNo: r.requestNo, title: r.title, description: r.description, categoryId: r.categoryId, emirateCode: r.emirateCode, city: r.city, executionMode: r.executionMode, startDate: r.startDate, // the accepted offer's commitments are what was agreed; the request's own values are kept alongside for reference
       paymentTerms: q.paymentTerms ?? r.paymentTerms, warrantyMonths: q.warrantyMonths ?? r.warrantyMonths, requestedPaymentTerms: r.paymentTerms, requestedWarrantyMonths: r.warrantyMonths, siteVisitRequired: r.siteVisitRequired, buyerPrivateAddress: party.privateAddress },
@@ -250,10 +254,11 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
       ...(group ? { group: { units: party.units, totalUnits: group.reduce((acc, x) => acc + (x.units ?? 0), 0), awardTotal: amount, members: group.length } } : {}),
       termsDraft: true,
     };
+    contractIds.push(cId);
     await tx.insert(s.contracts).values({ id: cId, contractNo: cNo, requestId: r.id, awardId, type: cType, buyerUserId: party.userId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, status: "issued", snapshot: snapshot as object, total: party.amount, currency: r.currency, issuedAt: now });
     // project + milestones
     const pId = newId();
-    const pNo = await nextDocNo(tx, "LAB-PRJ", now);
+    const pNo = lateNo(late, "projects", "projectNo", pId, "LAB-PRJ");
     await tx.insert(s.projects).values({ id: pId, projectNo: pNo, requestId: r.id, awardId, contractId: cId, buyerUserId: party.userId, buyerOrgId: r.buyerOrgId ?? null, providerUserId: q.providerUserId, providerOrgId: provider.orgId ?? null, title: r.title, status: "awaiting_confirmation", scopeSnapshot: { items: party.items, description: r.description } as object, priceSnapshot: { total: party.amount, currency: r.currency, lines: party.items } as object, startDate: r.startDate ?? null });
     const msSource = party.items.length ? party.items : [{ description: r.title, quantity: "1", unit: null, unitPrice: party.amount, taxRatePct: "0", lineNet: party.amount, taxAmount: "0.00", lineTotal: party.amount }];
     const milestoneByItem = new Map<string, string>();
@@ -283,7 +288,9 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
     revealRows.push({ id: newId(), requestId: r.id, awardId, revealedUserId: q.providerUserId, revealedToUserId: m.userId, scope: "award_provider_identity", revealedByUserId: a.user.id });
   }
   for (const rr of revealRows) await tx.insert(s.identityReveals).values(rr);
-  await tx.update(s.contracts).set({ identityRevealedAt: now }).where(eq(s.contracts.awardId, awardId));
+  // by primary key: contracts has no index on awardId, so a WHERE awardId scan locked every contract row and two awards
+  // at the same moment deadlocked (seen once the shared award counter stopped making all awards wait in line)
+  await tx.update(s.contracts).set({ identityRevealedAt: now }).where(inArray(s.contracts.id, contractIds));
   await tx.update(s.providerProfiles).set({ quotesWon: sql`${s.providerProfiles.quotesWon} + 1` }).where(eq(s.providerProfiles.id, provider.id));
   const sellerNotifs = [...new Set([q.providerUserId, ...providerMembers])];
   const buyerNotifs = [...new Set([r.buyerUserId, ...buyerMembers, ...(group?.map((m) => m.userId) ?? [])])];
@@ -299,6 +306,9 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
     const whyAr = mine.length ? ` السبب الرئيسي: ${lossReasonText(mine, "ar")}.` : "";
     await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
   }
+  // last step: real numbers in the order they were made (award, then each party's contract and project)
+  const real = await assignLateNumbers(tx, late, now);
+  awardNo = real.get(awardId)!; contractNo = real.get(contractId)!; projectNo = real.get(projectId)!;
   await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo, lossReasons } });
   await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
   return { pendingApproval: false as const, approvalRequestId: null, awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };

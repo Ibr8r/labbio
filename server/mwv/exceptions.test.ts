@@ -481,6 +481,38 @@ suite("MWV exceptions — concurrency and retries", () => {
     actual(`8 publishes from 8 accounts at once → ${pubs.ok.length} published, 8 distinct LAB-REQ numbers, version snapshots carry the same numbers, a refused publish used no number (counter ${before} → ${await counter()}), temporary numbers left: ${left.n}`);
   });
 
+  mwvIt("EX-AWARD-NUMBERS", async ({ actual }) => {
+    // PERF-LOAD: award, contract and project numbers come from counters shared by every account, taken as the
+    // award's last step; awards from different accounts at once must each go through with real, distinct numbers
+    const prov = await w.provider("awdno", "ac");
+    const buyers = await Promise.all(Array.from({ length: 6 }, (_, k) => w.buyer(`awdno${k}`)));
+    const quotes: string[] = [];
+    for (const [k, b] of buyers.entries()) {
+      const r = (await b.c.request.publish(reqInput(w.cat.ac, { title: `Award numbering ${Date.now()} ${k}` }))) as { id: string };
+      const items = await reqItems(r.id);
+      quotes.push(await quoteFor(prov.c, r.id, items.map((it) => ({ description: it.description, quantity: String(it.quantity), unitPrice: "300", requestItemId: it.id }))));
+    }
+    const res = await together(buyers.map((b, k) => () => b.c.award.accept({ quotationId: quotes[k], confirm: true }) as Promise<{ awardId: string; awardNo: string; contractNo: string; projectNo: string }>));
+    expect(res.codes).toEqual([]);
+    const awardIds = res.ok.map((x) => x.awardId);
+    const aw = await db().select({ no: s.awards.awardNo }).from(s.awards).where(inArray(s.awards.id, awardIds));
+    const ct = await db().select({ no: s.contracts.contractNo, revealed: s.contracts.identityRevealedAt }).from(s.contracts).where(inArray(s.contracts.awardId, awardIds));
+    const pj = await db().select({ no: s.projects.projectNo }).from(s.projects).where(inArray(s.projects.awardId, awardIds));
+    for (const [rows, re] of [[aw, /^LAB-AWD-\d{4}-\d{6}$/], [ct, /^LAB-CTR-\d{4}-\d{6}$/], [pj, /^LAB-PRJ-\d{4}-\d{6}$/]] as const) {
+      expect(rows.length).toBe(6);
+      expect(rows.every((x) => re.test(x.no))).toBe(true);
+      expect(new Set(rows.map((x) => x.no)).size).toBe(6);
+    }
+    // what the call answers is what was stored, and each contract records the identity reveal
+    expect(new Set(res.ok.map((x) => x.awardNo))).toEqual(new Set(aw.map((x) => x.no)));
+    expect(new Set(res.ok.map((x) => x.contractNo))).toEqual(new Set(ct.map((x) => x.no)));
+    expect(new Set(res.ok.map((x) => x.projectNo))).toEqual(new Set(pj.map((x) => x.no)));
+    expect(ct.every((x) => x.revealed != null)).toBe(true);
+    const [[left]] = (await db().execute(sql`SELECT (SELECT COUNT(*) FROM awards WHERE awardNo LIKE 'TMP-%') + (SELECT COUNT(*) FROM contracts WHERE contractNo LIKE 'TMP-%') + (SELECT COUNT(*) FROM projects WHERE projectNo LIKE 'TMP-%') AS n`)) as unknown as [[{ n: number }]];
+    expect(Number(left.n)).toBe(0);
+    actual(`6 awards from 6 accounts at once → ${res.ok.length} accepted, refused: ${res.codes.join(",") || "none"}; 6 distinct real award, contract and project numbers each, the same as the calls answered; identity reveal on every contract; temporary numbers left: ${left.n}`);
+  });
+
   mwvIt("EX-DOUBLE-PUBLISH-KEY", async ({ actual }) => {
     // the same five publishes carrying the idempotency key the app sends (clientRef): one request, the others answer it
     const buyer = await w.buyer("dblpub-key");

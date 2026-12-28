@@ -15,7 +15,7 @@ import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
 import { actorProcedure, audit, actorLabel, badRequest, countOf, db, forbidden, getSettings, newId, notFound, notify, optionalActorProcedure, orgMembership, pageInput, paged, rateLimit, requireOrgCap, type Actor, type DbOrTx, textMatch } from "./core";
 import { fieldsForCategory } from "./categoryFields";
-import { nextDocNo } from "../domain/docnum";
+import { nextDocNo, tempDocNo } from "../domain/docnum";
 import { APPROVAL_REQUEST_SM, assertTransition, OPEN_QUOTE_STATES, QUOTE_SM, REQUEST_SM, TransitionError, type Actor as SMActor, type RequestStatus } from "../domain/statemachine";
 import { followRequest, moveAll, moveStatus } from "./transitions";
 import { ownSite, siteInfoFor } from "./sites";
@@ -536,7 +536,7 @@ export async function requestCopyInput(d: DbOrTx, r: typeof s.serviceRequests.$i
 }
 
 /** Temporary request number held until `assignRequestNo` runs at the end of the same transaction; never seen outside it. */
-const tempRequestNo = (id: string) => `TMP-${id}`;
+const tempRequestNo = tempDocNo;
 
 /**
  * Gives a request created with `deferNo` its real, gap-free LAB-REQ number, and puts it in the snapshot taken meanwhile.

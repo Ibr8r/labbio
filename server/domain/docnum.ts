@@ -20,6 +20,33 @@ export async function nextDocNo(tx: Tx, prefix: string, at: Date = new Date()): 
   return `${prefix}-${year}-${String(n).padStart(6, "0")}`;
 }
 
+/** Temporary number a row holds inside its own transaction until it gets its real one; nobody outside sees it. */
+export const tempDocNo = (id: string) => `TMP-${id}`;
+
+/** A row written under a temporary number, waiting for its real one (`assignLateNumbers`). */
+export type LateNo = { table: string; column: string; id: string; prefix: string };
+
+/** Records a row to number late and returns the temporary number to write now. */
+export function lateNo(list: LateNo[], table: string, column: string, id: string, prefix: string): string {
+  list.push({ table, column, id, prefix });
+  return tempDocNo(id);
+}
+
+/**
+ * Gives every recorded row its real, gap-free number, in the order recorded. Call it as the LAST step of the
+ * transaction: each counter row is shared by every account and stays locked until commit, so numbering last keeps
+ * that lock to the commit itself instead of the whole operation (PERF-LOAD).
+ */
+export async function assignLateNumbers(tx: Tx, list: LateNo[], at: Date = new Date()): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const x of list) {
+    const no = await nextDocNo(tx, x.prefix, at);
+    await tx.execute(sql`UPDATE ${sql.identifier(x.table)} SET ${sql.identifier(x.column)} = ${no} WHERE \`id\` = ${x.id} AND ${sql.identifier(x.column)} = ${tempDocNo(x.id)}`);
+    out.set(x.id, no);
+  }
+  return out;
+}
+
 /**
  * New account numbers: seven random characters from capital letters and digits, with at least one of each
  * (e.g. K7X4M2Q). Letters and digits people confuse are left out: 0/O, 1/I/L. Older accounts keep their
