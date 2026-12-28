@@ -267,6 +267,8 @@ const ROWS: Record<string, readonly [string, string]> = {
   "Your offer was submitted successfully.": ["آپ کی پیشکش کامیابی سے جمع ہو گئی۔","आपका ऑफ़र सफलतापूर्वक जमा हुआ।"],
   "Prepare offer": ["پیشکش تیار کریں","ऑफ़र तैयार करें"],
   "Revise your submitted offer": ["اپنی جمع شدہ پیشکش میں ترمیم کریں","अपना जमा ऑफ़र संशोधित करें"],
+  "Make a new offer after withdrawing": ["واپس لینے کے بعد نئی پیشکش دیں","वापस लेने के बाद नया ऑफ़र दें"],
+  "You withdrew your previous offer. You can make a new one until the offers deadline; the withdrawal stays in the offer's history.": ["آپ نے اپنی پچھلی پیشکش واپس لے لی۔ آپ پیشکشوں کی آخری تاریخ تک نئی پیشکش دے سکتے ہیں؛ واپسی پیشکش کی تاریخ میں محفوظ رہتی ہے۔","आपने अपना पिछला ऑफ़र वापस ले लिया। आप ऑफ़र की अंतिम तिथि तक नया ऑफ़र दे सकते हैं; वापसी ऑफ़र के इतिहास में बनी रहती है।"],
   "Your initial auction offer": ["آپ کی ابتدائی نیلامی پیشکش","आपका प्रारंभिक नीलामी ऑफ़र"],
   "Submit your offer": ["اپنی پیشکش جمع کرائیں","अपना ऑफ़र जमा करें"],
   "Request scope": ["درخواست کا دائرہ کار","अनुरोध का दायरा"],

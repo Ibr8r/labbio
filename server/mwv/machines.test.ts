@@ -84,7 +84,8 @@ const onlyBy = (sm: string, from: string, to: string, by: Actor[]) => () => ACTO
 const RULES: Rule[] = [
   { id: "R01", text: "a cancelled request never comes back", check: terminal("REQUEST_SM", "cancelled") },
   { id: "R02", text: "a completed request only goes to a dispute", check: onlyTo("REQUEST_SM", "completed", ["disputed"]) },
-  { id: "R03", text: "a withdrawn offer never comes back", check: terminal("QUOTE_SM", "withdrawn") },
+  // MWV-N5 (owner decision, 28 Dec 2026): a withdrawn offer may come back only as its provider's new draft
+  { id: "R03", text: "a withdrawn offer comes back only as its provider's new draft", check: () => [...onlyTo("QUOTE_SM", "withdrawn", ["draft"])(), ...onlyBy("QUOTE_SM", "withdrawn", "draft", ["provider"])()] },
   { id: "R04", text: "a withdrawn auction offer never comes back (same promise as other offers)", check: terminal("AUCTION_QUOTE_SM", "withdrawn"), known: "MWV-B4" },
   { id: "R05", text: "an active contract never goes back to unsigned", check: never("CONTRACT_SM", "active", ["draft", "issued", "signed_buyer", "signed_provider"]) },
   { id: "R06", text: "a cancelled contract, project, invoice or award stage stays cancelled", check: () => [...terminal("CONTRACT_SM", "cancelled")(), ...terminal("PROJECT_SM", "cancelled")(), ...terminal("INVOICE_SM", "cancelled")(), ...terminal("PAYMENT_STAGE_SM", "cancelled")()] },

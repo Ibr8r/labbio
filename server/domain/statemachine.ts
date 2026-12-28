@@ -33,7 +33,9 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   submitted: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   revised: { to: ["revised", "withdrawn", "shortlisted", "accepted", "rejected", "expired"], by: ["provider", "buyer", "system"] },
   shortlisted: { to: ["withdrawn", "accepted", "rejected", "expired", "revised"], by: ["provider", "buyer", "system"] },
-  withdrawn: { to: [], by: [] },
+  // MWV-N5 (owner decision, 28 Dec 2026): while the request takes offers, the provider may start a new offer after
+  // withdrawing; it comes back only as its own draft (the deadline is checked by the service), never straight to the buyer
+  withdrawn: { to: ["draft"], by: ["provider"] },
   // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
   // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
   accepted: { to: ["rejected"], by: ["buyer", "admin"] },

@@ -38,7 +38,7 @@ Column and services: quotations.status — quotes, auction, requests (award, can
 | `submitted` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
-| `withdrawn` | — (final) | — |
+| `withdrawn` | `draft` | provider |
 | `accepted` | `rejected` | buyer, admin |
 | `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
@@ -50,9 +50,9 @@ Column and services: contracts.status — deals (signing, award cancel).
 | From | To | By |
 |---|---|---|
 | `draft` | `issued`, `cancelled` | system |
-| `issued` | `signed_buyer`, `signed_provider`, `cancelled`, `disputed` | buyer, provider, admin |
-| `signed_buyer` | `active`, `disputed` | buyer, provider, admin |
-| `signed_provider` | `active`, `disputed` | buyer, provider, admin |
+| `issued` | `signed_buyer`, `signed_provider`, `cancelled` | buyer, provider, admin |
+| `signed_buyer` | `active`, `cancelled` | buyer, provider, admin |
+| `signed_provider` | `active`, `cancelled` | buyer, provider, admin |
 | `active` | `completed`, `disputed` | buyer, provider, admin |
 | `completed` | `disputed` | buyer, provider |
 | `disputed` | `active`, `completed`, `cancelled` | admin |

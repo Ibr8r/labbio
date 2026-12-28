@@ -827,15 +827,6 @@
     },
     {
      "from": "issued",
-     "to": "disputed",
-     "by": [
-      "buyer",
-      "provider",
-      "admin"
-     ]
-    },
-    {
-     "from": "issued",
      "to": "cancelled",
      "by": [
       "buyer",
@@ -854,7 +845,7 @@
     },
     {
      "from": "signed_buyer",
-     "to": "disputed",
+     "to": "cancelled",
      "by": [
       "buyer",
       "provider",
@@ -872,7 +863,7 @@
     },
     {
      "from": "signed_provider",
-     "to": "disputed",
+     "to": "cancelled",
      "by": [
       "buyer",
       "provider",
@@ -961,6 +952,10 @@
      "to": "completed"
     },
     {
+     "from": "issued",
+     "to": "disputed"
+    },
+    {
      "from": "signed_buyer",
      "to": "draft"
     },
@@ -978,7 +973,7 @@
     },
     {
      "from": "signed_buyer",
-     "to": "cancelled"
+     "to": "disputed"
     },
     {
      "from": "signed_provider",
@@ -998,7 +993,7 @@
     },
     {
      "from": "signed_provider",
-     "to": "cancelled"
+     "to": "disputed"
     },
     {
      "from": "active",
@@ -2703,9 +2698,7 @@
     "rejected",
     "expired"
    ],
-   "terminal": [
-    "withdrawn"
-   ],
+   "terminal": [],
    "allowed": [
     {
      "from": "draft",
@@ -2873,6 +2866,13 @@
      ]
     },
     {
+     "from": "withdrawn",
+     "to": "draft",
+     "by": [
+      "provider"
+     ]
+    },
+    {
      "from": "accepted",
      "to": "rejected",
      "by": [
@@ -2966,10 +2966,6 @@
     {
      "from": "shortlisted",
      "to": "submitted"
-    },
-    {
-     "from": "withdrawn",
-     "to": "draft"
     },
     {
      "from": "withdrawn",
