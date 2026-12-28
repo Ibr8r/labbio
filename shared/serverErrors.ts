@@ -528,6 +528,7 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "Start the set-up first": "ابدأ الإعداد أولاً",
   "The code is not correct. Check the phone's time and try the newest code": "الرمز غير صحيح. تحقق من وقت الهاتف وجرّب أحدث رمز",
   "Two-step verification is not on": "التحقق بخطوتين غير مفعّل",
+  "This payment key was already used for a different payment; reload the invoice and report the payment again": "سُجّل بهذا المفتاح دفع مختلف من قبل. أعد تحميل الفاتورة ثم سجّل الدفعة من جديد",
   "This code was already used. Wait for the next one": "استُخدم هذا الرمز من قبل. انتظر الرمز التالي",
   "The code is not correct": "الرمز غير صحيح",
   "Two-step verification is compulsory for staff on this platform": "التحقق بخطوتين إلزامي للموظفين في هذه المنصة",
