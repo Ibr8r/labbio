@@ -231,10 +231,11 @@ console.log("invoice paid:", /Paid/.test(invTxt), "| payment confirmed:", /Confi
 await shot(prov, "14-invoice-paid");
 await buyer.goto(`/app/projects/${PRJ}`, { waitUntil: "networkidle" });
 await buyer.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await buyer.waitForTimeout(500);
-async function review(p, stars, comment) {
+// AUD-7: the buyer's button is «Leave a review», the provider's is «Rate the buyer» (mutual reviews, FX-7)
+async function review(p, stars, comment, label = "Leave a review") {
   await p.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await p.waitForTimeout(300);
-  await p.getByRole("button", { name: "Leave a review" }).click();
-  const d = p.getByRole("dialog", { name: "Leave a review" });
+  await p.getByRole("button", { name: label }).click();
+  const d = p.getByRole("dialog", { name: label });
   await d.getByRole("button", { name: `${stars} out of 5` }).click();
   await d.getByRole("textbox", { name: /Comment/ }).fill(comment);
   await d.getByRole("button", { name: "Confirm" }).click(); await d.waitFor({ state: "hidden" });
@@ -243,8 +244,9 @@ async function review(p, stars, comment) {
 await buyer.keyboard.press("Escape"); await buyer.waitForTimeout(300);
 await review(buyer, 5, "Fast, clean installation and clear communication.");
 await prov.goto(`/provider/projects/${PRJ}`, { waitUntil: "networkidle" });
-const provHasReview = await prov.getByRole("button", { name: "Leave a review" }).count();
-if (provHasReview) await review(prov, 5, "Clear scope and prompt payment.");
+await prov.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click().catch(() => {}); await prov.waitForTimeout(300);
+const provHasReview = await prov.getByRole("button", { name: "Rate the buyer" }).count();
+if (provHasReview) await review(prov, 5, "Clear scope and prompt payment.", "Rate the buyer");
 await shot(buyer, "15-reviewed");
 // closing state, as each side sees it
 await buyer.goto(`/app/requests/${REQ}`, { waitUntil: "networkidle" }); await buyer.waitForTimeout(500);

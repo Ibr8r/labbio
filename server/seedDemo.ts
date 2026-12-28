@@ -266,11 +266,22 @@ export async function seedDemo() {
     const c = caller(user);
     let orgId: string | undefined;
     if (type === "company") {
-      const ex = await d.select({ id: s.organizations.id }).from(s.organizations).where(eq(s.organizations.name, displayName)).limit(1);
-      orgId = ex[0]?.id ?? ((await c.org.create({ name: displayName, nameAr: `${displayName} (تجريبي)`.replace(/^/, "شركة "), nameEn: displayName, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", licenseExpiresAt: new Date(Date.now() + 365 * DAY), type: "provider_company", emirateCode: "AUH", email: user.email ?? undefined } as never).catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
+      // AUD-6: company first (the rule since accounts were split): the company holds the licence, the provider account is opened from it
+      const company = { name: displayName, nameAr: `شركة ${displayName} (تجريبي)`, nameEn: displayName, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", licenseExpiresAt: new Date(Date.now() + 365 * DAY), countryCode: "AE", emirateCode: "AUH", email: user.email ?? undefined };
+      const openProvider = async () => {
+        const src = (await c.org.create({ ...company, type: "buyer_company" } as never)) as { id: string };
+        return (await c.org.create({ type: "provider_company", countryCode: "AE", fromOrgId: src.id } as never)) as { id: string };
+      };
+      const exProv = await d.select({ id: s.organizations.id }).from(s.organizations).where(and(eq(s.organizations.name, displayName), eq(s.organizations.type, "provider_company"))).limit(1);
+      orgId = exProv[0]?.id ?? ((await openProvider().catch((e) => { log("org skip", displayName, (e as Error).message); return null; }))?.id as string | undefined);
     }
     await c.provider.saveProfile({ displayName, legalName, businessType: type, licenseNo: license, licenseAuthority: "Abu Dhabi Department of Economic Development", experienceYears: 7, bio: "Demo provider account (fictional).", headline: "Demo provider", categoryIds: cats, emirateCodes: emirates, orgId } as never).catch((e) => log("provider skip", displayName, (e as Error).message));
     await d.update(s.providerProfiles).set({ verificationStatus: "verified", verificationExpiresAt: new Date(Date.now() + 365 * DAY) }).where(eq(s.providerProfiles.userId, user.id));
+    // the provider account takes its verification from the company it was opened from (verification once): verify both
+    if (orgId) {
+      const src = (await d.select({ sourceOrgId: s.organizations.sourceOrgId }).from(s.organizations).where(eq(s.organizations.id, orgId)).limit(1))[0]?.sourceOrgId;
+      await d.update(s.organizations).set({ verificationStatus: "verified" }).where(inArray(s.organizations.id, [orgId, ...(src ? [src] : [])]));
+    }
   };
   await mkProv(provUsers.ac, "Gulf Cool Air Conditioning LLC", "Gulf Cool Air Conditioning LLC", "company", [cat.get("hvac-maintenance-cleaning")!], ["AUH", "DXB"], "CN-DEMO-0001");
   await mkProv(provUsers.ac2, "Cool Line Technical Services", "Cool Line Technical Services", "company", [cat.get("hvac-maintenance-cleaning")!], ["AUH", "SHJ"], "CN-DEMO-0002");
