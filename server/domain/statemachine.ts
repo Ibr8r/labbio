@@ -38,7 +38,7 @@ export const QUOTE_SM: SM<QuoteStatus> = {
   withdrawn: { to: ["draft"], by: ["provider"] },
   // RQ-2: an award undone before signing returns its offer to «not selected» (award.cancel), unless the same offer still
   // holds another live award on other lines; it comes back only by the buyer's choice, like any offer that was not chosen
-  accepted: { to: ["rejected"], by: ["buyer", "admin"] },
+  accepted: { to: ["rejected"], by: ["buyer", "admin", "system"] },
   // E2E-F1: an offer that lost to an award later cancelled before signing comes back only by the buyer's choice
   // (awardRecovery.restoreOffers / reopen): to the comparison, or as expired when its validity lapsed meanwhile
   rejected: { to: ["submitted", "revised", "shortlisted", "expired"], by: ["buyer"] },
@@ -48,7 +48,7 @@ export const QUOTE_SM: SM<QuoteStatus> = {
 
 export const PROJECT_SM: SM<ProjectStatus> = {
   // staff can cancel an award before work starts (award.cancel); "scheduled" follows the second signature (system)
-  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer", "admin"] },
+  awaiting_confirmation: { to: ["scheduled", "cancelled"], by: ["provider", "buyer", "admin", "system"] },
   scheduled: { to: ["in_progress", "cancelled"], by: ["provider", "buyer"] },
   in_progress: { to: ["awaiting_acceptance", "disputed", "cancelled"], by: ["provider", "buyer"] },
   awaiting_acceptance: { to: ["completed", "in_progress", "disputed"], by: ["buyer"] },
@@ -67,10 +67,11 @@ export type ContractStatus = "draft" | "issued" | "signed_buyer" | "signed_provi
 export const CONTRACT_SM: SM<ContractStatus> = {
   draft: { to: ["issued", "cancelled"], by: ["system"] },
   // MWV-B2 (owner decision): no dispute before both signatures. The buyer (or staff) cancels the award while nobody
-  // signed, or after the signing deadline when only one side signed (award.cancel)
-  issued: { to: ["signed_buyer", "signed_provider", "cancelled"], by: ["buyer", "provider", "admin"] },
-  signed_buyer: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin"] },
-  signed_provider: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin"] },
+  // signed, or after the signing deadline when only one side signed (award.cancel); MWV-N8: at the deadline the
+  // signing sweep (system) ends an award not signed by both
+  issued: { to: ["signed_buyer", "signed_provider", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
+  signed_buyer: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
+  signed_provider: { to: ["active", "cancelled"], by: ["buyer", "provider", "admin", "system"] },
   active: { to: ["completed", "disputed"], by: ["buyer", "provider", "admin"] },
   completed: { to: ["disputed"], by: ["buyer", "provider"] },
   disputed: { to: ["active", "completed", "cancelled"], by: ["admin"] },

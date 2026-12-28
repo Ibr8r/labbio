@@ -39,7 +39,7 @@ Column and services: quotations.status — quotes, auction, requests (award, can
 | `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | `draft` | provider |
-| `accepted` | `rejected` | buyer, admin |
+| `accepted` | `rejected` | buyer, admin, system |
 | `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
@@ -50,9 +50,9 @@ Column and services: contracts.status — deals (signing, award cancel).
 | From | To | By |
 |---|---|---|
 | `draft` | `issued`, `cancelled` | system |
-| `issued` | `signed_buyer`, `signed_provider`, `cancelled` | buyer, provider, admin |
-| `signed_buyer` | `active`, `cancelled` | buyer, provider, admin |
-| `signed_provider` | `active`, `cancelled` | buyer, provider, admin |
+| `issued` | `signed_buyer`, `signed_provider`, `cancelled` | buyer, provider, admin, system |
+| `signed_buyer` | `active`, `cancelled` | buyer, provider, admin, system |
+| `signed_provider` | `active`, `cancelled` | buyer, provider, admin, system |
 | `active` | `completed`, `disputed` | buyer, provider, admin |
 | `completed` | `disputed` | buyer, provider |
 | `disputed` | `active`, `completed`, `cancelled` | admin |
@@ -64,7 +64,7 @@ Column and services: projects.status — deals (`setProjectStatus`), disputes.
 
 | From | To | By |
 |---|---|---|
-| `awaiting_confirmation` | `scheduled`, `cancelled` | provider, buyer, admin |
+| `awaiting_confirmation` | `scheduled`, `cancelled` | provider, buyer, admin, system |
 | `scheduled` | `in_progress`, `cancelled` | provider, buyer |
 | `in_progress` | `awaiting_acceptance`, `disputed`, `cancelled` | provider, buyer |
 | `awaiting_acceptance` | `completed`, `in_progress`, `disputed` | buyer |
@@ -229,7 +229,7 @@ Column and services: quotations.status of an auction offer — auction (a new bi
 | `revised` | `revised`, `withdrawn`, `shortlisted`, `accepted`, `rejected`, `expired` | provider, buyer, system |
 | `shortlisted` | `withdrawn`, `accepted`, `rejected`, `expired`, `revised` | provider, buyer, system |
 | `withdrawn` | `revised` | provider |
-| `accepted` | `rejected` | buyer, admin |
+| `accepted` | `rejected` | buyer, admin, system |
 | `rejected` | `submitted`, `revised`, `shortlisted`, `expired` | buyer |
 | `expired` | `submitted`, `revised`, `shortlisted` | provider |
 
