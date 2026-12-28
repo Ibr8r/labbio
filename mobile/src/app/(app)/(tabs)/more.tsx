@@ -21,6 +21,8 @@ export default function More() {
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
       <AccountSwitcher />
       <Card>
+        <Row icon="hourglass-outline" title={L("بانتظارك", "Waiting for you")} trailing={arrow} onPress={() => router.push("/pending" as never)} />
+        <Row icon="chatbubbles-outline" title={L("الرسائل", "Messages")} trailing={arrow} onPress={() => router.push("/messages" as never)} />
         <Row icon="notifications-outline" title={L("الإشعارات", "Notifications")} sub={n ? L(`غير مقروءة: ${n}`, `Unread: ${n}`) : undefined} trailing={arrow} onPress={() => router.push("/notifications")} />
         {sectionsOf(account.kind).map((s) => <Row key={s.path} icon={s.icon as IconName} title={t(s.label)} trailing={arrow} onPress={() => open(s.path)} />)}
       </Card>

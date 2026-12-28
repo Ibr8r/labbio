@@ -21,6 +21,8 @@ export default function AppLayout() {
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: L("لبيبد", "LabiBid") }} />
         <Stack.Screen name="site" options={{ title: "" }} />
+        <Stack.Screen name="pending" options={{ title: L("بانتظارك", "Waiting for you") }} />
+        <Stack.Screen name="messages/index" options={{ title: L("الرسائل", "Messages") }} />
         <Stack.Screen name="messages/[id]" options={{ title: L("محادثة", "Conversation") }} />
         <Stack.Screen name="notifications" options={{ title: L("الإشعارات", "Notifications") }} />
         <Stack.Screen name="app/requests/[id]" options={{ title: L("تفاصيل الطلب", "Request details") }} />
