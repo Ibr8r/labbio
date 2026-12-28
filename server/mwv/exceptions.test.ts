@@ -455,6 +455,40 @@ suite("MWV exceptions — concurrency and retries", () => {
     actual(`5 identical publishes at once → ${pubs.ok.length} published, ${pubs.codes.length} refused (${[...new Set(pubs.codes)].join(",")}); a later identical publish while it runs → CONFLICT naming ${first.requestNo}; changed quantities → published; another buyer → published; after cancelling the first → published again (${rows.length} requests for this buyer)`);
   });
 
+  mwvIt("EX-NOTIF-COUNT-CAP", async ({ actual }) => {
+    // MWV-P2: exact counts read every row of a large account; the list now counts through nt_scope up to the cap
+    const b = await w.buyer("notifcap");
+    const N = 1205, t0 = Date.now() - N * 1000;
+    const rows = Array.from({ length: N }, (_, k) => ({ id: `ncap${String(k).padStart(5, "0")}${Math.random().toString(36).slice(2, 8)}`.slice(0, 26), userId: b.u.id, type: "request.new_quote", titleAr: `إشعار ${k}`, titleEn: `Notice ${k}`, scope: "buyer", createdAt: new Date(t0 + k * 1000) }));
+    for (let k = 0; k < rows.length; k += 400) await db().insert(s.notifications).values(rows.slice(k, k + 400));
+    const list = () => b.c.notification.list({ page: 1, pageSize: 30, scopes: ["buyer"] }) as Promise<{ items: Array<{ id: string; titleEn: string }>; total: number; unread: number }>;
+    const per = async () => Number(((await b.c.notification.unreadByAccount()) as Record<string, number>).buyer ?? 0);
+    const l1 = await list();
+    expect(l1.total).toBe(1000);
+    expect(l1.unread).toBe(1000);
+    expect(l1.items).toHaveLength(30);
+    expect(l1.items[0].titleEn).toBe(`Notice ${N - 1}`); // newest first, unchanged
+    expect(await per()).toBe(N); // the account menu keeps the exact number
+    // the bell shows 99+ above 99, mark-all needs "any unread", show-more needs total > shown (at most 100): all hold
+    const mark = async (n: number) => { const ids = (await db().select({ id: s.notifications.id }).from(s.notifications).where(and(eq(s.notifications.userId, b.u.id), sql`${s.notifications.readAt} IS NULL`)).orderBy(s.notifications.createdAt).limit(n)).map((r) => r.id);
+      for (let k = 0; k < ids.length; k += 200) await b.c.notification.markRead({ ids: ids.slice(k, k + 200) }); };
+    await mark(300);
+    const l2 = await list();
+    expect(l2.total).toBe(1000);
+    expect(l2.unread).toBe(905); // below the cap: exact
+    expect(await per()).toBe(905);
+    await mark(1000);
+    const l3 = await list();
+    expect(l3.unread).toBe(0);
+    expect(await per()).toBe(0);
+    // a small account: exact numbers
+    const small = await w.buyer("notifcap-small");
+    await db().insert(s.notifications).values(Array.from({ length: 40 }, (_, k) => ({ id: `ncs${k}${Math.random().toString(36).slice(2, 10)}`.slice(0, 26), userId: small.u.id, type: "request.new_quote", titleAr: `إشعار ${k}`, titleEn: `Small ${k}`, scope: "buyer", createdAt: new Date(t0 + k * 1000) })));
+    const l4 = (await small.c.notification.list({ page: 1, pageSize: 30, scopes: ["buyer"] })) as { items: unknown[]; total: number; unread: number };
+    expect([l4.total, l4.unread, l4.items.length]).toEqual([40, 40, 30]);
+    actual(`${N} unread → list total ${l1.total}, unread ${l1.unread}, page ${l1.items.length} newest first, account menu ${N}; after reading 300 → unread ${l2.unread} (menu 905); after reading all → ${l3.unread}; a 40-notice account → total ${l4.total}, unread ${l4.unread}`);
+  });
+
   mwvIt("EX-PUBLISH-NUMBERS", async ({ actual }) => {
     // PERF-LOAD: the LAB-REQ counter is shared by every account, so publish takes the number as its last step;
     // numbers must stay real, distinct and gap-free, and nothing may keep the temporary one

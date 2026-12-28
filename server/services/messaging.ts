@@ -1,6 +1,6 @@
 import { SCOPE_ALL, backfillScopes, inScopes } from "./notifyScope";
 import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter, type AccountScope } from "./accountScope";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
 import { router } from "../_core/trpc";
@@ -339,6 +339,17 @@ export const NOTIFICATION_GROUPS: Record<"offers" | "deals" | "messages", string
   messages: ["message.", "ticket.", "dispute.", "review."],
 };
 
+/**
+ * `total` and `unread` stop at NOTIFICATION_COUNT_CAP: every screen needs only "any unread", the bell's number (shown
+ * as 99+ above 99) and whether there is more to show (at most 100 rows), and an exact count read every row of a large
+ * account (MWV-P2: 4.9 s and 2.0 s for 850k notifications; capped through nt_scope, 10 ms).
+ */
+export const NOTIFICATION_COUNT_CAP = 1000;
+async function cappedCount(d: ReturnType<typeof db>, where: SQL | undefined): Promise<number> {
+  const [rows] = (await d.execute(sql`SELECT COUNT(*) AS c FROM (SELECT 1 FROM notifications FORCE INDEX (nt_scope) WHERE ${where} LIMIT ${NOTIFICATION_COUNT_CAP}) capped`)) as unknown as [Array<{ c: number }>];
+  return Number(rows[0]?.c ?? 0);
+}
+
 export const notificationRouter = router({
   /**
    * Notifications of the account in use: `scopes` are its keys ("buyer", "provider", "company:<id>", ...); notices
@@ -354,9 +365,9 @@ export const notificationRouter = router({
     // the notifications page tabs: offers and requests · contracts, work and payments · messages, support and disputes
     if (input.group) conds.push(sql`(${sql.join(NOTIFICATION_GROUPS[input.group].map((p) => sql`${s.notifications.type} LIKE ${`${p}%`}`), sql` OR `)})`);
     const where = and(...conds);
-    const total = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${where}`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const total = await cappedCount(d, where);
     const rows = await d.select().from(s.notifications).where(where).orderBy(desc(s.notifications.createdAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
-    const unread = Number(((await d.execute(sql`SELECT COUNT(*) as c FROM notifications WHERE ${mine} AND readAt IS NULL`)) as unknown as [Array<{ c: number }>])[0][0]?.c ?? 0);
+    const unread = await cappedCount(d, sql`${mine} AND readAt IS NULL`);
     return { items: rows, total, unread, page: input.page, pageSize: input.pageSize };
   }),
 
