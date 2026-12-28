@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-28",
+  "approvedBy": "owner (chat, 28 Dec 2026: «نعم أبدأ»)",
+  "scope": "Live demo only. Test junk text replaced through the site's own actions; nothing deleted, no direct database writes, no contract or invoice touched.",
+  "changes": [
+    {
+      "record": "LAB-REQ-2026-000033", "id": "01MAE4FX0XANTHTSGP7JFDFX17", "account": "buyer1@demo.labbio.test",
+      "action": "request.updatePublished through /app/requests/:id/edit (new version, change summary «توضيح عنوان الطلب ووصفه»)",
+      "before": { "title": "ؤؤؤرؤؤ", "description": "ؤؤؤرؤؤ\nالمواد: يوفّرها مقدم الخدمة\nالمساحة التقريبية: 20000 م²", "item": "ؤؤؤرؤؤ" },
+      "after": { "title": "بناء عمارة سكنية في الشارقة", "description": "بناء عمارة سكنية في الشارقة، تشمل الأعمال الإنشائية والتشطيبات الأساسية.\nالمواد: يوفّرها مقدم الخدمة\nالمساحة التقريبية: 20000 م²", "item": "أعمال بناء عمارة سكنية" }
+    },
+    {
+      "record": "LAB-REQ-2026-000087", "id": "01MAV816RWR9VNEMJ0BFR46W9E", "account": "company.alwaha@demo.labbio.test",
+      "action": "request.updatePublished through /app/requests/:id/edit",
+      "before": { "title": "Fdewfew", "description": "fdewfew\nالمواصفات: edcxewsdcx", "item": "Fdewfew", "itemSpecs": "edcxewsdcx", "quotesDeadline": "2027-01-03T07:56:52Z" },
+      "after": { "title": "تطوير تطبيق iOS لحجز مواعيد الصيانة", "description": "تطوير تطبيق iOS لحجز مواعيد الصيانة، مع لوحة تحكم بسيطة وإشعارات للعملاء.", "item": "تطوير تطبيق iOS", "itemSpecs": "واجهة عربية وإنجليزية، وتسجيل دخول برقم الهاتف", "quotesDeadline": "2027-01-03T07:56:00Z (the form keeps minutes only)" }
+    },
+    {
+      "record": "LAB-REQ-2026-000090", "id": "01MAWRS62P2QVGHD1RAB6RYNP5", "account": "company.alwaha@demo.labbio.test (company owner; the employee buyer5 is refused, see AUD-8)",
+      "action": "request.updatePublished through /company/requests/:id/edit (version 2, material change: the provider with an offer is told)",
+      "before": { "title": "طلب تجريبي للفحص: صيانة 3 مكيفات سبليت في دبي <img src=x onerror=window", "description": "طلب تجريبي للفحص: صيانة 3 مكيفات سبليت في دبي <img src=x onerror=window.__xss=1>", "item": "طلب تجريبي للفحص: صيانة 3 مكيفات سبليت في دبي <img src=x onerror=window" },
+      "after": { "title": "صيانة 3 مكيفات سبليت في دبي", "description": "صيانة وتنظيف 3 وحدات مكيف سبليت في دبي، مع فحص الغاز والتصريف.", "item": "صيانة وحدة مكيف سبليت" }
+    },
+    {
+      "record": "LAB-PKG-2026-000002", "id": "01MAMNF1HWVYZS24H97F3EA5KY", "account": "buyer4@demo.labbio.test (provider «اختبار مقدم الصيانة ٤»)",
+      "action": "servicePackage.setStatus archived",
+      "before": { "status": "active", "title": "ffggg", "description": "ggddffssssddgfd gggggc ftg" },
+      "after": { "status": "archived" }
+    }
+  ],
+  "undo": "Requests: the buyer edits the request again with the «before» text (each edit keeps a version in request_versions). Package: its provider sets it back to active (servicePackage.setStatus active) from «باقاتي».",
+  "left_as_is": [
+    "Requests titled «اختبار QA …» / «اختبار LABBIO …» and «… تجريبي …»: readable test runs, most with contracts and invoices (historic records are not edited). Owner decision.",
+    "Draft LAB-REQ-2026-000039 «بناية»: a draft only its buyer sees.",
+    "Messages and Ask LabiBid questions typed during tests: sent messages are not edited.",
+    "Invoice titles in English («Invoice for …»): issued invoices are not edited."
+  ]
+}
