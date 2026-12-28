@@ -136,6 +136,40 @@ suite("MWV exceptions — awards and contracts", () => {
   });
 });
 
+suite("MWV exceptions — a provider suspended after offering", () => {
+  mwvIt("EX-SUSPENDED-PROVIDER", async ({ actual }) => {
+    await keepStaffConfirmed(w);
+    // 1. suspended after offering: the offer cannot be awarded, nothing is written; the other provider can still win
+    const d = await dealTo(w, "susp", "offers", { providers: 2 });
+    await w.adminC.admin.reviewVerification({ providerId: d.provs[0].profileId, decision: "suspend", note: "Complaints under review" });
+    const fp = await footprint(d.reqId);
+    await expect(d.buyer.c.award.accept({ quotationId: d.qIds[0], confirm: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect({ ...(await footprint(d.reqId)), audit: 0 }).toEqual({ ...fp, audit: 0 });
+    await d.buyer.c.award.accept({ quotationId: d.qIds[1], confirm: true });
+    // 2. suspended after the award: the provider cannot sign, so the deal never starts; reinstated, it signs
+    const e = await dealTo(w, "susp-sign", "awarded");
+    await w.adminC.admin.reviewVerification({ providerId: e.provs[0].profileId, decision: "suspend", note: "Licence under review" });
+    await e.buyer.c.contract.sign({ id: e.contractId!, confirmRead: true, typedName: "MWV Buyer" });
+    await expect(e.provs[0].c.contract.sign({ id: e.contractId!, confirmRead: true, typedName: "MWV Provider" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await db().select().from(s.contracts).where(eq(s.contracts.id, e.contractId!)))[0].status).toBe("signed_buyer");
+    await keepStaffConfirmed(w);
+    await w.adminC.admin.reviewVerification({ providerId: e.provs[0].profileId, decision: "reinstate", note: "Licence renewed" });
+    expect(((await e.provs[0].c.contract.sign({ id: e.contractId!, confirmRead: true, typedName: "MWV Provider" })) as { status: string }).status).toBe("active");
+    // 3. the person suspended (every account stops): their offer cannot be awarded either
+    const f = await dealTo(w, "susp-person", "offers");
+    await keepStaffConfirmed(w);
+    await w.adminC.admin.setUserStatus({ userId: f.provs[0].u.id, status: "suspended", reason: "Identity check" });
+    await expect(f.buyer.c.award.accept({ quotationId: f.qIds[0], confirm: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // 4. a contract already running is not touched by a later suspension (its end goes through a dispute)
+    const g = await dealTo(w, "susp-live", "started");
+    await keepStaffConfirmed(w);
+    await w.adminC.admin.reviewVerification({ providerId: g.provs[0].profileId, decision: "suspend", note: "Complaints under review" });
+    expect((await db().select().from(s.projects).where(eq(s.projects.id, g.projectId!)))[0].status).toBe("in_progress");
+    for (const x of [d, e, f, g]) expect(await checkInvariants([x.reqId])).toEqual([]);
+    actual("suspended provider: award refused with nothing written, the other offer still awardable; suspended after award: provider signature refused (contract stays signed by the buyer only), signs once reinstated; suspended person: award refused; a project already running stays in progress");
+  });
+});
+
 suite("MWV exceptions — delivery, changes, invoices, payments", () => {
   mwvIt("EX-UNSIGNED-EXIT", async ({ actual }) => {
     // MWV-B2 (owner decision): the buyer signed, the provider never does. Within the 3-day signing deadline the award

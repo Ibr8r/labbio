@@ -430,6 +430,8 @@ export const SERVER_ERRORS_AR: Record<string, string> = {
   "This code has expired or was tried too many times. Request a new code": "انتهت صلاحية هذا الرمز أو جُرّب مرات كثيرة. اطلب رمزاً جديداً",
   "This company account is suspended": "حساب هذه الشركة موقوف",
   "This company is suspended. Contact support.": "هذه الشركة موقوفة. تواصل مع الدعم.",
+  "The provider's account is suspended, so a new contract with it cannot start. Contact support.": "حساب المزوّد موقوف، فلا يمكن بدء عقد جديد معه. تواصل مع الدعم.",
+  "The provider's company is suspended or paused, so a new contract with it cannot start.": "شركة المزوّد موقوفة أو متوقفة مؤقتاً، فلا يمكن بدء عقد جديد معها.",
   "Enter the business name in Arabic and in English": "اكتب اسم المنشأة بالعربية وبالإنجليزية",
   "Choose the emirate of the business": "اختر إمارة المنشأة",
   "Enter the trade licence number": "أدخل رقم الرخصة التجارية",

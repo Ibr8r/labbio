@@ -51,6 +51,7 @@ import { moveAll, moveStatus, settleRequestStatus } from "./transitions";
 import { openItems } from "../domain/requestSettle";
 import { filterContactInfo, sealedBidsOpen } from "../domain/privacy";
 import { assertTenderAwardable } from "./tenderCore";
+import { assertProviderRunning } from "./accountStatus";
 import { stagesFor } from "./projectStage";
 import { counterpartiesFor } from "./partyNames";
 import { earnedFor, projectFinance, splitDisputed } from "./projectFinance";
@@ -111,6 +112,7 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   if (q.needsReconfirmation) throw badRequest("The provider must re-confirm this offer after your revision request");
   if (q.excludedAt) throw badRequest("This offer is excluded from your evaluation. Reconsider it before awarding");
   if (q.validUntil && q.validUntil.getTime() < Date.now()) throw badRequest("This offer has expired");
+  await assertProviderRunning(tx, q.providerProfileId, q.providerUserId);
   if (r.competitionMode === "sealed") {
     if (!sealedBidsOpen(r)) throw badRequest("Sealed bids can only be opened and compared after the official close");
   }
@@ -557,6 +559,9 @@ export const contractRouter = router({
         await tx.insert(s.contractSignatures).values({ id: newId(), contractId: c.id, side, signerUserId: a.user.id, typedName: input.typedName.trim(), documentHash, signedAt, ipAddress: reqIp, userAgent: reqUa });
         await moveStatus(tx, { sm: CONTRACT_SM, table: s.contracts, entityType: "contract", id: c.id, from: c.status, to: c.providerSignedAt ? "active" : "signed_buyer", by: "buyer", actorUserId: a.user.id, requestId: c.requestId, set: { buyerSignedAt: signedAt, buyerSignedBy: a.user.id } });
       } else if (side === "provider" && !c.providerSignedAt) {
+        const aw = c.awardId ? await first(tx.select({ q: s.awards.quotationId }).from(s.awards).where(eq(s.awards.id, c.awardId))) : undefined;
+        const q = aw ? await first(tx.select({ pp: s.quotations.providerProfileId }).from(s.quotations).where(eq(s.quotations.id, aw.q))) : undefined;
+        if (q) await assertProviderRunning(tx, q.pp, c.providerUserId);
         const signedAt = now;
         const documentHash = createHash("sha256").update(JSON.stringify({ contractId: c.id, contractNo: c.contractNo, version: c.version, snapshot: c.snapshot, total: c.total, currency: c.currency })).digest("hex");
         await tx.insert(s.contractSignatures).values({ id: newId(), contractId: c.id, side, signerUserId: a.user.id, typedName: input.typedName.trim(), documentHash, signedAt, ipAddress: reqIp, userAgent: reqUa });
