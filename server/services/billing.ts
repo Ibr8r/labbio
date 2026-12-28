@@ -1,3 +1,4 @@
+import { settlePaymentAfterDispute } from "./disputeSettlement";
 /** R5 (A4): invoices, payments and refunds of a project (moved from deals.ts; the router name is unchanged). */
 import { groupShares } from "./groupRequests";
 import { ownerNames, ownerView, withOwner } from "./projectOwner";
@@ -249,6 +250,8 @@ export const billingRouter = router({
         const st = settledStatus(inv, paid, (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0));
         await moveStatus(tx, { sm: INVOICE_SM, table: s.invoices, entityType: "invoice", id: inv.id, from: inv.status, to: st, by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { amountPaid: round2(paid) } });
       }
+      // MWV-N9: on a project a dispute cancelled for the buyer, a confirmed payment is refunded and a refused one credited
+      await settlePaymentAfterDispute(tx, inv.id, pay.id, input.accept, a.user.id);
       await notify(tx, [pay.reportedByUserId], { type: input.accept ? "payment.confirmed" : "payment.failed", titleEn: input.accept ? "Payment confirmed" : "Payment not confirmed", titleAr: input.accept ? "تم تأكيد الدفعة" : "لم تُؤكد الدفعة", bodyEn: `${pay.paymentNo} on ${inv.invoiceNo}.`, bodyAr: `الدفعة ${pay.paymentNo} على ${inv.invoiceNo}.`, link: side === "buyer" ? `/provider/invoices/${inv.id}` : `/app/invoices/${inv.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: side, action: input.accept ? "payment.confirm" : "payment.reject", entityType: "invoice", entityId: inv.id, after: { paymentId: pay.id } });
       return { ok: true };
