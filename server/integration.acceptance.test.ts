@@ -280,6 +280,7 @@ beforeAll(async () => {
   }
 
   const app = express();
+  app.use((await import("./http/app")).securityHeaders);
   app.use(express.json({ limit: "5mb" }));
   app.get("/api/health", (_q, r) => r.json({ status: "ok" }));
   // the same routes as the real server (sign-in return address, files, API), with no Manus settings
@@ -1450,6 +1451,35 @@ suite("scenario 5: uploads, session and HTTP hardening", () => {
     expect(crossSiteWrite(`http://${host}`, [host])).toBe(false);
     expect(crossSiteWrite("https://labbio-demo.up.railway.app.evil.example", ["labbio-demo.up.railway.app"])).toBe(true);
     expect(crossSiteWrite("not a url", [host])).toBe(true);
+  });
+
+  it("AUD-S1: tRPC mutations refuse another site's form (multipart cross-site request forgery)", async () => {
+    const host = new URL(base).host;
+    const me = async () => (await (await http(buyer, "/api/trpc/auth.me", {})).text()).includes(`"id":${buyer.id}`);
+    expect(await me()).toBe(true);
+    for (const origin of ["https://evil.example", "null"]) {
+      const f = new FormData(); f.append("x", "1");
+      const r = await http(buyer, "/api/trpc/auth.logout", { method: "POST", body: f, headers: { origin } });
+      expect(r.status).toBe(403);
+      expect(await me()).toBe(true); // the session was not ended
+    }
+    // the platform's own pages still write (same host), and so do clients that send no Origin
+    const same = await http(buyer, "/api/trpc/notification.markAllRead", { method: "POST", body: JSON.stringify({ json: {} }), headers: { origin: `http://${host}`, "content-type": "application/json" } });
+    expect(same.status).not.toBe(403);
+    const noOrigin = await http(buyer, "/api/trpc/notification.markAllRead", { method: "POST", body: JSON.stringify({ json: {} }), headers: { "content-type": "application/json" } });
+    expect(noOrigin.status).not.toBe(403);
+    expect(await me()).toBe(true);
+  });
+
+  it("AUD-S2: pages and API answers carry the basic browser protection headers (no framing by other sites)", async () => {
+    for (const path of ["/api/health", "/api/trpc/auth.me"]) {
+      const r = await http(null, path, {});
+      expect(r.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+      expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    }
+    expect((await http(null, "/api/health", { headers: { "x-forwarded-proto": "https" } })).headers.get("strict-transport-security")).toMatch(/max-age=\d+/);
   });
 
   it("upload link ids come from authorized rows, never from the form: no file injection into someone else's request", async () => {
