@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # claude/platform-review is the branch the demo deploys from: every push to it is checked here, and
+    # scripts/predeploy-local.mjs refuses to deploy a commit whose checks did not all pass (phase 4)
+    branches: [main, claude/platform-review]
   pull_request:
 
 permissions:

@@ -5,6 +5,8 @@
 //      deployment list, never from memory)
 //   3. pnpm check, unit tests, build, and the integration suite on a fresh database (IT_DATABASE_URL, a local test DB)
 //   4. the MWV suites on a second fresh database (IT_MWV_DATABASE_URL) and the MWV inventory check
+//   5. GitHub CI (.github/workflows/ci.yml) ran on this exact commit and every job passed; it waits for running jobs
+//      (up to --ci-wait=<minutes>, default 40). No answer from GitHub, a missing job or any other result stops here.
 // Then deploy that exact commit (Railway redeploy with commitSha). Railway's pre-deploy gate (scripts/predeploy-gate.mjs)
 // checks the database disk, takes and verifies the backup, runs the restore check and the unit tests before the new
 // version starts; scripts/postdeploy-verify.mjs checks the live version afterwards.
@@ -63,4 +65,27 @@ const envMwv = { ...env, DATABASE_URL: mwv };
 if (spawnSync("pnpm", ["-s", "db:migrate"], { stdio: "inherit", env: envMwv }).status !== 0) stop("migrations on the MWV test database failed");
 if (spawnSync("pnpm", ["-s", "test:mwv"], { stdio: "inherit", env: envMwv }).status !== 0) stop("MWV suites failed");
 if (spawnSync("pnpm", ["exec", "tsx", "scripts/mwv/inventory.ts", "--check"], { stdio: "inherit" }).status !== 0) stop("MWV inventory is behind the code (run pnpm mwv:inventory and review the change)");
-say(`all local checks passed. Deploy exactly ${head} (Railway redeploy with commitSha), then run scripts/postdeploy-verify.mjs --expect=${head.slice(0, 7)}`);
+// 5. GitHub CI on this exact commit: every required job passed (fails closed)
+const CI_JOBS = ["Typecheck, unit tests, build", "Acceptance scenarios (MySQL)", "MWV inventory is up to date with the code", "Master Workflow Validation (MySQL)"];
+const ciWaitMin = Number(arg("ci-wait") ?? 40);
+const ciDeadline = Date.now() + ciWaitMin * 60_000;
+const readChecks = () => {
+  const r = spawnSync("gh", ["api", `repos/Ibr8r/labbio/commits/${head}/check-runs?per_page=100`], { encoding: "utf8" });
+  if (r.status !== 0) stop(`GitHub did not answer about CI for ${head}: ${(r.stderr || r.error?.message || "").trim().slice(0, 200)}`);
+  try { return JSON.parse(r.stdout).check_runs ?? []; } catch { stop("GitHub's CI answer could not be read"); }
+};
+for (;;) {
+  const runs = readChecks();
+  const latest = new Map();
+  for (const c of runs) { const prev = latest.get(c.name); if (!prev || Date.parse(c.started_at ?? 0) > Date.parse(prev.started_at ?? 0)) latest.set(c.name, c); }
+  const missing = CI_JOBS.filter((n) => !latest.has(n));
+  const pending = CI_JOBS.filter((n) => latest.get(n)?.status !== "completed");
+  const failed = CI_JOBS.filter((n) => latest.get(n)?.status === "completed" && latest.get(n)?.conclusion !== "success");
+  if (failed.length) stop(`GitHub CI failed on ${head.slice(0, 7)}: ${failed.map((n) => `${n} (${latest.get(n).conclusion})`).join(", ")}`);
+  if (!missing.length && !pending.length) { say(`GitHub CI passed on ${head.slice(0, 7)}: ${CI_JOBS.length} jobs`); break; }
+  if (Date.now() > ciDeadline) stop(`GitHub CI not finished on ${head.slice(0, 7)} after ${ciWaitMin} min (missing: ${missing.join(", ") || "none"}; running: ${pending.join(", ") || "none"})`);
+  say(`waiting for GitHub CI on ${head.slice(0, 7)} (missing: ${missing.length}, running: ${pending.length})`);
+  await new Promise((r) => setTimeout(r, 30_000));
+}
+
+say(`all local checks and GitHub CI passed. Deploy exactly ${head} (Railway redeploy with commitSha), then run scripts/postdeploy-verify.mjs --expect=${head.slice(0, 7)}`);
