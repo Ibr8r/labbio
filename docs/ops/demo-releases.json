@@ -121,5 +121,19 @@
     "date": "2026-12-28T22:07Z",
     "status": "stable",
     "evidence": "Phase 4: per-account per-minute limit, verified daily backup with integrity check on the restored copy, CI on the branch required by predeploy-local. predeploy-local passed (typecheck, 635 unit, build, integration, MWV suites, inventory) and GitHub CI passed on 13c302d (4 jobs). Deploy gate passed. postdeploy-verify PASS on 5 accounts; live-readonly-check PASS; Railway verifiers a81337fe (commit 13c302d live) and f56ad24f (21st visitor change in a minute refused with 429 and the message) VERIFIED. About 30 s without answers during the switch."
+  },
+  {
+    "commit": "8ca77051eae7fade95835f6e74074f77eb58bb2d",
+    "deployment": "3d9b1cf1-6faa-40b2-80c9-232322f1e02b",
+    "date": "2026-12-28T22:16Z",
+    "status": "rollback-drill",
+    "evidence": "Phase 4 rollback drill: redeploy of the previous stable 8ca7705 through the gate, live 2 min 20 s after the request, about 8 s without answers. postdeploy-verify PASS on 5 accounts, live-readonly-check PASS, Railway verifier 12e9c06a VERIFIED. The older version runs on the current database."
+  },
+  {
+    "commit": "13c302d491516e22eecfc3b05e54c23f42306018",
+    "deployment": "a9545b6f-b309-4892-a031-fbaa14c07944",
+    "date": "2026-12-28T22:19Z",
+    "status": "stable",
+    "evidence": "Return from the rollback drill: redeploy of 13c302d (already passed predeploy-local and GitHub CI) through the gate, live 2 min 29 s after the request, about 12 s without answers. postdeploy-verify PASS on 5 accounts, live-readonly-check PASS, Railway verifier fd73d6b2 VERIFIED."
   }
 ]
