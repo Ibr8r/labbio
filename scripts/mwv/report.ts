@@ -14,7 +14,7 @@ import { CASES, type MwvCase } from "../../server/mwv/cases";
 const DIR = "docs/review/mwv";
 type Status = "pass" | "fail" | "known_bug" | "gap" | "not_tested";
 const LABEL: Record<Status, string> = { pass: "نجح", fail: "فشل", known_bug: "فشل — خطأ معروف", gap: "غير منفذ — فجوة وظيفية", not_tested: "لم يُختبر" };
-const SECTION: Record<string, string> = { WF: "دورات العمل", EX: "الاستثناءات", FIN: "التدقيق المالي", SEC: "الأمن والعزل", SM: "آلات الحالة", DB: "سلامة القاعدة", BR: "المتصفح وتجربة الاستخدام", PERF: "الأداء والحِمل" };
+const SECTION: Record<string, string> = { WF: "دورات العمل", EX: "الاستثناءات", FIN: "التدقيق المالي", SEC: "الأمن والعزل", SM: "آلات الحالة", DB: "سلامة القاعدة", BR: "المتصفح وتجربة الاستخدام", PERF: "الأداء والحِمل", CI: "بوابة CI والمنظومة الدائمة" };
 const TYPE_AR: Record<string, string> = { service: "خدمة", supply: "توريد", rental: "إيجار", recurring: "صيانة دورية", "—": "عابر لكل الأنواع" };
 
 // 1. recorded MWV results
@@ -117,6 +117,34 @@ if (readTiers.length) {
   for (const t of readTiers) for (const [k, v] of Object.entries(t.latencyMs as Record<string, { n: number; p50: number; p95: number; p99: number; max: number }>)) out.push(`| ${k} | ${v.n} | ${v.p50} | ${v.p95} | ${v.p99} | ${v.max} |`);
   out.push("");
 }
+
+// the owner's ten points, each split into its sub-items, mapped to the cases that test them. An id ending in * matches a prefix.
+// A sub-item with no case is a gap; a sub-item counts as covered only when every case mapped to it passed.
+const POINTS: Array<[string, Array<[string, string[]]>]> = [
+  ["1. الجرد من الكود والقاعدة ومصفوفة التغطية", [["جرد الأنواع والطرق والآلات والأدوار والإجراءات، ورفض البناء إذا تغيّر الكود دون الجرد", ["CI-GATE"]], ["آلات الحالة كما في الكود: كل حالة وانتقال مسموح وممنوع", ["SM-GUARD", "SM-RULES"]]]],
+  ["2. دورة كاملة لكل نوع طلب × طريقة منافسة", [["خدمة × مناقصة ومزاد ومظروف مغلق", ["WF-SERVICE-*"]], ["توريد × الطرق الثلاث", ["WF-SUPPLY-*"]], ["إيجار × الطرق الثلاث", ["WF-RENTAL-*"]], ["صيانة دورية × الطرق الثلاث", ["WF-RECURRING-*"]], ["الطلب العاجل والجماعي والشركة والمناقصة الرسمية وBAFO والباقات والتوريد الفرعي", ["WF-URGENT", "WF-GROUP", "WF-COMPANY-ROLES", "WF-TENDER", "WF-BAFO", "WF-PACKAGE", "WF-SUBCONTRACT", "WF-PRODUCTS"]]]],
+  ["3. دورات المتصفح من حسابات منفصلة وما يُفحص بعد كل إجراء", [["دورة كاملة من ستة حسابات في متصفح حقيقي", ["BR-CYCLE"]], ["الحالة والإشعارات والعدادات و«بانتظارك» لدى الطرف الآخر", ["BR-CROSS", "DB-COUNTERS"]], ["الصلاحيات بالرابط المباشر", ["SEC-HTTP"]], ["المستندات والمبالغ المعروضة", ["FIN-DISPLAY"]], ["سجل التدقيق", ["EX-DISPUTE-RETURN", "EX-AWARD-CANCEL-AFTER-SIGN"]], ["عدم التكرار", ["BR-DOUBLE", "EX-DOUBLE-CLICK"]]]],
+  ["4. الاستثناءات", [["إلغاء الطلب وإعادة فتحه", ["EX-CANCEL-REOPEN"]], ["سحب العرض والمزايدة", ["EX-WITHDRAW", "EX-BID-WITHDRAW"]], ["إلغاء الترسية قبل التوقيع وبعده", ["EX-AWARD-CANCEL-BEFORE-SIGN", "EX-AWARD-CANCEL-AFTER-SIGN"]], ["الترسية الجزئية والمتعددة", ["WF-PARTIAL-CLOSE", "WF-MULTI-PROVIDER"]], ["رفض التوقيع والخروج من صفقة غير موقعة", ["EX-REFUSE-SIGN", "EX-UNSIGNED-EXIT"]], ["رفض الاستلام", ["EX-REJECT-DELIVERY"]], ["النزاع والإرجاع", ["EX-DISPUTE-RETURN"]], ["أمر التغيير", ["EX-CHANGE-ORDER"]], ["فاتورة مكررة أو غير مستحقة", ["EX-INVOICE-DUP"]], ["دفع ناقص وزائد", ["EX-PAY-UNDER-OVER"]], ["تعارض الموافقات", ["EX-APPROVAL-CONFLICT"]], ["النقر المزدوج والنشر المزدوج", ["EX-DOUBLE-CLICK", "EX-DOUBLE-PUBLISH-KEY", "EX-DOUBLE-PUBLISH", "BR-DOUBLE"]], ["انقطاع الشبكة والتحديث أثناء العملية", ["EX-RETRY-AFTER-DROP", "EX-REFRESH-DURING", "BR-SLOW"]], ["حسابان في الوقت نفسه", ["EX-TWO-ACCOUNTS", "BR-TWO-TABS"]], ["لا كتابة جزئية", ["EX-ATOMIC"]]]],
+  ["5. التدقيق المالي بأرقام محسوبة مسبقاً", [["حساب مستقل لكل دورة", ["FIN-ORACLE", "FIN-CHAIN"]], ["الضريبة مرة واحدة", ["FIN-VAT-ONCE"]], ["الخصم والنقل والتركيب", ["WF-SUPPLY-INSTALL"]], ["الدفع على مراحل والدوري", ["FIN-STAGES", "WF-MAINT-PLAN"]], ["الإشعار الدائن والاسترداد", ["FIN-CREDIT"]], ["الترسية الجزئية والمزاد", ["FIN-PARTIAL", "FIN-AUCTION"]], ["التسوية والعرض", ["FIN-CHAIN", "FIN-DISPLAY"]]]],
+  ["6. الأمن والعزل", [["الزائر والإدارة", ["SEC-ANON", "SEC-STAFF"]], ["الحسابات والمعرّفات (IDOR)", ["SEC-IDOR"]], ["المنافسون", ["SEC-COMPETITOR"]], ["الشركات", ["SEC-COMPANY"]], ["الطلبات الجماعية", ["SEC-GROUP"]], ["التذاكر والرسائل", ["SEC-TICKET-THREAD"]], ["الرابط المباشر والواجهة البرمجية الخام", ["SEC-HTTP"]]]],
+  ["7. فحص القاعدة بعد كل سيناريو", [["قواعد السلامة على القاعدة كلها", ["DB-GLOBAL"]], ["العدادات", ["DB-COUNTERS"]], ["بعد مسح الانتقالات", ["DB-SWEEP"]], ["كل انتقال عبر الآلة وبالمقارنة الذرية", ["SM-CAS", "SM-DIRECT-WRITES", "SM-SERVICE"]]]],
+  ["8. تجربة الاستخدام والأداء", [["سطح المكتب والجوال، عربي وإنجليزي، فاتح وداكن", ["BR-UX"]], ["حساب كبير", ["BR-LARGE"]], ["شبكة بطيئة وتبويبان", ["BR-SLOW", "BR-TWO-TABS"]], ["الحِمل من ألف إلى مئة ألف", ["PERF-LOAD"]], ["القراءة على حجم كبير", ["PERF-READ"]]]],
+  ["9. منظومة دائمة وبوابة CI", [["مهام CI تعمل على قاعدة جديدة", ["CI-GATE"]], ["كل خطأ معروف له اختبار it.fails يكسر البناء يوم يُصلح دون تحديث اختباره (يعمل ضمن pnpm test:mwv)", ["CI-GATE"]]]],
+  ["10. التقرير النهائي", [["مصفوفة بالتغطية الفعلية لكل قسم ونوع طلب", ["*REPORT"]]]],
+];
+const caseIds = (pat: string) => (pat.endsWith("*") ? rows.filter((r) => r.id.startsWith(pat.slice(0, -1))) : rows.filter((r) => r.id === pat));
+out.push("## مطابقة نقاط الطلب العشر", "", "كل بند فرعي مربوط بالحالات التي تختبره. البند «مغطى» فقط إذا نجحت كل حالاته؛ وإلا فحالته أسوأ حالة فيه.", "", "| النقطة | البند | الحالات | الحالة |", "|---|---|---|---|");
+const rank: Record<string, number> = { pass: 0, known_bug: 1, fail: 2, not_tested: 3, gap: 4 };
+let subTotal = 0, subPass = 0;
+for (const [pt, subs] of POINTS) for (const [sub, ids] of subs) {
+  subTotal++;
+  if (ids[0] === "*REPORT") { subPass++; out.push(`| ${pt} | ${sub} | هذا الملف + matrix.json | ${LABEL.pass} |`); continue; }
+  const cs = ids.flatMap(caseIds);
+  const worst = cs.length ? cs.reduce((w, c) => (rank[c.status] > rank[w] ? c.status : w), "pass" as Status) : ("gap" as Status);
+  if (worst === "pass") subPass++;
+  out.push(`| ${pt} | ${sub} | ${cs.length ? cs.map((c) => `${c.id}${c.status !== "pass" ? ` (${LABEL[c.status]})` : ""}`).join("، ") : "لا توجد حالة"} | ${LABEL[worst]} |`);
+}
+out.push("", `البنود الفرعية المغطاة بالكامل: ${subPass} من ${subTotal} (${pct(subPass, subTotal)}%).`, "");
 out.push("## مصفوفة الاختبار", "", "| المعرّف | القسم | نوع الطلب | طريقة المنافسة | الحساب والدور | الشروط المسبقة | الخطوات | النتيجة المتوقعة | النتيجة الفعلية | الحالة | الدليل | الخطورة | الملفات المسؤولة |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 for (const r of rows) out.push(`| ${r.id} | ${r.section} | ${esc(r.requestType)} | ${esc(r.mode)} | ${esc(r.role)} | ${esc(r.pre)} | ${esc(r.steps.join("؛ "))} | ${esc(r.expected)} | ${esc(r.actual).slice(0, 600)} | ${LABEL[r.status]}${r.bug ? ` (${r.bug})` : ""} | ${esc(r.evidence)} | ${r.severity} | ${esc(r.files.join("، "))} |`);
 out.push("");
