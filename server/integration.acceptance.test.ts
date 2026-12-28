@@ -429,13 +429,18 @@ suite("scenario 1: RFQ with three providers — anonymous compare, award, identi
   it("not chosen: the other bidders get the buyer's reasons (codes only, no names), the winner gets none", async () => {
     const lost = ((await ac[0].c.quote.mine({ page: 1, pageSize: 50 })) as { items: Array<{ id: string; status: string; lossReasons: string[] }> }).items.find((x) => x.id === qIds[0])!;
     expect(lost.status).toBe("rejected");
-    expect(lost.lossReasons).toEqual(["price", "timeline"]);
+    // RC-14: this offer was the lowest of the three, so "price" is not given to it as a reason; the dearest one gets both
+    expect(lost.lossReasons).toEqual(["timeline"]);
+    const dear = ((await ac[2].c.quote.mine({ page: 1, pageSize: 50 })) as { items: Array<{ id: string; lossReasons: string[] }> }).items.find((x) => x.id === qIds[2])!;
+    expect(dear.lossReasons).toEqual(["price", "timeline"]);
     const won = ((await ac[1].c.quote.mine({ page: 1, pageSize: 50 })) as { items: Array<{ id: string; lossReasons: string[] }> }).items.find((x) => x.id === qIds[1])!;
     expect(won.lossReasons).toEqual([]);
     const n = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[0].u.id), eq(s.notifications.type, "quote.not_selected")));
     const body = n.map((x) => `${x.bodyAr} ${x.bodyEn}`).join(" ");
-    expect(body).toContain("السعر");
+    expect(body).not.toContain("السعر"); // RC-14: the lowest offer is not told it lost on price
     expect(body).toContain("Timeline");
+    const nd = await db().select().from(s.notifications).where(and(eq(s.notifications.userId, ac[2].u.id), eq(s.notifications.type, "quote.not_selected")));
+    expect(nd.map((x) => x.bodyAr).join(" ")).toContain("السعر");
     expect(body).not.toContain(ac[1].displayName);
     const dash = (await ac[0].c.provider.dashboard()) as { lossInsights: { explained: number; top: Array<{ code: string; count: number }> } };
     expect(dash.lossInsights.explained).toBeGreaterThanOrEqual(1);
@@ -650,6 +655,11 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(a2.status).toBe("active");
     await expect(orgC.project.start({ id: award!.projectId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "Only the provider can do this" });
     expect(await inTab("start")).toBe(true);
+    {
+      // a milestone cannot be reported done before the work has started
+      const m0 = (await scaffold.c.project.get({ id: award!.projectId })) as unknown as { milestones: Array<{ id: string }> };
+      await expect(scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: m0.milestones[0].id })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Start the project before reporting a milestone" });
+    }
     await scaffold.c.project.start({ id: award!.projectId });
     let proj = (await orgC.project.get({ id: award!.projectId })) as unknown as { status: string; milestones: Array<{ id: string; status: string }>; progress: number };
     expect(proj.status).toBe("in_progress");
@@ -658,7 +668,7 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[0].id });
     // «waiting for you»: the buyer sees the finished milestone to accept; the provider does not
     const bm = (await pendingFor(orgOwner.id)).find((i) => i.key === `bm:${award!.projectId}`);
-    expect(bm).toMatchObject({ kind: "accept_milestone", side: "buyer", path: `projects/${award!.projectId}`, meta: { count: 1 } });
+    expect(bm).toMatchObject({ kind: "accept_milestone", side: "buyer", path: `projects/${award!.projectId}?tab=milestones`, meta: { count: 1 } });
     expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `bm:${award!.projectId}`)).toBe(false);
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[0].id, accept: true });
     expect((await pendingFor(orgOwner.id)).some((i) => i.key === `bm:${award!.projectId}`)).toBe(false);
@@ -667,6 +677,8 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     // V8: report → reject → report again → accept are four events on the timeline, none showing today's status
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: false, comment: "Two units still loose" });
+    // «waiting for you» of the provider: the milestone sent back, then the delivery once every milestone is accepted
+    expect((await pendingFor(scaffold.u.id)).find((i) => i.key === `pm:${award!.projectId}`)).toMatchObject({ kind: "redo_milestone", side: "provider", path: `projects/${award!.projectId}?tab=milestones`, meta: { count: 1 } });
     await scaffold.c.project.completeMilestone({ projectId: award!.projectId, milestoneId: proj.milestones[1].id });
     await orgC.project.decideMilestone({ milestoneId: proj.milestones[1].id, accept: true });
     {
@@ -677,7 +689,11 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
       expect(tl.events.filter((e) => e.kind.startsWith("milestone_")).every((e) => e.status == null)).toBe(true);
       expect(tl.events.find((e) => e.kind === "contract_issued")?.status ?? null).toBeNull();
     }
+    const provNow = (await pendingFor(scaffold.u.id)).filter((i) => i.projectId === award!.projectId).map((i) => i.kind);
+    expect(provNow).toContain("submit_delivery");
+    expect(provNow).not.toContain("redo_milestone");
     const rc = (await scaffold.c.project.submitDelivery({ projectId: award!.projectId, type: "service_receipt", notes: "All units installed" })) as { receiptId: string; receiptNo: string };
+    expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `pd:${award!.projectId}`)).toBe(false);
     receiptId = rc.receiptId;
     expect(await inTab("acceptance")).toBe(true);
     const acc = (await orgC.project.decideDelivery({ receiptId, accept: true })) as { projectStatus: string; requestCompleted: boolean };
@@ -720,6 +736,10 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(p2.id).toBe(p1.id);
     const payments = await db().select().from(s.payments).where(eq(s.payments.invoiceId, invoiceId));
     expect(payments).toHaveLength(1);
+    // RC-1: the same money reported a second time (a new form, a new key) is refused while the first report waits
+    await expect(orgC.billing.reportPayment({ invoiceId, amount: "252.00", method: "bank_transfer", reference: "TRX-1", idempotencyKey: "pay-key-twice" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/already reported/i) });
+    // and a duplicate already stored before this rule cannot be confirmed on top of the first
+    const old = { ...payments[0], id: `RC1${Date.now()}`, paymentNo: `RC1-${Date.now()}`, idempotencyKey: `rc1-old-${Date.now()}` };
     await expect(orgC.billing.confirmPayment({ paymentId: p1.id, accept: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     // «waiting for you»: the provider confirms the payment the client reported; the client who reported it does not
     expect((await pendingFor(scaffold.u.id)).find((i) => i.key === `pay:${p1.id}`)).toMatchObject({ kind: "confirm_payment", side: "provider", projectId: award!.projectId, path: `invoices/${invoiceId}`, meta: { amount: expect.stringMatching(/^252\.0+$/) } });
@@ -738,7 +758,11 @@ suite("scenario 2: company approval, rental request, partial award, contract, mi
     expect(fr).not.toHaveProperty("paid");
     expect(fr).not.toHaveProperty("claimed");
     expect(((await financeC.project.finance({ id: award!.projectId })) as Fin).restricted).toBe(false);
+    await db().insert(s.payments).values(old);
     await scaffold.c.billing.confirmPayment({ paymentId: p1.id, accept: true });
+    await expect(scaffold.c.billing.confirmPayment({ paymentId: old.id, accept: true })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/exceed what is due/i) });
+    expect(money((await db().select().from(s.invoices).where(eq(s.invoices.id, invoiceId)))[0].amountPaid)).toBe("252.00");
+    await scaffold.c.billing.confirmPayment({ paymentId: old.id, accept: false, note: "Reported twice" });
     expect((await pendingFor(scaffold.u.id)).some((i) => i.key === `pay:${p1.id}`)).toBe(false);
     expect((await orgC.project.finance({ id: award!.projectId })) as Fin).toMatchObject({ paid: "252.00", awaitingConfirmation: "0.00", owed: "0.00", remaining: "0.00", collectionPct: 100 });
     const g2 = (await orgC.billing.get({ id: invoiceId })) as { status: string; amountPaid: string };

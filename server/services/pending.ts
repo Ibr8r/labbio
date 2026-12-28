@@ -23,7 +23,7 @@ export type PendingKind =
   | "final_offer" | "reconfirm_quote" | "extend_quote" | "warranty_claim" | "confirm_warranty_fix" | "start_work" | "visit_due" | "callout" | "plan_declined" | "invoice_period" | "claim_stage"
   | "approve_request" | "no_offers" | "answer_questions" | "propose_plan"
   | "tender_applications" | "tender_bonds" | "tender_coi" | "tender_score" | "tender_addendum" | "tender_bond_due"
-  | "approve_change" | "confirm_payment" | "leave_review" | "decide_return" | "award_remaining";
+  | "approve_change" | "confirm_payment" | "leave_review" | "decide_return" | "award_remaining" | "redo_milestone" | "submit_delivery";
 
 export type PendingItem = {
   key: string;
@@ -84,13 +84,13 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
     offers: sql<number>`(SELECT COUNT(*) FROM quotations q WHERE q.requestId = service_requests.id AND q.status IN ${ACTIVE_Q})` })
     .from(s.serviceRequests).where(and(buyerWith(s.serviceRequests.buyerUserId, s.serviceRequests.buyerOrgId, "quote.decide"), eq(s.serviceRequests.status, "partially_awarded"))).limit(LIMIT);
   for (const r of bRemaining) if (Number(r.open) > 0) items.push({ key: `bra:${r.id}`, kind: "award_remaining", side: "buyer", priority: "normal", title: r.title, ref: r.no, dueAt: null, path: `requests/${r.id}`, meta: { items: Number(r.open), offers: Number(r.offers) } });
-  for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id });
+  for (const p of bDeliveries) items.push({ key: `bd:${p.id}`, kind: "accept_delivery", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=delivery`, projectId: p.id });
   // milestones the provider reported done, waiting for the buyer to accept or send back (one item per project)
   const bMilestones = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, n: sql<number>`COUNT(${s.milestones.id})`, at: sql<Date>`MAX(${s.milestones.completedAt})` })
     .from(s.milestones).innerJoin(s.projects, eq(s.projects.id, s.milestones.projectId))
     .where(and(buyerWith(s.projects.buyerUserId, s.projects.buyerOrgId, "project.accept"), eq(s.projects.status, "in_progress"), eq(s.milestones.status, "completed")))
     .groupBy(s.projects.id, s.projects.projectNo, s.projects.title).limit(LIMIT);
-  for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}`, projectId: p.id, meta: { count: Number(p.n) } });
+  for (const p of bMilestones) items.push({ key: `bm:${p.id}`, kind: "accept_milestone", side: "buyer", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=milestones`, projectId: p.id, meta: { count: Number(p.n) } });
   const bCredited = await creditedFor(d, bInvoices.map((i) => i.id));
   // M2: a payment already reported and waiting for the provider's confirmation is not asked for again
   const bReported = new Map<string, number>();
@@ -105,6 +105,20 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   }
   for (const c of pContracts) items.push({ key: `pc:${c.id}`, kind: "sign_contract", side: "provider", priority: "high", title: c.title, ref: c.no, dueAt: null, path: `contracts/${c.id}`, projectId: c.pid });
   for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}`, projectId: p.id });
+  // RC-12/13: what the provider does next while work is running: redo a milestone the buyer sent back (its note holds the
+  // buyer's reason), or hand over once every milestone is accepted and no delivery document waits for the buyer
+  const pRunning = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title,
+    returned: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id AND m.status = 'in_progress' AND m.completedAt IS NOT NULL)`,
+    total: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id)`,
+    open: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id AND m.status <> 'accepted')`,
+    // a recurring service keeps running through its visits: nobody is told to hand it over
+    recurring: sql<number>`EXISTS (SELECT 1 FROM service_requests sr WHERE sr.id = projects.requestId AND sr.requestType = 'recurring')`,
+    waiting: sql<number>`(SELECT COUNT(*) FROM delivery_receipts r WHERE r.projectId = projects.id AND r.status = 'submitted')` })
+    .from(s.projects).where(and(eq(s.projects.providerUserId, userId), eq(s.projects.status, "in_progress"))).limit(LIMIT);
+  for (const p of pRunning) {
+    if (Number(p.returned) > 0) items.push({ key: `pm:${p.id}`, kind: "redo_milestone", side: "provider", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=milestones`, projectId: p.id, meta: { count: Number(p.returned) } });
+    else if (!Number(p.recurring) && Number(p.total) > 0 && Number(p.open) === 0 && Number(p.waiting) === 0) items.push({ key: `pd:${p.id}`, kind: "submit_delivery", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=delivery`, projectId: p.id });
+  }
   // the buyer asked to keep an offer valid for longer (or to bring a lapsed one back)
   const pExtend = await d.select({ id: s.quotations.id, no: s.quotations.quoteNo, title: s.serviceRequests.title, until: s.quotations.validUntil }).from(s.quotations).innerJoin(s.serviceRequests, eq(s.serviceRequests.id, s.quotations.requestId))
     .where(and(eq(s.quotations.providerUserId, userId), sql`${s.quotations.extensionRequestedAt} IS NOT NULL`, sql`${s.quotations.status} IN ('submitted','revised','shortlisted','expired')`, inArray(s.serviceRequests.status, ["published", "closed", "partially_awarded"]))).limit(LIMIT);

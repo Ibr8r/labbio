@@ -329,7 +329,6 @@ export function bestFitReasons(o: Offer, data: Data, L: (a: string, b: string) =
   const out: string[] = [];
   const minT = data.summary.min;
   if (o.flags.cheapest) out.push(L("الأقل سعراً بين العروض", "The lowest price of the offers"));
-  else if (minT != null && o.total > minT) out.push(L(`أعلى من أقل عرض بنسبة ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% فقط`, `Only ${fmtNum(Math.round(((o.total - minT) / minT) * 1000) / 10)}% above the lowest offer`));
   if (o.reviewCount > 0 && o.rating != null) out.push(L(`تقييمه ${fmtNum(o.rating)} من 5 (عدد التقييمات: ${fmtNum(o.reviewCount)})`, `Rated ${fmtNum(o.rating)} of 5 in ${fmtNum(o.reviewCount)} reviews`));
   if (o.verification === "verified") out.push(L("مزوّد موثّق", "Verified provider"));
   if (o.timelineDays != null) out.push(o.flags.fastest && data.summary.active > 1 ? L(`الأسرع تنفيذاً (مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)})`, `Fastest: done in ${fmtNum(o.timelineDays)} days`) : L(`مدة التنفيذ بالأيام: ${fmtNum(o.timelineDays)}`, `Done in ${fmtNum(o.timelineDays)} days`));
@@ -344,6 +343,8 @@ function BestFit({ data, a }: { data: Data; a: OfferActions }) {
   const o = data.offers.find((x) => x.id === data.bestValueId && !x.excluded && !x.expired);
   if (!o || data.summary.active < 2) return null;
   const eligible = a.eligible(o);
+  const min = data.summary.min;
+  const above = min != null && o.total > min ? Math.round(((o.total - min) / min) * 1000) / 10 : null;
   return <section data-testid="best-fit" className="surface border-teal/40 bg-teal/5 p-4" aria-label={L("الأنسب لك", "Best fit for you")}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -356,7 +357,8 @@ function BestFit({ data, a }: { data: Data; a: OfferActions }) {
       </div>
     </div>
     <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-2">{bestFitReasons(o, data, L).map((t) => <li key={t} className="flex items-start gap-1.5"><Check className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden />{t}</li>)}</ul>
-    <p className="mt-2 text-xs text-muted-foreground">{L("اخترناه لأنه يجمع بين السعر والتقييم والمدة والضمان معاً. هذه حقائق من العروض نفسها، والقرار لك: قد يناسبك عرض آخر.", "Picked because it balances price, rating, timeline and warranty together. These are facts from the offers; the choice is yours, and another offer may suit you better.")}</p>
+    {above != null && <p className="mt-2 text-sm font-medium" data-testid="best-fit-above">{L(`ليس الأقل سعراً: أعلى من أقل عرض بنسبة ${fmtNum(above)}%`, `Not the lowest price: ${fmtNum(above)}% above the lowest offer`)}{!o.warrantyMonths && L("، ولم يذكر مدة ضمان", ", and it states no warranty")}</p>}
+    <p className="mt-2 text-xs text-muted-foreground">{L("نال أعلى مجموع نقاط في المقارنة: السعر والمدة والتقييم والتوثيق والضمان. هذه حقائق من العروض نفسها، والقرار لك: قد يناسبك عرض آخر.", "It has the highest combined score for price, timeline, rating, verification and warranty. These are facts from the offers; the choice is yours, and another offer may suit you better.")}</p>
   </section>;
 }
 

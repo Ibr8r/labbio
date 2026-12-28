@@ -98,7 +98,7 @@ export default function QuoteEditor() {
   const save = trpc.quote.saveDraft.useMutation({
     onSuccess: async (result) => {
       setSavedTotals(result);
-      toast.success(L("حُفظت المسودة وأعاد المنصة حساب المبالغ.", "Draft saved; the platform recalculated the totals."));
+      toast.success(L("حُفظت المسودة وأعادت المنصة حساب المبالغ.", "Draft saved; the platform recalculated the totals."));
       await Promise.all([utils.request.providerView.invalidate(), utils.quote.detail.invalidate(), utils.quote.mine.invalidate(), utils.provider.dashboard.invalidate()]);
     },
     onError: (error) => toast.error(errMsg(error, t)),
@@ -138,7 +138,8 @@ export default function QuoteEditor() {
       ...blankForm(), pricingModel: saved?.pricingModel ?? (request.requestType === "rental" ? "unit_rental" : request.requestType === "supply" ? "unit_price" : "fixed"),
       taxInclusive: (saved as { taxInclusive?: boolean } | null | undefined)?.taxInclusive ?? false, defaultTaxRatePct: tax,
       transportFee: saved?.transportFee ?? "0", installationFee: saved?.installationFee ?? "0",
-      transportTaxRatePct: savedFeeRates(saved as never).transport, installationTaxRatePct: savedFeeRates(saved as never).installation,
+      // a fee not priced yet starts at the offer's own tax rate, like its lines (RC-6)
+      transportTaxRatePct: Number(saved?.transportFee ?? 0) > 0 ? savedFeeRates(saved as never).transport : tax, installationTaxRatePct: Number(saved?.installationFee ?? 0) > 0 ? savedFeeRates(saved as never).installation : tax,
       timelineDays: saved?.timelineDays == null ? "" : String(saved.timelineDays), warrantyMonths: saved?.warrantyMonths == null ? "" : String(saved.warrantyMonths),
       validUntil: toLocalInput(saved?.validUntil), paymentTerms: saved?.paymentTerms ?? request.paymentTerms ?? "", paymentPlan: saved ? ((saved as { paymentPlan?: PaymentPlan | null }).paymentPlan ?? null) : ((request.paymentPlan as PaymentPlan | null) ?? null), inclusions: saved?.inclusions ?? "", exclusions: saved?.exclusions ?? "", alternatives: saved?.alternatives ?? "", notes: saved?.notes ?? "",
       lines: request.items.map((item, index) => {
@@ -186,7 +187,7 @@ export default function QuoteEditor() {
 
   function lineError(line: FormLine, field: "unitPrice" | "discountPct" | "taxRatePct"): string | null {
     const value = line[field];
-    if (field === "unitPrice" && !value) return attempted ? L("أدخل سعر الوحدة، ويمكن أن يكون صفراً.", "Enter a unit price; zero is allowed.") : null;
+    if (field === "unitPrice" && !value) return attempted ? L("أدخل سعر الوحدة. يُقبل الصفر لبند مجاني ما دام إجمالي العرض أكبر من صفر.", "Enter a unit price. Zero is allowed for a free line as long as the offer total is above zero.") : null;
     if (value === "" && field === "taxRatePct") return null;
     if (!isDecimal(value || "0", field === "unitPrice" ? 24 : 10)) return L("استخدم رقماً غير سالب بالنقطة العشرية، بدون رموز أو مسافات.", "Use a non-negative number with a decimal point, without symbols or spaces.");
     if (field === "discountPct" && Number(value || 0) > 100) return L("الخصم يجب أن يكون بين 0 و100.", "Discount must be between 0 and 100.");

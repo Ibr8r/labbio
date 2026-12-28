@@ -114,6 +114,11 @@ export function remainingMoney(total: string, paid: string) {
   const remaining = left > right ? left - right : 0n;
   return `${remaining / 100n}.${String(remaining % 100n).padStart(2, "0")}`;
 }
+/** What can still be reported on an invoice: the balance less payments already reported and awaiting confirmation (the server applies the same rule). */
+export function reportableMoney(inv: Pick<InvoiceData, "total" | "amountPaid" | "balance" | "payments">) {
+  const due = inv.balance?.balanceDue ?? remainingMoney(inv.total, inv.amountPaid);
+  return inv.payments.filter((p) => p.status === "reported").reduce((left, p) => remainingMoney(left, p.amount), due);
+}
 
 /** Where a buyer-side page lives: the company account ("/company") or the personal one ("/app"). */
 export function useBuyerBase(): "/app" | "/company" {

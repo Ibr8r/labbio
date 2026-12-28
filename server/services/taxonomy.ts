@@ -263,5 +263,15 @@ export async function categoryIdsBySlug(tx: DbOrTx, slugs: string[]): Promise<Ma
     const old = await tx.select({ oldSlug: s.categoryMigrationMap.oldSlug, newCategoryId: s.categoryMigrationMap.newCategoryId }).from(s.categoryMigrationMap).where(inArray(s.categoryMigrationMap.oldSlug, missing));
     old.forEach((r) => { if (r.newCategoryId) out.set(r.oldSlug, r.newCategoryId); });
   }
+  // a database created on the detailed taxonomy has no migration rows: the shipped old-to-new list answers instead
+  const still = slugs.filter((x) => !out.has(x));
+  if (still.length) {
+    const first = flatTaxonomy({ tree: JSON.parse(fs.readFileSync(seedFile("seed/catalog.json"), "utf8")) } as Taxonomy);
+    const map = loadOldToNew();
+    const target = new Map(first.filter((n) => still.includes(n.slug)).map((n) => [n.slug, map.get(n.path) ?? null]));
+    const paths = [...new Set([...target.values()].filter((p): p is string => !!p))];
+    const rows = paths.length ? await tx.select({ id: s.categories.id, path: s.categories.path }).from(s.categories).where(inArray(s.categories.path, paths)) : [];
+    for (const [slug, p] of target) { const hit = rows.find((r) => r.path === p); if (hit) out.set(slug, hit.id); }
+  }
   return out;
 }

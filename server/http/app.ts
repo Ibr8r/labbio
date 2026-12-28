@@ -5,6 +5,7 @@ import { canReadAttachment, isBuyerOf, isProviderOf, isConversationMember, type 
 import type { OrgCapability } from "../domain/permissions";
 import { registerCompanyApi } from "../services/companyApi";
 import { TRIGGER_LABEL } from "../../shared/paymentPlan";
+import { invoiceLineText } from "../../shared/invoiceLine";
 import { partyProfileIs } from "../services/partyProfile";
 import { canSeeOrgLogo, canSeeUserAvatar, providerImageKeyFor } from "../services/profileImages";
 import crypto from "node:crypto";
@@ -711,7 +712,7 @@ function registerPdfRoutes(app: Express) {
         {
           locale: localeOf(req.query.locale),
           invoice: { invoiceNo: inv.invoiceNo, type: inv.type, status: inv.status, currency: inv.currency, subtotal: inv.subtotal, taxTotal: inv.taxTotal, total: inv.total, amountPaid: inv.amountPaid, issuedAt: inv.issuedAt, dueDate: inv.dueDate, notes: inv.notes },
-          items: items.map((i) => ({ description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
+          items: items.map((i) => ({ description: invoiceLineText(i.description, localeOf(req.query.locale)), quantity: i.quantity, unitPrice: i.unitPrice, taxRatePct: i.taxRatePct, lineTotal: i.lineTotal })),
           projectNo: proj?.projectNo ?? null,
           buyer: { name: buyer?.name, orgName: buyerOrg?.name ?? null },
           provider: { displayName: prov?.displayName ?? "", legalName: prov?.legalName, licenseNo: prov?.licenseNo },

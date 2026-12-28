@@ -18,6 +18,8 @@ export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L
   award_remaining: { icon: Gavel, label: (L, i) => L(`بنود لم تُرسَ بعد (${i.meta?.items ?? ""}) — رسِّها أو أنهِها دون ترسية`, `Items not awarded yet (${i.meta?.items ?? ""}) — award or end them`), action: (L) => L("قرار البنود الباقية", "Decide the remaining items") },
   accept_delivery: { icon: PackageCheck, label: (L) => L("سلّم المزود العمل — راجع واقبل", "Work delivered — review and accept"), action: (L) => L("مراجعة التسليم", "Review delivery") },
   accept_milestone: { icon: ListChecks, label: (L, i) => L(`أنجز المزود مرحلة من العمل — راجعها واقبلها (${i.meta?.count ?? ""})`, `The provider finished a milestone — review and accept it (${i.meta?.count ?? ""})`), action: (L) => L("مراجعة المرحلة", "Review milestone") },
+  redo_milestone: { icon: Undo2, label: (L, i) => L(`أعاد العميل مرحلة لاستكمال العمل (${i.meta?.count ?? ""})`, `The client sent a milestone back for more work (${i.meta?.count ?? ""})`), action: (L) => L("عرض السبب", "See the reason") },
+  submit_delivery: { icon: PackageCheck, label: (L) => L("قُبلت كل المراحل — قدّم مستند التسليم", "All milestones accepted — submit the delivery document"), action: (L) => L("تقديم التسليم", "Submit delivery") },
   approve_plan: { icon: Wrench, label: (L) => L("خطة صيانة بانتظار موافقتك", "Maintenance plan awaiting approval"), action: (L) => L("مراجعة الخطة", "Review plan") },
   confirm_visit: { icon: ClipboardCheck, label: (L, i) => L(`زيارة الصيانة #${i.meta?.seq ?? ""} تمت — أكّدها`, `Maintenance visit #${i.meta?.seq ?? ""} done — confirm it`), action: (L) => L("تأكيد", "Confirm") },
   // a payment claim (LAB-PAY) is not a tax invoice (LAB-INV): each is named for what it is
@@ -44,7 +46,7 @@ export const PENDING_KIND: Record<Item["kind"], { icon: LucideIcon; label: (L: L
   invoice_period: { icon: BadgeCheck, label: (L, i) => L(`فترة الصيانة #${i.meta?.period ?? ""} جاهزة للفوترة`, `Maintenance period #${i.meta?.period ?? ""} ready to invoice`), action: (L) => L("إصدار الفاتورة", "Issue invoice") },
   approve_change: { icon: FileDiff, label: (L) => L("أمر تغيير بانتظار موافقتك", "A change order awaits your approval"), action: (L) => L("مراجعة التغيير", "Review change") },
   confirm_payment: { icon: Wallet, label: (L) => L("دفعة أبلغ عنها الطرف الآخر — أكّد استلامها", "A payment was reported — confirm it"), action: (L) => L("تأكيد الدفعة", "Confirm payment") },
-  leave_review: { icon: Star, label: (L) => L("اكتملت المعاملة — شاركنا تقييمك", "Transaction completed — leave your review"), action: (L) => L("التقييم", "Review") },
+  leave_review: { icon: Star, label: (L) => L("اكتمل العمل — شاركنا تقييمك", "Work completed — leave your review"), action: (L) => L("التقييم", "Review") },
   decide_return: { icon: Undo2, label: (L) => L("طلب إرجاع بانتظار قرارك", "A return request awaits your decision"), action: (L) => L("مراجعة الإرجاع", "Review return") },
   claim_stage: { icon: BadgeCheck, label: (L, i) => L(`الدفعة ${i.meta?.seq ?? ""} «${i.meta?.label ?? ""}» مستحقة: أصدر مطالبتها`, `Payment stage ${i.meta?.seq ?? ""} "${i.meta?.label ?? ""}" is due: claim it`), action: (L) => L("إصدار المطالبة", "Issue claim") },
 };

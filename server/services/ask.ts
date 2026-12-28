@@ -47,6 +47,7 @@ const PENDING_LABEL: Partial<Record<PendingItem["kind"], [string, string]>> = {
   accept_delivery: ["عمل مسلَّم بانتظار قبولك", "Delivered work awaiting your acceptance"], accept_milestone: ["مرحلة منجزة بانتظار قبولك", "A finished milestone awaits your acceptance"],
   pay_invoice: ["فاتورة بانتظار الدفع", "Invoice to pay"], approve_request: ["طلب بانتظار موافقتك", "Request awaiting your approval"], no_offers: ["طلب لم يصله عرض بعد", "Request with no offers yet"],
   answer_questions: ["أسئلة بانتظار جوابك", "Questions awaiting your answer"], final_offer: ["دعوة لتقديم عرض نهائي", "Invited to give a final offer"],
+  redo_milestone: ["مرحلة أعادها العميل لاستكمال العمل", "A milestone the client sent back"], submit_delivery: ["تسليم بانتظار تقديمه", "Delivery to submit"],
   start_work: ["عمل مجدول للبدء", "Work scheduled to start"], reconfirm_quote: ["عرض يحتاج إعادة تأكيد", "An offer to reconfirm"], warranty_claim: ["طلب ضمان", "Warranty claim"],
 };
 

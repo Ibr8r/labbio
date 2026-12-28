@@ -6,7 +6,7 @@ import type { PaymentPlan } from "../../shared/paymentPlan";
 import { createHash } from "node:crypto";
 import { partyProfileIs } from "./partyProfile";
 import { accountInput, accountSide, buyerSideFilter, parseAccount, partyFilter, providerSideFilter } from "./accountScope";
-import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
+import { LOSS_REASONS, LOSS_REASONS_MAX, lossReasonText, lossReasonsFor, packLossReasons, unpackLossReasons } from "../../shared/lossReasons";
 import { TRPCError } from "@trpc/server";
 import { assertNoLiveRound } from "./finalOffer";
 import { awardRecoveryProcedures, LOST_TO_AWARD } from "./awardRecovery";
@@ -284,10 +284,15 @@ export async function acceptAwardTx(tx: DbOrTx, a: Actor, input: z.infer<typeof 
   await notify(tx, sellerNotifs, { type: "award.won", titleAr: "مبروك! ربحت الطلب", titleEn: "You won the request", bodyEn: `You won ${r.requestNo}. Review the contract and confirm the schedule.`, bodyAr: `فزت بالطلب ${r.requestNo}. راجع العقد وأكّد الجدول الزمني.`, link: `/provider/projects/${projectId}`, priority: "high", dedupeKey: `award:${awardId}` });
   await notify(tx, buyerNotifs, { type: "award.created", titleAr: "تمت الترسية", titleEn: "Award confirmed", bodyEn: `You awarded ${r.requestNo}. Provider identity is now revealed to you.`, bodyAr: `تمت ترسية ${r.requestNo}. أصبحت هوية المزود ظاهرة لك.`, link: `/app/requests/${r.id}`, priority: "high", dedupeKey: `award-b:${awardId}` });
   // notify losing providers (alias only)
-  const losers = await tx.select({ u: s.quotations.providerUserId }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
-  const whyEn = lossList.length ? ` Main reason: ${lossReasonText(lossList, "en")}.` : "";
-  const whyAr = lossList.length ? ` السبب الرئيسي: ${lossReasonText(lossList, "ar")}.` : "";
-  for (const l of losers) await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
+  const losers = await tx.select({ u: s.quotations.providerUserId, id: s.quotations.id }).from(s.quotations).where(and(eq(s.quotations.requestId, r.id), eq(s.quotations.status, "rejected")));
+  // the buyer gives one list of reasons for all of them: "price" is left out for an offer that was the cheapest (as in quote.mine)
+  const posOf = lossList.length ? await (await import("./offerPosition")).offerPositions(tx, [r.id]) : () => null;
+  for (const l of losers) {
+    const mine = lossReasonsFor(lossList, posOf(l.id));
+    const whyEn = mine.length ? ` Main reason: ${lossReasonText(mine, "en")}.` : "";
+    const whyAr = mine.length ? ` السبب الرئيسي: ${lossReasonText(mine, "ar")}.` : "";
+    await notify(tx, [l.u], { type: "quote.not_selected", titleEn: "Offer not selected", titleAr: "لم يتم اختيار عرضك", bodyEn: `The buyer selected another offer on ${r.requestNo}.${whyEn} Thank you for participating.`, bodyAr: `اختار المشتري عرضاً آخر على ${r.requestNo}.${whyAr} شكراً لمشاركتك.`, link: "/provider/quotes", dedupeKey: `lost:${r.id}` });
+  }
   await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "award.create", entityType: "award", entityId: awardId, requestId: r.id, reason: input.reason ?? null, after: { requestId: r.id, quotationId: q.id, amount, currency: r.currency, partial: isPartial, contractNo, projectNo, lossReasons } });
   await audit(tx, { actorUserId: a.user.id, actorRole: actorLabel(a), action: "identity.reveal", entityType: "service_request", entityId: r.id, requestId: r.id, after: { awardId, toBuyer: q.providerUserId, toProvider: r.buyerUserId, scope: "award" } });
   return { pendingApproval: false as const, approvalRequestId: null, awardId, awardNo, contractId, contractNo, projectId, projectNo, amount, requestStatus: nextReqStatus, allDone };
@@ -778,13 +783,14 @@ export const projectRouter = router({
     return d.transaction(async (tx) => {
       const p = await loadProject(tx, input.projectId);
       partyAccess(a, await projectParties(p), "provider", PROJECT_SIDE_CAP.update);
-      if (!["in_progress", "scheduled"].includes(p.status)) throw badRequest(`Project is ${p.status}`);
+      if (p.status === "scheduled") throw badRequest("Start the project before reporting a milestone");
+      if (p.status !== "in_progress") throw badRequest(`Project is ${p.status}`);
       const m = must(await first(tx.select().from(s.milestones).where(and(eq(s.milestones.id, input.milestoneId), eq(s.milestones.projectId, p.id)))), "Milestone");
       if (!["pending", "in_progress"].includes(m.status)) throw badRequest(`Milestone is ${m.status}`);
       await moveStatus(tx, { sm: MILESTONE_SM, table: s.milestones, entityType: "milestone", id: m.id, from: m.status as MilestoneStatus, to: "completed", by: "provider", actorUserId: a.user.id, requestId: p.requestId, set: { completedAt: new Date(), notes: input.notes ?? m.notes } });
       // photos or files that show the work (taken before the buyer decides)
       const files = await linkProofFiles(tx, a.user.id, p.id, input.attachmentIds, { milestoneId: m.id });
-      await notify(tx, withOwner(p, "buyer"), { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "milestone.completed", titleEn: "Milestone ready for acceptance", titleAr: "مرحلة جاهزة للقبول", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo} was reported complete.`, bodyAr: `أُبلغ عن اكتمال مرحلة على ${p.projectNo}.`, link: `/app/projects/${p.id}?tab=milestones` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "milestone.complete", entityType: "milestone", entityId: m.id, after: { files } });
       return { ok: true };
     });
@@ -806,7 +812,7 @@ export const projectRouter = router({
       }
       await refreshProgress(tx, p.id);
       if (input.accept) await syncStages(tx, p.id); // a payment stage tied to this item's work
-      await notify(tx, withOwner(p, "provider"), { type: input.accept ? "milestone.accepted" : "milestone.rejected", titleEn: input.accept ? "Milestone accepted" : "Milestone needs more work", titleAr: input.accept ? "قُبلت المرحلة" : "تحتاج المرحلة عملاً إضافياً", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo}.`, bodyAr: `مرحلة على ${p.projectNo}.`, link: `/provider/projects/${p.id}` });
+      await notify(tx, withOwner(p, "provider"), { type: input.accept ? "milestone.accepted" : "milestone.rejected", titleEn: input.accept ? "Milestone accepted" : "Milestone needs more work", titleAr: input.accept ? "قُبلت المرحلة" : "تحتاج المرحلة عملاً إضافياً", bodyEn: `"${m.title.slice(0, 80)}" on ${p.projectNo}.`, bodyAr: `مرحلة على ${p.projectNo}.`, link: `/provider/projects/${p.id}?tab=milestones` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: input.accept ? "milestone.accept" : "milestone.reject", entityType: "milestone", entityId: m.id, reason: input.comment ?? null });
       return { ok: true };
     });
@@ -832,7 +838,7 @@ export const projectRouter = router({
         const recorded = lines.length ? lines.map((l) => ({ title: l.description, quantity: l.quantity, dispatched: l.dispatched, unit: l.unit })) : items.map((m) => ({ title: m.title, status: m.status, amount: m.amount }));
         await tx.insert(s.deliveryReceipts).values({ id: receiptId, receiptNo, projectId: p.id, type: "partial_delivery", items: recorded as object, notes: input.notes ?? null, status: "submitted", submittedByUserId: a.user.id });
         if (p.status === "scheduled") await setProjectStatus(tx, p, "in_progress", "provider");
-        await notify(tx, withOwner(p, "buyer"), { type: "delivery.partial_submitted", titleEn: "Partial delivery awaiting your confirmation", titleAr: "تسليم جزئي بانتظار تأكيدك", bodyEn: `The provider recorded a partial delivery ${receiptNo} for ${p.projectNo}. The order stays open.`, bodyAr: `سجّل المزود تسليماً جزئياً ${receiptNo} لـ ${p.projectNo}. يبقى الطلب مفتوحاً.`, link: `/app/projects/${p.id}`, priority: "high" });
+        await notify(tx, withOwner(p, "buyer"), { type: "delivery.partial_submitted", titleEn: "Partial delivery awaiting your confirmation", titleAr: "تسليم جزئي بانتظار تأكيدك", bodyEn: `The provider recorded a partial delivery ${receiptNo} for ${p.projectNo}. The order stays open.`, bodyAr: `سجّل المزود تسليماً جزئياً ${receiptNo} لـ ${p.projectNo}. يبقى الطلب مفتوحاً.`, link: `/app/projects/${p.id}?tab=delivery`, priority: "high" });
         await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit_partial", entityType: "project", entityId: p.id });
         return { receiptId, receiptNo };
       }
@@ -844,7 +850,7 @@ export const projectRouter = router({
       const p2 = await loadProject(tx, p.id);
       await setProjectStatus(tx, p2, "awaiting_acceptance", "provider");
       await moveAll(tx, { sm: MILESTONE_SM, table: s.milestones, where: eq(s.milestones.projectId, p.id), from: "in_progress", to: "completed", by: "system", set: { completedAt: new Date() } });
-      await notify(tx, withOwner(p, "buyer"), { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}`, priority: "high" });
+      await notify(tx, withOwner(p, "buyer"), { type: "delivery.submitted", titleEn: "Delivery receipt awaiting your acceptance", titleAr: "إيصال تسليم بانتظار قبولك", bodyEn: `The provider submitted ${receiptNo} for ${p.projectNo}.`, bodyAr: `أرسل مزود الخدمة إيصالاً لـ ${p.projectNo}.`, link: `/app/projects/${p.id}?tab=delivery`, priority: "high" });
       await audit(tx, { actorUserId: a.user.id, actorRole: "provider", action: "delivery.submit", entityType: "project", entityId: p.id });
       await syncStages(tx, p.id); // a payment stage due on the final delivery
       return { receiptId, receiptNo };
@@ -865,8 +871,8 @@ export const projectRouter = router({
         if (!input.accept && (!input.reason || input.reason.length < 3)) throw badRequest("A reason is required");
         await moveStatus(tx, { sm: DELIVERY_RECEIPT_SM, table: s.deliveryReceipts, entityType: "delivery_receipt", id: rc.id, from: "submitted", to: input.accept ? "accepted" : "rejected", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, reason: input.reason ?? null, set: input.accept ? { acceptedByUserId: a.user.id, acceptedAt: new Date() } : { rejectionReason: input.reason!, acceptedByUserId: a.user.id } });
         await notify(tx, withOwner(p, "provider"), input.accept
-          ? { type: "delivery.partial_accepted", titleEn: "Partial delivery confirmed", titleAr: "تأكد التسليم الجزئي", bodyEn: `The client confirmed ${rc.receiptNo} on ${p.projectNo}.`, bodyAr: `أكد العميل ${rc.receiptNo} على ${p.projectNo}.`, link: `/provider/projects/${p.id}` }
-          : { type: "delivery.rejected", titleEn: "Partial delivery not confirmed", titleAr: "لم يُؤكَّد التسليم الجزئي", bodyEn: input.reason!.slice(0, 160), bodyAr: input.reason!.slice(0, 160), link: `/provider/projects/${p.id}` });
+          ? { type: "delivery.partial_accepted", titleEn: "Partial delivery confirmed", titleAr: "تأكد التسليم الجزئي", bodyEn: `The client confirmed ${rc.receiptNo} on ${p.projectNo}.`, bodyAr: `أكد العميل ${rc.receiptNo} على ${p.projectNo}.`, link: `/provider/projects/${p.id}?tab=delivery` }
+          : { type: "delivery.rejected", titleEn: "Partial delivery not confirmed", titleAr: "لم يُؤكَّد التسليم الجزئي", bodyEn: input.reason!.slice(0, 160), bodyAr: input.reason!.slice(0, 160), link: `/provider/projects/${p.id}?tab=delivery` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: input.accept ? "delivery.accept_partial" : "delivery.reject_partial", entityType: "delivery_receipt", entityId: rc.id, reason: input.reason });
         return { ok: true, projectStatus: p.status };
       }
@@ -874,7 +880,7 @@ export const projectRouter = router({
         if (!input.reason || input.reason.length < 3) throw badRequest("A reason is required");
         await moveStatus(tx, { sm: DELIVERY_RECEIPT_SM, table: s.deliveryReceipts, entityType: "delivery_receipt", id: rc.id, from: "submitted", to: "rejected", by: "buyer", actorUserId: a.user.id, requestId: p.requestId, reason: input.reason, set: { rejectionReason: input.reason, acceptedByUserId: a.user.id } });
         await setProjectStatus(tx, p, "in_progress", "buyer");
-        await notify(tx, withOwner(p, "provider"), { type: "delivery.rejected", titleEn: "Delivery receipt rejected", titleAr: "رُفض إيصال التسليم", bodyEn: input.reason.slice(0, 160), bodyAr: input.reason.slice(0, 160), link: `/provider/projects/${p.id}` });
+        await notify(tx, withOwner(p, "provider"), { type: "delivery.rejected", titleEn: "Delivery receipt rejected", titleAr: "رُفض إيصال التسليم", bodyEn: input.reason.slice(0, 160), bodyAr: input.reason.slice(0, 160), link: `/provider/projects/${p.id}?tab=delivery` });
         await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.reject", entityType: "delivery_receipt", entityId: rc.id, reason: input.reason });
         return { ok: true, projectStatus: "in_progress" as const };
       }
@@ -892,7 +898,7 @@ export const projectRouter = router({
       // does not hold it back, an unawarded line does)
       const allDone = (await settleRequestStatus(tx, p.requestId, a.user.id)) === "completed";
       await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
-      await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}`, dedupeKey: `review-req:${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}?tab=billing`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });
       await syncStages(tx, p.id); // payment stages due on final acceptance
       return { ok: true, projectStatus: "completed" as const, requestCompleted: allDone };

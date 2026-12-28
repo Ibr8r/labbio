@@ -6,7 +6,7 @@
  * It only reads; it changes no state and grants nothing the procedures do not already allow.
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import * as s from "../../drizzle/schema";
 import type { OrgCapability } from "../domain/permissions";
 import type { Actor, DbOrTx } from "./core";
@@ -68,7 +68,7 @@ export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$
     d.select({ id: s.milestones.id, status: s.milestones.status }).from(s.milestones).where(eq(s.milestones.projectId, p.id)),
     d.select({ id: s.deliveryReceipts.id, status: s.deliveryReceipts.status }).from(s.deliveryReceipts).where(eq(s.deliveryReceipts.projectId, p.id)),
     d.select().from(s.changeOrders).where(and(eq(s.changeOrders.projectId, p.id), inArray(s.changeOrders.status, ["pending", "buyer_approved", "provider_approved"]))),
-    d.select({ id: s.invoices.id, status: s.invoices.status }).from(s.invoices).where(eq(s.invoices.projectId, p.id)),
+    d.select({ id: s.invoices.id, status: s.invoices.status, total: s.invoices.total, amountPaid: s.invoices.amountPaid }).from(s.invoices).where(eq(s.invoices.projectId, p.id)),
     d.select({ authorUserId: s.reviews.authorUserId, targetType: s.reviews.targetType }).from(s.reviews).where(eq(s.reviews.projectId, p.id)),
     d.select({ status: s.disputes.status }).from(s.disputes).where(eq(s.disputes.projectId, p.id)),
   ]);
@@ -103,7 +103,15 @@ export async function projectActions(d: DbOrTx, a: Actor, p: typeof s.projects.$
   }
 
   // billing.reportPayment: either side (payment.confirm) on an invoice still to be paid
-  if (payer) for (const inv of invoices) if (!["cancelled", "paid", "refunded"].includes(inv.status)) out.push({ key: "payment.report", targetId: inv.id });
+  // (RC-1: not while payments already reported cover all that is left)
+  if (payer) {
+    const open = invoices.filter((inv) => !["cancelled", "paid", "refunded"].includes(inv.status));
+    const waiting = open.length ? await d.select({ inv: s.payments.invoiceId, a: sql<string>`SUM(${s.payments.amount})` }).from(s.payments).where(and(inArray(s.payments.invoiceId, open.map((i) => i.id)), eq(s.payments.status, "reported"))).groupBy(s.payments.invoiceId) : [];
+    for (const inv of open) {
+      const w = Number(waiting.find((x) => x.inv === inv.id)?.a ?? 0);
+      if (w === 0 || Number(inv.total) - Number(inv.amountPaid) - w > 0.004) out.push({ key: "payment.report", targetId: inv.id });
+    }
+  }
   // billing.requestRefund (provider, a confirmed payment without a pending refund) and confirmRefund (buyer)
   if (payer && invoices.length) {
     const pays = await d.select({ id: s.payments.id, status: s.payments.status }).from(s.payments).where(inArray(s.payments.invoiceId, invoices.map((i) => i.id)));

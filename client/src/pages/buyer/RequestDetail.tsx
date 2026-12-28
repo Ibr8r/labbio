@@ -41,9 +41,10 @@ export default function RequestDetail() {
   const me = useMe();
   const catalog = useBuyerCatalog();
   const regions = trpc.catalog.regions.useQuery(undefined, { staleTime: 60_000 });
-  const request = trpc.request.get.useQuery({ id }, { enabled: !!id });
+  const request = trpc.request.get.useQuery({ id }, { enabled: !!id, refetchInterval: (q) => q.state.data?.status === "published" ? 20_000 : false });
   useCanonicalArea(request.data);
-  const compare = trpc.quote.compare.useQuery({ requestId: id }, { enabled: !!id });
+  // new offers appear while the page is open (RC-3)
+  const compare = trpc.quote.compare.useQuery({ requestId: id }, { enabled: !!id, refetchInterval: request.data?.status === "published" ? 20_000 : false });
   const awards = trpc.award.forRequest.useQuery({ id }, { enabled: !!id });
   // E2E-F1: an award cancelled before signing puts the request back to the buyer's decision
   const recovery = trpc.award.recovery.useQuery({ requestId: id }, { enabled: !!id });

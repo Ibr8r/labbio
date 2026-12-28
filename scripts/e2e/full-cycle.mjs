@@ -37,7 +37,7 @@ const TAG = Array.from(Date.now().toString(36).slice(-5), (c) => String.fromChar
 const TITLE = `E2E ${TAG} AC installation for an office, four 1.5-ton split units`;
 await buyer.locator("main textarea").first().fill(`${TITLE}. Supply and install in a small office in Business Bay, Dubai, with copper piping, insulation and a test run; old units removed.`);
 await buyer.getByRole("button", { name: "Start your request" }).click();
-await buyer.getByRole("button", { name: /^Air Conditioning Installation/ }).first().click();
+await buyer.getByRole("button", { name: /^Air Conditioning( Installation| & Refrigeration)/ }).first().click();
 await buyer.getByRole("button", { name: "One-off service", exact: true }).click();
 await buyer.getByRole("textbox", { name: "Quantity" }).or(buyer.getByRole("spinbutton", { name: "Quantity" })).first().fill("4").catch(() => {});
 await buyer.getByRole("button", { name: /^(Continue|Quick optional questions)$/ }).first().click(); // the name says whether required questions remain
@@ -194,7 +194,12 @@ await buyer.reload({ waitUntil: "networkidle" });
 await buyer.locator('[data-testid="hub-card-deliveries"], [data-testid="hub-card-changes"]').first().click(); await buyer.waitForTimeout(500);
 if (await buyer.getByRole("button", { name: "Submit delivery document" }).count()) throw new Error("buyer sees the provider's delivery button");
 await buyer.getByRole("button", { name: "Accept / reject" }).click();
+// nothing is preselected: pressing the button without a decision must not accept the work
 await buyer.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
+await buyer.getByRole("dialog").getByRole("alert").waitFor();
+await buyer.locator("#delivery-decision").click();
+await buyer.getByRole("option", { name: "Accept delivery and complete project" }).click();
+await buyer.getByRole("dialog").getByRole("button", { name: "Accept delivery" }).click();
 await buyer.getByRole("dialog").waitFor({ state: "hidden" }); await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(700);
 const prjStatus = (await buyer.locator("main").textContent()).match(/LAB-PRJ-\d{4}-\d+\s*([A-Za-z ]+?)(?:E2E|\s{2}|$)/)?.[1]?.trim();
 const trpcGet = (p, path, input) => p.evaluate(async ([path, input]) => (await (await fetch(`/api/trpc/${path}?input=${encodeURIComponent(JSON.stringify({ json: input }))}`)).json())?.result?.data?.json, [path, input]);
@@ -219,7 +224,7 @@ await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(500);
 await prov.goto(`/provider/invoices/${INV}`, { waitUntil: "networkidle" }); await prov.waitForTimeout(600);
 if (await prov.getByRole("button", { name: "Report a payment" }).count()) throw new Error("provider sees the buyer's report-payment button");
 await prov.getByRole("button", { name: "Confirm / reject" }).click(); await prov.waitForTimeout(500);
-{ const d = prov.getByRole("dialog"); await d.getByRole("button", { name: "Confirm" }).click(); await d.waitFor({ state: "hidden" }); }
+{ const d = prov.getByRole("dialog"); await prov.locator("#payment-decision").click(); await prov.getByRole("option", { name: "Confirm payment receipt" }).click(); await d.getByRole("button", { name: "Confirm" }).click(); await d.waitFor({ state: "hidden" }); }
 await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(500);
 const invTxt = await prov.locator("main").textContent();
 console.log("invoice paid:", /Paid/.test(invTxt), "| payment confirmed:", /Confirmed/.test(invTxt));

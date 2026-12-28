@@ -1,5 +1,5 @@
 /** Signed-in header menus shared by the app shell and the public header: workspaces, notifications, account. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { announceSignOut } from "@/lib/authSync";
 import { Link, useLocation, useSearchParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -231,6 +231,16 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
   const markRead = trpc.notification.markRead.useMutation({ onSuccess: refresh });
   const markAll = trpc.notification.markAllRead.useMutation({ onSuccess: refresh });
   const unread = q.data?.unread ?? 0;
+  // a new notification means the other side acted: the open page and "waiting for you" are read again, so the bell
+  // never announces something the page still denies (RC-3)
+  const newest = q.data?.items[0]?.id;
+  const seen = useRef<string | undefined>(undefined);
+  const refreshPage = () => Promise.all([utils.pending.invalidate(), utils.quote.compare.invalidate(), utils.quote.mine.invalidate(), utils.request.get.invalidate(), utils.award.invalidate(), utils.contract.invalidate(), utils.project.invalidate(), utils.billing.invalidate(), utils.transaction.invalidate()]);
+  useEffect(() => {
+    if (!newest) return;
+    if (seen.current && seen.current !== newest) void refreshPage();
+    seen.current = newest;
+  }, [newest]); // eslint-disable-line react-hooks/exhaustive-deps
   const byAccount = useUnreadByAccount();
   const others = accounts.filter((a) => a.key !== cur?.key && (byAccount[a.key] ?? 0) > 0);
   const { go } = useSwitchAccount();
@@ -270,6 +280,7 @@ export function NotificationsMenu({ ws }: { ws: Workspace }) {
                     onClick={() => {
                       if (!n.readAt) markRead.mutate({ ids: [n.id] });
                       setOpen(false);
+                      void refreshPage();
                       if (n.link) nav(notificationPath(n.link, workspaceOf(currentPath)));
                     }}
                   >

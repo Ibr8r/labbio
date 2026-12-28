@@ -57,6 +57,12 @@ import { addMonths, agreedWarrantyMonths, claimsOf, linkProofFiles, MAX_PROOF_FI
 import type { OrgCapability } from "../domain/permissions";
 import { dec, idIn, must, first, selectForUpdate, lock, canViewInvoices, restrictStages, type DealParties, partyAccess, loadRequest, loadProject, loadContract, partyIds, orgUserIds, DISPUTABLE_PROJECT, PROJECT_SIDE_CAP, projectParties, partySideOf, netPaid, invoiceTaxSplit } from "./dealsCore";
 
+/** What is reported on an invoice and still waits for the other side's confirmation (the invoice row is locked by the caller). */
+async function reportedOn(tx: DbOrTx, invoiceId: string) {
+  const rows = await tx.select({ a: s.payments.amount }).from(s.payments).where(and(eq(s.payments.invoiceId, invoiceId), eq(s.payments.status, "reported")));
+  return rows.reduce((acc, x) => acc.plus(x.a), D(0));
+}
+
 export const billingRouter = router({
   /** Provider (or finance role of a provider org) issues an invoice/claim for a project. Tax comes from tax_rules (data). */
   createInvoice: actorProcedure.input(z.object({ projectId: z.string().max(26), type: z.enum(["invoice", "payment_claim"]).default("invoice"), notes: z.string().max(2000).optional(), dueInDays: z.number().int().min(0).max(365).default(14), maintenancePeriod: z.number().int().min(1).max(36).optional(), paymentStageId: z.string().max(26).optional() })).mutation(async ({ ctx, input }) => {
@@ -202,6 +208,8 @@ export const billingRouter = router({
       const outstanding = D(invoiceBalance(invoice, (await creditedFor(tx, [invoice.id])).get(invoice.id)).balanceDue);
       if (amount.lte(0)) throw badRequest("Amount must be positive");
       if (amount.gt(outstanding)) throw badRequest("Amount exceeds the outstanding balance");
+      // RC-1: a payment reported and not decided yet already covers part of the balance, so the same money is not reported twice
+      if (amount.gt(outstanding.minus(await reportedOn(tx, invoice.id)))) throw badRequest("A payment already reported on this invoice is awaiting confirmation; only what it does not cover can be reported");
       const id = newId();
       const paymentNo = await nextDocNo(tx, "LAB-PAY");
       try {
@@ -233,6 +241,9 @@ export const billingRouter = router({
       if (!input.accept) {
         await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "failed", by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { note: input.note ?? pay.note } });
       } else {
+        // RC-1: rows reported before the check in reportPayment (or since covered by a credit note) cannot overpay the invoice
+        const due = invoiceBalance({ ...inv, amountPaid: round2(await netPaid(tx, inv.id)) }, (await creditedFor(tx, [inv.id])).get(inv.id)).balanceDue;
+        if (D(pay.amount).gt(due)) throw badRequest("Confirming this payment would exceed what is due on the invoice; mark it as not received if it was reported twice");
         await moveStatus(tx, { sm: PAYMENT_SM, table: s.payments, entityType: "payment", id: pay.id, from: pay.status, to: "confirmed", by: side, actorUserId: a.user.id, requestId: inv.requestId, set: { confirmedByUserId: a.user.id } });
         const paid = await netPaid(tx, inv.id);
         const st = settledStatus(inv, paid, (await creditedFor(tx, [inv.id])).get(inv.id) ?? D(0));

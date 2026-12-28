@@ -74,6 +74,10 @@ describe("smart request intake (rules, no AI)", () => {
     expect(extractTiming("دهان غرفة", NOW)).toBeNull();
     expect(extractTiming("by 15/1", NOW)?.date).toBe("2027-01-15");
     expect(extractTiming("next week", NOW)?.date).toBe("2026-12-27");
+    // a stated limit is its last day (RC-17)
+    expect(extractTiming("تركيب مكيفات خلال أسبوعين", NOW)?.date).toBe("2027-01-03");
+    expect(extractTiming("خلال أسبوع", NOW)?.date).toBe("2026-12-27");
+    expect(extractTiming("within two weeks", NOW)?.date).toBe("2027-01-03");
     expect(isUrgent("ضروري")).toBe(true);
   });
 

@@ -770,7 +770,8 @@ export function SimpleSelect({
     <Select
       // Keep Radix controlled for the component lifetime. An empty value is
       // represented by a stable sentinel instead of switching to undefined.
-      value={value === "" ? EMPTY_OPT : value}
+      // (with no empty option, "" shows the placeholder: nothing chosen yet)
+      value={value === "" && empty ? EMPTY_OPT : value}
       onValueChange={v => {
         if (!empty && (!v || v === EMPTY_OPT)) return;
         onChange(v === EMPTY_OPT ? "" : v);

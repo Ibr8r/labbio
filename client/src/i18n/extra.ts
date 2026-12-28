@@ -258,6 +258,7 @@ const ROWS: Record<string, readonly [string, string]> = {
   "Rental price": ["کرائے کی قیمت","किराया मूल्य"],
   "Draft saved; the platform recalculated the totals.": ["مسودہ محفوظ ہو گیا؛ پلیٹ فارم نے کل رقم دوبارہ حساب کی۔","ड्राफ़्ट सहेजा गया; प्लेटफ़ॉर्म ने कुल राशि फिर से गिनी।"],
   "Offer withdrawn.": ["پیشکش واپس لے لی گئی۔","ऑफ़र वापस लिया गया।"],
+  "Enter a unit price. Zero is allowed for a free line as long as the offer total is above zero.": ["فی یونٹ قیمت لکھیں۔ مفت آئٹم کے لیے صفر کی اجازت ہے، بشرطیکہ پیشکش کا کل صفر سے زیادہ ہو۔","प्रति इकाई मूल्य लिखें। मुफ़्त मद के लिए शून्य की अनुमति है, बशर्ते प्रस्ताव का कुल शून्य से अधिक हो।"],
   "Enter a unit price; zero is allowed.": ["فی یونٹ قیمت لکھیں؛ صفر کی اجازت ہے۔","प्रति इकाई मूल्य लिखें; शून्य की अनुमति है।"],
   "Use a non-negative number with a decimal point, without symbols or spaces.": ["علامات یا خالی جگہ کے بغیر، اعشاریہ کے ساتھ غیر منفی عدد لکھیں۔","चिह्न या खाली जगह के बिना, दशमलव के साथ गैर-ऋणात्मक संख्या लिखें।"],
   "Discount must be between 0 and 100.": ["رعایت 0 اور 100 کے درمیان ہونی چاہیے۔","छूट 0 और 100 के बीच होनी चाहिए।"],

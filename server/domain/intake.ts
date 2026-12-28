@@ -97,6 +97,10 @@ export function extractTiming(text: string, now = new Date()): Timing | null {
     [/(بعد بكره|بعد بكرا|بعد الغد|day after tomorrow)/, 2, "normal"],
     [/(بكره|بكرا|بكرة|باكر|غدا|الغد|tomorrow)/, 1, "high"],
     [/(الاسبوع الجاي|الاسبوع القادم|الاسبوع المقبل|الجمعه الجايه|next week)/, 7, "normal"],
+    // "within two weeks" states its last day; "within a week/month" likewise (RC-17)
+    [/((?:خلال|في غضون) اسبوعين|(?:with)?in (?:two|2) weeks)/, 14, "normal"],
+    [/((?:خلال|في غضون) اسبوع(?!\S)|within (?:a|one|1) week)/, 7, "normal"],
+    [/((?:خلال|في غضون) شهر(?!\S)|within (?:a|one|1) month)/, 30, "normal"],
     [/(الشهر الجاي|الشهر القادم|الشهر المقبل|next month)/, 30, "normal"],
   ];
   for (const [re, days, urgency] of rel) {

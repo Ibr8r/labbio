@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Countdown, Money, Num } from "@/components/app/ui";
 import { useStageLabels, type StageInfo } from "../shared/ProjectStage";
+import { useProjectPending } from "../shared/TransactionHub";
 import { RepeatRequestButton } from "./RepeatRequest";
 import type { RequestFull } from "./_shared";
 
@@ -32,6 +33,8 @@ type Props = {
 export function RequestNextStep({ request: r, base, offers, sealed, deadline, serverOffsetMs, projects, canEdit, canPublish, editable, canInviteBack, canAwardRest, openQuestions, onTab, decision }: Props) {
   const { L } = useI18n();
   const stageLabel = useStageLabels();
+  // the server's own list says whether a review is still open; nothing is offered once it is written
+  const canReview = useProjectPending(projects[0]?.id ?? "").some((i) => i.kind === "leave_review");
   const count = offers?.length ?? 0;
   const active = (offers ?? []).filter((o) => !o.excluded && typeof o.total === "number");
   const cheapest = active.find((o) => o.flags?.cheapest) ?? active.slice().sort((a, b) => a.total! - b.total!)[0];
@@ -83,8 +86,8 @@ export function RequestNextStep({ request: r, base, offers, sealed, deadline, se
   } else if (r.status === "completed") {
     icon = <CheckCircle2 className="size-5" aria-hidden />;
     title = L("اكتمل العمل", "The work is complete");
-    hint = L("قيّم المزوّد ليستفيد غيرك، أو اطلب الخدمة نفسها مرة ثانية.", "Rate the provider to help others, or order the same service again.");
-    action = <>{projects[0] && <Button asChild><Link href={`${base}/projects/${projects[0].id}?tab=billing`}><Star className="size-4" aria-hidden />{L("قيّم المزوّد", "Rate the provider")}</Link></Button>}{canEdit && <RepeatRequestButton id={r.id} canInvite={canInviteBack} size="default" />}</>;
+    hint = canReview ? L("قيّم المزوّد ليستفيد غيرك، أو اطلب الخدمة نفسها مرة ثانية.", "Rate the provider to help others, or order the same service again.") : L("يمكنك طلب الخدمة نفسها مرة ثانية.", "You can order the same service again.");
+    action = <>{canReview && <Button asChild><Link href={`${base}/projects/${projects[0].id}?tab=billing`}><Star className="size-4" aria-hidden />{L("قيّم المزوّد", "Rate the provider")}</Link></Button>}{canEdit && <RepeatRequestButton id={r.id} canInvite={canInviteBack} size="default" />}</>;
   } else {
     return null;
   }

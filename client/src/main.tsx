@@ -77,7 +77,8 @@ const trpcClient = trpc.createClient({
 function Toasts() {
   const { theme } = { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" } as { theme: "light" | "dark" };
   const { dir, locale } = useI18n();
-  return <Toaster theme={theme} dir={dir} position={dir === "rtl" ? "bottom-left" : "bottom-right"} richColors closeButton toastOptions={{ duration: 5000, className: locale === "ar" ? "font-arabic" : "" }} />;
+  // under the header: the bottom of the page holds the save and submit buttons, which a message must not cover
+  return <Toaster theme={theme} dir={dir} position="top-center" offset={72} mobileOffset={72} richColors closeButton toastOptions={{ duration: 5000, className: locale === "ar" ? "font-arabic" : "" }} />;
 }
 
 // older builds copied the signed-in person's details into browser storage: remove that copy

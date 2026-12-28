@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { dayOffNow, parseSchedule, workingNow } from "../../shared/workSchedule";
 import { assertOrgRunning, assertPersonalRunning } from "./accountStatus";
-import { unpackLossReasons } from "../../shared/lossReasons";
+import { lossReasonsFor, unpackLossReasons } from "../../shared/lossReasons";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as s from "../../drizzle/schema";
@@ -325,7 +325,9 @@ export const quoteRouter = router({
     const { offerPositions } = await import("./offerPosition");
     const posOf = await offerPositions(d, decided.map((x) => x.q.requestId));
     // the buyer's private evaluation (exclusion and its reason) never reaches the provider
-    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, lossReasons, ...q }, ...r }) => ({ ...q, position: q.status === "rejected" || q.status === "expired" ? posOf(q.id) : null, lossReasons: q.status === "rejected" ? unpackLossReasons(lossReasons) : [], requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
+    return paged(rows.map(({ q: { excludedAt: _ea, excludedReason: _er, excludedBy: _eb, lossReasons, ...q }, ...r }) => ({ ...q, position: q.status === "rejected" || q.status === "expired" ? posOf(q.id) : null,
+      // RC-14: the buyer names one reason for all the losing offers; "price" is not shown on the one that was the cheapest
+      lossReasons: q.status === "rejected" ? lossReasonsFor(unpackLossReasons(lossReasons), posOf(q.id)) : [], requestNo: r.requestNo, requestTitle: r.requestTitle, requestStatus: r.requestStatus })), total, input);
   }),
 
   /** Buyer: list offers on a request. Sealed-bid prices are withheld until the official close. */
