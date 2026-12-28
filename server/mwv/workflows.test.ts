@@ -263,6 +263,12 @@ suite("MWV workflows — features", () => {
     const exp = oracleQuote([{ qty: "3", unit: "2333.33", discountPct: "7.5" }, { qty: "12.5", unit: "18.99" }], { transport: "120.40", installation: "350.00" });
     const q = (await db().select().from(s.quotations).where(eq(s.quotations.id, d.id)))[0];
     expect({ sub: money(q.subtotal), tax: money(q.taxTotal), total: money(q.grandTotal) }).toEqual({ sub: exp.subtotal, tax: exp.tax, total: exp.total });
+    // the same offer through the API without fee rates: fees take the offer's rate, like the screen (MWV-N1)
+    const p2 = await w.provider("supinst-api", "ac");
+    const d2 = (await p2.c.quote.saveDraft({ requestId: r.id, pricingModel: "fixed", taxInclusive: false, transportFee: "120.40", installationFee: "350.00",
+      items: [{ description: it[0].description, quantity: "3", unitPrice: "2333.33", discountPct: "7.5", requestItemId: it[0].id }, { description: it[1].description, quantity: "12.5", unitPrice: "18.99", requestItemId: it[1].id }] } as never)) as { id: string };
+    const q2 = (await db().select().from(s.quotations).where(eq(s.quotations.id, d2.id)))[0];
+    expect({ tax: money(q2.taxTotal), total: money(q2.grandTotal) }).toEqual({ tax: exp.tax, total: exp.total });
     const a = (await buyer.c.award.accept({ quotationId: d.id, confirm: true })) as { amount: string; contractId: string; projectId: string };
     expect(a.amount).toBe(exp.total);
     expect(money(((await buyer.c.contract.get({ id: a.contractId })) as { total: string }).total)).toBe(exp.total);
@@ -276,7 +282,7 @@ suite("MWV workflows — features", () => {
     const ig = (await buyer.c.billing.get({ id: inv.id })) as { taxTotal?: string; subtotal?: string };
     if (ig.taxTotal != null) expect(money(ig.taxTotal)).toBe(exp.tax);
     expect(await checkInvariants([r.id])).toEqual([]);
-    actual(`fees at 5% sent as the provider screen does (API default for an empty fee rate is 0%); oracle sub ${exp.subtotal} tax ${exp.tax} total ${exp.total} = offer = award = contract = invoice`);
+    actual(`fees at 5% from the screen and with no fee rate from the API price alike; oracle sub ${exp.subtotal} tax ${exp.tax} total ${exp.total} = offer = award = contract = invoice`);
   });
 
   mwvIt("WF-URGENT", async ({ actual }) => {

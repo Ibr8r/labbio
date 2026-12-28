@@ -114,8 +114,9 @@ async function computeAndValidate(input: QuoteDraftInput, tx: DbOrTx) {
   const tax = await standardTaxRate(tx);
   const defRate = input.defaultTaxRatePct ?? tax.rate;
   const lines: QuoteLineInput[] = input.items.map((i) => ({ ...i, taxRatePct: i.taxRatePct ?? defRate }));
+  // a fee rate not sent takes the offer's default rate, like its lines: the API and the screen price the same offer alike (MWV-N1)
   try {
-    const totals = computeQuote({ items: lines, transportFee: input.transportFee, installationFee: input.installationFee, taxInclusive: input.taxInclusive, transportTaxRatePct: input.transportTaxRatePct, installationTaxRatePct: input.installationTaxRatePct });
+    const totals = computeQuote({ items: lines, transportFee: input.transportFee, installationFee: input.installationFee, taxInclusive: input.taxInclusive, transportTaxRatePct: input.transportTaxRatePct ?? defRate, installationTaxRatePct: input.installationTaxRatePct ?? defRate });
     if (D(totals.grandTotal).lte(0)) throw badRequest("Total must be greater than zero");
     return { totals, tax, defRate };
   } catch (e) {
