@@ -15,7 +15,7 @@ import { orgCan, type OrgCapability } from "../domain/permissions";
 import type { AnyColumn } from "drizzle-orm";
 import { decidesAs } from "./approvalDelegation";
 import { billingSchedule, periodStarted } from "./maintenance";
-import { providerLinkFor, scopeFor } from "./notifyScope";
+import { prefetchLinkOwners, providerLinkFor, scopeFor } from "./notifyScope";
 import { noOfferAlertDue } from "../../shared/noOffers";
 
 export type PendingKind =
@@ -107,14 +107,28 @@ export async function pendingFor(userId: number, now = new Date()): Promise<Pend
   for (const p of pStart) items.push({ key: `ps:${p.id}`, kind: "start_work", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: p.start, path: `projects/${p.id}`, projectId: p.id });
   // RC-12/13: what the provider does next while work is running: redo a milestone the buyer sent back (its note holds the
   // buyer's reason), or hand over once every milestone is accepted and no delivery document waits for the buyer
-  const pRunning = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title,
-    returned: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id AND m.status = 'in_progress' AND m.completedAt IS NOT NULL)`,
-    total: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id)`,
-    open: sql<number>`(SELECT COUNT(*) FROM milestones m WHERE m.projectId = projects.id AND m.status <> 'accepted')`,
-    // a recurring service keeps running through its visits: nobody is told to hand it over
-    recurring: sql<number>`EXISTS (SELECT 1 FROM service_requests sr WHERE sr.id = projects.requestId AND sr.requestType = 'recurring')`,
-    waiting: sql<number>`(SELECT COUNT(*) FROM delivery_receipts r WHERE r.projectId = projects.id AND r.status = 'submitted')` })
+  // one grouped read per table for the whole page instead of five correlated subqueries per project
+  // (milestones.projectId and delivery_receipts.projectId have no index, so each subquery read the whole table)
+  const pRunBase = await d.select({ id: s.projects.id, no: s.projects.projectNo, title: s.projects.title, requestId: s.projects.requestId })
     .from(s.projects).where(and(eq(s.projects.providerUserId, userId), eq(s.projects.status, "in_progress"))).limit(LIMIT);
+  const runIds = pRunBase.map((p) => p.id);
+  const [msAgg, rcAgg, recurringReqs] = runIds.length ? await Promise.all([
+    d.select({ projectId: s.milestones.projectId,
+      returned: sql<number>`SUM(${s.milestones.status} = 'in_progress' AND ${s.milestones.completedAt} IS NOT NULL)`,
+      total: sql<number>`COUNT(*)`,
+      open: sql<number>`SUM(${s.milestones.status} <> 'accepted')` })
+      .from(s.milestones).where(inArray(s.milestones.projectId, runIds)).groupBy(s.milestones.projectId),
+    d.select({ projectId: s.deliveryReceipts.projectId, n: sql<number>`COUNT(*)` })
+      .from(s.deliveryReceipts).where(and(inArray(s.deliveryReceipts.projectId, runIds), eq(s.deliveryReceipts.status, "submitted"))).groupBy(s.deliveryReceipts.projectId),
+    d.select({ id: s.serviceRequests.id }).from(s.serviceRequests)
+      .where(and(inArray(s.serviceRequests.id, [...new Set(pRunBase.map((p) => p.requestId))]), eq(s.serviceRequests.requestType, "recurring"))),
+  ]) : [[], [], []];
+  const msOf = new Map(msAgg.map((m) => [m.projectId, m]));
+  const waitingOf = new Map(rcAgg.map((r) => [r.projectId, Number(r.n)]));
+  const recurringSet = new Set(recurringReqs.map((r) => r.id));
+  const pRunning = pRunBase.map((p) => ({ ...p,
+    returned: Number(msOf.get(p.id)?.returned ?? 0), total: Number(msOf.get(p.id)?.total ?? 0), open: Number(msOf.get(p.id)?.open ?? 0),
+    recurring: recurringSet.has(p.requestId) ? 1 : 0, waiting: waitingOf.get(p.id) ?? 0 }));
   for (const p of pRunning) {
     if (Number(p.returned) > 0) items.push({ key: `pm:${p.id}`, kind: "redo_milestone", side: "provider", priority: "high", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=milestones`, projectId: p.id, meta: { count: Number(p.returned) } });
     else if (!Number(p.recurring) && Number(p.total) > 0 && Number(p.open) === 0 && Number(p.waiting) === 0) items.push({ key: `pd:${p.id}`, kind: "submit_delivery", side: "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=delivery`, projectId: p.id });
@@ -342,11 +356,13 @@ export async function tenderPendingFor(userId: number, now = new Date()): Promis
 export async function withAccounts(userId: number, items: PendingItem[]): Promise<PendingItem[]> {
   const d = db();
   const cache = new Map();
+  // the owners of every item's record in a few queries, not one per item (MWV-P2: 441 lookups for a large buyer)
+  const pre = await prefetchLinkOwners(d, items.filter((i) => !i.account).map((i) => (i.side === "buyer" ? `/app/${i.path}` : `/provider/${i.path}`)));
   const out: PendingItem[] = [];
   for (const i of items) {
     if (i.account) { out.push(i); continue; } // the item already names its account (a merchant's return)
     // provider work: the account that owns the offer, contract or project (a merchant's stays in that merchant)
-    const sc = i.side === "buyer" ? await scopeFor(d, userId, `/app/${i.path}`, cache) : (await providerLinkFor(d, userId, `/provider/${i.path}`, cache)).scope;
+    const sc = i.side === "buyer" ? await scopeFor(d, userId, `/app/${i.path}`, cache, pre) : (await providerLinkFor(d, userId, `/provider/${i.path}`, cache, pre)).scope;
     out.push({ ...i, account: sc === "all" ? (i.side === "buyer" ? "buyer" : "provider") : sc });
   }
   return out;

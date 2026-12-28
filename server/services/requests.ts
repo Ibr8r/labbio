@@ -1004,12 +1004,13 @@ export const requestRouter = router({
     const groupSql = myRequestGroups();
     if (input.group) conds.push(groupSql[(LEGACY_REQUEST_TAB[input.group] ?? input.group) as RequestTab]);
     const where = and(...conds);
-    const total = await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`);
     const gc = (await d.select({
       all: sql<number>`COUNT(*)`,
       ...Object.fromEntries(REQUEST_TABS.map((k) => [k, sql<number>`SUM(CASE WHEN ${groupSql[k]} THEN 1 ELSE 0 END)`])),
     } as Record<string, ReturnType<typeof sql<number>>>).from(s.serviceRequests).where(base))[0] as Record<string, unknown> | undefined;
     const groups = { all: Number(gc?.all ?? 0), ...Object.fromEntries(REQUEST_TABS.map((k) => [k, Number(gc?.[k] ?? 0)])) } as Record<"all" | RequestTab, number>;
+    // without a tab the list is `base` itself, whose count is already in hand (a second COUNT read the whole account again)
+    const total = input.group ? await countOf(d, sql`SELECT COUNT(*) as c FROM service_requests WHERE ${where}`) : groups.all;
     const rows = await d.select().from(s.serviceRequests).where(where).orderBy(desc(s.serviceRequests.updatedAt)).limit(input.pageSize).offset((input.page - 1) * input.pageSize);
     const ids = rows.map((r) => r.id);
     // quotesCount: offers still in play (drives "compare offers" and "no offers" hints);

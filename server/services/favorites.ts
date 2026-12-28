@@ -37,13 +37,15 @@ export async function computeSavings(d: DbOrTx, awards: AwardRow[]) {
     cur.amount += Number(a.amount);
     perRequest.set(a.requestId, cur);
   }
+  // one lookup per request (a .find per request was quadratic: 4 s for a buyer with tens of thousands of awards)
+  const offersOf = new Map(offers.map((x) => [x.requestId, x]));
   let offerCount = 0;
   for (const [requestId, a] of perRequest) {
     const amt = a.amount;
     out.awards++;
     out.awardedTotal += amt;
     if (a.budget != null && Number(a.budget) > 0) { out.withBudget++; out.budgetTotal += Number(a.budget); out.savedVsBudget += Math.max(0, Number(a.budget) - amt); }
-    const o = offers.find((x) => x.requestId === requestId);
+    const o = offersOf.get(requestId);
     if (o) offerCount += Number(o.n);
     if (o && Number(o.n) >= 2) { out.withCompetition++; out.averageOfferTotal += Number(o.avg); out.savedVsAverage += Math.max(0, Number(o.avg) - amt); }
   }
