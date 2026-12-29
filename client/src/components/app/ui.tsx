@@ -1,3 +1,4 @@
+import { useEmbedded } from "@/components/app/embedded";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
@@ -91,15 +92,17 @@ export function PageHeader({
   badge?: ReactNode;
   className?: string;
 }) {
+  const embedded = useEmbedded();
+  const H = embedded ? "h2" : "h1";
   return (
-    <div className={cn("mb-6", className)}>
-      {back && <div className="mb-3 min-w-0">{back}</div>}
+    <div className={cn(embedded ? "mb-4" : "mb-6", className)}>
+      {back && !embedded && <div className="mb-3 min-w-0">{back}</div>}
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
       <div className="min-w-0 sm:flex-[1_1_20rem]">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-[1.7rem]">
+          <H className={embedded ? "text-lg font-bold text-foreground" : "text-2xl font-bold tracking-tight text-foreground sm:text-[1.7rem]"}>
             {typeof title === "string" ? <span dir="auto">{title}</span> : title}
-          </h1>
+          </H>
           {badge}
         </div>
         {subtitle && (

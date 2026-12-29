@@ -6434,7 +6434,7 @@ suite("scenario 65: company approval policies hold awards and change orders unti
     const co = await prov.c.project.proposeChange({ projectId: proj.id, description: "Extra copper piping run of 6 metres", priceDelta: "800", timeDeltaDays: 1 });
     await expect(prov.c.project.decideChange({ changeOrderId: co.id, approve: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     // «waiting for you»: the client decides the provider's change; the provider who proposed it waits
-    expect((await pendingFor(owner.id)).find((i) => i.key === `co:${co.id}`)).toMatchObject({ kind: "approve_change", side: "buyer", projectId: proj.id, path: `projects/${proj.id}?tab=delivery`, meta: { changeNo: 1, amount: expect.stringMatching(/^800\.0+$/), days: 1 } });
+    expect((await pendingFor(owner.id)).find((i) => i.key === `co:${co.id}`)).toMatchObject({ kind: "approve_change", side: "buyer", projectId: proj.id, path: `projects/${proj.id}?tab=changes`, meta: { changeNo: 1, amount: expect.stringMatching(/^800\.0+$/), days: 1 } });
     expect((await pendingFor(prov.u.id)).some((i) => i.key === `co:${co.id}`)).toBe(false);
     const held = await oc.project.decideChange({ changeOrderId: co.id, approve: true });
     // the company's own approval now holds it: the approver is asked (approve_request), the owner's item is gone

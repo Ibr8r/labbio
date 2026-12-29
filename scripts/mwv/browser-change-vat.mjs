@@ -47,8 +47,8 @@ const LABEL = { ar: "تغيير القيمة (شامل الضريبة)", en: "Pr
 for (const [lang, vp] of [["ar", { width: 1366, height: 900 }], ["en", { width: 1366, height: 900 }], ["ar", { width: 390, height: 844 }]]) {
   const p = await session(BUYER, lang, vp);
   const sfx = `${lang}${vp.width < 500 ? "-mobile" : ""}`;
-  // the change orders table sits in the project's delivery tab (opened from the link)
-  await p.goto(`/app/projects/${proj.id}?tab=delivery`, { waitUntil: "networkidle", timeout: 45000 });
+  // the change orders have a section of their own on the project page
+  await p.goto(`/app/projects/${proj.id}?tab=changes`, { waitUntil: "networkidle", timeout: 45000 });
   const review = p.getByRole("button", { name: lang === "ar" ? "مراجعة القرار" : "Review decision" }).first();
   await review.waitFor({ state: "visible", timeout: 20000 });
   const shown = async () => (await p.locator(`text="${LABEL[lang]}" >> visible=true`).count()) > 0; // the desktop table and the mobile cards both hold the label; only the visible one counts

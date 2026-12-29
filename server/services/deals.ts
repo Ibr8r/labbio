@@ -937,7 +937,7 @@ export const projectRouter = router({
       // does not hold it back, an unawarded line does)
       const allDone = (await settleRequestStatus(tx, p.requestId, a.user.id)) === "completed";
       await notify(tx, withOwner(p, "provider"), { type: "project.completed", titleEn: "Project completed", titleAr: "اكتمل المشروع", bodyEn: `The buyer accepted the work on ${p.projectNo}. Please leave a review.`, bodyAr: `قبل المشتري العمل على ${p.projectNo}. يسعدنا تقييمك.`, link: `/provider/projects/${p.id}`, priority: "high" });
-      await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}?tab=billing`, dedupeKey: `review-req:${p.id}` });
+      await notify(tx, withOwner(p, "buyer"), { type: "review.request", titleEn: "Rate your provider", titleAr: "قيّم مزود الخدمة", bodyEn: `How did ${p.projectNo} go? Your review helps other buyers.`, bodyAr: `كيف كانت تجربتك مع ${p.projectNo}؟`, link: `/app/projects/${p.id}?tab=reviews`, dedupeKey: `review-req:${p.id}` });
       await audit(tx, { actorUserId: a.user.id, actorRole: "buyer", action: "delivery.accept", entityType: "delivery_receipt", entityId: rc.id, after: { projectId: p.id, requestCompleted: allDone } });
       await syncStages(tx, p.id); // payment stages due on final acceptance
       return { ok: true, projectStatus: "completed" as const, requestCompleted: allDone };

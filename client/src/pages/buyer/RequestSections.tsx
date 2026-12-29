@@ -16,10 +16,10 @@ import { DataTable, type Column } from "@/components/app/DataTable";
 import { ConfirmDialog, EmptyState, ErrorState, Field, KV, Money, Note, Num, PrivacyNote, Section, SkeletonRows, Spinner, StatusBadge, Tag } from "@/components/app/ui";
 import { AuctionRules, CategoryCrumb, RequestItemsTable, type Approval, type Award, type CatalogRow, type Region, type RequestFull } from "./_shared";
 
-export function OverviewPanel({ request, categories, regions, canEdit = false, base = "/app" }: { request: RequestFull; categories?: CatalogRow[]; regions?: Region[]; canEdit?: boolean; base?: string }) {
+export function OverviewPanel({ request, categories, regions, canEdit = false, base = "/app", full = false }: { request: RequestFull; categories?: CatalogRow[]; regions?: Region[]; canEdit?: boolean; base?: string; /** every detail open from the start (the project page) */ full?: boolean }) {
   const { t, L, locale, bi: name } = useI18n();
   const bi = (option: { ar: string; en: string } | undefined) => option ? locale === "ar" ? option.ar : option.en : undefined;
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(full);
   const category = trpc.catalog.get.useQuery({ slugOrId: request.categoryId ?? "" }, { enabled: !!request.categoryId });
   const emirate = regions?.find((r) => r.code === request.emirateCode && r.kind === "emirate");
   const pa = request.privateAddress as { line1?: string; notes?: string } | null;

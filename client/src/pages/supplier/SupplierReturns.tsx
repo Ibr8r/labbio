@@ -17,17 +17,22 @@ type Ret = SupplierOutputs["returns"][number];
 type Item = { productId: string | null; description: string; quantity: string; unitPrice: string | null };
 
 export default function SupplierReturns() {
+  return <SupplierReturnsView />;
+}
+
+/** All the merchant's returns, or one order's (the project page). */
+export function SupplierReturnsView({ projectId }: { projectId?: string }) {
   const { L, locale, sys } = useI18n();
   const org = useSupplierOrg();
   const utils = trpc.useUtils();
-  const list = trpc.supplier.returns.useQuery({ ...org.input, side: "supplier" }, { enabled: Boolean(org.orgId) });
+  const list = trpc.supplier.returns.useQuery({ ...org.input, side: "supplier", projectId }, { enabled: Boolean(org.orgId) });
   const warehouses = trpc.supplier.warehouses.useQuery(org.input, { enabled: Boolean(org.orgId) });
   const [decide, setDecide] = useState<{ r: Ret; approve: boolean } | null>(null);
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [receive, setReceive] = useState<Ret | null>(null);
   const [wh, setWh] = useState("");
-  const done = () => { void utils.supplier.returns.invalidate(); void utils.supplier.dashboard.invalidate(); void utils.supplier.list.invalidate(); };
+  const done = () => { void utils.supplier.returns.invalidate(); void utils.project.invalidate(); void utils.supplier.dashboard.invalidate(); void utils.supplier.list.invalidate(); };
   const decideM = trpc.supplier.decideReturn.useMutation({ onSuccess: (r) => { void utils.pending.invalidate(); const cn = r.creditNotes?.[0]; toast.success(cn ? L(`تم الاعتماد وصدر الإشعار الدائن ${cn.invoiceNo} على ${cn.forInvoiceNo}`, `Approved; credit note ${cn.invoiceNo} issued against ${cn.forInvoiceNo}`) : L("تم حفظ القرار وإبلاغ المشتري", "Decision saved and buyer notified")); setDecide(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const receiveM = trpc.supplier.receiveReturn.useMutation({ onSuccess: () => { toast.success(L("تم استلام المرتجع", "Return received")); setReceive(null); done(); }, onError: (e) => toast.error(errMsg(e)) });
   const closeM = trpc.supplier.closeReturn.useMutation({ onSuccess: done, onError: (e) => toast.error(errMsg(e)) });

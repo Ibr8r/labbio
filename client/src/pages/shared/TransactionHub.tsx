@@ -5,14 +5,16 @@
  * and the money from project.finance (computed on the server). Nothing is stored and no action is new: each
  * button opens the part of the page (or the page) where the existing action already lives.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { Wallet, Activity, AlertTriangle, Building2, Clock, CreditCard, Download, FolderOpen, Handshake, Hammer, PenLine, UserRound, Zap, ArrowRight, ArrowUpRight, BellRing, CheckCircle2, ChevronDown, FileSignature, FileText, Info, ListChecks, FileDiff, PackageCheck, PackageSearch, CalendarClock, Receipt, ShieldCheck, Star, Scale, MessageSquare, Layers, Wrench, History, ClipboardCheck, RotateCcw, type LucideIcon } from "lucide-react";
+import { Wallet, Activity, AlertTriangle, Building2, Clock, CreditCard, Download, FolderOpen, Handshake, Hammer, PenLine, UserRound, Zap, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, FileSignature, FileText, Info, LayoutDashboard, ListChecks, FileDiff, PackageCheck, PackageSearch, CalendarClock, Receipt, ShieldCheck, Star, Scale, MessageSquare, Layers, Wrench, History, ClipboardCheck, RotateCcw, type LucideIcon } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useI18n } from "@/i18n";
 import { Money, Num, Tag, type StatusKind } from "@/components/app/ui";
 import { fmtDate, fmtDateTime } from "@/lib/format";
+import { hubSection, type HubSection } from "./hubSections";
 import { PENDING_KIND } from "./Pending";
+import { keepCurrentInView } from "./TransactionStageBar";
 import type { Outputs, ProjectData } from "./common";
 import type { ProjectProgress } from "@shared/projectProgress";
 
@@ -25,9 +27,9 @@ export function useProjectPending(projectId: string) {
 }
 
 /** The tab a «بانتظارك» path opens on this project page, or null when the item lives on another page. */
-function tabOf(path: string, projectId: string): string | null {
+function tabOf(path: string, projectId: string): HubSection | null {
   if (!path.startsWith(`projects/${projectId}`)) return null;
-  return new URLSearchParams(path.split("?")[1] ?? "").get("tab") ?? "overview";
+  return hubSection(new URLSearchParams(path.split("?")[1] ?? "").get("tab")) ?? "overview";
 }
 
 /**
@@ -77,7 +79,7 @@ export function HeaderAction({ href, icon: I, label }: { href: string; icon: Luc
 }
 
 export function TransactionNextAction({ projectId, base, items, onTab, status, actions, inPage }: {
-  projectId: string; base: string; items: PendingItem[]; onTab: (tab: string) => void;
+  projectId: string; base: string; items: PendingItem[]; onTab: (tab: HubSection) => void;
   /** what the transaction is doing when nothing waits for this person */
   status: { tone: "info" | "success" | "warn"; text: string };
   /** buttons for actions that are available but not a waiting task (start work, issue an invoice) */
@@ -93,8 +95,8 @@ export function TransactionNextAction({ projectId, base, items, onTab, status, a
   const Icon = status.tone === "success" && !waiting ? CheckCircle2 : status.tone === "warn" && !waiting ? AlertTriangle : Zap;
   // the available actions as the page's main buttons (filled teal, as in the rest of LabiBid)
   const acts = actions && <div className="flex shrink-0 flex-wrap gap-2 [&_button]:h-10 [&_button]:rounded-lg [&_button]:px-4 [&_button]:font-semibold">{actions}</div>;
-  return <section className="surface p-2.5 sm:p-3" data-testid="hub-next-action" aria-labelledby="hub-next-title">
-    <div className={`rounded-lg p-3 sm:p-4 ${box}`}>
+  return <section className="surface overflow-hidden" data-testid="hub-next-action" aria-labelledby="hub-next-title">
+    <div className={`p-4 sm:p-5 ${box}`}>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
       <div className="min-w-0 flex-1">
         <h2 id="hub-next-title" className="flex items-center gap-2 text-base font-bold"><Icon className={`size-5 ${iconTone}`} aria-hidden />{waiting || actions ? L("الإجراء التالي", "Next action") : L("حالة المعاملة", "Transaction status")}{waiting && <span className="rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white"><Num>{items.length}</Num></span>}</h2>
@@ -132,46 +134,88 @@ export function TransactionNextAction({ projectId, base, items, onTab, status, a
 }
 
 export type SmartCard = {
-  key: string; icon: LucideIcon; label: string; value: ReactNode;
-  /** a short second line under the value (e.g. how many are still open) */
-  sub?: ReactNode;
-  /** the second line is only a reference number: left out on a phone, where it would be cut */
-  subRef?: boolean;
-  /** the value is a word or a reference rather than a count: shown smaller */
-  text?: boolean;
-  /** the page section this card opens; the card shows as selected while that section is open */
-  tab?: string;
-  href?: string; attention?: boolean; hint?: string;
+  /** the section this entry opens; one entry, one section */
+  key: HubSection; group: "deal" | "work" | "money" | "record";
+  icon: LucideIcon; label: string;
+  /** the real count or state beside the name; left out when there is nothing to count */
+  value?: ReactNode;
+  attention?: boolean;
 };
 
 /**
- * The transaction's parts as cards — the page's own navigation: a card opens its section below (in place of the
- * old tab bar, so nothing is listed twice) or the document's page. Real counts only.
+ * The transaction's parts in five big tiles, and under the chosen one its own sections: one press opens a section
+ * whole, below, and exactly one tile and one section are ever selected. The row of sections stays on top on scroll.
  */
-export function SmartButtons({ cards, active, onTab }: { cards: SmartCard[]; active?: string; onTab: (tab: string) => void }) {
-  return <nav className="grid auto-rows-fr grid-cols-2 gap-2 min-[360px]:grid-cols-3 sm:grid-cols-4 sm:gap-3" aria-label="Transaction" data-testid="hub-smart-buttons">
-    {cards.map((c) => {
-      const I = c.icon;
-      const selected = Boolean(c.tab && c.tab === active);
-      const inner = <>
-        {c.attention && <span className="absolute end-2 top-2 size-2.5 rounded-full bg-amber-500 ring-2 ring-card" aria-label="!" />}
-        <span className={`grid size-9 shrink-0 place-items-center rounded-lg sm:size-10 ${c.attention ? "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200" : "bg-primary/10 text-primary"}`}><I className="size-5" aria-hidden /></span>
-        <span className={`mt-2 block max-w-full ${c.text ? "text-sm font-bold leading-snug sm:text-base [overflow-wrap:break-word]" : "text-2xl font-bold leading-none sm:text-[1.75rem]"}`}>{c.value}</span>
-        {c.sub && <span className={`mt-0.5 max-w-full truncate text-[11px] leading-tight text-muted-foreground ${c.subRef ? "hidden sm:block" : "block"}`}>{c.sub}</span>}
-        <span className="mt-1 line-clamp-2 block text-xs font-medium leading-tight text-foreground/80 sm:text-sm">{c.label}</span>
-      </>;
-      const cls = `relative flex min-h-[7.25rem] min-w-0 flex-col items-center justify-center rounded-xl border bg-card p-2.5 text-center transition-all sm:min-h-[8rem] sm:p-3 hover:border-primary/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary border-2 bg-primary/5 shadow-sm dark:bg-primary/10" : "border-border"}`;
-      return c.href
-        ? <Link key={c.key} href={c.href} className={cls} title={c.hint ?? c.label} data-testid={`hub-card-${c.key}`}>{inner}</Link>
-        : <button key={c.key} type="button" className={cls} title={c.hint ?? c.label} aria-current={selected ? "true" : undefined} onClick={() => c.tab && onTab(c.tab)} data-testid={`hub-card-${c.key}`}>{inner}</button>;
-    })}
+export function HubNav({ cards, active, onOpen }: { cards: SmartCard[]; active: HubSection; onOpen: (section: HubSection) => void }) {
+  const { L } = useI18n();
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => keepCurrentInView(row.current), [active]);
+  const tiles: Array<{ key: string; icon: LucideIcon; label: string; tone: string; list: SmartCard[] }> = [
+    { key: "home", icon: LayoutDashboard, label: L("نظرة عامة", "Overview"), tone: "bg-primary/10 text-primary dark:bg-primary/25 dark:text-teal-200", list: cards.filter((c) => c.key === "overview") },
+    { key: "deal", icon: Handshake, label: L("الاتفاق", "Agreement"), tone: "bg-indigo-100 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300", list: cards.filter((c) => c.group === "deal" && c.key !== "overview") },
+    { key: "work", icon: Hammer, label: L("التنفيذ", "Work"), tone: "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300", list: cards.filter((c) => c.group === "work") },
+    { key: "money", icon: Wallet, label: L("المالية", "Money"), tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300", list: cards.filter((c) => c.group === "money") },
+    { key: "record", icon: FolderOpen, label: L("الملفات والتواصل", "Files & contact"), tone: "bg-sky-100 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300", list: cards.filter((c) => c.group === "record") },
+  ];
+  const current = tiles.find((x) => x.list.some((c) => c.key === active)) ?? tiles[0];
+  return <nav aria-label={L("أقسام المشروع", "Project sections")} data-testid="hub-smart-buttons" className="contents">
+    <div className="grid grid-cols-5 gap-1.5 sm:gap-3">
+      {tiles.map((x) => {
+        const I = x.icon;
+        const on = x.key === current.key;
+        const waits = x.list.filter((c) => c.attention);
+        return <button key={x.key} type="button" aria-pressed={on} data-testid={`hub-group-${x.key}`} data-sections={x.list.map((c) => c.key).join(" ")}
+          // the part that waits for this person opens first
+          onClick={() => { if (!on) onOpen((waits[0] ?? x.list[0]).key); }}
+          className={`relative flex flex-col items-center gap-2 rounded-2xl border-2 bg-card px-1 py-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:gap-3 sm:p-4 sm:text-start ${on ? "border-primary" : "border-transparent shadow-xs hover:border-primary/30"}`}>
+          <span className={`grid size-11 shrink-0 place-items-center rounded-xl sm:size-12 ${x.tone}`}><I className="size-6" aria-hidden /></span>
+          <span className="min-w-0"><span className="block text-xs font-bold leading-tight sm:text-base">{x.label}</span>
+            <span className="mt-0.5 hidden truncate text-xs text-muted-foreground lg:block">{waits.length ? L("يحتاج انتباهك", "Needs your attention") : x.key === "home" ? L("الملخص", "Summary") : <><Num>{x.list.length}</Num> {L("أقسام", "sections")}</>}</span></span>
+          {waits.length > 0 && <span className="absolute end-2 top-2 size-2.5 rounded-full bg-amber-500" role="img" aria-label={L("يحتاج انتباهك", "Needs your attention")} />}
+        </button>;
+      })}
+    </div>
+    {current.list.length > 1 && <div ref={row} className="no-scrollbar sticky top-14 z-20 -mx-1 flex gap-2 overflow-x-auto bg-background/95 px-1 py-2 backdrop-blur">
+      {current.list.map((c) => {
+        const I = c.icon;
+        const on = c.key === active;
+        return <button key={c.key} type="button" onClick={() => onOpen(c.key)} aria-current={on ? "page" : undefined} data-testid={`hub-card-${c.key}`}
+          className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary/50"}`}>
+          <I className="size-4 shrink-0" aria-hidden /><span>{c.label}</span>
+          {c.value != null && <span className={`max-w-28 truncate text-xs ${on ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{c.value}</span>}
+          {c.attention && <span className="size-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label={L("يحتاج انتباهك", "Needs your attention")} />}
+        </button>;
+      })}
+    </div>}
   </nav>;
 }
 
-/** A LAB reference that wraps after its year (LAB-REQ-2026- / 000041) instead of anywhere. */
-function RefNo({ value }: { value: string }) {
-  const at = value.lastIndexOf("-");
-  return <span dir="ltr" className="num inline-block">{at > 0 ? <>{value.slice(0, at + 1)}<wbr />{value.slice(at + 1)}</> : value}</span>;
+/** The transaction's face: its name and parties over the money, like a bank card (always light text on navy). */
+export function HubHero({ children }: { children: ReactNode }) {
+  return <section className="dark rounded-3xl bg-linear-to-br from-[#0f1f3a] via-[#14394a] to-[#1f6b65] p-4 text-foreground shadow-md sm:p-7" data-testid="hub-hero"><div className="text-foreground [--border:rgb(255_255_255/0.22)] [--foreground:#fff] [--muted-foreground:rgb(255_255_255/0.76)]">{children}</div></section>;
+}
+
+/** The money at a glance, whatever section is open (the same project.finance figures as the full summary). */
+export function FinanceStrip({ projectId, onOpen }: { projectId: string; onOpen: () => void }) {
+  const { L } = useI18n();
+  const q = trpc.project.finance.useQuery({ id: projectId });
+  const f = q.data;
+  if (q.isLoading) return <div className="mt-6 h-20 animate-pulse rounded-xl bg-white/10" aria-busy="true" />;
+  if (!f) return null;
+  const late = !f.restricted && Number(f.overdue) > 0;
+  const owes = !f.restricted && Number(f.owed) > 0;
+  const m = (v: string) => <Money value={v} currency={f.currency} />;
+  const cells: Array<[string, string]> = f.restricted ? [] : [
+    [owes ? L("قيمة العقد الحالية", "Current contract value") : L("مستحق الآن", "Owed now"), owes ? f.current : f.owed],
+    [L("مدفوع ومؤكد", "Paid & confirmed"), f.paid],
+    [L("المتبقي", "Remaining"), f.remaining],
+  ];
+  return <button type="button" onClick={onOpen} data-testid="hub-finance-strip"
+    className="mt-6 flex w-full flex-col gap-4 rounded-xl text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:flex-row sm:items-end sm:justify-between">
+    <span className="block"><span className={`block text-sm ${late ? "font-semibold text-amber-300" : "text-white/75"}`}>{!owes ? L("قيمة العقد الحالية", "Current contract value") : late ? L("مستحق الآن، ومنه متأخر", "Owed now, part overdue") : L("مستحق الآن", "Owed now")}</span>
+      <span className="mt-1 block text-3xl font-bold leading-tight text-white sm:text-4xl">{m(owes ? f.owed : f.current)}</span></span>
+    {cells.length > 0 && <span className="grid grid-cols-3 gap-3 sm:flex sm:gap-9">{cells.map(([k, v]) => <span key={k} className="block"><span className="block text-xs text-white/70">{k}</span><span className="mt-1 block text-sm font-semibold text-white sm:text-lg">{m(v)}</span></span>)}</span>}
+  </button>;
 }
 
 /**
@@ -185,8 +229,8 @@ export function useHubExtras(projectId: string, opts: { maintenance: boolean; ma
 }
 
 /** Builds the smart cards of a project from what project.get already returns (real counts only). */
-export function smartCards({ d, base, items, can, L, statusText, extras, show, hub }: {
-  d: ProjectData; base: string; items: PendingItem[]; L: (ar: string, en: string) => string;
+export function smartCards({ d, items, can, L, statusText, extras, show, hub }: {
+  d: ProjectData; items: PendingItem[]; L: (ar: string, en: string) => string;
   /** W9: the one status dictionary (useStatusText) */
   statusText: (kind: StatusKind, status: string) => string;
   /** an action is available on this part, so its card stays even when it holds nothing yet */
@@ -199,43 +243,38 @@ export function smartCards({ d, base, items, can, L, statusText, extras, show, h
 }): SmartCard[] {
   const waits = (...kinds: string[]) => items.some((i) => kinds.includes(i.kind));
   const accepted = d.milestones.filter((m) => m.status === "accepted").length;
-  const openChanges = d.changeOrders.filter((c) => ["pending", "buyer_approved", "provider_approved"].includes(c.status)).length;
   const stages = d.paymentStages ?? [];
   // W9: names come from the one status dictionary (st.contract.*, st.plan.*)
   const contractLabel = (st: string) => statusText("contract", st);
-  const quote = (d.contract.snapshot as { quotation?: { quoteNo?: string } } | null)?.quotation;
   const isPo = d.contract.type === "purchase_order" || d.contract.type === "lpo";
   const mt = extras.maintenance;
   const planLabel = (st: string) => statusText("plan", st);
   const openDisputes = d.disputes.some((x) => ["open", "under_review", "awaiting_response", "escalated"].includes(x.status));
-  const dash = "—";
   const billingDocs = d.invoices.filter((x) => x.type !== "credit_note");
-  const nInv = billingDocs.filter((x) => x.type !== "payment_claim").length;
-  const nClaim = billingDocs.length - nInv;
-  const billingSub = billingDocs.length ? <>{nInv > 0 && <><Num>{nInv}</Num> {L("فاتورة", "inv.")}</>}{nInv > 0 && nClaim > 0 && " · "}{nClaim > 0 && <><Num>{nClaim}</Num> {L("مطالبة", "claim")}</>}</> : undefined;
   const cards: Array<SmartCard | false> = [
-    { key: "request", icon: FileText, label: L("الطلب الأصلي", "Original request"), value: <Num>1</Num>, sub: <span dir="ltr">{d.request.requestNo}</span>, subRef: true, tab: "overview" },
-    { key: "offer", icon: Handshake, label: L("العرض المعتمد", "Accepted offer"), value: quote ? <Num>1</Num> : dash, sub: quote?.quoteNo ? <span dir="ltr">{quote.quoteNo}</span> : undefined, subRef: true, href: `${base}/contracts/${d.contract.id}` },
-    { key: "contract", icon: PenLine, label: isPo ? L("أمر الشراء", "Purchase order") : L("العقد", "Contract"), value: contractLabel(d.contract.status), text: true, sub: <span dir="ltr">{d.contract.contractNo}</span>, subRef: true, href: `${base}/contracts/${d.contract.id}`, attention: waits("sign_contract") },
-    { key: "milestones", icon: ListChecks, label: L("مراحل التنفيذ", "Milestones"), value: d.milestones.length ? <Num>{accepted}/{d.milestones.length}</Num> : <Num>0</Num>, tab: "milestones", attention: waits("accept_milestone") },
-    // tax invoices (LAB-INV) and payment claims (LAB-PAY) are counted apart; a company role without invoice.view sees none
-    { key: "invoices", icon: Receipt, label: L("الفواتير والمطالبات", "Invoices & claims"), value: d.invoicesRestricted ? dash : <Num>{billingDocs.length}</Num>, sub: d.invoicesRestricted ? L("غير متاحة لدورك", "Not for your role") : billingSub, tab: "billing", attention: !d.invoicesRestricted && waits("pay_invoice", "confirm_payment") },
-    { key: "stages", icon: CalendarClock, label: L("خطة الدفعات", "Payment plan"), value: can.paymentsTab && stages.length ? <Num>{stages.filter((x) => x.state === "paid").length}/{stages.length}</Num> : dash, tab: can.paymentsTab && stages.length ? "payments" : "billing", attention: can.paymentsTab && (waits("claim_stage") || stages.some((x) => x.state === "due")) },
-    { key: "deliveries", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: <Num>{d.deliveryReceipts.length}</Num>, sub: d.progressSplit?.deliveryState === "rejected" ? <span className="text-destructive">{L("مرفوض — بانتظار التصحيح", "Rejected — awaiting correction")}</span> : undefined, tab: "delivery", attention: waits("accept_delivery") || d.progressSplit?.deliveryState === "rejected" },
-    { key: "changes", icon: FileDiff, label: L("أوامر التغيير", "Change orders"), value: <Num>{d.changeOrders.length}</Num>, sub: openChanges > 0 ? <>{L("مفتوح", "open")} <Num>{openChanges}</Num></> : undefined, tab: "delivery", attention: waits("approve_change") },
-    { key: "documents", icon: FolderOpen, label: L("المستندات", "Documents"), value: hub ? <Num>{hub.documents}</Num> : dash, tab: "documents" },
-    { key: "timeline", icon: History, label: L("الخط الزمني", "Timeline"), value: L("السجل الكامل", "Full record"), text: true, tab: "timeline" },
-    // a company's own approvals of this transaction (its members only; the provider never gets this card)
-    hub != null && hub.approvals != null && (hub.approvals > 0 || hub.pendingApprovals > 0) && { key: "approvals", icon: ClipboardCheck, label: L("الموافقات الداخلية", "Internal approvals"), value: <Num>{hub.approvals}</Num>, sub: hub.pendingApprovals ? <>{L("بانتظار", "pending")} <Num>{hub.pendingApprovals}</Num></> : undefined, tab: "approvals", attention: hub.pendingApprovals > 0 },
-    // goods returns: the buyer can ask for one on a merchant's order (card stays at zero), the merchant decides on its returns page
-    Boolean(hub?.supplierOrder) && { key: "returns", icon: RotateCcw, label: L("المرتجعات", "Returns"), value: <Num>{hub!.returns}</Num>, ...(base === "/supplier" ? { href: "/supplier/returns" } : { tab: "delivery" }) },
-    { key: "messages", icon: MessageSquare, label: L("المحادثات", "Conversations"), value: <Num>{d.conversationIds.length}</Num>, tab: "discussion" },
-    show.materials && { key: "materials", icon: PackageSearch, label: L("المواد والتوريد", "Materials & sourcing"), value: extras.materials ? <Num>{extras.materials.requests.length}</Num> : dash, tab: "materials" },
-    { key: "disputes", icon: Scale, label: L("النزاعات", "Disputes"), value: <Num>{d.disputes.length}</Num>, href: `${base}/disputes?project=${d.id}`, attention: openDisputes },
-    can.warrantyTab && { key: "warranty", icon: ShieldCheck, label: L("الضمان", "Warranty"), value: d.warrantyClaims.length ? <Num>{d.warrantyClaims.length}</Num> : d.warranty.active ? L("ساري", "Active") : d.warranty.months ? L("انتهى", "Ended") : L("لا ضمان", "None"), text: !d.warrantyClaims.length, sub: d.warrantyClaims.length ? L("مطالبات", "claims") : undefined, tab: "warranty", attention: waits("warranty_claim", "confirm_warranty_fix") },
-    (d.reviews.length > 0 || can.review) && { key: "reviews", icon: Star, label: L("التقييمات", "Reviews"), value: <Num>{d.reviews.length}</Num>, tab: "billing", attention: waits("leave_review") },
-    show.maintenance && { key: "maintenance", icon: Wrench, label: L("عقد الصيانة", "Maintenance"), value: mt?.plan ? <Num>{mt.visits.length}</Num> : dash, sub: mt?.plan ? <>{L("زيارات", "visits")} · {planLabel(mt.plan.status)}</> : mt?.canPropose ? L("يمكن إضافة عقد", "A plan can be added") : undefined, tab: "maintenance" },
-    d.siblings.length > 1 && { key: "parts", icon: Layers, label: L("أجزاء الطلب", "Parts of the request"), value: <><Num>{d.siblings.findIndex((x) => x.current) + 1}</Num>/<Num>{d.siblings.length}</Num></>, tab: "overview" },
+    { key: "overview", group: "deal", icon: LayoutDashboard, label: L("نظرة عامة", "Overview") },
+    { key: "request", group: "deal", icon: FileText, label: L("الطلب الأصلي", "Original request") },
+    { key: "offer", group: "deal", icon: Handshake, label: L("العرض المعتمد", "Accepted offer") },
+    { key: "contract", group: "deal", icon: PenLine, label: isPo ? L("أمر الشراء", "Purchase order") : L("العقد", "Contract"), value: contractLabel(d.contract.status), attention: waits("sign_contract") },
+    d.siblings.length > 1 && { key: "parts", group: "deal", icon: Layers, label: L("أجزاء الطلب", "Parts of the request"), value: <Num>{d.siblings.findIndex((x) => x.current) + 1}/{d.siblings.length}</Num> },
+    { key: "milestones", group: "work", icon: ListChecks, label: L("مراحل التنفيذ", "Milestones"), value: <Num>{d.milestones.length ? `${accepted}/${d.milestones.length}` : 0}</Num>, attention: waits("accept_milestone", "redo_milestone") },
+    { key: "deliveries", group: "work", icon: PackageCheck, label: L("التسليمات", "Deliveries"), value: d.progressSplit?.deliveryState === "rejected" ? L("مرفوض", "Rejected") : <Num>{d.deliveryReceipts.length}</Num>, attention: waits("accept_delivery", "submit_delivery") || d.progressSplit?.deliveryState === "rejected" },
+    { key: "changes", group: "work", icon: FileDiff, label: L("أوامر التغيير", "Change orders"), value: <Num>{d.changeOrders.length}</Num>, attention: waits("approve_change") },
+    show.materials && { key: "materials", group: "work", icon: PackageSearch, label: L("المواد والتوريد", "Materials & sourcing"), value: extras.materials ? <Num>{extras.materials.requests.length}</Num> : undefined },
+    // goods returns: the buyer can ask for one on a merchant's order (it stays at zero), the merchant decides on it here
+    Boolean(hub?.supplierOrder) && { key: "returns", group: "work", icon: RotateCcw, label: L("المرتجعات", "Returns"), value: <Num>{hub!.returns}</Num> },
+    can.warrantyTab && { key: "warranty", group: "work", icon: ShieldCheck, label: L("الضمان", "Warranty"), value: d.warrantyClaims.length ? <Num>{d.warrantyClaims.length}</Num> : d.warranty.active ? L("ساري", "Active") : d.warranty.months ? L("انتهى", "Ended") : L("لا ضمان", "None"), attention: waits("warranty_claim", "confirm_warranty_fix") },
+    show.maintenance && { key: "maintenance", group: "work", icon: Wrench, label: L("عقد الصيانة", "Maintenance"), value: mt?.plan ? planLabel(mt.plan.status) : undefined },
+    // a company role without invoice.view sees no count
+    { key: "invoices", group: "money", icon: Receipt, label: L("الفواتير والمطالبات", "Invoices & claims"), value: d.invoicesRestricted ? undefined : <Num>{billingDocs.length}</Num>, attention: !d.invoicesRestricted && waits("pay_invoice", "confirm_payment") },
+    { key: "stages", group: "money", icon: CalendarClock, label: L("خطة الدفعات", "Payment plan"), value: can.paymentsTab && stages.length ? <Num>{stages.filter((x) => x.state === "paid").length}/{stages.length}</Num> : L("لا توجد", "None"), attention: can.paymentsTab && (waits("claim_stage") || stages.some((x) => x.state === "due")) },
+    { key: "documents", group: "record", icon: FolderOpen, label: L("المستندات", "Documents"), value: hub ? <Num>{hub.documents}</Num> : undefined },
+    { key: "messages", group: "record", icon: MessageSquare, label: L("المحادثات", "Conversations"), value: <Num>{d.conversationIds.length}</Num> },
+    { key: "disputes", group: "record", icon: Scale, label: L("النزاعات", "Disputes"), value: <Num>{d.disputes.length}</Num>, attention: openDisputes },
+    (d.reviews.length > 0 || can.review || d.status === "completed") && { key: "reviews", group: "record", icon: Star, label: L("التقييمات", "Reviews"), value: <Num>{d.reviews.length}</Num>, attention: waits("leave_review") },
+    // a company's own approvals of this transaction (its members only; the provider never gets this entry)
+    hub != null && hub.approvals != null && (hub.approvals > 0 || hub.pendingApprovals > 0) && { key: "approvals", group: "record", icon: ClipboardCheck, label: L("الموافقات الداخلية", "Internal approvals"), value: <Num>{hub.approvals}</Num>, attention: hub.pendingApprovals > 0 },
+    { key: "timeline", group: "record", icon: History, label: L("الخط الزمني", "Timeline") },
   ];
   return cards.filter((c): c is SmartCard => Boolean(c));
 }
@@ -339,7 +378,7 @@ function ProgressBars({ progress, settlement }: { progress: ProjectProgress; set
 
 export function TransactionFinance({ projectId, progress }: { projectId: string; progress: ProjectProgress }) {
   const { L } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const q = trpc.project.finance.useQuery({ id: projectId });
   const f = q.data;
   if (q.isLoading) return <section className="surface h-40 animate-pulse p-4" aria-busy="true" />;
@@ -390,13 +429,12 @@ export function TransactionFinance({ projectId, progress }: { projectId: string;
     </div>
     <div>
       <div>
-        <p className="mt-2 text-xs text-muted-foreground">{L("قيمة العقد الحالية", "Current contract value")}</p>
-        <p className="text-2xl font-bold leading-tight" data-testid="hub-finance-current">{m(f.current)}</p>{valueParts}
-        <div className="mt-3 grid grid-cols-3 divide-x divide-border rounded-lg border border-border rtl:divide-x-reverse">
-          <div className="p-2"><p className="text-[11px] text-muted-foreground">{L("مدفوع ومؤكد", "Paid & confirmed")}</p><p className="text-sm font-semibold">{m(f.paid)}</p>{Number(f.awaitingConfirmation) > 0 && <p className="text-[11px] text-amber-700 dark:text-amber-300">{L("بانتظار التأكيد", "Awaiting confirmation")} {m(f.awaitingConfirmation)}</p>}</div>
-          <div className="p-2"><p className="text-[11px] text-muted-foreground">{L("مستحق الآن", "Owed now")}</p><p className={`text-sm font-semibold ${late ? "text-destructive" : ""}`}>{m(f.owed)}</p>{late && <p className="text-[11px] text-destructive">{L("منها متأخر", "of which overdue")} {m(f.overdue)}</p>}</div>
-          <div className="p-2"><p className="text-[11px] text-muted-foreground">{L("المتبقي", "Remaining")}</p><p className="text-sm font-semibold">{m(f.remaining)}</p></div>
-        </div>
+        {/* the current value, paid, owed and remaining stand in the strip above every section */}
+        {valueParts}
+        {(late || Number(f.awaitingConfirmation) > 0) && <p className="mt-1 flex flex-wrap gap-x-4 text-xs">
+          {late && <span className="text-destructive">{L("المتأخر", "Overdue")} {m(f.overdue)}</span>}
+          {Number(f.awaitingConfirmation) > 0 && <span className="text-amber-700 dark:text-amber-300">{L("مدفوعات بانتظار التأكيد", "Payments awaiting confirmation")} {m(f.awaitingConfirmation)}</span>}
+        </p>}
         <div className="mt-3"><ProgressBars progress={progress} settlement={f.collectionPct} /></div>
         <button type="button" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="hub-finance-toggle">
           {open ? L("إخفاء التفاصيل المالية", "Hide financial details") : L("التفاصيل المالية", "Financial details")}<ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />

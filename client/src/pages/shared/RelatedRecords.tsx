@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAccountKey } from "@/components/app/HeaderMenus";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Outputs } from "./common";
-import { keepCurrentInView, TransactionStageBar } from "./TransactionStageBar";
+import { ClosingLevels, keepCurrentInView, TransactionStageBar } from "./TransactionStageBar";
 
 type View = Outputs["transaction"]["state"];
 type Part = View["parts"][number];
@@ -24,10 +24,12 @@ const baseOf = (path: string) => {
  * contract, project and documents. One link per place (no two buttons open the same page), only what
  * transaction.state shows this person (the same permission rules as everywhere else), read only.
  */
-export function RelatedRecords({ requestId, projectId, current, currentId }: {
+export function RelatedRecords({ requestId, projectId, current, currentId, closingOnly }: {
   requestId?: string | null; projectId?: string | null; current: RecordKind;
   /** the part the page shows (a project or a contract), so that link is marked as the current page */
   currentId?: string | null;
+  /** the project page has its own list of these records: only the closing levels are shown there */
+  closingOnly?: boolean;
 }) {
   const { L } = useI18n();
   const [path] = useLocation();
@@ -63,6 +65,7 @@ export function RelatedRecords({ requestId, projectId, current, currentId }: {
 
   // the part this page shows (a project, its contract or one of its invoices), for the stage bar of its type
   const focus = v.parts.find((p) => p.projectId === projectId || p.projectId === currentId || p.contractId === currentId) ?? null;
+  if (closingOnly) return focus ? <ClosingLevels part={focus} /> : null;
   return (<div className="space-y-2">
     <nav aria-label={L("سجلات هذه المعاملة", "Records of this transaction")} className="scroll-x no-scrollbar fade-x -mx-1 px-1 sm:overflow-visible" data-testid="related-records" ref={keepCurrentInView}>
       <ol className="flex w-max items-center gap-1 sm:w-auto sm:flex-wrap sm:gap-y-1.5">

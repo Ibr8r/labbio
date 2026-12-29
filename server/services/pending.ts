@@ -270,7 +270,7 @@ export async function transactionPendingFor(userId: number, now = new Date()): P
     const proposer = await sideOf(c, c.co.requestedByUserId);
     const waitsForMe = c.co.status === "pending" ? proposer !== me : c.co.status === (me === "buyer" ? "provider_approved" : "buyer_approved");
     if (!waitsForMe) continue;
-    out.push({ key: `co:${c.co.id}`, kind: "approve_change", side: me, priority: "high", title: c.title, ref: c.no, dueAt: null, path: `projects/${c.pid}?tab=delivery`, projectId: c.pid, meta: { changeNo: c.co.changeNo, amount: c.co.priceDelta, currency: c.currency, days: c.co.timeDeltaDays } });
+    out.push({ key: `co:${c.co.id}`, kind: "approve_change", side: me, priority: "high", title: c.title, ref: c.no, dueAt: null, path: `projects/${c.pid}?tab=changes`, projectId: c.pid, meta: { changeNo: c.co.changeNo, amount: c.co.priceDelta, currency: c.currency, days: c.co.timeDeltaDays } });
   }
 
   // payments the other side reported: the counterparty confirms (or rejects) them; LabiBid holds no money
@@ -290,7 +290,7 @@ export async function transactionPendingFor(userId: number, now = new Date()): P
     .where(and(mine(s.projects), eq(s.projects.status, "completed"), sql`${s.projects.updatedAt} >= ${since}`,
       // H1: one review per side — gone once anyone on my side reviewed it
       sql`NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.projectId = ${s.projects.id} AND (rv.authorUserId = ${userId} OR rv.targetType = IF(${s.projects.buyerUserId} = ${userId}, 'provider', 'buyer')))`)).limit(LIMIT);
-  for (const p of toReview) out.push({ key: `rv:${p.id}`, kind: "leave_review", side: p.buyerUserId === userId ? "buyer" : "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=billing`, projectId: p.id });
+  for (const p of toReview) out.push({ key: `rv:${p.id}`, kind: "leave_review", side: p.buyerUserId === userId ? "buyer" : "provider", priority: "normal", title: p.title, ref: p.no, dueAt: null, path: `projects/${p.id}?tab=reviews`, projectId: p.id });
 
   // goods return requests on a merchant's orders: the merchant decides them (in the merchant's account)
   const returns = await d.select({ id: s.supplierReturns.id, no: s.supplierReturns.returnNo, orgId: s.supplierReturns.orgId, at: s.supplierReturns.createdAt, pid: s.projects.id, title: s.projects.title })

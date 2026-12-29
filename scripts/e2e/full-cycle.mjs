@@ -24,6 +24,8 @@ async function session(b, email, lang = "ar", opts = {}) {
   return p;
 }
 
+// a section of the project page: its tile first, then the section (the overview is its tile alone)
+async function openHub(p, key) { const g = p.locator(`[data-sections~="${key}"]`); await g.click(); const c = p.getByTestId(`hub-card-${key}`); if (await c.count()) await c.click(); }
 const b = await chromium.launch();
 const VIDEO = process.env.VIDEO ? { video: process.env.VIDEO } : {};
 const SHOTS = process.env.SHOTS;
@@ -145,13 +147,14 @@ for (const loser of [pv[0], pv[1], pv[3], pv[4]]) {
   const r = await loser.evaluate(async (id) => (await fetch(`/api/trpc/project.get?input=${encodeURIComponent(JSON.stringify({ json: { id } }))}`)).status, PRJ);
   if (r === 200) throw new Error("a losing provider can open the project");
 }
-await buyer.getByTestId("related-records").locator('a[data-rel="contract"]').click(); // the records bar above the hub
+await openHub(buyer, "contract"); // the contract opens inside the project page
 await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(800);
 const ctrText = await buyer.locator("main").textContent();
 if (!ctrText.includes(TITLE)) throw new Error("contract page does not show the request title");
 const warrantyShown = await buyer.locator("main h3", { hasText: "Warranty (months)" }).locator("xpath=following-sibling::*[1]").textContent();
 if (warrantyShown?.trim() !== "36") throw new Error("contract warranty should be the offer's 36 months, got " + warrantyShown);
-const CTR = buyer.url().match(/[0-9A-Z]{26}/)[0];
+if (!buyer.url().includes(`/projects/${PRJ}`)) throw new Error("opening the contract left the project page");
+const CTR = await buyer.evaluate(async (id) => (await (await fetch(`/api/trpc/project.get?input=${encodeURIComponent(JSON.stringify({ json: { id } }))}`)).json()).result.data.json.contract.id, PRJ);
 await shot(buyer, "10-contract");
 async function sign(p, name) {
   await p.getByRole("button", { name: "Sign", exact: true }).click();
@@ -174,24 +177,24 @@ await prov.getByRole("button", { name: "Start work" }).click();
 await prov.waitForTimeout(400);
 if (await prov.getByRole("dialog").count()) await prov.getByRole("dialog").getByRole("button").filter({ hasText: /Start|Confirm/ }).last().click();
 await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(600);
-await prov.locator('[data-testid="hub-card-milestones"]').click(); await prov.waitForTimeout(400);
+await openHub(prov, "milestones"); await prov.waitForTimeout(400);
 async function confirmIfDialog(p, re = /Confirm|Accept|Submit|Send|Report|Yes|Start/) { await p.waitForTimeout(400); const d = p.getByRole("dialog"); if (await d.count()) { const tb = d.getByRole("textbox"); if (await tb.count()) await tb.first().fill("Work done as agreed; four units installed and tested."); await d.getByRole("button").filter({ hasText: re }).last().click(); await d.waitFor({ state: "hidden" }); } await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); }
 await prov.getByRole("button", { name: "Report complete" }).click();
 await confirmIfDialog(prov);
 await buyer.goto(`/app/projects/${PRJ}`, { waitUntil: "networkidle" });
-await buyer.locator('[data-testid="hub-card-milestones"]').click(); await buyer.waitForTimeout(400);
+await openHub(buyer, "milestones"); await buyer.waitForTimeout(400);
 await buyer.getByRole("button", { name: "Review milestone", exact: true }).click(); // the milestone's own button (the next-step card above has a longer name)
 await buyer.getByRole("dialog").getByRole("button", { name: "Accept milestone" }).click();
 await buyer.getByRole("dialog").waitFor({ state: "hidden" }); await buyer.waitForLoadState("networkidle"); await buyer.waitForTimeout(500);
 await shot(buyer, "12-milestone-accepted");
 await prov.reload({ waitUntil: "networkidle" });
-await prov.locator('[data-testid="hub-card-deliveries"], [data-testid="hub-card-changes"]').first().click(); await prov.waitForTimeout(400);
+await openHub(prov, "deliveries"); await prov.waitForTimeout(400);
 await prov.getByRole("button", { name: "Submit delivery document" }).click();
 await prov.getByRole("dialog").getByRole("textbox", { name: "Delivery notes" }).fill("Four split units installed, piping insulated, old units removed, test run passed.");
 await prov.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
 await prov.getByRole("dialog").waitFor({ state: "hidden" }); await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(500);
 await buyer.reload({ waitUntil: "networkidle" });
-await buyer.locator('[data-testid="hub-card-deliveries"], [data-testid="hub-card-changes"]').first().click(); await buyer.waitForTimeout(500);
+await openHub(buyer, "deliveries"); await buyer.waitForTimeout(500);
 if (await buyer.getByRole("button", { name: "Submit delivery document" }).count()) throw new Error("buyer sees the provider's delivery button");
 await buyer.getByRole("button", { name: "Accept / reject" }).click();
 // nothing is preselected: pressing the button without a decision must not accept the work
@@ -212,7 +215,9 @@ await prov.getByRole("button", { name: "Create invoice" }).click();
 await prov.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
 await prov.getByRole("dialog").waitFor({ state: "hidden" }); await prov.waitForLoadState("networkidle"); await prov.waitForTimeout(700);
 console.log("after invoice ->", prov.url().replace(/^https?:\/\/[^/]+/, ""));
-const INV = prov.url().match(/[0-9A-Z]{26}/)[0];
+// the new invoice opens inside the project page (?tab=invoices&doc=…), not on a page of its own
+if (!prov.url().includes(PRJ)) throw new Error("creating an invoice left the project page");
+const INV = new URL(prov.url()).searchParams.get("doc");
 await buyer.goto("/app/invoices", { waitUntil: "networkidle" }); await buyer.waitForTimeout(500);
 await buyer.locator(`main a[href*="${INV}"]`).first().click(); await buyer.waitForTimeout(800); // the invoice card in the list opens it
 console.log("invoice row opens ->", buyer.url().replace(/^https?:\/\/[^/]+/, ""));
@@ -230,10 +235,10 @@ const invTxt = await prov.locator("main").textContent();
 console.log("invoice paid:", /Paid/.test(invTxt), "| payment confirmed:", /Confirmed/.test(invTxt));
 await shot(prov, "14-invoice-paid");
 await buyer.goto(`/app/projects/${PRJ}`, { waitUntil: "networkidle" });
-await buyer.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await buyer.waitForTimeout(500);
+await openHub(buyer, "reviews"); await buyer.waitForTimeout(500);
 // AUD-7: the buyer's button is «Leave a review», the provider's is «Rate the buyer» (mutual reviews, FX-7)
 async function review(p, stars, comment, label = "Leave a review") {
-  await p.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click(); await p.waitForTimeout(300);
+  await openHub(p, "reviews"); await p.waitForTimeout(300);
   await p.getByRole("button", { name: label }).click();
   const d = p.getByRole("dialog", { name: label });
   await d.getByRole("button", { name: `${stars} out of 5` }).click();
@@ -244,7 +249,7 @@ async function review(p, stars, comment, label = "Leave a review") {
 await buyer.keyboard.press("Escape"); await buyer.waitForTimeout(300);
 await review(buyer, 5, "Fast, clean installation and clear communication.");
 await prov.goto(`/provider/projects/${PRJ}`, { waitUntil: "networkidle" });
-await prov.locator('[data-testid="hub-card-invoices"], [data-testid="hub-card-reviews"]').first().click().catch(() => {}); await prov.waitForTimeout(300);
+await openHub(prov, "reviews").catch(() => {}); await prov.waitForTimeout(300);
 const provHasReview = await prov.getByRole("button", { name: "Rate the buyer" }).count();
 if (provHasReview) await review(prov, 5, "Clear scope and prompt payment.", "Rate the buyer");
 await shot(buyer, "15-reviewed");

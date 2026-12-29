@@ -87,7 +87,7 @@ export function RequestNextStep({ request: r, base, offers, sealed, deadline, se
     icon = <CheckCircle2 className="size-5" aria-hidden />;
     title = L("اكتمل العمل", "The work is complete");
     hint = canReview ? L("قيّم المزوّد ليستفيد غيرك، أو اطلب الخدمة نفسها مرة ثانية.", "Rate the provider to help others, or order the same service again.") : L("يمكنك طلب الخدمة نفسها مرة ثانية.", "You can order the same service again.");
-    action = <>{canReview && <Button asChild><Link href={`${base}/projects/${projects[0].id}?tab=billing`}><Star className="size-4" aria-hidden />{L("قيّم المزوّد", "Rate the provider")}</Link></Button>}{canEdit && <RepeatRequestButton id={r.id} canInvite={canInviteBack} size="default" />}</>;
+    action = <>{canReview && <Button asChild><Link href={`${base}/projects/${projects[0].id}?tab=reviews`}><Star className="size-4" aria-hidden />{L("قيّم المزوّد", "Rate the provider")}</Link></Button>}{canEdit && <RepeatRequestButton id={r.id} canInvite={canInviteBack} size="default" />}</>;
   } else {
     return null;
   }
